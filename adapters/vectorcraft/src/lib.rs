@@ -146,6 +146,30 @@ impl AndroidFileBridge {
     }
 
     fn poll_result(&self) -> Result<Option<String>, String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it
+                // without taking ownership or attempting to delete the reference.
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                let value = env
+                    .call_method(
+                        &*activity,
+                        jni_str!("vcPollPickerResult"),
+                        jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )?
+                    .l()?;
+                if value.is_null() {
+                    return Ok(None);
+                }
+                let value = JString::cast_local(env, value)?;
+                let value: String = value.try_to_string(env)?;
+                Ok(Some(value))
+            })
+            .map_err(|e| e.to_string())
+    }
+
     /// Ask for one or more font files (File › Add Font File…).
     pub fn request_font_files(&self, id: u64, multiple: bool) -> Result<(), String> {
         self.vm
@@ -190,30 +214,6 @@ impl AndroidFileBridge {
                     .call_method(
                         &*activity,
                         jni_str!("vcPollFonts"),
-                        jni_sig!("()Ljava/lang/String;"),
-                        &[],
-                    )?
-                    .l()?;
-                if value.is_null() {
-                    return Ok(None);
-                }
-                let value = JString::cast_local(env, value)?;
-                let value: String = value.try_to_string(env)?;
-                Ok(Some(value))
-            })
-            .map_err(|e| e.to_string())
-    }
-
-        self.vm
-            .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
-                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
-                // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it
-                // without taking ownership or attempting to delete the reference.
-                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
-                let value = env
-                    .call_method(
-                        &*activity,
-                        jni_str!("vcPollPickerResult"),
                         jni_sig!("()Ljava/lang/String;"),
                         &[],
                     )?

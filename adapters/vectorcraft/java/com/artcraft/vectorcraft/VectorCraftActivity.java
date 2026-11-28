@@ -1088,6 +1088,9 @@ public final class VectorCraftActivity extends NativeActivity {
 
     /** One queued picker result as JSON, or null; polled by the Rust shell every frame. */
     public String vcPollPickerResult() {
+        return results.poll();
+    }
+
     /** The font import result queue (see vcRequestFontFiles). */
     public String vcPollFonts() { return fontResults.poll(); }
 
@@ -1120,9 +1123,6 @@ public final class VectorCraftActivity extends NativeActivity {
                 fontEvent(id, "error", "Could not open the font folder picker: " + e, null);
             }
         });
-    }
-
-        return results.poll();
     }
 
     /**
