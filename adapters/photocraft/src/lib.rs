@@ -1279,7 +1279,6 @@ fn android_main(android_app: AndroidApp) {
     log::info!("{ANDROID_SHELL_MARKER} ready; ARTCRAFT_ANDROID_NATIVE_IME_V1");
     egui_winit::android_activity::set_activity(android_app.activity_as_ptr());
     egui_winit::android_activity::set_vm(android_app.vm_as_ptr());
-    system_fonts::install_font_env(&android_app);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let bridge = match AndroidFileBridge::new(android_app.clone()) {
         Ok(bridge) => bridge,
@@ -1304,6 +1303,9 @@ fn android_main(android_app: AndroidApp) {
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
     }
+    // Runs after `files_dir` env setup so `HOME` and `XDG_DATA_HOME` stay pointed at internal
+    // storage (which supports symlinks into `/system/fonts` and `/storage/emulated/0/Fonts`).
+    system_fonts::install_font_env(&android_app);
     let prefs_path = files_dir.join("PhotoCraft").join("preferences.json");
     if let Some(parent) = prefs_path.parent() {
         if let Err(error) = fs::create_dir_all(parent) {

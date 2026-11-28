@@ -38,45 +38,49 @@ FALLBACK = '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
 }'''
 
 
-def insert_before(rel: str, anchor: str, block: str) -> bool:
+def apply_candidates(rel: str, candidates: list[tuple[str, str]], before: bool) -> str:
     path = src / rel
     try:
         text = path.read_text()
     except OSError:
-        return False
-    if block.strip() in text or text.count(anchor) != 1:
-        return False
-    path.write_text(text.replace(anchor, block + anchor, 1))
-    return True
+        return "missing"
+    if any(block.strip() in text for _, block in candidates):
+        return "already"
+    for anchor, block in candidates:
+        if text.count(anchor) == 1:
+            replacement = (block + anchor) if before else (anchor + block)
+            path.write_text(text.replace(anchor, replacement, 1))
+            return "applied"
+    return "missing"
 
 
-def insert_after(rel: str, anchor: str, block: str) -> bool:
-    path = src / rel
-    try:
-        text = path.read_text()
-    except OSError:
-        return False
-    if block.strip() in text or text.count(anchor) != 1:
-        return False
-    path.write_text(text.replace(anchor, anchor + block, 1))
-    return True
+def insert_before(rel: str, anchor: str, block: str) -> str:
+    return apply_candidates(rel, [(anchor, block)], before=True)
 
 
-def copy_module(ui_dir: str, register: str) -> bool:
+def insert_after(rel: str, anchor: str, block: str) -> str:
+    return apply_candidates(rel, [(anchor, block)], before=False)
+
+
+def copy_module(ui_dir: str, register: str) -> str:
     """Copy the shared module into the app's UI crate and append its `register`."""
     ui = src / ui_dir
     if not ui.is_dir():
-        return False
+        return "missing"
     text = MODULE.read_text()
     if FALLBACK not in text:
         raise SystemExit("templates/android/font_import.rs changed; update lib/font_import.sh")
-    (ui / "font_import.rs").write_text(text.replace(FALLBACK, register, 1))
+    mod_path = ui / "font_import.rs"
+    new_mod = text.replace(FALLBACK, register, 1)
+    status = "already" if mod_path.is_file() and mod_path.read_text() == new_mod else "applied"
+    mod_path.write_text(new_mod)
     lib_rs = ui / "lib.rs"
     if lib_rs.is_file():
         lib_text = lib_rs.read_text()
         if "pub mod font_import;" not in lib_text:
             lib_rs.write_text(lib_text + "\npub mod font_import;\n")
-    return True
+            status = "applied"
+    return status
 
 
 def wire_shell(
@@ -86,11 +90,12 @@ def wire_shell(
     open_folder: str,
     poll: str,
     restore_dir: str,
-) -> bool:
-    """Call the module from the Android shell's `ui` (restore, pump the picker, draw the status window)."""
+) -> str:
+    """Call the module from the Android shell's `ui` (restore, user-dir sync, pump picker, show)."""
     anchor = "system_fonts::install_system_fonts(ui.ctx());"
     block = (
         f"\n        {crate}::font_import::restore_from(|| {restore_dir});\n"
+        f"        {crate}::font_import::sync_user_dirs(system_fonts::user_font_revision(), system_fonts::user_font_dirs());\n"
         f"        {crate}::font_import::pump(\n"
         f"            |kind, font_id| match kind {{\n"
         f"                {crate}::font_import::Kind::File => {open_file},\n"
@@ -104,25 +109,26 @@ def wire_shell(
 
 
 changed = []
+missing = []
 
 
-def note(what: str, ok: bool) -> None:
-    if ok:
+def require(what: str, status: str, rel: str = "") -> None:
+    if status == "applied":
         changed.append(what)
+    elif status == "missing":
+        missing.append(f"{what} ({rel})" if rel else what)
 
 
 # --- PhotoCraft ---------------------------------------------------------------------------
 if app == "photocraft":
     ui = "crates/ui-egui/src"
-    note("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
+    require("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
     let mut engine = photocraft_text::shared()
         .lock()
         .map_err(|error| format!("Font engine lock failed: {error}"))?;
     Ok(engine.fonts.register_font_data(bytes).len())
-}'''))
-    note("rows", insert_before(
-        f"{ui}/menus/items.rs",
-        "    crate::plugin_ui::rows(app, &mut rows);",
+}'''), f"{ui}/font_import.rs")
+    photocraft_row_block = (
         "    // Android: the builder's font import, at the bottom of the File menu (above Exit).\n"
         "    {\n"
         "        let at = rows\n"
@@ -136,110 +142,146 @@ if app == "photocraft":
         "        rows.insert(at, Row::new(&[\"File\"], crate::font_import::FILE_ID, \"Add Font File…\").enabled(true));\n"
         "        rows.insert(at + 1, Row::new(&[\"File\"], crate::font_import::FOLDER_ID, \"Add Font Folder…\").enabled(true));\n"
         "        rows.insert(at + 2, Row::separator(&[\"File\"]));\n"
-        "    }\n",
-    ))
-    note("live", insert_after(
+        "    }\n"
+    )
+    photocraft_item_block = (
+        "    // Android: the builder's font import, at the bottom of the File menu (above Exit).\n"
+        "    {\n"
+        "        let at = items\n"
+        "            .iter()\n"
+        "            .position(|item| item.id == \"file.exit\")\n"
+        "            .unwrap_or_else(|| {\n"
+        "                items.iter()\n"
+        "                    .rposition(|item| item.path.first().map(String::as_str) == Some(\"File\"))\n"
+        "                    .map_or(items.len(), |p| p + 1)\n"
+        "            });\n"
+        "        let file_path = vec![\"File\".to_string()];\n"
+        "        items.insert(at, MenuItem { id: crate::font_import::FILE_ID.into(), label: \"Add Font File…\".into(), path: file_path.clone(), shortcut: None, enabled: true, checked: None, color: None });\n"
+        "        items.insert(at + 1, MenuItem { id: crate::font_import::FOLDER_ID.into(), label: \"Add Font Folder…\".into(), path: file_path.clone(), shortcut: None, enabled: true, checked: None, color: None });\n"
+        "        items.insert(at + 2, MenuItem { id: \"---\".into(), label: \"---\".into(), path: file_path, shortcut: None, enabled: false, checked: None, color: None });\n"
+        "    }\n"
+    )
+    require("rows", apply_candidates(
+        f"{ui}/menus/items.rs",
+        [
+            ("    crate::plugin_ui::rows(app, &mut rows);", photocraft_row_block),
+            ("    crate::plugin_ui::insert_menu_items(app, &mut items);", photocraft_item_block),
+        ],
+        before=True,
+    ), f"{ui}/menus/items.rs")
+    require("live", insert_after(
         f"{ui}/menus/items.rs",
         "pub fn is_live(id: &str) -> bool {",
         "\n    if crate::font_import::is_font_command(id) {\n        return true;\n    }\n",
-    ))
-    note("invoke", insert_after(
+    ), f"{ui}/menus/items.rs")
+    require("enabled", insert_after(
+        f"{ui}/menus/state.rs",
+        "pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {",
+        "\n    if crate::font_import::is_font_command(id) {\n        return true;\n    }\n",
+    ), f"{ui}/menus/state.rs")
+    require("invoke", insert_after(
         f"{ui}/menus/invoke.rs",
         "    if crate::discard_ui::intercept(app, id, &params) {\n        return Ok(Value::Null);\n    }",
         "\n    if let Some(kind) = crate::font_import::kind_of(id) {\n"
         "        crate::font_import::request(kind);\n"
         "        return Ok(Value::Null);\n"
         "    }",
-    ))
-    note("shell", wire_shell(
+    ), f"{ui}/menus/invoke.rs")
+    require("shell", wire_shell(
         "apps/photocraft-android/src/lib.rs",
         "photocraft_ui_egui",
         "self.bridge.request_font_files(font_id, true)",
         "self.bridge.request_font_folder(font_id)",
         "self.bridge.poll_fonts()",
         "self.bridge.files_dir().ok().map(|d| d.join(\"custom-fonts\"))",
-    ))
+    ), "apps/photocraft-android/src/lib.rs")
 
 # --- VectorCraft --------------------------------------------------------------------------
 elif app == "vectorcraft":
     ui = "crates/ui-egui/src"
-    note("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
+    require("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
     Ok(vectorcraft_text::FontDb::global().add_font(bytes))
-}'''))
-    note("rows", insert_before(
-        f"{ui}/menus/tree.rs",
-        '                c("Exit", "app.quit").role(ItemRole::Quit),',
+}'''), f"{ui}/font_import.rs")
+    vectorcraft_row_block = (
         '                c("Add Font File…", crate::font_import::FILE_ID),\n'
         '                c("Add Font Folder…", crate::font_import::FOLDER_ID),\n'
-        '                Sep,\n',
-    ))
-    note("enabled", insert_after(
+        '                Sep,\n'
+    )
+    require("rows", apply_candidates(
+        f"{ui}/menus/tree.rs",
+        [
+            ('                c("Exit", "app.quit").role(ItemRole::Quit),', vectorcraft_row_block),
+            ('                c("Exit", "app.quit"),', vectorcraft_row_block),
+        ],
+        before=True,
+    ), f"{ui}/menus/tree.rs")
+    require("enabled", insert_after(
         f"{ui}/menus/state.rs",
         "pub fn enabled(app: &VectorcraftApp, id: &str) -> bool {",
         "\n    if crate::font_import::is_font_command(id) {\n        return true;\n    }\n",
-    ))
-    note("invoke", insert_after(
+    ), f"{ui}/menus/state.rs")
+    require("invoke", insert_after(
         f"{ui}/menus/invoke.rs",
         "pub fn invoke(app: &mut VectorcraftApp, id: &str, p: Value) {",
         "\n    if let Some(kind) = crate::font_import::kind_of(id) {\n"
         "        crate::font_import::request(kind);\n"
         "        return;\n"
         "    }\n",
-    ))
-    note("shell", wire_shell(
+    ), f"{ui}/menus/invoke.rs")
+    require("shell", wire_shell(
         "apps/vectorcraft-android/src/lib.rs",
         "vectorcraft_ui_egui",
         "self.bridge.request_font_files(font_id, true)",
         "self.bridge.request_font_folder(font_id)",
         "self.bridge.poll_fonts()",
         'self.bridge.files_dir().ok().map(|d| std::path::PathBuf::from(d).join("custom-fonts"))',
-    ))
+    ), "apps/vectorcraft-android/src/lib.rs")
 
 # --- DesignCraft (builder-generated launcher) ---------------------------------------------
 elif app == "designcraft":
     ui = "crates/ui-egui/src"
-    note("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
+    require("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
     Ok(designcraft_fonts::FontDb::global().add_font(bytes))
-}'''))
-    note("rows", insert_before(
+}'''), f"{ui}/font_import.rs")
+    require("rows", insert_before(
         f"{ui}/menus/tables.rs",
         '            "ui:app.quit",',
         '            "ui:artcraft.fontFile",\n'
         '            "ui:artcraft.fontFolder",\n'
         '            "-",\n',
-    ))
-    note("labels", insert_before(
+    ), f"{ui}/menus/tables.rs")
+    require("labels", insert_before(
         f"{ui}/menus/ui_commands.rs",
         '    ("app.quit",',
         '    ("artcraft.fontFile", "Add Font File…", None, "{}"),\n'
         '    ("artcraft.fontFolder", "Add Font Folder…", None, "{}"),\n',
-    ))
-    note("enabled", insert_after(
+    ), f"{ui}/menus/ui_commands.rs")
+    require("enabled", insert_after(
         f"{ui}/menus/state.rs",
         "pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {",
         "\n    if crate::font_import::is_font_command(id) {\n        return true;\n    }\n",
-    ))
-    note("invoke", insert_after(
+    ), f"{ui}/menus/state.rs")
+    require("invoke", insert_after(
         f"{ui}/menus/invoke.rs",
         "pub fn activate(app: &mut DesignApp, id: &str, params: &Value) {",
         "\n    if let Some(kind) = crate::font_import::kind_of(id) {\n"
         "        crate::font_import::request(kind);\n"
         "        return;\n"
         "    }\n",
-    ))
-    note("shell", wire_shell(
+    ), f"{ui}/menus/invoke.rs")
+    require("shell", wire_shell(
         "apps/designcraft-android/src/lib.rs",
         "designcraft_ui_egui",
         "self.saf_bridge.request_font_files(font_id, true)",
         "self.saf_bridge.request_font_folder(font_id)",
         "self.saf_bridge.poll_fonts()",
         'self.saf_bridge.files_dir().ok().map(|d| d.join("custom-fonts"))',
-    ))
+    ), "apps/designcraft-android/src/lib.rs")
 
 # --- TraceDraw (adapter calling tracedraw::android::android_main) -------------------------
 elif app == "tracedraw":
     ui = "apps/tracedraw/src"
-    note("text_api", insert_before(
+    require("text_api", insert_before(
         "crates/text/src/lib.rs",
         "    pub fn add_document_fonts(&self, fonts: &[DocumentFont]) -> Vec<String> {",
         "    /// Register a user font file (TTF/OTF/TTC/OTC bytes) at runtime and notify views.\n"
@@ -275,11 +317,11 @@ elif app == "tracedraw":
         "        self.fonts_changed();\n"
         "        loaded.len()\n"
         "    }\n\n",
-    ))
-    note("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
+    ), "crates/text/src/lib.rs")
+    require("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
     Ok(tracedraw_text::fonts().add_user_font_bytes(bytes))
-}'''))
-    note("rows", insert_before(
+}'''), f"{ui}/font_import.rs")
+    require("rows", insert_before(
         f"{ui}/ui/menus.rs",
         '    if item(ui, "menu.file.exit", "Alt+F4", true) {',
         '    #[cfg(target_os = "android")]\n'
@@ -292,10 +334,12 @@ elif app == "tracedraw":
         '        }\n'
         '        sep(ui);\n'
         '    }\n',
-    ))
+    ), f"{ui}/ui/menus.rs")
     # Append fonts_jni module at the end of apps/tracedraw/src/android.rs cleanly.
     android_rs = src / f"{ui}/android.rs"
-    if android_rs.is_file():
+    if not android_rs.is_file():
+        missing.append(f"jni ({ui}/android.rs)")
+    else:
         atext = android_rs.read_text()
         if "pub(crate) mod fonts_jni" not in atext:
             android_rs.write_text(atext + '''
@@ -364,7 +408,7 @@ pub(crate) mod fonts_jni {
 }
 ''')
             changed.append("jni")
-    note("shell", insert_before(
+    require("shell", insert_before(
         f"{ui}/lib.rs",
         "        app.sync_fonts();",
         "        #[cfg(target_os = \"android\")]\n"
@@ -372,6 +416,7 @@ pub(crate) mod fonts_jni {
         "            crate::font_import::restore_from(|| {\n"
         "                android::fonts_jni::files_dir().map(|d| std::path::PathBuf::from(d).join(\"custom-fonts\"))\n"
         "            });\n"
+        "            crate::font_import::poll_user_dirs(&[\"/storage/emulated/0/Fonts\", \"/sdcard/Fonts\"]);\n"
         "            crate::font_import::pump(\n"
         "                |kind, font_id| match kind {\n"
         "                    crate::font_import::Kind::File => android::fonts_jni::request_files(font_id, true),\n"
@@ -381,81 +426,84 @@ pub(crate) mod fonts_jni {
         "            );\n"
         "            crate::font_import::show(ui.ctx());\n"
         "        }\n",
-    ))
+    ), f"{ui}/lib.rs")
 
 # --- FigCraft (builder-generated launcher) ------------------------------------------------
 elif app == "figcraft":
     ui = "crates/ui-egui/src"
-    note("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
+    require("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
     Ok(figcraft_text::load_font_bytes(bytes).len())
-}'''))
-    note("rows", insert_after(
+}'''), f"{ui}/font_import.rs")
+    require("rows", insert_after(
         "crates/engine/src/catalog.rs",
         '    m!("File", "Open recent", "file.openRecent"),',
         '\n    m!("File", SEP, ""),\n'
         '    m!("File", "Add Font File…", "artcraft.fontFile"),\n'
         '    m!("File", "Add Font Folder…", "artcraft.fontFolder"),',
-    ))
-    note("enabled", insert_after(
+    ), "crates/engine/src/catalog.rs")
+    require("enabled", insert_after(
         f"{ui}/menus.rs",
         '    "file.placeImage",',
         '\n    "artcraft.fontFile",\n    "artcraft.fontFolder",',
-    ))
-    note("invoke", insert_after(
+    ), f"{ui}/menus.rs")
+    require("invoke", insert_after(
         f"{ui}/menus.rs",
         "    if dev_mode_refuses(app, id) {\n        return;\n    }",
         "\n    if let Some(kind) = crate::font_import::kind_of(id) {\n"
         "        crate::font_import::request(kind);\n"
         "        return;\n"
         "    }",
-    ))
-    note("shell", wire_shell(
+    ), f"{ui}/menus.rs")
+    require("shell", wire_shell(
         "apps/figcraft-android/src/lib.rs",
         "figcraft_ui_egui",
         "self.saf_bridge.request_font_files(font_id, true)",
         "self.saf_bridge.request_font_folder(font_id)",
         "self.saf_bridge.poll_fonts()",
         'self.saf_bridge.files_dir().ok().map(|d| d.join("custom-fonts"))',
-    ))
+    ), "apps/figcraft-android/src/lib.rs")
 
 # --- EffectCraft (builder-generated launcher) ---------------------------------------------
 elif app == "effectcraft":
     ui = "crates/ui-egui/src"
-    note("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
+    require("module", copy_module(ui, '''pub fn register(bytes: Vec<u8>) -> Result<usize, String> {
     Ok(effectcraft_text::fonts::add_font_data(bytes).len())
-}'''))
-    note("rows", insert_before(
+}'''), f"{ui}/font_import.rs")
+    require("rows", insert_before(
         "crates/engine/src/menus.rs",
         "  [!mac] ---\n  [!mac] Exit | app.quit",
         "  ---\n"
         "  Add Font File... | artcraft.fontFile\n"
         "  Add Font Folder... | artcraft.fontFolder\n",
-    ))
-    note("enabled", insert_before(
+    ), "crates/engine/src/menus.rs")
+    require("enabled", insert_before(
         f"{ui}/menus/entries.rs",
         '    if e.command == "window.panel" {',
         "    if crate::font_import::is_font_command(&e.command) {\n        return true;\n    }\n",
-    ))
-    note("invoke", insert_after(
+    ), f"{ui}/menus/entries.rs")
+    require("invoke", insert_after(
         f"{ui}/menus/invoke.rs",
         "    crate::control::check_script_render(app, id)?;",
         "\n    if let Some(kind) = crate::font_import::kind_of(id) {\n"
         "        crate::font_import::request(kind);\n"
         "        return Ok(Value::Null);\n"
         "    }",
-    ))
-    note("shell", wire_shell(
+    ), f"{ui}/menus/invoke.rs")
+    require("shell", wire_shell(
         "apps/effectcraft-android/src/lib.rs",
         "effectcraft_ui_egui",
         "self.saf_bridge.request_font_files(font_id, true)",
         "self.saf_bridge.request_font_folder(font_id)",
         "self.saf_bridge.poll_fonts()",
         'self.saf_bridge.files_dir().ok().map(|d| d.join("custom-fonts"))',
-    ))
+    ), "apps/effectcraft-android/src/lib.rs")
 
 else:
     print(f"  No font-import recipe for {app}; skipping.")
     sys.exit(0)
+
+if missing:
+    raise SystemExit(f"Font import ({title}): missing anchors for {', '.join(missing)}")
 
 if changed:
     print(f"  Font import ({title}): patched {', '.join(changed)}")

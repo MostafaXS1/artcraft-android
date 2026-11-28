@@ -28,6 +28,12 @@ PHOTOCRAFT = {
         "    rows\n"
         "}\n"
     ),
+    "crates/ui-egui/src/menus/state.rs": (
+        "pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {\n"
+        "    let _ = (app, id);\n"
+        "    false\n"
+        "}\n"
+    ),
     "crates/ui-egui/src/menus/invoke.rs": (
         "pub fn invoke(app: &mut App, ctx: &egui::Context, id: &str, params: Value) -> Result<Value, String> {\n"
         "    if crate::discard_ui::intercept(app, id, &params) {\n"
@@ -42,6 +48,20 @@ PHOTOCRAFT = {
         "        system_fonts::install_system_fonts(ui.ctx());\n"
         "        self.inner.ui(ui, _frame);\n"
         "    }\n"
+        "}\n"
+    ),
+}
+
+PHOTOCRAFT_V023 = {
+    **PHOTOCRAFT,
+    "crates/ui-egui/src/menus/items.rs": (
+        "pub fn is_live(id: &str) -> bool {\n"
+        "    false\n"
+        "}\n"
+        "pub fn menu_items(app: &PhotocraftApp) -> Vec<MenuItem> {\n"
+        "    let mut items: Vec<MenuItem> = Vec::new();\n"
+        "    crate::plugin_ui::insert_menu_items(app, &mut items);\n"
+        "    items\n"
         "}\n"
     ),
 }
@@ -73,6 +93,19 @@ VECTORCRAFT = {
         "        system_fonts::install_system_fonts(ui.ctx());\n"
         "        self.inner.ui(ui);\n"
         "    }\n"
+        "}\n"
+    ),
+}
+
+VECTORCRAFT_V024 = {
+    **VECTORCRAFT,
+    "crates/ui-egui/src/menus/tree.rs": (
+        "pub fn menu_tree() -> Vec<(&'static str, Vec<Node>)> {\n"
+        "    vec![(\"File\", vec![\n"
+        "                c(\"Print…\", \"file.print\"),\n"
+        "                Sep,\n"
+        "                c(\"Exit\", \"app.quit\"),\n"
+        "    ])]\n"
         "}\n"
     ),
 }
@@ -203,7 +236,9 @@ EFFECTCRAFT = {
 
 CASES = [
     ("photocraft", "PhotoCraft", PHOTOCRAFT, "crates/ui-egui/src", "photocraft_text::shared()", "poll_fonts()"),
+    ("photocraft", "PhotoCraft", PHOTOCRAFT_V023, "crates/ui-egui/src", "photocraft_text::shared()", "poll_fonts()"),
     ("vectorcraft", "VectorCraft", VECTORCRAFT, "crates/ui-egui/src", "vectorcraft_text::FontDb::global()", "poll_fonts()"),
+    ("vectorcraft", "VectorCraft", VECTORCRAFT_V024, "crates/ui-egui/src", "vectorcraft_text::FontDb::global()", "poll_fonts()"),
     ("designcraft", "DesignCraft", DESIGNCRAFT, "crates/ui-egui/src", "designcraft_fonts::FontDb::global()", "self.saf_bridge.poll_fonts()"),
     ("tracedraw", "TraceDraw", TRACEDRAW, "apps/tracedraw/src", "tracedraw_text::fonts()", "android::fonts_jni::poll"),
     ("figcraft", "FigCraft", FIGCRAFT, "crates/ui-egui/src", "figcraft_text::load_font_bytes(", "self.saf_bridge.poll_fonts()"),
@@ -269,7 +304,7 @@ class TestFontImport(unittest.TestCase):
 
                     second = run(src, app, title)
                     self.assertEqual(second.returncode, 0, second.stderr)
-                    self.assertEqual(second.stdout.count("patched"), 1, second.stdout)
+                    self.assertIn("already in place.", second.stdout)
                 finally:
                     shutil.rmtree(src, ignore_errors=True)
 
@@ -291,11 +326,36 @@ class TestFontImport(unittest.TestCase):
         self.assertIn("pub fn request(kind: Kind)", text)
         self.assertIn("pub fn restore(folder: &Path)", text)
         self.assertIn("pub fn restore_from(", text)
+        self.assertIn("pub fn sync_user_dirs(", text)
+        self.assertIn("pub fn poll_user_dirs(", text)
         self.assertIn("pub fn pump(", text)
         self.assertIn("pub fn show(ctx: &egui::Context)", text)
         self.assertIn("MAX_FILES", text)
         self.assertIn("MAX_FOLDERS", text)
         self.assertIn("MAX_BYTES", text)
+
+        sys_fonts = (ROOT / "templates" / "android" / "system_fonts.rs").read_text()
+        self.assertIn("pub fn user_font_revision() -> u64", sys_fonts)
+        self.assertIn("pub fn user_font_dirs() -> &'static [&'static str]", sys_fonts)
+
+        pc_lib = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
+        self.assertGreater(
+            pc_lib.index("system_fonts::install_font_env(&android_app);"),
+            pc_lib.index('std::env::set_var("XDG_DATA_HOME", &files_dir);'),
+            "PhotoCraft must call install_font_env after setting XDG_DATA_HOME",
+        )
+
+    def test_missing_anchor_fails_loudly(self):
+        src = self.make_tree({
+            "crates/ui-egui/src/lib.rs": "pub mod app;\n",
+            "crates/ui-egui/src/menus/items.rs": "pub fn nothing() {}\n",
+        })
+        try:
+            result = run(src, "photocraft", "PhotoCraft")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("missing anchors", result.stderr)
+        finally:
+            shutil.rmtree(src, ignore_errors=True)
 
     def test_adapters_and_activities_have_no_nested_methods_or_missing_locale(self):
         for rel in [
@@ -333,6 +393,7 @@ class TestFontImport(unittest.TestCase):
                 [
                     "crates/ui-egui/src/lib.rs",
                     "crates/ui-egui/src/menus/items.rs",
+                    "crates/ui-egui/src/menus/state.rs",
                     "crates/ui-egui/src/menus/invoke.rs",
                 ],
                 "adapters/photocraft/src/lib.rs",

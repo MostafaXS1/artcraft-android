@@ -10,11 +10,12 @@
 //! `crates/ui-egui/src/` (or `apps/tracedraw/src/`) and appends the app's `register`
 //! implementation at build time.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// The command that asks the platform for one or more font files.
 pub const FILE_ID: &str = "artcraft.fontFile";
@@ -87,12 +88,17 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static OPEN: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static RESTORED: AtomicBool = AtomicBool::new(false);
+static LAST_USER_REV: AtomicU64 = AtomicU64::new(0);
+static NEEDS_REPAINT: AtomicBool = AtomicBool::new(false);
 static MESSAGE: Mutex<Option<String>> = Mutex::new(None);
+static SEEN_USER_FILES: OnceLock<Mutex<HashMap<PathBuf, (u64, u128)>>> = OnceLock::new();
+static USER_POLL_STATE: OnceLock<Mutex<Option<(Instant, Vec<(u64, u64)>)>>> = OnceLock::new();
 
 enum Job {
     Restore(PathBuf),
     AddFiles(Vec<PathBuf>),
     AddFolder(PathBuf),
+    SyncDirs(Vec<PathBuf>),
 }
 
 enum WorkerEvent {
@@ -146,6 +152,10 @@ fn run_worker(rx: Receiver<Job>, tx: Sender<WorkerEvent>) {
             Job::AddFolder(folder) => {
                 let (files, truncated) = scan_folder(&folder);
                 (files, truncated, false)
+            }
+            Job::SyncDirs(dirs) => {
+                let (files, truncated) = filter_unseen_user_files(&dirs);
+                (files, truncated, true)
             }
         };
 
@@ -363,6 +373,9 @@ pub fn pump(
                         truncated,
                         silent,
                     } => {
+                        if added > 0 {
+                            NEEDS_REPAINT.store(true, Ordering::Relaxed);
+                        }
                         if silent {
                             if added > 0 {
                                 log::info!("Restored {added} imported font face(s) from {total} file(s)");
@@ -388,10 +401,145 @@ pub fn pump(
     }
 }
 
+fn filter_unseen_user_files(dirs: &[PathBuf]) -> (Vec<PathBuf>, bool) {
+    let mut all_files = Vec::new();
+    let mut visited_dirs = HashSet::new();
+    let mut truncated = false;
+    for dir in dirs {
+        let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+        if !visited_dirs.insert(key) || !dir.is_dir() {
+            continue;
+        }
+        let (files, dir_truncated) = scan_folder(dir);
+        if dir_truncated {
+            truncated = true;
+        }
+        all_files.extend(files);
+        if all_files.len() >= MAX_FILES {
+            all_files.truncate(MAX_FILES);
+            truncated = true;
+            break;
+        }
+    }
+
+    let seen_lock = SEEN_USER_FILES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut seen = seen_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = Vec::new();
+    let mut bytes = 0u64;
+    for path in all_files {
+        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let Ok(meta) = std::fs::metadata(&canon) else {
+            continue;
+        };
+        let len = meta.len();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        if seen.get(&canon) == Some(&(len, mtime)) {
+            continue;
+        }
+        if bytes.saturating_add(len) > MAX_BYTES {
+            truncated = true;
+            break;
+        }
+        bytes = bytes.saturating_add(len);
+        seen.insert(canon, (len, mtime));
+        out.push(path);
+    }
+    (out, truncated)
+}
+
+/// Sync fonts from external `dirs` whenever `rev` advances after startup (e.g. after "all files
+/// access" is granted or when the user adds files to `/storage/emulated/0/Fonts`).
+#[allow(dead_code)]
+pub fn sync_user_dirs(rev: u64, dirs: &[&str]) {
+    if rev == 0 {
+        return;
+    }
+    let prev = LAST_USER_REV.swap(rev, Ordering::Relaxed);
+    if rev == prev {
+        return;
+    }
+    let paths: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
+    if let Some(w) = worker() {
+        let _ = w.tx.send(Job::SyncDirs(paths));
+    }
+}
+
+/// Poll `dirs` directly every ~2s for shells (like TraceDraw) that do not invoke `system_fonts`
+/// per-frame or do not read `$HOME/.fonts` natively.
+#[allow(dead_code)]
+pub fn poll_user_dirs(dirs: &[&str]) {
+    let now = Instant::now();
+    let state_lock = USER_POLL_STATE.get_or_init(|| Mutex::new(None));
+    {
+        let slot = state_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((checked, _)) = slot.as_ref() {
+            if now.duration_since(*checked) < Duration::from_secs(2) {
+                return;
+            }
+        }
+    }
+    let mut sig = Vec::with_capacity(dirs.len());
+    let mut any_readable = false;
+    for dir in dirs {
+        let p = Path::new(dir);
+        let Ok(entries) = std::fs::read_dir(p) else {
+            sig.push((0, 0));
+            continue;
+        };
+        let mut count = 0u64;
+        let mut modified = std::fs::metadata(p)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        for entry in entries.flatten() {
+            count = count.saturating_add(1);
+            let sub = entry.path();
+            if sub.is_dir() {
+                if let Ok(sub_entries) = std::fs::read_dir(&sub) {
+                    count = count.saturating_add(sub_entries.flatten().count() as u64);
+                }
+                if let Some(sub_mod) = std::fs::metadata(&sub)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos() as u64)
+                {
+                    modified ^= sub_mod;
+                }
+            }
+        }
+        if count > 0 {
+            any_readable = true;
+        }
+        sig.push((count, modified));
+    }
+    let changed = {
+        let mut slot = state_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let same = slot.as_ref().is_some_and(|(_, prev)| *prev == sig);
+        *slot = Some((now, sig));
+        !same
+    };
+    if changed && any_readable {
+        let paths: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
+        if let Some(w) = worker() {
+            let _ = w.tx.send(Job::SyncDirs(paths));
+        }
+    }
+}
+
 /// Draw the status window while one is open. Call once a frame from the shell's `ui`.
 pub fn show(ctx: &egui::Context) {
     if BUSY.load(Ordering::Relaxed) {
         ctx.request_repaint_after(Duration::from_millis(80));
+    } else if NEEDS_REPAINT.swap(false, Ordering::Relaxed) {
+        ctx.request_repaint();
     }
     if !OPEN.load(Ordering::Relaxed) {
         return;
