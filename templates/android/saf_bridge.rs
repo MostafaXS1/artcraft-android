@@ -171,6 +171,59 @@ mod saf {
                 .map_err(|e| e.to_string())
         }
 
+        /// Ask for one or more font files (File › Add Font File…). The Activity copies the chosen
+        /// fonts into app-private storage and answers on its own queue, so a font pick can never be
+        /// taken for a document open.
+        pub fn request_font_files(&self, id: u64, multiple: bool) -> Result<(), String> {
+            self.vm
+                .attach_current_thread(|env| -> jni::errors::Result<()> {
+                    let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                    // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it.
+                    let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                    env.call_method(
+                        &*activity,
+                        jni_str!("safRequestFontFiles"),
+                        jni_sig!("(JZ)V"),
+                        &[JValue::Long(id as i64), JValue::Bool(multiple)],
+                    )?;
+                    Ok(())
+                })
+                .map_err(|e| e.to_string())
+        }
+
+        /// Ask for a folder of fonts (File › Add Font Folder…), walked with a bound by the Activity.
+        pub fn request_font_folder(&self, id: u64) -> Result<(), String> {
+            self.vm
+                .attach_current_thread(|env| -> jni::errors::Result<()> {
+                    let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                    // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it.
+                    let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                    env.call_method(&*activity, jni_str!("safRequestFontFolder"), jni_sig!("(J)V"), &[JValue::Long(id as i64)])?;
+                    Ok(())
+                })
+                .map_err(|e| e.to_string())
+        }
+
+        /// The next finished font import, as the JSON the Activity queued, or `None`.
+        pub fn poll_fonts(&self) -> Result<Option<String>, String> {
+            self.vm
+                .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
+                    let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                    // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it.
+                    let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                    let value = env
+                        .call_method(&*activity, jni_str!("safPollFonts"), jni_sig!("()Ljava/lang/String;"), &[])?
+                        .l()?;
+                    if value.is_null() {
+                        return Ok(None);
+                    }
+                    let value = JString::cast_local(env, value)?;
+                    let value: String = value.try_to_string(env)?;
+                    Ok(Some(value))
+                })
+                .map_err(|e| e.to_string())
+        }
+
         /// Hand a generated PDF to Android's print system (the native print spooler). Java answers
         /// synchronously — `"OK"` once the print dialog has been queued on the main thread, or
         /// `"ERROR: …"` when no print service exists — so the caller gets its receipt (or failure)

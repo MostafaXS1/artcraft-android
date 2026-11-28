@@ -1286,7 +1286,9 @@ adb shell appops set com.artcraft.<app> MANAGE_EXTERNAL_STORAGE allow
 | `lib/ime.sh` | WordCraft Backspace-at-paragraph-start patch |
 | `lib/subcraft.sh` | SubCraft file handoff patch adding `files::deliver_android` |
 | `templates/android/SafActivity.java` | Shared Activity base (SAF, IME, permissions, fullscreen, etc.) |
-| `templates/android/saf_bridge.rs` | Rust SAF JNI bridge with SaveMirror, NonblockingCallbacks |
+| `templates/android/saf_bridge.rs` | Rust SAF JNI bridge with SaveMirror, NonblockingCallbacks, font import (`request_font_files`, `poll_fonts`) |
+| `templates/android/font_import.rs` | Shared File › Add Font File… / Add Font Folder… module (bounded scan, status window, per-app `register`) |
+| `lib/font_import.sh` | Builder patch that adds the two font commands to an app's File menu and wires the shell |
 | `templates/android/system_fonts.rs` | System font integration with linking |
 | `templates/android/UpdateCheck.java` | GitHub update checker |
 | `test/check_releases.py` | Release tag and upstream sync validator |
@@ -2245,3 +2247,33 @@ ArtCraft Android implements a suite-wide hardware-accelerated video rendering, p
    - **Elimination of `HybridDecoder` CPU Fallback Trap**: Removed `HybridDecoder` tripwire from `decoder_factory`, returning `MediaCodecDecoder` directly so SPS/PPS parameter set changes or temporary dequeue timeouts never permanently degrade the session to CPU software decoding.
 
 
+
+## 61. Android Font Import (File › Add Font File… / Add Font Folder…)
+
+Every creative app with a recipe gets two commands at the **bottom of its File menu**:
+`Add Font File…` (one or more `.ttf` / `.otf` / `.ttc` / `.otc`) and `Add Font Folder…`
+(a bounded recursive walk). The imported faces are registered with the app's **own text
+engine**, so they are usable for real text and document export, not only listed in a picker.
+
+### 61.1 Pieces
+
+| Piece | Role |
+|-------|------|
+| `templates/android/font_import.rs` | Shared UI-side module: the pending request, the bounded folder scan, the status window, and `register` (the app's text-engine call, appended per app). |
+| `lib/font_import.sh` | Builder patch: copies the module into `crates/ui-egui/src/`, appends the app's `register`, inserts the two File-menu rows, marks them live/enabled, routes the commands, and wires `pump`/`show` into the Android shell. Guarded and idempotent. |
+| `templates/android/SafActivity.java` | `safRequestFontFiles` / `safRequestFontFolder` / `safPollFonts`: a **separate** request code and result queue, so a font pick can never be mistaken for a document open/save. Copies into app-private `custom-fonts/`. |
+| `templates/android/saf_bridge.rs` | `request_font_files` / `request_font_folder` / `poll_fonts` JNI wrappers. |
+| `adapters/photocraft`, `adapters/vectorcraft` | The same three methods on their own Activity + bridge (`pc*`, `vc*`), because those apps use custom SAF bridges. |
+
+### 61.2 Limits and safety
+
+- One font file ≤ 32 MiB; one import ≤ 5,000 files and 4 GiB; a folder walk ≤ 1,000 folders.
+- The copy runs on a worker thread; the UI only registers a few faces per frame.
+- No all-files access: everything goes through SAF into app-private storage.
+- A second run of `lib/font_import.sh` is a no-op, and a fresh checkout is re-patched.
+
+### 61.3 Adding another app
+
+Add a recipe to `lib/font_import.sh` with: the UI crate directory, the app's `register`
+implementation, the File-menu anchor, the invoke anchor, the enabled/live anchor, and the
+shell's open/folder/poll calls. `test/test_font_import.py` covers the shape.

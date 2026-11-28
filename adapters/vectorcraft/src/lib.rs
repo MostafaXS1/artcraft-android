@@ -146,6 +146,64 @@ impl AndroidFileBridge {
     }
 
     fn poll_result(&self) -> Result<Option<String>, String> {
+    /// Ask for one or more font files (File › Add Font File…).
+    pub fn request_font_files(&self, id: u64, multiple: bool) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("vcRequestFontFiles"),
+                    jni_sig!("(JZ)V"),
+                    &[JValue::Long(id as i64), JValue::Bool(multiple)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Ask for a folder of fonts (File › Add Font Folder…).
+    pub fn request_font_folder(&self, id: u64) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("vcRequestFontFolder"),
+                    jni_sig!("(J)V"),
+                    &[JValue::Long(id as i64)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// The next finished font import, as the JSON the Activity queued.
+    pub fn poll_fonts(&self) -> Result<Option<String>, String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                let value = env
+                    .call_method(
+                        &*activity,
+                        jni_str!("vcPollFonts"),
+                        jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )?
+                    .l()?;
+                if value.is_null() {
+                    return Ok(None);
+                }
+                let value = JString::cast_local(env, value)?;
+                let value: String = value.try_to_string(env)?;
+                Ok(Some(value))
+            })
+            .map_err(|e| e.to_string())
+    }
+
         self.vm
             .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
                 let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;

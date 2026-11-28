@@ -12,6 +12,7 @@ import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.graphics.pdf.PdfRenderer;
+import java.util.ArrayDeque;
 import java.util.Locale;
 import org.json.JSONObject;
 import android.media.AudioManager;
@@ -96,6 +97,18 @@ public final class __CLASS__ extends NativeActivity {
     private static final int REQ_PERMISSIONS = 0x5045;
     private static final String PREFS = "__PACKAGE___saf_uri_map";
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
+    /**
+     * Font import results (File &gt; Add Font File… / Add Font Folder…). They have their own queue
+     * and request codes so a font pick can never be mistaken for a document open or save.
+     */
+    private final ConcurrentLinkedQueue<String> fontResults = new ConcurrentLinkedQueue<>();
+    private static final int REQ_FONT_FILES = 0x5146;
+    private static final int REQ_FONT_FOLDER = 0x5145;
+    /** One font file, one import, and one folder walk. */
+    private static final long FONT_MAX_ONE = 32L * 1024 * 1024;
+    private static final long FONT_MAX_BYTES = 4L * 1024 * 1024 * 1024;
+    private static final int FONT_MAX_FILES = 5000;
+    private static final int FONT_MAX_FOLDERS = 1000;
     private final Map<Integer, Long> requestIds = new HashMap<>();
     private final Map<Long, String> suggestedNames = new HashMap<>();
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -1222,6 +1235,46 @@ public final class __CLASS__ extends NativeActivity {
     }
 
     public String safPoll() { return results.poll(); }
+
+    /** The font import result queue (see {@link #safRequestFontFiles}). */
+    public String safPollFonts() { return fontResults.poll(); }
+
+    /**
+     * Pick one or more font files. The copies land in app-private {@code custom-fonts/}, so the
+     * app's own text engine can register them; nothing outside the sandbox is touched.
+     */
+    public void safRequestFontFiles(long id, boolean multiple) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                requestIds.put(REQ_FONT_FILES, id);
+                startActivityForResult(intent, REQ_FONT_FILES);
+            } catch (Exception e) {
+                fontEvent(id, "error", "Could not open the font picker: " + e, null);
+            }
+        });
+    }
+
+    /**
+     * Pick a folder of fonts. The folder is walked with a bound (5,000 files, 1,000 folders,
+     * 4 GiB) and the fonts copied into app-private {@code custom-fonts/}.
+     */
+    public void safRequestFontFolder(long id) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                requestIds.put(REQ_FONT_FOLDER, id);
+                startActivityForResult(intent, REQ_FONT_FOLDER);
+            } catch (Exception e) {
+                fontEvent(id, "error", "Could not open the font folder picker: " + e, null);
+            }
+        });
+    }
     public void safRequestOpen(long id, boolean multiple) {
         runOnUiThread(() -> {
             try {
@@ -1351,6 +1404,10 @@ public final class __CLASS__ extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FONT_FILES || requestCode == REQ_FONT_FOLDER) {
+            handleFontResult(requestCode, resultCode, data);
+            return;
+        }
         if (requestCode != REQ_OPEN && requestCode != REQ_SAVE && requestCode != REQ_FOLDER) return;
         Long boxedId = requestIds.remove(requestCode);
         if (boxedId == null) return;
@@ -2178,5 +2235,141 @@ public final class __CLASS__ extends NativeActivity {
         if (lower.endsWith(".m4a")) return "audio/mp4";
         if (lower.endsWith(".flac")) return "audio/flac";
         return "application/octet-stream";
+    }
+
+    // ---- Font import (File › Add Font File… / Add Font Folder…) ------------------------------
+
+    /**
+     * Finish a font pick. The copy runs off the UI thread; the result is queued for
+     * {@link #safPollFonts()} as {@code {id, kind, status, paths, message}}.
+     */
+    private void handleFontResult(int requestCode, int resultCode, Intent data) {
+        Long boxedId = requestIds.remove(requestCode);
+        if (boxedId == null) return;
+        final long id = boxedId;
+        if (resultCode != RESULT_OK || data == null) {
+            fontEvent(id, "cancel", "Font import cancelled", null);
+            return;
+        }
+        final File cache = new File(appStorageDir(), "custom-fonts");
+        Thread worker = new Thread(() -> {
+            JSONArray paths = new JSONArray();
+            long[] copied = {0};
+            boolean[] limit = {false};
+            try {
+                if (!cache.isDirectory() && !cache.mkdirs()) {
+                    throw new Exception("Could not create the imported fonts folder");
+                }
+                if (requestCode == REQ_FONT_FOLDER) {
+                    Uri tree = data.getData();
+                    if (tree == null) throw new Exception("No font folder was chosen");
+                    fontScanTree(tree, cache, paths, copied, limit);
+                } else {
+                    ClipData clip = data.getClipData();
+                    if (clip != null) {
+                        for (int i = 0; i < clip.getItemCount() && paths.length() < FONT_MAX_FILES; ++i) {
+                            Uri uri = clip.getItemAt(i).getUri();
+                            if (uri != null) fontCopyOne(uri, cache, paths, copied, limit);
+                        }
+                    } else if (data.getData() != null) {
+                        fontCopyOne(data.getData(), cache, paths, copied, limit);
+                    }
+                }
+                fontEvent(id, "ok", "Imported " + paths.length() + " font file(s)", paths);
+            } catch (Exception e) {
+                Log.w(TAG, "Font import failed", e);
+                fontEvent(id, "error", e.toString(), paths);
+            }
+        }, "artcraft-font-import");
+        worker.start();
+    }
+
+    /** Walk a picked document tree, copying every supported font it holds. */
+    private void fontScanTree(Uri tree, File cache, JSONArray paths, long[] copied, boolean[] limit) throws Exception {
+        ContentResolver resolver = getContentResolver();
+        ArrayDeque<String> pending = new ArrayDeque<>();
+        pending.add(DocumentsContract.getTreeDocumentId(tree));
+        int visited = 0;
+        while (!pending.isEmpty() && visited < FONT_MAX_FOLDERS && paths.length() < FONT_MAX_FILES && copied[0] < FONT_MAX_BYTES) {
+            String parentId = pending.removeFirst();
+            visited++;
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
+            String[] cols = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+            };
+            try (Cursor cursor = resolver.query(children, cols, null, null, null)) {
+                if (cursor == null) continue;
+                while (cursor.moveToNext()) {
+                    String childId = cursor.getString(0);
+                    String mime = cursor.getString(1);
+                    long length = cursor.isNull(2) ? -1 : cursor.getLong(2);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        if (visited + pending.size() < FONT_MAX_FOLDERS) pending.addLast(childId);
+                        else limit[0] = true;
+                        continue;
+                    }
+                    if (paths.length() >= FONT_MAX_FILES) { limit[0] = true; break; }
+                    Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, childId);
+                    fontCopyOne(file, cache, paths, copied, limit);
+                }
+            }
+        }
+        if (!pending.isEmpty() || visited >= FONT_MAX_FOLDERS || paths.length() >= FONT_MAX_FILES) limit[0] = true;
+    }
+
+    /** Copy one picked font into the cache, bounded by the per-file and per-import limits. */
+    private void fontCopyOne(Uri uri, File cache, JSONArray paths, long[] copied, boolean[] limit) {
+        String name = displayName(uri);
+        if (name == null) return;
+        String lower = name.toLowerCase(Locale.ROOT);
+        String extension = lower.endsWith(".ttf") ? ".ttf"
+            : lower.endsWith(".otf") ? ".otf"
+            : lower.endsWith(".ttc") ? ".ttc"
+            : lower.endsWith(".otc") ? ".otc" : null;
+        if (extension == null) return;
+        File target = new File(cache, "font-" + java.util.UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + extension);
+        File staging = new File(cache, target.getName() + ".tmp");
+        long total = 0;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) return;
+            try (FileOutputStream output = new FileOutputStream(staging)) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count == 0) continue;
+                    total += count;
+                    if (total > FONT_MAX_ONE || total > FONT_MAX_BYTES - copied[0]) {
+                        limit[0] = true;
+                        throw new Exception("Font import limit exceeded");
+                    }
+                    output.write(buffer, 0, count);
+                }
+            }
+            if (total < 4) { staging.delete(); return; }
+            if (target.exists() && !target.delete()) throw new Exception("Old font cache file cannot be replaced");
+            if (!staging.renameTo(target)) throw new Exception("Could not save the imported font");
+            paths.put(target.getAbsolutePath());
+            copied[0] += total;
+        } catch (Exception e) {
+            staging.delete();
+            Log.w(TAG, "Skipping font " + name + ": " + e);
+        }
+    }
+
+    /** Queue one font import result for {@link #safPollFonts()}. */
+    private void fontEvent(long id, String status, String message, JSONArray paths) {
+        try {
+            JSONObject value = new JSONObject();
+            value.put("id", id);
+            value.put("kind", "font");
+            value.put("status", status);
+            value.put("message", message == null ? "" : message);
+            value.put("paths", paths == null ? new JSONArray() : paths);
+            fontResults.offer(value.toString());
+        } catch (Exception e) {
+            Log.w(TAG, "Could not send the font import result", e);
+        }
     }
 }

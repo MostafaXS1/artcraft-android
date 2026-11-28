@@ -10,6 +10,9 @@ logs/
 # Source checkouts (cloned during build)
 source/
 
+# Local reading copies of upstream apps (never committed)
+sources/
+
 # Backups
 backups/
 

@@ -78,6 +78,7 @@ artcraft-android-builder/
 │   ├── file_associations.py  # Central intent filter and MIME registry
 │   ├── scrolling.sh         # App-side two-finger scroll and momentum patches
 │   ├── ime.sh               # Soft keyboard Backspace return patches (WordCraft)
+│   ├── font_import.sh       # File > Add Font File… / Add Font Folder… (creative apps)
 │   ├── subcraft.sh          # SubCraft file handoff patch (files::deliver_android)
 │   ├── ffmpeg_android.sh    # Builds Android FFmpeg / libvpx / opus / mediacodec libraries
 │   └── wordcraft_opt.sh     # WordCraft layout and typing performance optimizations

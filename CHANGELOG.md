@@ -3,6 +3,7 @@
 ## Since Release v0.7.0
 
 ### Added
+- **Android Font Import (File menu)**: Added `Add Font File…` and `Add Font Folder…` to the bottom of the File menu across the creative apps (PhotoCraft, VectorCraft, DesignCraft, …). Picks go through SAF into app-private `custom-fonts/` on a separate request queue, and the faces are registered with each app's own text engine so they are usable for real text. Builder-side only (`lib/font_import.sh`, `templates/android/font_import.rs`); upstream app sources are not edited.
 - **Improved Mobile Topbar & Toggleable Action/Modifier Buttons**: Improved the mobile topbar across all apps with configurable toggleable `Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `Find (Ctrl+F)`, `Delete`, `Space`, `Shift`, `Ctrl`, and `Alt` buttons in app Settings, press highlight feedback, and responsive full-label vs. compact monochrome icon-only modes.
 - **Fullscreen (Immersive Mode) Toggle**: Added a "Fullscreen (Immersive Mode)" toggle (enabled by default) under Theme settings across all apps, wired to Android `SharedPreferences` and `WindowInsetsController` / `SystemUiVisibility`.
 - **Safe Area Insets Support**: Added Android display cutout and system bar safe-area handling in `egui-winit*`.
