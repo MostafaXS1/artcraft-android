@@ -21,6 +21,14 @@ src, app, title = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def read(rel: str) -> str:
+    """The text of `rel`, or `""` when the checkout does not have it (a partial fixture)."""
+    try:
+        return (src / rel).read_text()
+    except OSError:
+        return ""
+
+
 def fix(rel: str, old: str, new: str) -> bool:
     """Replace the single `old` in `rel` with `new`, unless it is already gone or already fixed."""
     path = src / rel
@@ -1310,8 +1318,12 @@ elif app == "filmcraft":
         "crates/gpu/src/lib.rs",
         '    accum_readback_buf: Option<(wgpu::Buffer, u64)>,\n',
         '    accum_readback_buf: Option<(wgpu::Buffer, u64)>,\n'
-        '    output_readback_buf: Option<(wgpu::Buffer, u64)>,\n'
-        '    surface_pipeline: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,\n'
+        + (
+            ""
+            if "output_readback_buf: Option<(wgpu::Buffer, u64)>," in read("crates/gpu/src/lib.rs")
+            else "    output_readback_buf: Option<(wgpu::Buffer, u64)>,\n"
+        )
+        + '    surface_pipeline: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,\n'
         '    plane_pool: Vec<(u32, u32, wgpu::TextureFormat, wgpu::Texture, wgpu::TextureView)>,\n',
     ):
         fixed.append("crates/gpu/src/lib.rs (GpuCompositor output_readback_buf and surface_pipeline fields)")
@@ -1320,8 +1332,12 @@ elif app == "filmcraft":
         "crates/gpu/src/lib.rs",
         '            accum_readback_buf: None,\n',
         '            accum_readback_buf: None,\n'
-        '            output_readback_buf: None,\n'
-        '            surface_pipeline: None,\n'
+        + (
+            ""
+            if "output_readback_buf: Option<(wgpu::Buffer, u64)>," in read("crates/gpu/src/lib.rs")
+            else "            output_readback_buf: None,\n"
+        )
+        + '            surface_pipeline: None,\n'
         '            plane_pool: Vec::new(),\n',
     ):
         fixed.append("crates/gpu/src/lib.rs (GpuCompositor output_readback_buf and surface_pipeline init)")
@@ -1789,6 +1805,21 @@ elif app == "filmcraft":
     ):
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer new with adapter)")
 
+    # v0.21.0 renamed `render_export_rgba8` to `render_export_rgba8_prepared` and imports
+    # `prepare_with` (not `prepare`), so the surface path must use the names this checkout has.
+    _gpu_rgba8 = (
+        "render_export_rgba8_prepared"
+        if "fn render_export_rgba8_prepared" in read("crates/gpu/src/lib.rs")
+        else "render_export_rgba8"
+    )
+    _gpu_surface_render = (
+        '                let prep = prepare_with(plan, self.compositor.uploads_raw_16bit());\n'
+        '                self.compositor.render_to_view(plan, Some(&prep), &view, format)?;\n'
+    )
+    _gpu_rgba8_call = (
+        f'                let (_w, _h, px) = self.compositor.{_gpu_rgba8}(&plan, None)?;\n'
+    )
+
     if fix(
         "crates/gpu/src/export_renderer.rs",
         '    pub fn render(&mut self, project: &Project, seq: ItemId, t: Tick, opts: RenderOptions, sources: &dyn SourceProvider) -> Option<Image> {\n',
@@ -1864,7 +1895,6 @@ elif app == "filmcraft":
         '                if device_failed() {\n'
         '                    return None;\n'
         '                }\n'
-        '                let prep = prepare(plan);\n'
         '                let surface_tex = match surface.get_current_texture() {\n'
         '                    wgpu::CurrentSurfaceTexture::Success(tex) | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,\n'
         '                    e => {\n'
@@ -1873,8 +1903,8 @@ elif app == "filmcraft":
         '                    }\n'
         '                };\n'
         '                let view = surface_tex.texture.create_view(&wgpu::TextureViewDescriptor::default());\n'
-        '                self.compositor.render_to_view(plan, Some(&prep), &view, format)?;\n'
-        '                self.queue.present(surface_tex);\n'
+        + _gpu_surface_render
+        + '                self.queue.present(surface_tex);\n'
         '                if device_failed() {\n'
         '                    return None;\n'
         '                }\n'
@@ -1909,9 +1939,8 @@ elif app == "filmcraft":
         '                if device_failed() {\n'
         '                    return None;\n'
         '                }\n'
-        '                let prep = prepare(&plan);\n'
-        '                let (_w, _h, px) = self.compositor.render_export_rgba8(&plan, Some(&prep))?;\n'
-        '                if device_failed() {\n'
+        + _gpu_rgba8_call
+        + '                if device_failed() {\n'
         '                    return None;\n'
         '                }\n'
         '                timing::add_frame();\n'
