@@ -1067,7 +1067,7 @@ elif app == "filmcraft":
     ):
         fixed.append("crates/export/src/pipeline.rs (bound GPU renderers on Android)")
 
-    # 9. Bound GPU texture upload cache on Android and recycle textures into plane_pool.
+    # 9. Bound GPU texture upload cache on Android.
     if fix(
         "crates/gpu/src/lib.rs",
         '        if self.uploads.len() > 24 {\n'
@@ -1082,19 +1082,11 @@ elif app == "filmcraft":
         '            let mut v: Vec<(u64, (usize, u32, u32))> = self.uploads.iter().map(|(k, u)| (u.last_used, *k)).collect();\n'
         '            v.sort_unstable();\n'
         '            for (_, k) in v.into_iter().take(self.uploads.len() - max_uploads) {\n'
-        '                if let Some(removed) = self.uploads.remove(&k) {\n'
-        '                    for (opt, view) in removed.textures.into_iter().zip(removed.views.into_iter()) {\n'
-        '                        if let Some((w, h, fmt, tex)) = opt {\n'
-        '                            if self.plane_pool.len() < 32 {\n'
-        '                                self.plane_pool.push((w, h, fmt, tex, view));\n'
-        '                            }\n'
-        '                        }\n'
-        '                    }\n'
-        '                }\n'
+        '                self.uploads.remove(&k);\n'
         '            }\n'
         '        }\n',
     ):
-        fixed.append("crates/gpu/src/lib.rs (bound texture upload cache on Android and recycle textures into plane_pool)")
+        fixed.append("crates/gpu/src/lib.rs (bound texture upload cache on Android)")
 
     # 10. Bound in-flight export memory budget and batch size on Android to prevent OOM/LMK during 4K exports.
     if fix(
@@ -1324,7 +1316,6 @@ elif app == "filmcraft":
             else "    output_readback_buf: Option<(wgpu::Buffer, u64)>,\n"
         )
         + '    surface_pipeline: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,\n'
-        '    plane_pool: Vec<(u32, u32, wgpu::TextureFormat, wgpu::Texture, wgpu::TextureView)>,\n',
     ):
         fixed.append("crates/gpu/src/lib.rs (GpuCompositor output_readback_buf and surface_pipeline fields)")
 
@@ -1338,7 +1329,6 @@ elif app == "filmcraft":
             else "            output_readback_buf: None,\n"
         )
         + '            surface_pipeline: None,\n'
-        '            plane_pool: Vec::new(),\n',
     ):
         fixed.append("crates/gpu/src/lib.rs (GpuCompositor output_readback_buf and surface_pipeline init)")
 
@@ -1493,71 +1483,6 @@ elif app == "filmcraft":
         '    /// Run the effect stage of a layer alone: `frame` decoded into its working image and `fx`\n',
     ):
         fixed.append("crates/gpu/src/lib.rs (GpuCompositor render_export_rgba8)")
-
-    # 14.5 Add persistent texture pool on GpuCompositor to eliminate 11,000 Vulkan image allocations during export.
-    if fix(
-        "crates/gpu/src/lib.rs",
-        'struct Uploaded {\n'
-        '    /// Y, Cb, Cr (or the RGBA texture) and the alpha plane (the dummy texture when there is none).\n'
-        '    views: [wgpu::TextureView; 4],\n',
-        'struct Uploaded {\n'
-        '    textures: [Option<(u32, u32, wgpu::TextureFormat, wgpu::Texture)>; 4],\n'
-        '    /// Y, Cb, Cr (or the RGBA texture) and the alpha plane (the dummy texture when there is none).\n'
-        '    views: [wgpu::TextureView; 4],\n',
-    ):
-        fixed.append("crates/gpu/src/lib.rs (struct Uploaded textures field)")
-
-    if fix(
-        "crates/gpu/src/lib.rs",
-        '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
-        '        let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
-        '            label: Some("filmcraft-plane"),\n'
-        '            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
-        '            mip_level_count: 1,\n'
-        '            sample_count: 1,\n'
-        '            dimension: wgpu::TextureDimension::D2,\n'
-        '            format,\n'
-        '            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n'
-        '            view_formats: &[],\n'
-        '        });\n'
-        '        self.queue.write_texture(\n'
-        '            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
-        '            bytes,\n'
-        '            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n'
-        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
-        '        );\n'
-        '        self.uploaded_bytes += bytes.len() as u64;\n'
-        '        t.create_view(&Default::default())\n'
-        '    }\n',
-        '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> (wgpu::Texture, wgpu::TextureView) {\n'
-        '        let (t, v) = if let Some(idx) = self.plane_pool.iter().position(|(pw, ph, pfmt, _, _)| *pw == w && *ph == h && *pfmt == format) {\n'
-        '            let (_, _, _, t, v) = self.plane_pool.swap_remove(idx);\n'
-        '            (t, v)\n'
-        '        } else {\n'
-        '            let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
-        '                label: Some("filmcraft-plane"),\n'
-        '                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
-        '                mip_level_count: 1,\n'
-        '                sample_count: 1,\n'
-        '                dimension: wgpu::TextureDimension::D2,\n'
-        '                format,\n'
-        '                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n'
-        '                view_formats: &[],\n'
-        '            });\n'
-        '            let v = t.create_view(&Default::default());\n'
-        '            (t, v)\n'
-        '        };\n'
-        '        self.queue.write_texture(\n'
-        '            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
-        '            bytes,\n'
-        '            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n'
-        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
-        '        );\n'
-        '        self.uploaded_bytes += bytes.len() as u64;\n'
-        '        (t, v)\n'
-        '    }\n',
-    ):
-        fixed.append("crates/gpu/src/lib.rs (GpuCompositor plane_texture reuse from pool)")
 
     if fix(
         "crates/gpu/src/lib.rs",
@@ -1924,30 +1849,6 @@ elif app == "filmcraft":
         '    ) -> Option<bool> {\n'
         '        let plan = plan_frame(project, seq, t, opts, self.compositor.caps(), sources);\n'
         '        self.render_plan_to_surface(&plan)\n'
-        '    }\n\n'
-        '    pub fn render_rgba8(\n'
-        '        &mut self,\n'
-        '        project: &Project,\n'
-        '        seq: ItemId,\n'
-        '        t: Tick,\n'
-        '        opts: RenderOptions,\n'
-        '        sources: &dyn SourceProvider,\n'
-        '    ) -> Option<Vec<u8>> {\n'
-        '        let plan = plan_frame(project, seq, t, opts, self.compositor.caps(), sources);\n'
-        '        match &plan {\n'
-        '            FramePlan::Layers { .. } | FramePlan::Composite { .. } => {\n'
-        '                if device_failed() {\n'
-        '                    return None;\n'
-        '                }\n'
-        + _gpu_rgba8_call
-        + '                if device_failed() {\n'
-        '                    return None;\n'
-        '                }\n'
-        '                timing::add_frame();\n'
-        '                Some(px)\n'
-        '            }\n'
-        '            FramePlan::Image(_) => None,\n'
-        '        }\n'
         '    }\n\n'
         '    pub fn render(&mut self, project: &Project, seq: ItemId, t: Tick, opts: RenderOptions, sources: &dyn SourceProvider) -> Option<Image> {\n',
     ):
