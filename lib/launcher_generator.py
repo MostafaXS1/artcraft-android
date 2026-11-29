@@ -878,11 +878,9 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, inbox: SafInbox) -> S
         // these two, every File > Print said "Printing is unavailable here; export a PDF instead."
         printers: Some(Box::new(|| {
             let (tx, rx) = std::sync::mpsc::channel();
-            let _ = tx.send(vec![gridcraft_ui_egui::printing::Printer {
-                name: "Android print system".to_owned(),
-                label: "".to_owned(),
-                default: true,
-            }]);
+            let mut printer = gridcraft_ui_egui::printing::Printer::new("Android print system");
+            printer.default = true;
+            let _ = tx.send(vec![printer]);
             rx
         })),
         print_native: Some(Box::new(move |bytes: Vec<u8>, settings: gridcraft_ui_egui::printing::Settings| {
@@ -1610,8 +1608,10 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> 
     let folder_state = Arc::clone(&state);
     Services {
         pick_open: Some(Box::new(move |_title: &str, _exts: &[&str]| saf_open_paths(&open_bridge, &open_state).into_iter().next().map(PathBuf::from))),
+        pick_open_many: None,
         pick_save: Some(Box::new(move |_title: &str, name: &Path| saf_save_path(&save_bridge, &save_state, name.to_str().unwrap_or_default()).map(PathBuf::from))),
         pick_folder: Some(Box::new(move |_title: &Path| saf_folder_path(&folder_bridge, &folder_state).map(PathBuf::from))),
+        at_exit: None,
     }
 }
 ''',
@@ -4606,7 +4606,7 @@ impl McpServer for SuiteMcpServer {
 }
 let make: MakeServer = Arc::new(move || {
     let backend = UiControlBackend;
-    Box::new(SuiteMcpServer(soundcraft_automation::mcp::Server { backend }))
+    Box::new(SuiteMcpServer(soundcraft_automation::mcp::Server::new(backend)))
 });
 """,
         "effectcraft": """
