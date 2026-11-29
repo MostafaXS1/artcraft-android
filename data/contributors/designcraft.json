@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/designcraft",
   "branch": "main",
-  "head": "d3fcb375c1b4a82e155d93df7baab385b076211f",
-  "head_date": "2026-11-27T22:32:05Z",
-  "commits": 5880,
+  "head": "a3c3f6856799308503425b608a501dd045a3f4e4",
+  "head_date": "2026-11-28T21:05:48Z",
+  "commits": 5886,
   "unattributed_commits": 28,
   "contributors": [
     {
@@ -50,14 +50,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 134,
-      "commits": 384,
-      "lines_added": 30232,
-      "lines_deleted": 22082,
+      "prs": 137,
+      "commits": 387,
+      "lines_added": 30523,
+      "lines_deleted": 22108,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T05:51:30Z",
-      "last_commit": "2026-11-27T14:19:19Z"
+      "last_commit": "2026-11-28T21:05:48Z"
     },
     {
       "login": "dotCooCoo",
@@ -89,14 +89,14 @@
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 15,
-      "commits": 136,
-      "lines_added": 7146,
-      "lines_deleted": 1024,
+      "prs": 17,
+      "commits": 139,
+      "lines_added": 7173,
+      "lines_deleted": 1046,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-20T08:57:09Z",
-      "last_commit": "2026-11-27T22:32:05Z"
+      "last_commit": "2026-11-28T20:19:50Z"
     },
     {
       "login": "moppeeer",
@@ -1789,7 +1789,7 @@
       "last_commit": "2026-10-29T15:11:50Z"
     },
     {
-      "login": "zuujiscom",
+      "login": "zuujis-owner",
       "people_entry": false,
       "github_name": null,
       "prs": 1,
@@ -1856,8 +1856,8 @@
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 106,
-      "lines_added": 8383,
+      "commits": 107,
+      "lines_added": 8388,
       "lines_deleted": 1778
     },
     {

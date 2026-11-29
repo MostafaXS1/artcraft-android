@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/filmcraft",
   "branch": "main",
-  "head": "a9429d82d2e5b87539eb38926d5fc0f2ddcd7724",
-  "head_date": "2026-11-27T22:29:33Z",
-  "commits": 4349,
+  "head": "8df7ab5ee6212abc56ac80dff235e3b6443cbd57",
+  "head_date": "2026-11-28T22:34:04Z",
+  "commits": 4355,
   "unattributed_commits": 12,
   "contributors": [
     {
@@ -37,14 +37,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 179,
-      "commits": 382,
-      "lines_added": 48715,
-      "lines_deleted": 151694,
+      "prs": 182,
+      "commits": 385,
+      "lines_added": 49014,
+      "lines_deleted": 151728,
       "binary_added": 9,
       "binary_deleted": 2,
       "first_commit": "2026-10-10T00:04:17Z",
-      "last_commit": "2026-11-27T14:18:45Z"
+      "last_commit": "2026-11-28T21:06:21Z"
     },
     {
       "login": "vangel76",
@@ -63,14 +63,14 @@
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 30,
-      "commits": 289,
-      "lines_added": 11853,
-      "lines_deleted": 7891,
+      "prs": 32,
+      "commits": 292,
+      "lines_added": 11915,
+      "lines_deleted": 7968,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T01:04:56Z",
-      "last_commit": "2026-11-27T22:29:33Z"
+      "last_commit": "2026-11-28T22:34:04Z"
     },
     {
       "login": "Felix-Helleckes",

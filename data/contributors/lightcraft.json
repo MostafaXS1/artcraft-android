@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/lightcraft",
   "branch": "main",
-  "head": "565f46c1a6b68b31e2868781beb77bc716a326fa",
-  "head_date": "2026-11-28T01:53:59Z",
-  "commits": 6682,
+  "head": "2d62488dd26687ed61320e53ebb97332939cdbc3",
+  "head_date": "2026-11-29T01:14:13Z",
+  "commits": 6710,
   "unattributed_commits": 12,
   "contributors": [
     {
@@ -50,27 +50,27 @@
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 35,
-      "commits": 535,
-      "lines_added": 40349,
-      "lines_deleted": 4601,
+      "prs": 36,
+      "commits": 550,
+      "lines_added": 40384,
+      "lines_deleted": 4636,
       "binary_added": 1,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T22:53:36Z",
-      "last_commit": "2026-11-28T01:53:59Z"
+      "last_commit": "2026-11-28T20:57:15Z"
     },
     {
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 136,
-      "commits": 434,
-      "lines_added": 32626,
-      "lines_deleted": 71172,
+      "prs": 141,
+      "commits": 439,
+      "lines_added": 32926,
+      "lines_deleted": 71227,
       "binary_added": 6,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T00:04:24Z",
-      "last_commit": "2026-11-27T20:14:47Z"
+      "last_commit": "2026-11-29T01:14:13Z"
     },
     {
       "login": "bflatastic",
@@ -151,6 +151,19 @@
       "last_commit": "2026-11-01T22:20:50Z"
     },
     {
+      "login": "Bruno-Alumn",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 44,
+      "commits": 127,
+      "lines_added": 7737,
+      "lines_deleted": 782,
+      "binary_added": 1,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-20T23:47:24Z",
+      "last_commit": "2026-11-27T16:25:44Z"
+    },
+    {
       "login": "bitshiftza",
       "people_entry": false,
       "github_name": null,
@@ -162,19 +175,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T15:03:06Z",
       "last_commit": "2026-10-14T23:16:27Z"
-    },
-    {
-      "login": "Bruno-Alumn",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 42,
-      "commits": 119,
-      "lines_added": 7589,
-      "lines_deleted": 769,
-      "binary_added": 1,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-20T23:47:24Z",
-      "last_commit": "2026-11-27T16:25:44Z"
     },
     {
       "login": "dotCooCoo",
