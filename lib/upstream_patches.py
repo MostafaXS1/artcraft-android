@@ -1243,11 +1243,7 @@ elif app == "filmcraft":
     ):
         fixed.append("crates/export/src/registry.rs (VideoEncoder input_surface)")
 
-    if fix(
-        "crates/export/src/registry.rs",
-        '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
-        '}\n',
-        '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
+    _frame_renderer_surface = (
         '    fn bind_surface(&mut self, _window: *mut std::ffi::c_void, _w: u32, _h: u32) -> bool {\n'
         '        false\n'
         '    }\n'
@@ -1264,7 +1260,14 @@ elif app == "filmcraft":
         '    fn render_plan_to_surface(&mut self, _plan: &filmcraft_render::plan::FramePlan) -> Option<bool> {\n'
         '        None\n'
         '    }\n'
-        '    fn render_rgba8(\n'
+    )
+    if fix(
+        "crates/export/src/registry.rs",
+        '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
+        '}\n',
+        '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
+        + _frame_renderer_surface
+        + '    fn render_rgba8(\n'
         '        &mut self,\n'
         '        _project: &Project,\n'
         '        _seq: ItemId,\n'
@@ -1275,6 +1278,15 @@ elif app == "filmcraft":
         '        None\n'
         '    }\n'
         '}\n',
+    ) or fix(
+        "crates/export/src/registry.rs",
+        '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
+        '\n'
+        '    /// The frame as [`render`](Self::render)',
+        '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
+        + _frame_renderer_surface
+        + '\n'
+        '    /// The frame as [`render`](Self::render)',
     ):
         fixed.append("crates/export/src/registry.rs (FrameRenderer surface and rgba8 methods)")
 
@@ -2075,6 +2087,10 @@ elif app == "filmcraft":
         "crates/export/src/job.rs",
         '        let venc = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
         '        let mut venc = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
+    ) or fix(
+        "crates/export/src/job.rs",
+        '        let (venc, declined) = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
+        '        let (mut venc, declined) = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
     ):
         fixed.append("crates/export/src/job.rs (Exporter let mut venc in set_up)")
 
