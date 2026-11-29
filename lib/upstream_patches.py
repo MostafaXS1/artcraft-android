@@ -1210,15 +1210,7 @@ elif app == "filmcraft":
         fixed.append("crates/platform/src/biplanar.rs (fast contiguous luma and NEON SIMD chroma copy)")
 
     # 13. Support input_surface and surface rendering in VideoEncoder and FrameRenderer.
-    if fix(
-        "crates/export/src/registry.rs",
-        '    fn prepare_ahead(&self) -> Option<PrepareAhead> {\n'
-        '        None\n'
-        '    }\n'
-        '}\n',
-        '    fn prepare_ahead(&self) -> Option<PrepareAhead> {\n'
-        '        None\n'
-        '    }\n'
+    _venc_methods = (
         '    /// On platforms supporting direct GPU-to-hardware-encoder surface rendering (Android AMediaCodec),\n'
         '    /// returns the native window pointer (*mut std::ffi::c_void) of the input surface.\n'
         '    fn input_surface(&self) -> Option<*mut std::ffi::c_void> {\n'
@@ -1228,7 +1220,26 @@ elif app == "filmcraft":
         '    fn fallback_to_buffer(&mut self) -> bool {\n'
         '        false\n'
         '    }\n'
+        '}\n'
+    )
+    if fix(
+        "crates/export/src/registry.rs",
+        '    fn prepare_ahead(&self) -> Option<PrepareAhead> {\n'
+        '        None\n'
+        '    }\n'
         '}\n',
+        '    fn prepare_ahead(&self) -> Option<PrepareAhead> {\n'
+        '        None\n'
+        '    }\n' + _venc_methods,
+    ) or fix(
+        "crates/export/src/registry.rs",
+        '    fn hardware(&self) -> Option<&\'static str> {\n'
+        '        None\n'
+        '    }\n'
+        '}\n',
+        '    fn hardware(&self) -> Option<&\'static str> {\n'
+        '        None\n'
+        '    }\n' + _venc_methods,
     ):
         fixed.append("crates/export/src/registry.rs (VideoEncoder input_surface)")
 
@@ -1937,21 +1948,24 @@ elif app == "filmcraft":
         fixed.append("crates/export/src/pipeline.rs (Pipeline fast rgba8 dispatch)")
 
     # 16. Support surface rendering in Pipeline.
-    if fix(
-        "crates/export/src/pipeline.rs",
-        '    /// Free the pool\'s float images when the export ends: a standalone export, not one part of a\n'
-        '    /// batch (`ExportSettings::part_of_batch`).\n'
-        '    trim_pool: bool,\n'
-        '}\n',
-        '    /// Free the pool\'s float images when the export ends: a standalone export, not one part of a\n'
-        '    /// batch (`ExportSettings::part_of_batch`).\n'
-        '    trim_pool: bool,\n'
+    _pipeline_fields = (
         '    pub src_w: u32,\n'
         '    pub src_h: u32,\n'
         '    surface_renderer: std::sync::Mutex<Option<Box<dyn FrameRenderer>>>,\n'
         '    surface_bound: std::sync::atomic::AtomicBool,\n'
         '    surface_caps: std::sync::atomic::AtomicU32,\n'
+        '}\n'
+    )
+    if fix(
+        "crates/export/src/pipeline.rs",
+        '    trim_pool: bool,\n'
         '}\n',
+        '    trim_pool: bool,\n' + _pipeline_fields,
+    ) or fix(
+        "crates/export/src/pipeline.rs",
+        '    rgba8_direct: bool,\n'
+        '}\n',
+        '    rgba8_direct: bool,\n' + _pipeline_fields,
     ):
         fixed.append("crates/export/src/pipeline.rs (Pipeline surface_bound field)")
 
@@ -2435,6 +2449,23 @@ elif app == "solidcraft":
         '#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android"))))]',
     ):
         fixed.append("crates/craft-plugin-wasm/src/lib.rs (cfg android fallback)")
+
+    if fix(
+        "crates/craft-plugin-wasm/src/lib.rs",
+        '#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))]\n'
+        'pub fn precompile(manifest: &Manifest, component: &[u8], options: RuntimeOptions) -> Result<bool> {\n'
+        '    native::precompile(manifest, component, options)\n'
+        '}\n',
+        '#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))]\n'
+        'pub fn precompile(manifest: &Manifest, component: &[u8], options: RuntimeOptions) -> Result<bool> {\n'
+        '    native::precompile(manifest, component, options)\n'
+        '}\n'
+        '#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android"))))]\n'
+        'pub fn precompile(_manifest: &Manifest, _component: &[u8], _options: RuntimeOptions) -> Result<bool> {\n'
+        '    Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() })\n'
+        '}\n',
+    ):
+        fixed.append("crates/craft-plugin-wasm/src/lib.rs (cfg android precompile fallback)")
 
 elif app == "notecraft":
     if fix(
