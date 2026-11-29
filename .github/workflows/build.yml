@@ -396,6 +396,18 @@ jobs:
             logs/*.zip
           if-no-files-found: ignore
 
+      # The job log needs authentication to read; the run summary is public, so mirror the tail
+      # of the build log there. It is the fastest way to see a compile error from the run page.
+      - name: Report build log on failure
+        if: failure()
+        run: |
+          {
+            echo "### Build log (tail) — ${{ matrix.app }}"
+            echo '```text'
+            tail -n 150 logs/*.log 2>/dev/null || echo "no build log was written"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   build-launcher:
     name: Build ArtCraft Launcher
     needs: [prepare]
