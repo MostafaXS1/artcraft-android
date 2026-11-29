@@ -112,6 +112,10 @@ artcraft-android-builder/
 │   ├── file_associations.py # Central intent filter registry
 │   ├── scrolling.sh        # Two-finger scroll/momentum patches
 │   ├── ime.sh              # WordCraft Backspace-at-paragraph-start patch
+│   ├── font_import.sh      # File > Add Font File… / Add Font Folder… (creative apps)
+│   ├── topbar_modifiers.sh # Configurable Shift/Ctrl/Alt + action buttons
+│   ├── fullscreen_toggle.sh # Immersive-mode toggle and JNI bridge
+│   ├── about_dialog.sh     # Unofficial-port disclaimer in About
 │   ├── subcraft.sh         # SubCraft file handoff patch
 │   └── ffmpeg_android.sh   # Builds Android FFmpeg / libvpx / opus / mediacodec libraries
 ├── test/                   # Validation and unit test suite
@@ -121,6 +125,7 @@ artcraft-android-builder/
 │   ├── test_cargo_patches.py    # Tests for Cargo workspace patching
 │   ├── test_catalog.py          # Tests for app catalog resolution
 │   ├── test_file_associations.py # Tests for file associations & MIME
+│   ├── test_font_import.py      # Tests for the File > Add Font File… patches
 │   ├── test_launcher_generator.py # Tests for launcher generator
 │   ├── test_source.py           # Tests for source tree completeness
 │   ├── test_toolchain.py        # Tests for toolchain and SDK discovery
@@ -129,16 +134,19 @@ artcraft-android-builder/
 │   ├── android/            # Shared Java/Rust modules
 │   │   ├── SafActivity.java
 │   │   ├── saf_bridge.rs
+│   │   ├── font_import.rs
 │   │   ├── system_fonts.rs
 │   │   ├── mobile_text_bar.rs
+│   │   ├── topbar_modifiers.rs
 │   │   ├── touch_gestures.rs
 │   │   └── UpdateCheck.java
 │   └── gradle/             # Gradle wrapper template
-├── adapters/               # 27 per-app custom adapters
-├── vendor/                 # 15 vendored patched crates
+├── adapters/               # 25 per-app custom adapters
+├── vendor/                 # 17 vendored patched crates
 ├── .github/workflows/      # CI configuration
 ├── docs/                   # Documentation
 ├── source/                 # Upstream checkouts (per-app, preserved)
+├── sources/                # Local read-only clones for porting (gitignored)
 ├── build/                  # Isolated Cargo target dirs per app
 ├── output/                 # Built APKs
 ├── logs/                   # Build logs
@@ -164,7 +172,7 @@ The system uses a decentralized modular approach:
 BUILDER_VERSION="0.7.1"  # Set in lib/build-common.sh
 UPDATE_API_URL="https://api.github.com/repos/MostafaXS1/artcraft-android/releases/latest"
 UPDATE_PAGE_URL="https://github.com/MostafaXS1/artcraft-android/releases/latest"
-GENERATOR_VERSION="84"   # Set in lib/launcher_generator.py
+GENERATOR_VERSION="85"   # Set in lib/launcher_generator.py
 ```
 
 **Repository mappings (`lib/catalog.sh`):**
@@ -260,6 +268,14 @@ Guarded fixes applied only if broken text present and not already fixed:
 **Coiman IDE:**
 - Patches upstream dependencies and Termux command shims
 
+**FilmCraft (v0.21.0):**
+- `GpuCompositor` already has `output_readback_buf`, so the patch adds it only when the checkout lacks it (a duplicate field/init broke the build); `surface_pipeline` is still added, `plane_pool` is not (see below).
+- `render_export_rgba8` was renamed `render_export_rgba8_prepared`; the injected surface path calls whichever name the checkout has.
+- `crates/gpu/src/export_renderer.rs` imports `prepare_with`, not `prepare`, so the surface path uses `prepare_with(plan, uploads_raw_16bit())`.
+- The `plane_pool` texture-pool tweak is **not** applied: it changes `plane_texture`'s return type and the `Uploaded` initializers together, and a half-applied version fails with E0063/E0308/E0271. The Android upload-cache bound stays.
+- `Biplanar` gained `chroma_stride`; `templates/filmcraft/android_mediacodec.rs` sets it to the luma stride (NV12 keeps chroma on the luma pitch).
+- The generated `GpuFrameRenderer::render_rgba8` returns `Option<(usize, usize, Vec<u8>)>` to match the trait.
+
 ### 8.2 App-Side Patches (Shell Scripts)
 
 **`lib/scrolling.sh`** - Applied to all apps
@@ -312,7 +328,7 @@ All other apps use the standalone Python generator in `lib/launcher_generator.py
 
 ### 10.1 Generator Constants and Flow
 ```python
-GENERATOR_VERSION = "84"
+GENERATOR_VERSION = "85"
 # Marker file: .artcraft-android-builder-generated contains version
 ```
 
@@ -1082,6 +1098,14 @@ ARTCRAFT_KEY_PASSWORD="$ARTCRAFT_KEYSTORE_PASSWORD"
 ### 28.2 CI Verification
 - Checks APK size >= 1MB
 - Runs `unzip -tq` on APK
+- On failure, mirrors the last 150 log lines into the public run summary (the raw job log needs authentication)
+
+### 28.3 Host Test Suite
+`python3 -m unittest discover -s test -p 'test_*.py'` runs 73 tests across 11 files (launcher
+generator, upstream patches, cargo patches, catalog, toolchain, source, file associations,
+adapters, Android project, font import). `bash scripts/test_all.sh -q` also runs `bash -n` on
+every shell script and byte-compiles the Python. The host Rust test needs a writable `TMPDIR`
+(`scripts/test_all.sh` uses `/tmp`, which is not writable on Termux).
 - Validates all artifacts before bundling/release
 
 ## 29. Adapters (Custom Ports)
@@ -1139,7 +1163,7 @@ Located in `vendor/` with Android-specific patches:
 **File:** `.github/workflows/build.yml`
 
 ### 31.1 Triggers
-- **Push to branches/tags:** Defaults to building all 32 apps and launcher.
+- **Push to branches/tags:** Defaults to building all 38 apps and launcher.
 - **Commit Message Directives:** Pushes can specify which apps to build via commit message or description tags:
   - `[build: wordcraft]` or `[ci: wordcraft]` — Builds only WordCraft.
   - `[build: wordcraft, filmcraft]` — Builds WordCraft and FilmCraft.
@@ -1175,7 +1199,8 @@ Located in `vendor/` with Android-specific patches:
 3. Run `build.sh` or `build-debug.sh` for each app
 4. Verify APK integrity
 5. Upload artifacts per app
-6. On tag push: create GitHub release with all APKs
+6. On failure, mirror the log tail into the run summary and upload the build log artifact
+7. On tag push: create GitHub release with all APKs
 
 **See:** `docs/ci-workflow.md` for detailed architecture.
 
@@ -1244,7 +1269,7 @@ adb install -r output/soundcraft-0.12.1.apk
 - **Font links**: Must be in internal storage (external can't symlink)
 - **Intent pending**: Only adapters define it; generated launchers may need handling
 - **isHighDensityDevice naming**: Returns true for small screens (width < 600dp), not high DPI
-- **Docs say 13 apps** in some places, code supports 14
+- **Docs drift**: older revisions said 13/14 apps; the builder and CI now agree on 38.
 
 ### 33.3 Testing Permissions
 ```bash
@@ -1380,8 +1405,8 @@ SubCraft uses external app-private storage via `install_persist_env()`:
 
 ---
 
-**Document Version:** 56  
-**Last Updated:** November 3, 2026  
+**Document Version:** 57  
+**Last Updated:** November 29, 2026  
 **Maintained by:** ArtCraft Android Builder Team
 
 
@@ -2260,16 +2285,21 @@ engine**, so they are usable for real text and document export, not only listed 
 | Piece | Role |
 |-------|------|
 | `templates/android/font_import.rs` | Shared UI-side module: the pending request, the bounded folder scan, the status window, and `register` (the app's text-engine call, appended per app). |
-| `lib/font_import.sh` | Builder patch: copies the module into `crates/ui-egui/src/`, appends the app's `register`, inserts the two File-menu rows, marks them live/enabled, routes the commands, and wires `pump`/`show` into the Android shell. Guarded and idempotent. |
+| `lib/font_import.sh` | Builder patch: copies the module into the app's UI crate (`crates/ui-egui/src/`, or `apps/tracedraw/src/`), appends the app's `register`, inserts the two File-menu rows, marks them live/enabled, routes the commands, and wires `pump`/`show` into the Android shell. Guarded and idempotent. |
 | `templates/android/SafActivity.java` | `safRequestFontFiles` / `safRequestFontFolder` / `safPollFonts`: a **separate** request code and result queue, so a font pick can never be mistaken for a document open/save. Copies into app-private `custom-fonts/`. |
 | `templates/android/saf_bridge.rs` | `request_font_files` / `request_font_folder` / `poll_fonts` JNI wrappers. |
 | `adapters/photocraft`, `adapters/vectorcraft` | The same three methods on their own Activity + bridge (`pc*`, `vc*`), because those apps use custom SAF bridges. |
+
+Recipes exist for **PhotoCraft, VectorCraft, DesignCraft, TraceDraw, FigCraft and EffectCraft**;
+an app without a recipe is skipped with a log line, so its build is unaffected.
 
 ### 61.2 Limits and safety
 
 - One font file ≤ 32 MiB; one import ≤ 5,000 files and 4 GiB; a folder walk ≤ 1,000 folders.
 - The copy runs on a worker thread; the UI only registers a few faces per frame.
 - No all-files access: everything goes through SAF into app-private storage.
+- Imported fonts are re-indexed on startup (`restore`) and the shared user font folders
+  (`/storage/emulated/0/Fonts`) are re-scanned periodically (`sync_user_dirs` / `poll_user_dirs`).
 - A second run of `lib/font_import.sh` is a no-op, and a fresh checkout is re-patched.
 
 ### 61.3 Adding another app
