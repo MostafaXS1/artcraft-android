@@ -1387,7 +1387,7 @@ impl filmcraft_export::FrameRenderer for GpuFrameRenderer {
         t: filmcraft_time::Tick,
         opts: filmcraft_render::RenderOptions,
         sources: &dyn filmcraft_render::SourceProvider,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<(usize, usize, Vec<u8>)> {
         self.0.render_rgba8(project, seq, t, opts, sources)
     }
 }
