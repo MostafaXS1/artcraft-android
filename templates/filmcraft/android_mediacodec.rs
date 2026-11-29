@@ -1354,6 +1354,9 @@ impl MediaCodecDecoder {
                                     luma,
                                     chroma,
                                     stride,
+                                    // NV12 keeps the chroma plane on the luma pitch; a surface with a
+                                    // separate chroma stride does not come out of MediaCodec.
+                                    chroma_stride: stride,
                                     rows,
                                 };
                                 let geometry = biplanar::Geometry {
