@@ -124,5 +124,42 @@ class TestAppCrashes(unittest.TestCase):
         self.assertIn("safe.directory", text)
 
 
+class TestBuildPatches(unittest.TestCase):
+    def test_vendored_egui_winit_reports_mouse_motion_repaint(self):
+        for rel in ("vendor/egui-winit/src/lib.rs", "vendor/egui-winit-0.36/src/lib.rs"):
+            text = (ROOT / rel).read_text()
+            self.assertIn("pub fn mouse_motion_needs_repaint(&self) -> bool", text, rel)
+
+    def test_craft_platform_clipboard_is_gated_off_android(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cargo_home = Path(tmp) / "cargo"
+            offer = cargo_home / "git" / "checkouts" / "craft-libs-abc" / "0a6e42b" / "crates" / "platform" / "src" / "clipboard" / "offer" / "mod.rs"
+            offer.parent.mkdir(parents=True)
+            offer.write_text(
+                '#[cfg(all(unix, not(target_os = "macos")))]\nmod unix;\n'
+                '#[cfg(all(unix, not(target_os = "macos")))]\nuse self::unix as platform;\n'
+                '#[cfg(all(unix, not(target_os = "macos")))]\n    let holds = unix::offered_has;\n'
+            )
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            text = offer.read_text()
+            self.assertIn('not(target_os = "android")', text)
+            self.assertIn("mod android;", text)
+            self.assertIn("use self::android as platform;", text)
+            self.assertTrue((offer.parent / "android.rs").is_file())
+            # Idempotent: a second run leaves the file alone.
+            before = text
+            subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(offer.read_text(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

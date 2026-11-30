@@ -395,6 +395,91 @@ def strip_winit_wayland(src: Path) -> None:
     print("  Emptied wayland features in vendor/winit/Cargo.toml (fontconfig links conflict)")
 
 
+def patch_craft_libs(cargo_home: Path | None = None) -> None:
+    """Make craft-platform's clipboard offer compile on Android.
+
+    `crates/platform/src/clipboard/offer/mod.rs` compiles the Wayland/X11 backend for every
+    Unix target, including Android, and that backend needs `wl_clipboard_rs` (a Linux-only
+    dependency). Route Android to a no-op backend instead: the real clipboard is served by the
+    patched egui-winit/arboard JNI bridge.
+    """
+    if cargo_home is None:
+        cargo_home = Path(os.environ.get("CARGO_HOME", os.path.expanduser("~/.cargo")))
+    roots = [cargo_home / "git" / "checkouts", Path.home() / ".cargo" / "git" / "checkouts"]
+    android_stub = '''//! Android: the system clipboard is served by the patched egui-winit/arboard JNI bridge,
+//! so the desktop offer backend has nothing to add.
+use super::Plan;
+use crate::clipboard::types::ClipboardError;
+
+pub(super) struct State;
+
+impl State {
+    pub(super) fn new() -> Self {
+        State
+    }
+
+    pub(super) fn forget(&mut self) {}
+}
+
+pub(super) fn offered_has(_offered: &[String], _mime: &str) -> bool {
+    false
+}
+
+pub(super) fn write(
+    _handle: &mut arboard::Clipboard,
+    _state: &mut State,
+    _plan: &Plan<'_>,
+    _owner: &[u8],
+) -> Result<usize, ClipboardError> {
+    Ok(0)
+}
+
+pub(super) fn rtf(_state: &mut State, _limit: u64) -> Result<Option<Vec<u8>>, ClipboardError> {
+    Ok(None)
+}
+
+pub(super) fn formats(_state: &mut State) -> Vec<String> {
+    Vec::new()
+}
+
+pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
+    None
+}
+'''
+    for base in roots:
+        if not base.exists():
+            continue
+        for mod_rs in base.glob("craft-libs-*/**/clipboard/offer/mod.rs"):
+            try:
+                mod_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = mod_rs.read_text()
+                if "mod android;" in text:
+                    continue
+                text = text.replace(
+                    '#[cfg(all(unix, not(target_os = "macos")))]\nmod unix;',
+                    '#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]\nmod unix;\n'
+                    '#[cfg(target_os = "android")]\nmod android;',
+                    1,
+                )
+                text = text.replace(
+                    '#[cfg(all(unix, not(target_os = "macos")))]\nuse self::unix as platform;',
+                    '#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]\nuse self::unix as platform;\n'
+                    '#[cfg(target_os = "android")]\nuse self::android as platform;',
+                    1,
+                )
+                text = text.replace(
+                    '#[cfg(all(unix, not(target_os = "macos")))]\n    let holds = unix::offered_has;',
+                    '#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]\n    let holds = unix::offered_has;\n'
+                    '    #[cfg(target_os = "android")]\n    let holds = android::offered_has;',
+                    1,
+                )
+                (mod_rs.parent / "android.rs").write_text(android_stub)
+                mod_rs.write_text(text)
+                print(f"  -> patched craft-platform clipboard for Android in {mod_rs}")
+            except Exception:
+                pass
+
+
 def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
     """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support."""
     if cargo_home is None:
@@ -581,6 +666,8 @@ def main(argv: list[str] | None = None) -> None:
         strip_winit_wayland(Path(argv[1]))
     elif cmd == "patch-wgpu-registry":
         patch_wgpu_registry(Path(argv[1]) if len(argv) > 1 else None)
+    elif cmd == "patch-craft-libs":
+        patch_craft_libs(Path(argv[1]) if len(argv) > 1 else None)
     elif cmd == "install-updater":
         if len(argv) < 6:
             raise SystemExit("Usage: install-updater <source> <target> <version> <api_url> <page_url>")

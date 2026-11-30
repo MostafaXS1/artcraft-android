@@ -998,6 +998,12 @@ impl State {
         self.pointer_pos_in_points.is_some()
     }
 
+    /// Whether a mouse-motion event needs a repaint. Hover, cursors and tool previews always do,
+    /// so this is always true (eframe asks before requesting a repaint for a pointer move).
+    pub fn mouse_motion_needs_repaint(&self) -> bool {
+        true
+    }
+
     /// Returns `true` if any pointer button is currently held down.
     pub fn is_any_pointer_button_down(&self) -> bool {
         self.any_pointer_button_down

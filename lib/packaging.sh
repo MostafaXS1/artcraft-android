@@ -84,6 +84,11 @@ build_native_library() {
     echo "  -> patching wgpu for Adreno Vulkan swapchain support across the suite"
     python3 "$ROOT/lib/cargo_patches.py" patch-wgpu-registry
 
+    # craft-platform compiles its Wayland/X11 clipboard backend on every Unix target, Android
+    # included, and that backend needs the Linux-only wl_clipboard_rs crate. Route Android to
+    # the no-op backend (the real clipboard goes through the patched egui-winit JNI bridge).
+    python3 "$ROOT/lib/cargo_patches.py" patch-craft-libs
+
     if [[ "$MODE" == "release" ]]; then
         local var_sha="${APP_UPPER}_BUILD_SHA"
         if [[ -z "${!var_sha:-}" && -d "$ROOT/$SRC/.git" ]]; then
