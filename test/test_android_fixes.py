@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Tests for the Android platform fixes (signing, SAF, associations, export folders)."""
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "lib"))
+
+import file_associations  # noqa: E402
+
+
+class TestSigning(unittest.TestCase):
+    def test_signing_validates_the_key_before_building(self):
+        text = (ROOT / "lib" / "signing.sh").read_text()
+        self.assertIn("keytool -list", text)
+        self.assertIn("Refusing to build an unsigned APK", text)
+
+    def test_packaging_verifies_the_apk_signature(self):
+        packaging = (ROOT / "lib" / "packaging.sh").read_text()
+        toolchain = (ROOT / "lib" / "toolchain.sh").read_text()
+        self.assertIn("verify_apk_signature", packaging)
+        self.assertIn("verify_apk_signature()", toolchain)
+        self.assertIn("apksigner verify", toolchain)
+
+    def test_ci_keeps_the_keystore_password_when_no_secret_is_set(self):
+        workflow = (ROOT / ".github" / "workflows" / "build.yml").read_text()
+        self.assertNotIn('echo "${ARTCRAFT_KEYSTORE_PASSWORD:-android}"', workflow)
+        self.assertIn('if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then', workflow)
+
+
+class TestSafMultiple(unittest.TestCase):
+    def test_every_picker_allows_multiple_selection(self):
+        files = list((ROOT / "templates" / "android").glob("*.java"))
+        files += list((ROOT / "adapters").glob("*/java/com/artcraft/*/*.java"))
+        offenders = [str(p) for p in files if "EXTRA_ALLOW_MULTIPLE, multiple)" in p.read_text()]
+        self.assertEqual(offenders, [], f"pickers still limit selection: {offenders}")
+
+    def test_the_shared_picker_asks_for_multiple(self):
+        text = (ROOT / "templates" / "android" / "SafActivity.java").read_text()
+        self.assertIn("EXTRA_ALLOW_MULTIPLE, true", text)
+
+
+class TestFileAssociations(unittest.TestCase):
+    def test_cadcraft_advertises_dwg_mime_types(self):
+        """content:// URIs have no path, so the MIME filter is what makes the chooser appear (#197)."""
+        text = file_associations.intent_filter_toml("cadcraft")
+        for mime in ("application/acad", "image/vnd.dwg", "application/x-dwg"):
+            self.assertIn(mime, text)
+        self.assertIn("android.intent.category.DEFAULT", text)
+
+    def test_dwg_has_no_path_only_association(self):
+        self.assertIn("dwg", file_associations.ASSOCIATIONS["cadcraft"])
+        self.assertIn("dwg", file_associations.EXT_MIME)
+
+
+class TestExportFolders(unittest.TestCase):
+    def test_the_shell_gets_the_shared_media_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            src.mkdir()
+            (src / "lib.rs").write_text(
+                "fn install() {\n"
+                '    std::env::set_var("XDG_CACHE_HOME", &cache);\n'
+                "}\n"
+            )
+            result = subprocess.run(
+                ["bash", str(ROOT / "lib" / "export_paths.sh"), str(Path(tmp))],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            text = (src / "lib.rs").read_text()
+            for var in ("XDG_PICTURES_DIR", "XDG_VIDEOS_DIR", "XDG_DOCUMENTS_DIR"):
+                self.assertIn(var, text)
+            self.assertIn("/storage/emulated/0/Pictures", text)
+            self.assertIn("/storage/emulated/0/Movies", text)
+
+            # A second run changes nothing.
+            before = text
+            subprocess.run(
+                ["bash", str(ROOT / "lib" / "export_paths.sh"), str(Path(tmp))],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual((src / "lib.rs").read_text(), before)
+
+
+class TestAppCrashes(unittest.TestCase):
+    def test_solidcraft_guards_opening_a_file(self):
+        text = (ROOT / "adapters" / "solidcraft" / "src" / "lib.rs").read_text()
+        self.assertIn("catch_unwind", text)
+        self.assertIn("open_path_with", text)
+
+    def test_lightcraft_opens_a_busy_library_unprotected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            (src / "Cargo.toml").write_text("[workspace]\n")
+            lock = src / "crates" / "catalog" / "src" / "lock.rs"
+            lock.parent.mkdir(parents=True)
+            lock.write_text(
+                "            Err(TryLockError::WouldBlock) => {\n"
+                "                let owner = std::fs::read(dir.join(OWNER)).ok().and_then(|b| serde_json::from_slice::<LockOwner>(&b).ok());\n"
+                "                return Err(LockError::InUse(owner));\n"
+                "            }\n"
+            )
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "upstream_patches.py"), str(src), "lightcraft", "LightCraft"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('cfg(target_os = "android")', lock.read_text())
+            self.assertIn("locked on Android", lock.read_text())
+
+    def test_coiman_defaults_home_and_prefix(self):
+        text = (ROOT / "adapters" / "coimanide" / "shim" / "termux_shim.c").read_text()
+        # The C string literal escapes the quotes: "... export HOME=\"${HOME:-%s}\"\n".
+        self.assertIn('export HOME=\\"${HOME:-', text)
+        self.assertIn('export PREFIX=\\"${PREFIX:-', text)
+        self.assertIn("safe.directory", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

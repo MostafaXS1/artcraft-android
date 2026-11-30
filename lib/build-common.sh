@@ -246,6 +246,8 @@ bash "$ROOT/lib/ime.sh" "$SRC" "$APP" "$TITLE"
 bash "$ROOT/lib/fullscreen_toggle.sh" --wire-launcher "$ROOT/$SRC" "$APP" "$ANDROID_DIR"
 # Android font import: File > Add Font File… / Add Font Folder… (creative apps with a recipe).
 bash "$ROOT/lib/font_import.sh" "$ROOT/$SRC" "$APP" "$TITLE"
+# Default export locations: the shared Pictures/Movies/Documents folders.
+bash "$ROOT/lib/export_paths.sh" "$ANDROID_DIR"
 
 # 6. Vendor dependencies and apply workspace patches
 vendor_dependencies

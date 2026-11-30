@@ -69,7 +69,29 @@ EXT_MIME = {
     "ai": ("application/postscript",),
     "ait": ("application/postscript",),
     "eps": ("application/postscript",),
-    "dxf": ("image/vnd.dxf",),
+    "dxf": ("image/vnd.dxf", "application/dxf", "application/x-dxf"),
+    # AutoCAD. Android's own MIME database reports `application/acad` for .dwg, but file
+    # managers and cloud providers disagree (image/vnd.dwg, application/x-dwg, ...), and a
+    # content:// URI has no path for the by-extension filter to match. List every spelling
+    # so the "Open with" chooser offers the app and "Always" can stick (issue #197).
+    "dwg": (
+        "application/acad",
+        "application/x-acad",
+        "application/autocad_dwg",
+        "application/x-autocad",
+        "application/dwg",
+        "application/x-dwg",
+        "image/vnd.dwg",
+        "image/x-dwg",
+        "drawing/dwg",
+    ),
+    "dwt": (
+        "application/acad",
+        "application/x-acad",
+        "application/autocad_dwg",
+        "application/dwt",
+        "image/vnd.dwg",
+    ),
     "emf": ("image/emf",),
     "wmf": ("image/wmf",),
     # Raster / photographic

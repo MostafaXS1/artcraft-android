@@ -113,6 +113,7 @@ artcraft-android-builder/
 │   ├── scrolling.sh        # Two-finger scroll/momentum patches
 │   ├── ime.sh              # WordCraft Backspace-at-paragraph-start patch
 │   ├── font_import.sh      # File > Add Font File… / Add Font Folder… (creative apps)
+│   ├── export_paths.sh     # Default export folders (Pictures/Movies/Documents/Music)
 │   ├── topbar_modifiers.sh # Configurable Shift/Ctrl/Alt + action buttons
 │   ├── fullscreen_toggle.sh # Immersive-mode toggle and JNI bridge
 │   ├── about_dialog.sh     # Unofficial-port disclaimer in About
@@ -126,6 +127,7 @@ artcraft-android-builder/
 │   ├── test_catalog.py          # Tests for app catalog resolution
 │   ├── test_file_associations.py # Tests for file associations & MIME
 │   ├── test_font_import.py      # Tests for the File > Add Font File… patches
+│   ├── test_android_fixes.py    # Signing, SAF multi-select, DWG, export folders, crash guards
 │   ├── test_launcher_generator.py # Tests for launcher generator
 │   ├── test_source.py           # Tests for source tree completeness
 │   ├── test_toolchain.py        # Tests for toolchain and SDK discovery
@@ -2272,6 +2274,42 @@ ArtCraft Android implements a suite-wide hardware-accelerated video rendering, p
    - **Elimination of `HybridDecoder` CPU Fallback Trap**: Removed `HybridDecoder` tripwire from `decoder_factory`, returning `MediaCodecDecoder` directly so SPS/PPS parameter set changes or temporary dequeue timeouts never permanently degrade the session to CPU software decoding.
 
 
+
+## 62. Android Platform Fixes (signing, SAF, associations, export folders)
+
+### 62.1 Signing (install errors)
+An APK with no certificate cannot be installed at all ("The installation package does not
+contain any certificates"). The builder now:
+- validates the keystore with `keytool -list` before building and **fails** instead of emitting an
+  unsigned APK (`lib/signing.sh`);
+- verifies the finished APK with `apksigner verify --print-certs` and fails if it has no
+  `Signer #1` (`verify_apk_signature` in `lib/toolchain.sh`, called from `lib/packaging.sh`);
+- keeps the checked-in `keys/.keystore-password` in CI when no secret password is configured
+  (writing `android` there used to break signing for every release).
+
+### 62.2 SAF multi-select
+`ACTION_OPEN_DOCUMENT` always sets `EXTRA_ALLOW_MULTIPLE=true` in the shared Activity and in every
+adapter Activity, so a user can select several files at once. Apps that only take one path simply
+use the first; apps with a list import get them all.
+
+### 62.3 File associations (issue #197)
+`dwg`/`dwt` had no MIME entry, so CADCraft only matched by path pattern — which never matches a
+`content://` URI, so Google Files did not offer the app and "Always" could not stick. `dwg`/`dwt`
+now advertise `application/acad`, `application/x-acad`, `application/autocad_dwg`,
+`image/vnd.dwg`, `image/x-dwg`, … so the MIME-based `VIEW`/`SEND` filters match.
+
+### 62.4 Default export folders
+`lib/export_paths.sh` points `XDG_PICTURES_DIR`, `XDG_VIDEOS_DIR`, `XDG_MUSIC_DIR`,
+`XDG_DOCUMENTS_DIR` and `XDG_DOWNLOAD_DIR` at `/storage/emulated/0/{Pictures,Movies,Music,Documents,Download}`
+in every staged shell, so apps that honour the XDG user dirs export where the user can find the file.
+
+### 62.5 Crash guards
+- **LightCraft**: a busy `catalog.lock` ("This library is already open…") is treated as unprotected
+  on Android, so the shell, the MCP backend and an export can each open the library.
+- **SolidCraft**: opening a file the system handed the app runs inside `catch_unwind`, so a bad
+  template cannot abort the process.
+- **Coiman IDE**: the generated Termux script defaults `HOME`/`PREFIX` (git, cargo and the language
+  servers need them) and keeps `safe.directory=*` for shared-storage projects.
 
 ## 61. Android Font Import (File › Add Font File… / Add Font Folder…)
 

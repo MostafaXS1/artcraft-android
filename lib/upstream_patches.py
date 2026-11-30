@@ -464,6 +464,31 @@ elif app == "lightcraft":
     # 1. Whole-frame drafts on high-DPI Android screens rendered at full 2560px canvas resolution,
     #    consuming huge memory bandwidth and 80-150ms per draft on mobile GPUs/CPUs. Cap mobile
     #    interactive drafts to 960px (and 0.35 CPU draft scale) for fluid 60-120 FPS slider updates.
+    # Android runs one instance of the app, but the shell, the MCP backend and an
+    # export can each open the library: the second opener then gets "This library is
+    # already open ...", which is the file-usage error on startup. The OS lock is
+    # only there to keep two *programs* apart, so treat a busy lock as unprotected on
+    # Android (the same path a file system without locks already takes).
+    if fix(
+        "crates/catalog/src/lock.rs",
+        '            Err(TryLockError::WouldBlock) => {\n'
+        '                let owner = std::fs::read(dir.join(OWNER)).ok().and_then(|b| serde_json::from_slice::<LockOwner>(&b).ok());\n'
+        '                return Err(LockError::InUse(owner));\n'
+        '            }\n',
+        '            Err(TryLockError::WouldBlock) => {\n'
+        '                #[cfg(target_os = "android")]\n'
+        '                {\n'
+        '                    log::warn!("library {}: {} is already locked; opening it without protection on Android", dir.display(), LOCK);\n'
+        '                    return Ok(unlocked(io::Error::new(io::ErrorKind::Other, "locked on Android")));\n'
+        '                }\n'
+        '                #[cfg(not(target_os = "android"))]\n'
+        '                {\n'
+        '                    let owner = std::fs::read(dir.join(OWNER)).ok().and_then(|b| serde_json::from_slice::<LockOwner>(&b).ok());\n'
+        '                    return Err(LockError::InUse(owner));\n'
+        '                }\n'
+        '            }\n',
+    ):
+        fixed.append("crates/catalog/src/lock.rs (Android: a busy library lock opens unprotected)")
     if fix(
         "crates/ui-egui/src/region.rs",
         '/// Size of a slider drag\'s whole-frame draft when full size would be too slow (the CPU renders\n'

@@ -1361,7 +1361,12 @@ impl AndroidShell {
     fn open_incoming(&mut self, path: &str) {
         log::info!("Opening the file the system handed the app: {path}");
         self.saf_state.mirror.track(0, path);
-        self.inner.open_path_with(path, &Default::default());
+        // A malformed or unsupported template must not take the whole app down: a
+        // panic here would cross the GameActivity boundary and abort the process.
+        let inner = &mut self.inner;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            inner.open_path_with(path, &Default::default());
+        }));
     }
 
     /// Watch for files the system (or another app's drop) handed the app while it was idle.

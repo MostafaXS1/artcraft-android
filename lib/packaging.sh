@@ -177,7 +177,7 @@ package_and_sign_apk() {
         JAVA_HOME="$gradle_jdk" \
         ARTCRAFT_KEYSTORE="$KEY" \
         ARTCRAFT_KEYSTORE_PASSWORD="$KEY_PASSWORD" \
-        ARTCRAFT_KEY_ALIAS="artcraftbuilder" \
+        ARTCRAFT_KEY_ALIAS="$KEY_ALIAS" \
         ARTCRAFT_KEY_PASSWORD="$KEY_PASSWORD" \
         ./gradlew --console=plain "$gradle_task"
     ) 2>&1 | tee -a "$ROOT/$LOG"
@@ -197,7 +197,8 @@ package_and_sign_apk() {
     }
     cp -f "$built_apk" "${final_apk}.tmp" && mv -f "${final_apk}.tmp" "$final_apk"
 
-    say 7 "Verifying the Android file bridge in the built APK..."
+    say 7 "Verifying the Android file bridge and signature in the built APK..."
+    verify_apk_signature "$final_apk"
     verify_android_bridge "$APP" "$built_apk"
 
     say 8 "Build succeeded."

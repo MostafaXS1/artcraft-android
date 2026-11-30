@@ -89,6 +89,24 @@ bootstrap_gradle_jdk() {
     printf '%s\n' "$dir"
 }
 
+# An APK with no signing certificate cannot be installed at all ("The installation package
+# does not contain any certificates"). Gradle can emit one when a signingConfig has no
+# storeFile, so verify the finished APK instead of trusting the build type.
+verify_apk_signature() {
+    local apk="$1" certs
+    if ! command -v apksigner >/dev/null 2>&1; then
+        echo "  -> apksigner not found; skipping the APK signature check" >&2
+        return 0
+    fi
+    certs="$(apksigner verify --print-certs "$apk" 2>&1)" || {
+        fail "The built APK $apk is not signed (apksigner: $certs). Check the signing key and ARTCRAFT_KEYSTORE_PASSWORD."
+    }
+    if ! grep -q 'Signer #1' <<<"$certs"; then
+        fail "The built APK $apk has no signing certificate. Check the signing key and ARTCRAFT_KEYSTORE_PASSWORD."
+    fi
+    echo "Verified the APK signature: $(grep -m1 'Signer #1' <<<"$certs" | sed 's/^[[:space:]]*//')"
+}
+
 # Prove the packaged APK really carries the Android file bridge the adapter declares. The
 # generated manifest mirrors the adapter's Cargo metadata one to one, so an activity that
 # omits its MAIN/LAUNCHER intent-filter would still build into an APK with no launcher icon

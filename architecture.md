@@ -79,6 +79,7 @@ artcraft-android-builder/
 │   ├── scrolling.sh         # App-side two-finger scroll and momentum patches
 │   ├── ime.sh               # Soft keyboard Backspace return patches (WordCraft)
 │   ├── font_import.sh       # File > Add Font File… / Add Font Folder… (creative apps)
+│   ├── export_paths.sh      # Default export folders (Pictures/Movies/Documents/Music)
 │   ├── topbar_modifiers.sh  # Configurable Shift/Ctrl/Alt + action buttons in the topbar
 │   ├── fullscreen_toggle.sh # Immersive-mode toggle and its JNI bridge
 │   ├── about_dialog.sh      # Unofficial-port disclaimer in the About dialog
@@ -93,6 +94,7 @@ artcraft-android-builder/
 │   ├── test_catalog.py          # Tests for app catalog resolution
 │   ├── test_file_associations.py # Tests for file associations & MIME
 │   ├── test_font_import.py     # Tests for the File > Add Font File… patches
+│   ├── test_android_fixes.py   # Signing, SAF multi-select, DWG, export folders, crash guards
 │   ├── test_launcher_generator.py # Tests for launcher generator
 │   ├── test_source.py           # Tests for source tree completeness
 │   ├── test_toolchain.py        # Tests for toolchain and SDK discovery
@@ -637,6 +639,7 @@ See `.github/workflows/build.yml` and `docs/ci-workflow.md`. Key points:
 - **Toolchain:** Python 3.12, Java 21 (Temurin 21), Rust stable (`aarch64-linux-android`), and prebuilt `cargo-ndk`.
 - **Integrity Validation & Release:** Validates APK size (>= 1MB) and ZIP structure (`unzip -tq`), aggregates all APKs into `artcraft-all-apks`, packages failed build logs, and automatically creates GitHub Releases on version tag pushes (`v*` or `android-v*`).
 - **Failure diagnostics:** a failed job also appends the last 150 log lines to the public run summary (`Report build log on failure`), because the raw job log needs authentication to read.
+- **Signing:** the builder validates the keystore before building and verifies the finished APK with `apksigner` (`verify_apk_signature`), so an unsigned APK fails the build instead of reaching a device.
 
 ---
 

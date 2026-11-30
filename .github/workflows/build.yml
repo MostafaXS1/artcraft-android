@@ -224,7 +224,11 @@ jobs:
           if [ -n "$ARTCRAFT_KEYSTORE_BASE64" ]; then
             mkdir -p keys
             echo "$ARTCRAFT_KEYSTORE_BASE64" | base64 -d > keys/artcraft-builder.jks
-            echo "${ARTCRAFT_KEYSTORE_PASSWORD:-android}" > keys/.keystore-password
+            # Keep the password shipped with the checked-in keystore when no secret password is
+            # configured; overwriting it with "android" would make every release unsigned.
+            if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
+              echo "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
+            fi
             chmod 700 keys
             chmod 600 keys/artcraft-builder.jks keys/.keystore-password
           fi
@@ -431,7 +435,11 @@ jobs:
           if [ -n "$ARTCRAFT_KEYSTORE_BASE64" ]; then
             mkdir -p keys
             echo "$ARTCRAFT_KEYSTORE_BASE64" | base64 -d > keys/artcraft-builder.jks
-            echo "${ARTCRAFT_KEYSTORE_PASSWORD:-android}" > keys/.keystore-password
+            # Keep the password shipped with the checked-in keystore when no secret password is
+            # configured; overwriting it with "android" would make every release unsigned.
+            if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
+              echo "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
+            fi
             chmod 700 keys
             chmod 600 keys/artcraft-builder.jks keys/.keystore-password
           fi
