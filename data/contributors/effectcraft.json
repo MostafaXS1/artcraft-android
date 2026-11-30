@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "repo": "storytold/effectcraft",
-  "branch": "release",
-  "head": "c9339144c4ed1c5fc58292273b1c2c81c6116b58",
-  "head_date": "2026-11-29T06:56:08Z",
-  "commits": 5657,
-  "unattributed_commits": 13,
+  "branch": "main",
+  "head": "3e98b2377c86c719052fd59ebc3455733bf48a51",
+  "head_date": "2026-11-29T21:16:21Z",
+  "commits": 5651,
+  "unattributed_commits": 11,
   "contributors": [
     {
       "login": "bflatastic",
@@ -50,23 +50,23 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 168,
-      "commits": 330,
-      "lines_added": 37697,
-      "lines_deleted": 52955,
+      "prs": 172,
+      "commits": 332,
+      "lines_added": 38030,
+      "lines_deleted": 53798,
       "binary_added": 6,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T00:04:14Z",
-      "last_commit": "2026-11-29T03:41:27Z"
+      "last_commit": "2026-11-29T21:16:21Z"
     },
     {
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
       "prs": 84,
-      "commits": 330,
-      "lines_added": 60579,
-      "lines_deleted": 28876,
+      "commits": 326,
+      "lines_added": 60542,
+      "lines_deleted": 28839,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T20:25:40Z",
@@ -190,19 +190,6 @@
       "last_commit": "2026-10-31T21:35:33Z"
     },
     {
-      "login": "skylartaylor",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 19,
-      "commits": 52,
-      "lines_added": 8436,
-      "lines_deleted": 2189,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-10T23:14:12Z",
-      "last_commit": "2026-11-26T19:54:55Z"
-    },
-    {
       "login": "vbasky",
       "people_entry": true,
       "github_name": null,
@@ -214,6 +201,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T14:59:03Z",
       "last_commit": "2026-10-30T05:07:37Z"
+    },
+    {
+      "login": "skylartaylor",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 19,
+      "commits": 50,
+      "lines_added": 8436,
+      "lines_deleted": 2189,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-10T23:14:12Z",
+      "last_commit": "2026-11-26T19:54:55Z"
     },
     {
       "login": "Ni-zav",

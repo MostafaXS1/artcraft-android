@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/filmcraft",
   "branch": "main",
-  "head": "8df7ab5ee6212abc56ac80dff235e3b6443cbd57",
-  "head_date": "2026-11-28T22:34:04Z",
-  "commits": 4355,
+  "head": "431d5df1b1d0d2f4732e7b3d9140787ea96df575",
+  "head_date": "2026-11-29T21:16:21Z",
+  "commits": 4360,
   "unattributed_commits": 12,
   "contributors": [
     {
@@ -37,14 +37,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 182,
-      "commits": 385,
-      "lines_added": 49014,
-      "lines_deleted": 151728,
+      "prs": 187,
+      "commits": 390,
+      "lines_added": 49404,
+      "lines_deleted": 152688,
       "binary_added": 9,
       "binary_deleted": 2,
       "first_commit": "2026-10-10T00:04:17Z",
-      "last_commit": "2026-11-28T21:06:21Z"
+      "last_commit": "2026-11-29T21:16:21Z"
     },
     {
       "login": "vangel76",

@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "repo": "storytold/soundcraft",
-  "branch": "release",
-  "head": "8e700934fd37f74377b21d8625329ac517012e54",
-  "head_date": "2026-11-29T06:57:44Z",
-  "commits": 1803,
-  "unattributed_commits": 16,
+  "branch": "main",
+  "head": "bb486228cd02001644ba239c65a0194cd7573851",
+  "head_date": "2026-11-29T21:16:21Z",
+  "commits": 1799,
+  "unattributed_commits": 15,
   "contributors": [
     {
       "login": "echelon",
@@ -37,27 +37,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 93,
-      "commits": 120,
-      "lines_added": 13952,
-      "lines_deleted": 28259,
+      "prs": 96,
+      "commits": 121,
+      "lines_added": 14269,
+      "lines_deleted": 29166,
       "binary_added": 5,
       "binary_deleted": 10,
       "first_commit": "2026-10-11T15:52:00Z",
-      "last_commit": "2026-11-29T06:20:29Z"
-    },
-    {
-      "login": "FredApps",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 19,
-      "commits": 120,
-      "lines_added": 14513,
-      "lines_deleted": 1029,
-      "binary_added": 1,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-02T17:23:48Z",
-      "last_commit": "2026-11-29T06:57:37Z"
+      "last_commit": "2026-11-29T21:16:21Z"
     },
     {
       "login": "grovebit",
@@ -71,6 +58,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T17:21:04Z",
       "last_commit": "2026-11-28T09:23:04Z"
+    },
+    {
+      "login": "FredApps",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 19,
+      "commits": 116,
+      "lines_added": 14476,
+      "lines_deleted": 992,
+      "binary_added": 1,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-02T17:23:48Z",
+      "last_commit": "2026-11-29T06:57:37Z"
     },
     {
       "login": "Silvertree2010",

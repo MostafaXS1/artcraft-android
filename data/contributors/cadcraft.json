@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/cadcraft",
   "branch": "main",
-  "head": "4118ce9a8f7edd42825d358030e946d2b70eb24b",
-  "head_date": "2026-11-28T21:05:28Z",
-  "commits": 2889,
+  "head": "cb12bc798478b4a508c363ea140e474d3e58bc72",
+  "head_date": "2026-11-29T21:16:22Z",
+  "commits": 2894,
   "unattributed_commits": 14,
   "contributors": [
     {
@@ -76,14 +76,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 114,
-      "commits": 163,
-      "lines_added": 22581,
-      "lines_deleted": 14532,
+      "prs": 119,
+      "commits": 168,
+      "lines_added": 23009,
+      "lines_deleted": 15380,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T16:58:26Z",
-      "last_commit": "2026-11-28T21:05:28Z"
+      "last_commit": "2026-11-29T21:16:22Z"
     },
     {
       "login": "FredApps",
