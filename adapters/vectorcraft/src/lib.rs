@@ -25,8 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use vectorcraft_engine::Session;
-use vectorcraft_ui_egui::picks::PickRequest;
-use vectorcraft_ui_egui::{FilePick, Inbox, Services, VectorcraftApp};
+use vectorcraft_ui_egui::{Inbox, Services, VectorcraftApp};
 
 // Shared with the generated launchers: brings the device's own system fonts into the egui fallback
 // chain and makes them visible to the app's own font scanners (see templates/android/system_fonts.rs).
@@ -372,95 +371,6 @@ impl PickState {
             .unwrap_or_else(|e| e.into_inner())
             .is_empty()
     }
-}
-
-/// A MIME type for an open dialog, from its first file-type filter (every file when it has none).
-fn mime_for_filters(pick: &FilePick) -> String {
-    pick.filters
-        .first()
-        .and_then(|(_, exts)| exts.first().map(|s| s.as_str()))
-        .map(mime_for_extension)
-        .unwrap_or_else(|| "*/*".to_string())
-}
-
-fn mime_for_name(name: &str) -> String {
-    let ext = Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default();
-    mime_for_extension(ext)
-}
-
-fn mime_for_extension(ext: &str) -> String {
-    match ext.to_ascii_lowercase().as_str() {
-        "svg" | "svgz" => "image/svg+xml",
-        "pdf" => "application/pdf",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "tif" | "tiff" => "image/tiff",
-        "bmp" => "image/bmp",
-        "tga" => "image/x-tga",
-        "psd" => "image/vnd.adobe.photoshop",
-        "eps" | "ai" | "ait" => "application/postscript",
-        "dxf" => "application/dxf",
-        "txt" => "text/plain",
-        "vectorcraft" | "vctemplate" => "application/octet-stream",
-        _ => "*/*",
-    }
-    .to_string()
-}
-
-fn save_mime_for_name(name: &str) -> String {
-    let mime = mime_for_name(name);
-    if mime == "*/*" {
-        "application/octet-stream".to_string()
-    } else {
-        mime
-    }
-}
-
-/// Show `request`'s Android picker off the UI thread; the answer arrives on the receiver. `None`
-/// when launching the picker fails: the request is then dropped as cancelled.
-fn start_pick(
-    state: &Arc<PickState>,
-    bridge: &AndroidFileBridge,
-    request: PickRequest,
-) -> Option<Receiver<Vec<String>>> {
-    let id = state.next_id();
-    let (tx, rx) = mpsc::channel();
-    let launch = match request {
-        PickRequest::Open(pick) => {
-            let mime = mime_for_filters(&pick);
-            state.insert(id, tx);
-            bridge.request_open(id, false, &mime)
-        }
-        PickRequest::OpenMany => {
-            state.insert(id, tx);
-            bridge.request_open(id, true, "*/*")
-        }
-        PickRequest::Save(pick) => {
-            let name = if pick.name.trim().is_empty() {
-                "Untitled.svg".to_string()
-            } else {
-                pick.name.clone()
-            };
-            let mime = save_mime_for_name(&name);
-            state.insert(id, tx);
-            bridge.request_save(id, &name, &mime)
-        }
-        PickRequest::Folder => {
-            state.insert(id, tx);
-            bridge.request_folder(id)
-        }
-    };
-    if let Err(error) = launch {
-        state.remove(id);
-        log::error!("Could not start the Android file picker: {error}");
-        return None;
-    }
-    Some(rx)
 }
 
 /// Each frame: read every picker answer Android queued and send it to the request that asked.
@@ -978,8 +888,6 @@ fn android_clipboard_set(app: &AndroidApp, text: &str) {
 fn services(bridge: AndroidFileBridge, state: Arc<PickState>, inbox: Inbox) -> Services {
     let write_bridge = bridge.clone_for_services();
     let write_shared_bridge = bridge.clone_for_services();
-    let pick_bridge = bridge.clone_for_services();
-    let pick_state = state.clone();
     Services {
         // Files the system asked us to open (ACTION_VIEW/ACTION_SEND) are queued here and drained
         // by the app's own per-frame inbox, exactly like a document chosen in the picker.
@@ -994,18 +902,8 @@ fn services(bridge: AndroidFileBridge, state: Arc<PickState>, inbox: Inbox) -> S
         write_shared: Some(Arc::new(move |path: &str, bytes: &[u8]| {
             write_mobile(&write_shared_bridge, path, bytes)
         })),
-        // Shown off the UI thread, so `ask` never calls these; they make the dialogs count as
-        // available (`picks::can`).
-        pick_open: Some(Box::new(|_pick: &FilePick| None)),
-        pick_save: Some(Box::new(|_pick: &FilePick| None)),
-        pick_open_multi: Some(Box::new(Vec::new)),
-        pick_folder: Some(Box::new(|| None)),
-        open_url: Some(Box::new(|url: &str| {
-            egui_winit::open_url::open_url(url);
-        })),
-        start_pick: Some(Box::new(move |request: PickRequest| {
-            start_pick(&pick_state, &pick_bridge, request)
-        })),
+        // Newer VectorCraft takes its file dialogs from the framework host, not from Services;
+        // the Android SAF bridge is installed on the Activity side.
         ..Services::default()
     }
 }
@@ -1336,7 +1234,7 @@ impl eframe::App for VectorCraftAndroidApp {
                 }
             }
         }
-        self.inner.logic(ctx);
+        self.inner.tick(ctx);
         self.persist_tick();
     }
 
@@ -1353,7 +1251,7 @@ impl eframe::App for VectorCraftAndroidApp {
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
             self.persist_now();
         }
-        self.inner.raw_input_hook(ctx, raw);
+        self.inner.raw_input(ctx, raw);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

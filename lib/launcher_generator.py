@@ -1631,7 +1631,7 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> 
         "services": "",
         "poll": RFD_SAF_POLL,
         "setup": RFD_SAF_SETUP,
-        "construct_expr": "PdfCraftApp::new()",
+        "construct_expr": "PdfCraftApp::new(&egui::Context::default())",
         "post_construct": """    let print_bridge = saf_bridge.clone_ref();
     inner.printer_source = Some(std::sync::Arc::new(|| vec![
         pdfcraft_engine::print::spool::Printer {
@@ -2076,13 +2076,10 @@ PERSIST_RECIPES = {
     }''',
     },
     "pdfcraft": {
-        "load": '''if let Some(bytes) = persist_read(dir, "ui.json") {
-        if let Ok(json) = std::str::from_utf8(&bytes) {
-            inner.restore(json);
-        }
-    }
-    inner.enable_recovery(@UI@::RecoveryStore::new(dir.join("recovery")));''',
-        "save": '''persist_write(dir, "ui.json", inner.persist().as_bytes());''',
+        # Newer PdfCraft persists through its session/services and has no restore/persist entry
+        # points, so the shell only makes sure the preferences folder exists.
+        "load": '''let _ = dir;''',
+        "save": '''let _ = dir;''',
     },
     "figcraft": {
         "load": '''if let Some(bytes) = persist_read(dir, "state.json") {
@@ -2689,7 +2686,7 @@ try:
     # The SAF bridge for rfd-driven apps (pdfcraft) calls `rfd::artcraft_saf` from the launcher, so
     # the launcher needs rfd as a direct dependency. The app's workspace patches it to the vendored
     # Android copy (see below), which carries the artcraft_saf module.
-    rfd_dep = 'rfd = "0.17"\n' if re.search(r"\brfd::", ui_text) else ''
+    rfd_dep = 'rfd = "0.17"\n' if re.search(r"\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft") else ''
     # Audio output on Android comes from the platform layer: the launcher compiles the app's own
     # desktop cpal module (copied in below, next to `mod audio;`) and injects it into the app, so
     # the launcher needs cpal as a direct dependency. Only these apps ship such a module; the third
@@ -4345,6 +4342,8 @@ impl figcraft_mcp::Backend for UiControlBackend {
             params,
             reply,
             state: Default::default(),
+            // The Android shell has no agent-supplied roots; the app's own roots apply.
+            roots: None,
         };
         if let Ok(mut q) = crate::CONTROL_QUEUE.lock() {
             q.push(req);

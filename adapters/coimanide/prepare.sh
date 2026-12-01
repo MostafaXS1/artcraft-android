@@ -841,7 +841,10 @@ block = """        // The Android text bar (Cut/Copy/Paste/Delete) looks for a T
 # Any earlier version of this block goes: it is written once, in one shape.
 s = re.sub(r"\n        // The Android text bar \(Cut/Copy/Paste/Delete\).*?\n        \}\n", "\n", s, flags=re.S)
 
-anchor = "        paint(ui, &tab.session, &grid, &font, focused, rect);\n"
+anchor = "        paint(ui, &tab.session, &grid, &font, focused, rect, &parts);\n"
+if anchor not in s:
+    # Older upstream (before the selection parts were passed to the painter).
+    anchor = "        paint(ui, &tab.session, &grid, &font, focused, rect);\n"
 if anchor not in s:
     raise SystemExit("terminal.rs no longer paints the terminal grid")
 if "coiman_core::selection::set" not in s:
