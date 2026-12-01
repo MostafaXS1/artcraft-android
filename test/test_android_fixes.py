@@ -102,6 +102,14 @@ class TestAppCrashes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)
             (src / "Cargo.toml").write_text("[workspace]\n")
+            wasm_lib = src / "crates" / "craft-plugin-wasm" / "src" / "lib.rs"
+            wasm_lib.parent.mkdir(parents=True)
+            wasm_lib.write_text(
+                '#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]\n'
+                'mod native;\n'
+                '#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]\n'
+                'pub use native::screen::{ScreenSession, thread_stack_bytes as screen_thread_stack_bytes};\n'
+            )
             file_load = src / "crates" / "ui-egui" / "src" / "file_load.rs"
             file_load.parent.mkdir(parents=True)
             file_load.write_text(
@@ -121,6 +129,8 @@ class TestAppCrashes(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("pub struct ScreenSession", wasm_lib.read_text())
+            self.assertIn("pub fn screen_thread_stack_bytes", wasm_lib.read_text())
             self.assertIn('.name("file-load-picture".into()).stack_size(8 << 20)', file_load.read_text())
             self.assertIn('.name("file-load".into()).stack_size(8 << 20)', file_load.read_text())
             self.assertIn(".stack_size(8 << 20)", open_meshing.read_text())
@@ -194,6 +204,9 @@ class TestAppCrashes(unittest.TestCase):
         self.assertIn("Open Termux Folder...", prepare_sh)
         self.assertIn("Open Termux File...", prepare_sh)
         self.assertIn("translate_lsp_to_termux", prepare_sh)
+        self.assertIn('text = text[:-1] + r"""', prepare_sh)
+        solidcraft_lib = (ROOT / "adapters" / "solidcraft" / "src" / "lib.rs").read_text()
+        self.assertIn("std::sync::Mutex::new", solidcraft_lib)
 
 
 class TestBuildPatches(unittest.TestCase):

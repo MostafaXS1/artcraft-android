@@ -1298,7 +1298,7 @@ if "public String termuxStatus()" not in text:
     text = text.rstrip()
     if not text.endswith("}"):
         raise SystemExit("the SAF Activity template no longer ends with a class brace")
-    text = text[:-1] + """
+    text = text[:-1] + r"""
     /** One-line Termux bridge state (the shared status file carries it to the shim too). */
     public String termuxStatus() {
         return termuxBroker == null ? "" : termuxBroker.status();

@@ -1071,7 +1071,7 @@ where
         waker: Option<std::task::Waker>,
     }
     struct WorkerFuture<T> {
-        slot: Arc<Mutex<Slot<T>>>,
+        slot: Arc<std::sync::Mutex<Slot<T>>>,
     }
     impl<T> std::future::Future for WorkerFuture<T> {
         type Output = T;
@@ -1084,7 +1084,7 @@ where
             std::task::Poll::Pending
         }
     }
-    let slot = Arc::new(Mutex::new(Slot { value: None, waker: None }));
+    let slot = Arc::new(std::sync::Mutex::new(Slot { value: None, waker: None }));
     let worker_slot = Arc::clone(&slot);
     if let Err(err) = std::thread::Builder::new().name("saf-picker".into()).spawn(move || {
         let value = f();

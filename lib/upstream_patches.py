@@ -2443,6 +2443,35 @@ elif app == "solidcraft":
     if fix(
         "crates/craft-plugin-wasm/src/lib.rs",
         '#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))]\n'
+        'pub use native::screen::{ScreenSession, thread_stack_bytes as screen_thread_stack_bytes};\n',
+        '#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))]\n'
+        'pub use native::screen::{ScreenSession, thread_stack_bytes as screen_thread_stack_bytes};\n'
+        '#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android"))))]\n'
+        'pub struct ScreenSession {\n'
+        '    spec: craft_plugin::screen::ScreenSpec,\n'
+        '}\n'
+        '#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android"))))]\n'
+        'impl ScreenSession {\n'
+        '    pub fn start(_manifest: &Manifest, _component: &[u8], _file: Option<&std::path::Path>, _options: RuntimeOptions) -> Result<Self> {\n'
+        '        Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() })\n'
+        '    }\n'
+        '    pub fn spec(&self) -> &craft_plugin::screen::ScreenSpec {\n'
+        '        &self.spec\n'
+        '    }\n'
+        '    pub fn tick(&mut self, _now_ms: u64, _input: &[craft_plugin::screen::Input]) -> Result<Option<craft_plugin::screen::Frame>> {\n'
+        '        Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() })\n'
+        '    }\n'
+        '}\n'
+        '#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android"))))]\n'
+        'pub fn screen_thread_stack_bytes(_manifest: &Manifest, _options: RuntimeOptions) -> Result<usize> {\n'
+        '    Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() })\n'
+        '}\n',
+    ):
+        fixed.append("crates/craft-plugin-wasm/src/lib.rs (cfg android screen fallback)")
+
+    if fix(
+        "crates/craft-plugin-wasm/src/lib.rs",
+        '#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))]\n'
         'pub fn precompile(manifest: &Manifest, component: &[u8], options: RuntimeOptions) -> Result<bool> {\n'
         '    native::precompile(manifest, component, options)\n'
         '}\n',
