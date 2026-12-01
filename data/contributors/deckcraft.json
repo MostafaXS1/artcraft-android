@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "03365c2d7f5b26c26f96689a6b1a1778c8d789b4",
-  "head_date": "2026-11-29T21:39:11Z",
-  "commits": 2344,
+  "head": "7c5bbeda349105b332b4174e7177c07a95f97796",
+  "head_date": "2026-11-30T17:36:14Z",
+  "commits": 2653,
   "unattributed_commits": 27,
   "contributors": [
     {
@@ -24,14 +24,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 160,
-      "commits": 220,
-      "lines_added": 34103,
-      "lines_deleted": 87334,
+      "prs": 161,
+      "commits": 529,
+      "lines_added": 77774,
+      "lines_deleted": 137227,
       "binary_added": 5,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T10:17:45Z",
-      "last_commit": "2026-11-29T21:39:11Z"
+      "last_commit": "2026-11-30T17:36:14Z"
     },
     {
       "login": "aiongg",
@@ -1301,9 +1301,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 395,
-      "lines_added": 169224,
-      "lines_deleted": 10345
+      "commits": 588,
+      "lines_added": 178649,
+      "lines_deleted": 22331
     },
     {
       "id": "anysphere/cursor",

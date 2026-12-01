@@ -2504,19 +2504,6 @@
       "last_commit": "2026-10-14T08:02:08Z"
     },
     {
-      "login": "fanyzp",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 1,
-      "commits": 1,
-      "lines_added": 283,
-      "lines_deleted": 19,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-15T18:20:40Z",
-      "last_commit": "2026-10-15T18:20:40Z"
-    },
-    {
       "login": "GabrielePecchioli",
       "people_entry": false,
       "github_name": null,
@@ -3165,6 +3152,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-22T20:50:40Z",
       "last_commit": "2026-10-22T20:50:40Z"
+    },
+    {
+      "login": "t3z4",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 283,
+      "lines_deleted": 19,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-15T18:20:40Z",
+      "last_commit": "2026-10-15T18:20:40Z"
     },
     {
       "login": "Th4nat0s",

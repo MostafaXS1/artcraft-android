@@ -2140,19 +2140,6 @@
       "last_commit": "2026-10-11T07:34:15Z"
     },
     {
-      "login": "fanyzp",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 1,
-      "commits": 1,
-      "lines_added": 1228,
-      "lines_deleted": 20,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-21T06:09:30Z",
-      "last_commit": "2026-11-21T06:09:30Z"
-    },
-    {
       "login": "GabrielMatozo",
       "people_entry": false,
       "github_name": null,
@@ -2645,6 +2632,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-12T14:28:00Z",
       "last_commit": "2026-10-12T14:28:00Z"
+    },
+    {
+      "login": "t3z4",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 1228,
+      "lines_deleted": 20,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-21T06:09:30Z",
+      "last_commit": "2026-11-21T06:09:30Z"
     },
     {
       "login": "thiscallnet",
