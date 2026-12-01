@@ -97,7 +97,9 @@ else
             git clone --depth 1 --branch "$version" "$url" .
         else
             local archive="$WORK/$name.archive"
-            curl -fsSL --retry 3 -o "$archive" "$url"
+            # GitHub's CDN answers some downloads with a non-standard 618; curl only retries
+            # 5xx/429 by default, so ask it to retry every transient error.
+            curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$archive" "$url"
             if [[ -n "$expected_sha256" ]]; then
                 echo "$expected_sha256  $archive" | sha256sum -c - || { echo "ERROR: Checksum mismatch for $name" >&2; exit 1; }
             fi

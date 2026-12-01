@@ -2203,6 +2203,14 @@ elif app == "filmcraft":
 elif app == "vectorcraft":
     if fix("crates/render/src/images.rs", '#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]'):
         fixed.append("crates/render/src/images.rs (Android meminfo)")
+    # The Android MCP bridge names the control request type; the UI crate only imports it
+    # privately, so re-export it for the shell.
+    if fix(
+        "crates/ui-egui/src/lib.rs",
+        "use craft::automation::{ControlChannel, ControlRequest};",
+        "pub use craft::automation::{ControlChannel, ControlRequest};",
+    ):
+        fixed.append("crates/ui-egui/src/lib.rs (ControlRequest re-export for the Android MCP bridge)")
     fix_all("crates/render/src/images.rs", '#[cfg(any(target_os = "linux", test))]', '#[cfg(any(target_os = "linux", target_os = "android", test))]')
     fix("crates/render/src/images.rs", '#[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_os = "freebsd")))]', '#[cfg(not(any(target_os = "linux", target_os = "android", windows, target_os = "macos", target_os = "freebsd")))]')
     if fix(

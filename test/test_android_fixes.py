@@ -161,5 +161,11 @@ class TestBuildPatches(unittest.TestCase):
             self.assertEqual(offer.read_text(), before)
 
 
+    def test_ffmpeg_downloads_retry_transient_errors(self):
+        text = (ROOT / "lib" / "ffmpeg_android.sh").read_text()
+        self.assertIn("--retry-all-errors", text)
+        self.assertIn("--retry 5", text)
+
+
 if __name__ == "__main__":
     unittest.main()
