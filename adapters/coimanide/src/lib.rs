@@ -547,8 +547,49 @@ impl SafState {
     }
 }
 
-/// Install the launcher `rfd`'s Android backend calls for every (blocking) dialog.
+/// Install the launcher `rfd` and `coiman_ide::hooks::set_file_picker` call for file/folder dialogs.
 fn install_saf_launcher(bridge: saf::Bridge, state: Arc<SafState>) {
+    let hook_bridge = bridge.clone_ref();
+    let hook_state = Arc::clone(&state);
+    coiman_ide::hooks::set_file_picker(Box::new(move |request: &coiman_ide::hooks::PickRequest| {
+        let id = hook_state.next_id();
+        let is_termux = request
+            .title
+            .as_deref()
+            .is_some_and(|title| title.starts_with("termux:"));
+        let answer = match request.kind {
+            coiman_ide::hooks::PickKind::File if is_termux => {
+                hook_bridge.pick_termux_open_blocking(id, saf::PICK_TIMEOUT)
+            }
+            coiman_ide::hooks::PickKind::Folder if is_termux => {
+                hook_bridge.pick_termux_folder_blocking(id, saf::PICK_TIMEOUT)
+            }
+            coiman_ide::hooks::PickKind::File => {
+                hook_bridge.pick_open_blocking(id, false, saf::PICK_TIMEOUT)
+            }
+            coiman_ide::hooks::PickKind::Save => {
+                hook_bridge.pick_blocking(id, request.file_name.as_deref(), saf::PICK_TIMEOUT)
+            }
+            coiman_ide::hooks::PickKind::Folder => {
+                hook_bridge.pick_folder_blocking(id, saf::PICK_TIMEOUT)
+            }
+        };
+        match answer {
+            Ok(saf::PickAnswer::Paths(paths)) => {
+                let path = PathBuf::from(paths.into_iter().next()?);
+                if request.kind != coiman_ide::hooks::PickKind::Folder {
+                    hook_state.mirror.track(id, &path.to_string_lossy());
+                }
+                Some(path)
+            }
+            Ok(saf::PickAnswer::Cancelled) => None,
+            Err(error) => {
+                log::error!("Android file picker: {error}");
+                None
+            }
+        }
+    }));
+
     rfd::artcraft_saf::install_blocking(Arc::new(move |kind| {
         let id = state.next_id();
         let answer = match kind {
@@ -596,6 +637,7 @@ struct CoimanAndroidApp {
     /// app's per-frame poll drains. `intent_warmup` skips the first couple of frames so Coiman has
     /// finished restoring its own session, and goes negative if the host has no intent bridge.
     intent_warmup: i64,
+    last_termux_sync: Option<std::time::Instant>,
 }
 
 impl Drop for CoimanAndroidApp {
@@ -607,6 +649,13 @@ impl Drop for CoimanAndroidApp {
 impl eframe::App for CoimanAndroidApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.state.mirror.sync(&self.bridge);
+        if self
+            .last_termux_sync
+            .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(800))
+        {
+            self.last_termux_sync = Some(std::time::Instant::now());
+            self.bridge.sync_termux_mounts();
+        }
         watch_incoming(&self.bridge, ctx);
         drain_incoming(
             &self.bridge,
@@ -633,6 +682,7 @@ impl eframe::App for CoimanAndroidApp {
         apply_android_modifiers(&mut self.modifiers, raw);
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
             self.state.mirror.sync(&self.bridge);
+            self.bridge.sync_termux_mounts();
         }
     }
 
@@ -649,6 +699,7 @@ impl eframe::App for CoimanAndroidApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.state.mirror.sync(&self.bridge);
+        self.bridge.sync_termux_mounts();
     }
 }
 
@@ -793,6 +844,7 @@ fn android_main(android_app: AndroidApp) {
                 modifiers: egui::Modifiers::default(),
                 keyboard: Keyboard::new(),
                 intent_warmup: 2,
+                last_termux_sync: None,
                 bridge: app_bridge.clone_ref(),
             }))
         }),

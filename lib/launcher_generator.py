@@ -381,69 +381,8 @@ RFD_SAF_SETUP = '''
 SAF_RECIPES = {
     "designcraft": {
         "activity": "DesignCraftActivity",
-        "imports": "use designcraft_ui_egui::{ImportRequest, ImportedFile};\nuse std::collections::HashMap;\nuse std::sync::atomic::{AtomicU64, Ordering};\nuse std::sync::{Arc, Mutex};",
-        "state": '''
-pub type SafInbox = designcraft_ui_egui::Inbox;
-
-#[derive(Default)]
-pub struct SafState {
-    next_id: AtomicU64,
-    requests: Mutex<HashMap<u64, ImportRequest>>,
-    saves: Mutex<HashMap<u64, Vec<u8>>>,
-    mirror: saf::SaveMirror,
-}
-
-/// Pick a file (or a folder-free `open`) and block until the user answers. Safe because the SAF
-/// bridge makes a frame-thread wait non-blocking for the JVM callbacks (`NonblockingCallbacks`),
-/// and the pick has its own timeout. `None` on cancel or error. The path is the staged app-private
-/// copy DesignCraft reads.
-fn saf_pick_open(bridge: &saf::Bridge, state: &SafState) -> Option<String> {
-    let id = saf_next_id(state);
-    match bridge.pick_blocking(id, None, saf::PICK_TIMEOUT) {
-        Ok(saf::PickAnswer::Paths(paths)) => {
-            let path = paths.into_iter().next();
-            if let Some(path) = &path {
-                state.mirror.track(id, path);
-            }
-            path
-        }
-        Ok(saf::PickAnswer::Cancelled) => None,
-        Err(error) => {
-            log::error!("Android open picker: {error}");
-            None
-        }
-    }
-}
-
-/// Save dialog: the staged app-private destination, watched so the app's own write is mirrored to
-/// the chosen SAF document on the next frames (DesignCraft's file API is path-based). `None` on
-/// cancel.
-fn saf_pick_save(bridge: &saf::Bridge, state: &SafState, name: &str) -> Option<String> {
-    let id = saf_next_id(state);
-    match bridge.pick_blocking(id, Some(name), saf::PICK_TIMEOUT) {
-        Ok(saf::PickAnswer::Paths(paths)) => {
-            let path = paths.into_iter().next();
-            if let Some(path) = &path {
-                state.mirror.track(id, path);
-            }
-            path
-        }
-        Ok(saf::PickAnswer::Cancelled) => None,
-        Err(error) => {
-            log::error!("Android save picker: {error}");
-            None
-        }
-    }
-}
-
-pub fn saf_new_state() -> Arc<SafState> {
-    Arc::new(SafState::default())
-}
-
-fn saf_next_id(state: &SafState) -> u64 {
-    state.next_id.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
-}
-
+        "imports": SYNC_SAF_IMPORTS,
+        "state": SYNC_SAF_STATE + '''
 /// Write to the staged private path, then push it through SAF when it was a chosen save
 /// destination (a plain private path is a no-op commit).
 fn saf_write_and_commit(bridge: &saf::Bridge, path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -460,119 +399,22 @@ fn saf_write_and_commit(bridge: &saf::Bridge, path: &str, bytes: &[u8]) -> Resul
 }
 ''',
         "services": '''
-fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, inbox: SafInbox) -> Services {
-    let open_bridge = bridge.clone_ref();
-    let save_bridge = bridge.clone_ref();
+fn saf_services(bridge: saf::Bridge, _state: Arc<SafState>, _inbox: SafInbox) -> Services {
     let write_bridge = bridge.clone_ref();
-    let pick_open_bridge = bridge.clone_ref();
-    let pick_save_bridge = bridge.clone_ref();
-    let open_state = Arc::clone(&state);
-    let save_state = Arc::clone(&state);
-    let pick_open_state = Arc::clone(&state);
-    let pick_save_state = Arc::clone(&state);
+    // DesignCraft v0.22+ routes Open, Place, Save, Export and New Library through `craft-dialogs`
+    // (`rfd` + `show_file_dialogs`). Setting `open_async` or `download` enables the browser-download
+    // path where `ask_save` skips the dialog and passes bare relative names like `"Library.dclib"`
+    // directly to `atomic_write`, failing with `"Library.dclib is not writable"`.
     Services {
         read: Some(Box::new(|path: &str| std::fs::read(path).map_err(|error| format!("Could not read {path}: {error}")))),
         write: Some(Box::new(move |path: &str, bytes: &[u8]| saf_write_and_commit(&write_bridge, path, bytes))),
-        open_async: Some(Box::new(move |request: ImportRequest| {
-            let id = saf_next_id(&open_state);
-            open_state.requests.lock().unwrap_or_else(|error| error.into_inner()).insert(id, request);
-            if let Err(error) = open_bridge.request_open(id, false) {
-                log::error!("Could not start the Android open picker: {error}");
-                open_state.requests.lock().unwrap_or_else(|error| error.into_inner()).remove(&id);
-            }
-        })),
-        // DesignCraft's `DownloadFn` returns a `Result`, so report a picker that will not start
-        // instead of dropping the error (older sources returned `()` and only logged it).
-        download: Some(Box::new(move |name: &str, bytes: &[u8]| {
-            let id = saf_next_id(&save_state);
-            save_state.saves.lock().unwrap_or_else(|error| error.into_inner()).insert(id, bytes.to_vec());
-            if let Err(error) = save_bridge.request_save(id, name) {
-                log::error!("Could not start the Android save picker: {error}");
-                save_state.saves.lock().unwrap_or_else(|error| error.into_inner()).remove(&id);
-                return Err(error);
-            }
-            Ok(())
-        })),
-        inbox: Some(inbox),
+        open_in_background: true,
         ..Services::default()
     }
 }
 ''',
-        "poll": '''
-fn saf_poll(bridge: &saf::Bridge, state: &SafState, inbox: &SafInbox) {
-    for _ in 0..16 {
-        let raw = match bridge.poll() {
-            Ok(Some(raw)) => raw,
-            Ok(None) => break,
-            Err(error) => {
-                log::error!("Could not poll the Android file picker: {error}");
-                break;
-            }
-        };
-        let value: serde_json::Value = match serde_json::from_str(&raw) {
-            Ok(value) => value,
-            Err(error) => {
-                log::error!("Ignoring a malformed Android picker result ({error}): {raw}");
-                continue;
-            }
-        };
-        let Some(id) = value.get("id").and_then(serde_json::Value::as_u64) else { continue };
-        let kind = value.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
-        let status = value.get("status").and_then(serde_json::Value::as_str).unwrap_or("error");
-        match (kind, status) {
-            ("open", "ok") => {
-                let Some(request) = state.requests.lock().unwrap_or_else(|error| error.into_inner()).remove(&id) else { continue };
-                let paths: Vec<String> = value
-                    .get("paths")
-                    .and_then(serde_json::Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|entry| entry.as_str().map(str::to_owned))
-                    .collect();
-                for path in paths {
-                    match std::fs::read(&path) {
-                        Ok(bytes) => {
-                            let name = std::path::Path::new(&path)
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| "imported-file".to_owned());
-                            inbox.lock().unwrap_or_else(|error| error.into_inner()).push(ImportedFile { request: request.clone(), name, bytes });
-                        }
-                        Err(error) => log::error!("Could not read the picked file {path}: {error}"),
-                    }
-                }
-            }
-            ("save", "ok") => {
-                let bytes = state.saves.lock().unwrap_or_else(|error| error.into_inner()).remove(&id);
-                if let Some(bytes) = bytes {
-                    match value.get("path").and_then(serde_json::Value::as_str) {
-                        Some(path) => {
-                            if let Err(error) = saf_write_and_commit(bridge, path, &bytes) {
-                                log::error!("Could not write the saved file: {error}");
-                            }
-                        }
-                        None => log::error!("Android save picker returned no destination path"),
-                    }
-                }
-            }
-            ("open", "cancel") | ("save", "cancel") => {
-                state.requests.lock().unwrap_or_else(|error| error.into_inner()).remove(&id);
-                state.saves.lock().unwrap_or_else(|error| error.into_inner()).remove(&id);
-            }
-            _ => {
-                if let Some(message) = value.get("message").and_then(serde_json::Value::as_str) {
-                    log::error!("Android file picker error: {message}");
-                }
-                state.requests.lock().unwrap_or_else(|error| error.into_inner()).remove(&id);
-                state.saves.lock().unwrap_or_else(|error| error.into_inner()).remove(&id);
-            }
-        }
-    }
-    // A save through `pick_save` is written by the app itself to the staged path; push it to the
-    // chosen SAF document once the write lands.
-    state.mirror.sync(bridge);
-}
-''',
+        "setup": RFD_SAF_SETUP + "    let platform_services = saf_services(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state), saf_inbox.clone());\n",
+        "poll": RFD_SAF_POLL,
     },
     "deckcraft": {
         "activity": "DeckCraftActivity",
@@ -2686,7 +2528,7 @@ try:
     # The SAF bridge for rfd-driven apps (pdfcraft) calls `rfd::artcraft_saf` from the launcher, so
     # the launcher needs rfd as a direct dependency. The app's workspace patches it to the vendored
     # Android copy (see below), which carries the artcraft_saf module.
-    rfd_dep = 'rfd = "0.17"\n' if re.search(r"\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft") else ''
+    rfd_dep = 'rfd = "0.17"\n' if re.search(r"\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft", "designcraft") else ''
     # Audio output on Android comes from the platform layer: the launcher compiles the app's own
     # desktop cpal module (copied in below, next to `mod audio;`) and injects it into the app, so
     # the launcher needs cpal as a direct dependency. Only these apps ship such a module; the third
@@ -3629,6 +3471,12 @@ fn install_cadcraft_io() {
         intent_field = ""
         intent_init = ""
 
+    show_file_dialogs_hook = (
+        "        self.inner.show_file_dialogs(Some(&*frame));\n"
+        if app == "designcraft"
+        else ""
+    )
+
     topbar_modifier_hook = ""
     if app in ("designcraft", "wordcraft", "gridcraft", "deckcraft"):
         # The Shift/Ctrl/Alt buttons stand in for the soft keyboard: with a hardware keyboard
@@ -3932,7 +3780,7 @@ impl eframe::App for AndroidShell {{
         gpu_fallback::mark_ok();
         system_fonts::install_system_fonts(ui.ctx());
         {inner_ui}
-        mobile_text_bar::show_text_bar(ui.ctx());
+{show_file_dialogs_hook}        mobile_text_bar::show_text_bar(ui.ctx());
         if self.back_pending {{
             self.back_pending = false;
             // A back press was mapped onto Escape. If the app consumed that Escape (a dialog

@@ -361,13 +361,13 @@ if "crate::android_termux::tool_for" not in text:
     print("discovery.rs: quiet_command forwards Termux tools")
 
 text = servers.read_text()
-if "crate::android_termux::tool_for" not in text:
+if "crate::android_termux::probe_tool" not in text:
     probe_block = """    // Termux's bin directory belongs to another app (mode 700), so `is_file` can never see its
-    // tools. Treat the programs the shim forwards as installed: quiet_command routes them to
-    // Termux, and a missing package then produces Termux's "pkg install ..." hint.
+    // tools. Query Termux's PATH in a single cached batch command so language-server fallback
+    // (e.g. pyright -> basedpyright -> pylsp) only selects tools that are genuinely installed.
     #[cfg(target_os = "android")]
-    if let Some(tool) = crate::android_termux::tool_for(Path::new(name)) {
-        return Some(PathBuf::from(tool));
+    if let Some(tool) = crate::android_termux::probe_tool(name) {
+        return Some(tool);
     }
 """
     if "if let Some(found) = crate::platform::probed(name)" in text:
@@ -381,7 +381,38 @@ if "crate::android_termux::tool_for" not in text:
         raise SystemExit("which no longer has the expected shape")
     text = text.replace(old, new, 1)
     servers.write_text(text)
-    print("servers.rs: which sees Termux tools")
+    print("servers.rs: which probes Termux tools")
+
+# --- transport.rs: translate Termux workspace mirror paths/URIs cleanly before/after framing ---
+transport = root.parent / "language/lsp/transport.rs"
+if transport.exists():
+    ts = transport.read_text()
+    if "translate_lsp_to_termux" not in ts:
+        old_enc = "pub fn encode(msg: &Value) -> Vec<u8> {\n    let body = msg.to_string();"
+        new_enc = """pub fn encode(msg: &Value) -> Vec<u8> {
+    #[cfg(target_os = "android")]
+    let msg = &{
+        let mut cloned = msg.clone();
+        crate::android_termux::translate_lsp_to_termux(&mut cloned);
+        cloned
+    };
+    let body = msg.to_string();"""
+        if old_enc not in ts:
+            raise SystemExit("transport.rs encode no longer has the expected shape")
+        ts = ts.replace(old_enc, new_enc, 1)
+        old_dec = "    serde_json::from_slice(&body).map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))"
+        new_dec = """    serde_json::from_slice(&body)
+        .map(|mut v| {
+            #[cfg(target_os = "android")]
+            crate::android_termux::translate_lsp_from_termux(&mut v);
+            Some(v)
+        })
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))"""
+        if old_dec not in ts:
+            raise SystemExit("transport.rs read_message no longer has the expected shape")
+        ts = ts.replace(old_dec, new_dec, 1)
+        transport.write_text(ts)
+        print("transport.rs: LSP JSON-RPC URI translation enabled for Termux mounts")
 PY
 
 # Coiman draws desktop minimize/maximize/close buttons in its title bar. Android owns the window
@@ -996,6 +1027,138 @@ p.write_text(s)
 print(f"workbench.rs: {count} places now leave the caption buttons' space to the bar")
 PY
 
+# Expose explicit "Open Termux Folder..." and "Open Termux File..." options in the File menu,
+# Explorer empty view, and Welcome page so users can jump straight to com.termux storage.
+python3 - "$SRC_ABS/crates/coiman-ide/src/app/shell/workbench.rs" "$SRC_ABS/crates/coiman-ide/src/app/shell/welcome.rs" <<'PY'
+from pathlib import Path
+import sys
+
+wb_path, wc_path = Path(sys.argv[1]), Path(sys.argv[2])
+wb = wb_path.read_text()
+if "Open Termux Folder..." not in wb:
+    old_recent_var = "        let mut cmd = None;\n        let mut recent_click = None;\n"
+    new_recent_var = "        let mut cmd = None;\n        let mut recent_click = None;\n        let mut termux_open_file = false;\n        let mut termux_open_folder = false;\n"
+    old_menu = '                item(ui, "Open Folder...", Command::OpenFolder);\n'
+    new_menu = old_menu + '''                #[cfg(target_os = "android")]
+                if ui.button("Open Termux File...").clicked() {
+                    termux_open_file = true;
+                    ui.close();
+                }
+                #[cfg(target_os = "android")]
+                if ui.button("Open Termux Folder...").clicked() {
+                    termux_open_folder = true;
+                    ui.close();
+                }
+'''
+    old_recent_handle = '''        if let Some(click) = recent_click {
+            self.recent_click(click);
+        }'''
+    new_recent_handle = old_recent_handle + '''
+        #[cfg(target_os = "android")]
+        if termux_open_file {
+            if let Some(path) = crate::ui::file_dialog::FileDialog::new()
+                .set_title("termux:Open Termux File...")
+                .pick_file()
+            {
+                self.open_file(&path);
+            }
+        }
+        #[cfg(target_os = "android")]
+        if termux_open_folder {
+            if let Some(path) = crate::ui::file_dialog::FileDialog::new()
+                .set_title("termux:Open Termux Folder...")
+                .pick_folder()
+            {
+                self.dialog_chose("open_folder", &path);
+                self.open_folder(path);
+            }
+        }'''
+    if old_recent_var not in wb or old_menu not in wb or old_recent_handle not in wb:
+        raise SystemExit("workbench.rs File menu no longer has expected structure")
+    wb = (
+        wb.replace(old_recent_var, new_recent_var, 1)
+        .replace(old_menu, new_menu, 1)
+        .replace(old_recent_handle, new_recent_handle, 1)
+    )
+
+    old_exp = '''                if self.explorer.root.is_none()
+                    && ui.button("Open Folder").clicked()
+                    && let Some(path) = self.file_dialog("open_folder").pick_folder()
+                {
+                    self.dialog_chose("open_folder", &path);
+                    self.open_folder(path);
+                }'''
+    new_exp = old_exp + '''
+                #[cfg(target_os = "android")]
+                if self.explorer.root.is_none()
+                    && ui.button("Open Termux Folder").clicked()
+                    && let Some(path) = crate::ui::file_dialog::FileDialog::new()
+                        .set_title("termux:Open Termux Folder")
+                        .pick_folder()
+                {
+                    self.dialog_chose("open_folder", &path);
+                    self.open_folder(path);
+                }'''
+    if old_exp not in wb:
+        raise SystemExit("workbench.rs Explorer panel no longer has Open Folder button")
+    wb = wb.replace(old_exp, new_exp, 1)
+    wb_path.write_text(wb)
+    print("workbench.rs: added Open Termux Folder / File options")
+
+wc = wc_path.read_text()
+if "Open Termux Folder" not in wc:
+    old_init = "        let mut cmd = None;\n        let mut recent_click = None;\n"
+    new_init = "        let mut cmd = None;\n        let mut recent_click = None;\n        let mut termux_open_folder = false;\n        let mut termux_open_file = false;\n"
+    old_tiles_end = '''                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for (icon, title, line, k, c) in tiles {
+                            if tile(ui, tile_w, icon, title, line, &k) {
+                                cmd = Some(c);
+                            }
+                        }
+                    });'''
+    new_tiles_end = old_tiles_end + '''
+                    #[cfg(target_os = "android")]
+                    {
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            if ui.button("Open Termux Folder...").clicked() {
+                                termux_open_folder = true;
+                            }
+                            if ui.button("Open Termux File...").clicked() {
+                                termux_open_file = true;
+                            }
+                        });
+                    }'''
+    old_ret = "        if let Some(click) = recent_click {"
+    new_ret = '''        #[cfg(target_os = "android")]
+        if termux_open_folder {
+            if let Some(path) = crate::ui::file_dialog::FileDialog::new()
+                .set_title("termux:Open Termux Folder...")
+                .pick_folder()
+            {
+                self.dialog_chose("open_folder", &path);
+                self.open_folder(path);
+            }
+        }
+        #[cfg(target_os = "android")]
+        if termux_open_file {
+            if let Some(path) = crate::ui::file_dialog::FileDialog::new()
+                .set_title("termux:Open Termux File...")
+                .pick_file()
+            {
+                self.open_file(&path);
+            }
+        }
+        if let Some(click) = recent_click {'''
+    if old_init not in wc or old_tiles_end not in wc or old_ret not in wc:
+        raise SystemExit("welcome.rs no longer has the expected shape for Termux buttons")
+    wc = wc.replace(old_init, new_init, 1).replace(old_tiles_end, new_tiles_end, 1).replace(old_ret, new_ret, 1)
+    wc_path.write_text(wc)
+    print("welcome.rs: added Open Termux Folder / File buttons")
+PY
+
 # The themes the user has in VS Code, bundled with the app.
 #
 # Coiman's theme picker reads VS Code color themes (it has its own VS Code theme loader), and it
@@ -1089,9 +1252,33 @@ if "watchKeyboardHeight();" not in text:
         raise SystemExit("the SAF Activity template no longer installs the input view")
     text = text.replace(
         "        installInputView();\n",
-        "        installInputView();\n        watchKeyboardHeight();\n        extractThemes();\n",
+        "        installInputView();\n        watchKeyboardHeight();\n        extractThemes();\n        loadTermuxMounts();\n",
         1,
     )
+
+folder_anchor = """        if (requestCode == REQ_FOLDER) {
+            Uri tree = data.getData();
+            String path = tree == null ? null : treeToPath(tree);
+            if (path == null) {
+                enqueueError(id, kind, "Only folders on device storage can be opened");
+                return;
+            }"""
+folder_replacement = """        if (requestCode == REQ_FOLDER) {
+            Uri tree = data.getData();
+            if (tree != null && TERMUX_AUTHORITY.equals(tree.getAuthority())) {
+                persistPermission(tree, data);
+                io.execute(() -> openTermuxTree(id, tree));
+                return;
+            }
+            String path = tree == null ? null : treeToPath(tree);
+            if (path == null) {
+                enqueueError(id, kind, "Only folders on device storage or Termux can be opened");
+                return;
+            }"""
+if "TERMUX_AUTHORITY.equals(tree.getAuthority())" not in text:
+    if folder_anchor not in text:
+        raise SystemExit("the SAF Activity template no longer has the expected REQ_FOLDER branch")
+    text = text.replace(folder_anchor, folder_replacement, 1)
 
 destroy_anchor = "    protected void onDestroy() {\n        try {"
 if "termuxBroker.stop();" not in text:
@@ -1115,6 +1302,367 @@ if "public String termuxStatus()" not in text:
     /** One-line Termux bridge state (the shared status file carries it to the shim too). */
     public String termuxStatus() {
         return termuxBroker == null ? "" : termuxBroker.status();
+    }
+
+    private static final String TERMUX_AUTHORITY = "com.termux.documents";
+    private static final String TERMUX_HOME_DOC_ID = "/data/data/com.termux/files/home";
+
+    private static class TermuxMount {
+        final File mirrorRoot;
+        final String termuxRoot;
+        final Uri treeUri;
+        final String treeDocId;
+        final java.util.Map<String, String> dirDocIds = new java.util.HashMap<>();
+        final java.util.Map<String, TermuxEntry> files = new java.util.HashMap<>();
+        long lastPullMs = 0L;
+
+        TermuxMount(File mirrorRoot, String termuxRoot, Uri treeUri, String treeDocId) {
+            this.mirrorRoot = mirrorRoot;
+            this.termuxRoot = termuxRoot;
+            this.treeUri = treeUri;
+            this.treeDocId = treeDocId;
+            this.dirDocIds.put("", treeDocId);
+        }
+    }
+
+    private static class TermuxEntry {
+        Uri docUri;
+        String docId;
+        long localMtime;
+        long localSize;
+        long remoteMtime;
+        long remoteSize;
+
+        TermuxEntry(Uri docUri, String docId, long lm, long ls, long rm, long rs) {
+            this.docUri = docUri;
+            this.docId = docId;
+            this.localMtime = lm;
+            this.localSize = ls;
+            this.remoteMtime = rm;
+            this.remoteSize = rs;
+        }
+    }
+
+    private final java.util.Map<String, TermuxMount> termuxMounts = new java.util.LinkedHashMap<>();
+    private final java.util.concurrent.atomic.AtomicBoolean termuxSyncBusy =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    public void safRequestTermuxOpen(long id) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        intent.putExtra(
+                                DocumentsContract.EXTRA_INITIAL_URI,
+                                DocumentsContract.buildDocumentUri(TERMUX_AUTHORITY, TERMUX_HOME_DOC_ID));
+                    } catch (Throwable ignored) {
+                    }
+                }
+                requestIds.put(REQ_OPEN, id);
+                startActivityForResult(intent, REQ_OPEN);
+            } catch (Exception e) {
+                enqueueError(id, "open", e.toString());
+            }
+        });
+    }
+
+    public void safRequestTermuxFolder(long id) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        intent.putExtra(
+                                DocumentsContract.EXTRA_INITIAL_URI,
+                                DocumentsContract.buildDocumentUri(TERMUX_AUTHORITY, TERMUX_HOME_DOC_ID));
+                    } catch (Throwable ignored) {
+                    }
+                }
+                requestIds.put(REQ_FOLDER, id);
+                startActivityForResult(intent, REQ_FOLDER);
+            } catch (Exception e) {
+                enqueueError(id, "folder", e.toString());
+            }
+        });
+    }
+
+    private static boolean shouldSkipTermuxSubdir(String relPath, String name) {
+        if ("target".equals(name) || "node_modules".equals(name) || ".venv".equals(name)
+                || "__pycache__".equals(name) || ".gradle".equals(name)) {
+            return true;
+        }
+        return relPath.equals(".git/objects") || relPath.startsWith(".git/objects/");
+    }
+
+    private static boolean shouldSkipLocalPushDir(String name) {
+        return ".git".equals(name) || "target".equals(name) || "node_modules".equals(name)
+                || ".venv".equals(name) || "__pycache__".equals(name) || ".gradle".equals(name);
+    }
+
+    private static String termuxSlug(String termuxPath) {
+        String base = new File(termuxPath).getName();
+        if (base == null || base.isEmpty()) base = "termux";
+        String safe = base.replaceAll("[^A-Za-z0-9._-]", "_");
+        return safe + "-" + Integer.toHexString(termuxPath.hashCode());
+    }
+
+    private void openTermuxTree(long id, Uri tree) {
+        try {
+            String treeDocId = DocumentsContract.getTreeDocumentId(tree);
+            if (treeDocId == null || treeDocId.isEmpty()) {
+                enqueueError(id, "folder", "Could not resolve Termux folder path");
+                return;
+            }
+            String termuxRoot = treeDocId.startsWith("/") ? treeDocId : TERMUX_HOME_DOC_ID;
+            File mirrorRoot = new File(new File(getFilesDir(), "termux-workspaces"), termuxSlug(termuxRoot));
+            mirrorRoot.mkdirs();
+            TermuxMount mount = new TermuxMount(mirrorRoot, termuxRoot, tree, treeDocId);
+            pullTermuxSubtree(mount, "", treeDocId);
+            mount.lastPullMs = System.currentTimeMillis();
+            synchronized (termuxMounts) {
+                termuxMounts.put(mirrorRoot.getAbsolutePath(), mount);
+            }
+            writeTermuxMountsTsv();
+            JSONArray paths = new JSONArray();
+            paths.put(mirrorRoot.getAbsolutePath());
+            JSONObject result = base(id, "folder", "ok");
+            result.put("paths", paths);
+            results.offer(result.toString());
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to open Termux tree", t);
+            enqueueError(id, "folder", "Could not open Termux folder: " + t.getMessage());
+        }
+    }
+
+    private void writeTermuxMountsTsv() {
+        File reqDir = new File(getFilesDir(), "coiman-termux");
+        reqDir.mkdirs();
+        File mountsFile = new File(reqDir, "mounts.tsv");
+        StringBuilder sb = new StringBuilder();
+        synchronized (termuxMounts) {
+            for (TermuxMount m : termuxMounts.values()) {
+                sb.append(m.mirrorRoot.getAbsolutePath())
+                        .append('\t')
+                        .append(m.termuxRoot)
+                        .append('\t')
+                        .append(m.treeUri.toString())
+                        .append('\n');
+            }
+        }
+        try (FileOutputStream out = new FileOutputStream(mountsFile)) {
+            out.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            Log.w(TAG, "Could not write mounts.tsv", e);
+        }
+    }
+
+    private void loadTermuxMounts() {
+        File mountsFile = new File(new File(getFilesDir(), "coiman-termux"), "mounts.tsv");
+        if (!mountsFile.isFile()) return;
+        io.execute(() -> {
+            try {
+                byte[] bytes = java.nio.file.Files.readAllBytes(mountsFile.toPath());
+                String content = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+                for (String line : content.split("\\r?\\n")) {
+                    String[] parts = line.split("\\t");
+                    if (parts.length < 3) continue;
+                    File mirrorRoot = new File(parts[0]);
+                    String termuxRoot = parts[1];
+                    Uri tree = Uri.parse(parts[2]);
+                    String treeDocId = DocumentsContract.getTreeDocumentId(tree);
+                    if (treeDocId == null || treeDocId.isEmpty()) continue;
+                    TermuxMount mount = new TermuxMount(mirrorRoot, termuxRoot, tree, treeDocId);
+                    pullTermuxSubtree(mount, "", treeDocId);
+                    mount.lastPullMs = System.currentTimeMillis();
+                    synchronized (termuxMounts) {
+                        termuxMounts.put(mirrorRoot.getAbsolutePath(), mount);
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Could not restore Termux mounts", t);
+            }
+        });
+    }
+
+    private void pullTermuxSubtree(TermuxMount mount, String relPrefix, String parentDocId) {
+        ContentResolver resolver = getContentResolver();
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(mount.treeUri, parentDocId);
+        String[] proj = new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                DocumentsContract.Document.COLUMN_SIZE
+        };
+        try (Cursor c = resolver.query(childrenUri, proj, null, null, null)) {
+            if (c == null) return;
+            while (c.moveToNext()) {
+                String docId = c.getString(0);
+                String name = c.getString(1);
+                String mime = c.getString(2);
+                long remoteMtime = c.isNull(3) ? 0L : c.getLong(3);
+                long remoteSize = c.isNull(4) ? 0L : c.getLong(4);
+                if (docId == null || name == null) continue;
+                String rel = relPrefix.isEmpty() ? name : (relPrefix + "/" + name);
+                boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                if (isDir) {
+                    if (shouldSkipTermuxSubdir(rel, name)) continue;
+                    new File(mount.mirrorRoot, rel).mkdirs();
+                    mount.dirDocIds.put(rel, docId);
+                    pullTermuxSubtree(mount, rel, docId);
+                    continue;
+                }
+                if (remoteSize > 16L * 1024L * 1024L) continue;
+                File local = new File(mount.mirrorRoot, rel);
+                TermuxEntry prev = mount.files.get(rel);
+                // If local copy was modified by Coiman since last sync, let push overwrite remote.
+                if (prev != null && local.exists()
+                        && (local.lastModified() != prev.localMtime || local.length() != prev.localSize)) {
+                    continue;
+                }
+                if (prev != null && local.exists()
+                        && remoteMtime == prev.remoteMtime && remoteSize == prev.remoteSize) {
+                    continue;
+                }
+                Uri docUri = DocumentsContract.buildDocumentUriUsingTree(mount.treeUri, docId);
+                try {
+                    if (local.getParentFile() != null) local.getParentFile().mkdirs();
+                    try (InputStream in = resolver.openInputStream(docUri)) {
+                        if (in == null) continue;
+                        try (OutputStream out = new FileOutputStream(local)) {
+                            byte[] buf = new byte[64 * 1024];
+                            int n;
+                            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                        }
+                    }
+                    mount.files.put(rel, new TermuxEntry(
+                            docUri, docId, local.lastModified(), local.length(), remoteMtime, remoteSize));
+                } catch (Exception e) {
+                    Log.w(TAG, "Skipping unreadable Termux file " + rel + ": " + e.getMessage());
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not list Termux directory " + relPrefix + ": " + t.getMessage());
+        }
+    }
+
+    private String ensureTermuxDirDocId(TermuxMount mount, String relDir) throws Exception {
+        String existing = mount.dirDocIds.get(relDir);
+        if (existing != null) return existing;
+        int slash = relDir.lastIndexOf('/');
+        String parentRel = slash > 0 ? relDir.substring(0, slash) : "";
+        String name = slash > 0 ? relDir.substring(slash + 1) : relDir;
+        String parentDocId = ensureTermuxDirDocId(mount, parentRel);
+        Uri parentUri = DocumentsContract.buildDocumentUriUsingTree(mount.treeUri, parentDocId);
+        Uri created = DocumentsContract.createDocument(
+                getContentResolver(), parentUri, DocumentsContract.Document.MIME_TYPE_DIR, name);
+        if (created == null) throw new java.io.IOException("createDocument returned null for " + relDir);
+        String docId = DocumentsContract.getDocumentId(created);
+        mount.dirDocIds.put(relDir, docId);
+        return docId;
+    }
+
+    private void pushLocalChanges(TermuxMount mount, File dir, String relPrefix) {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        ContentResolver resolver = getContentResolver();
+        for (File child : children) {
+            String name = child.getName();
+            if (child.isDirectory()) {
+                if (shouldSkipLocalPushDir(name)) continue;
+                String rel = relPrefix.isEmpty() ? name : (relPrefix + "/" + name);
+                pushLocalChanges(mount, child, rel);
+                continue;
+            }
+            if (!child.isFile()) continue;
+            String rel = relPrefix.isEmpty() ? name : (relPrefix + "/" + name);
+            long lm = child.lastModified();
+            long ls = child.length();
+            TermuxEntry entry = mount.files.get(rel);
+            if (entry != null && lm == entry.localMtime && ls == entry.localSize) {
+                continue;
+            }
+            try {
+                Uri docUri = entry != null ? entry.docUri : null;
+                String docId = entry != null ? entry.docId : null;
+                if (docUri == null) {
+                    int slash = rel.lastIndexOf('/');
+                    String parentRel = slash > 0 ? rel.substring(0, slash) : "";
+                    String parentDocId = ensureTermuxDirDocId(mount, parentRel);
+                    Uri parentUri = DocumentsContract.buildDocumentUriUsingTree(mount.treeUri, parentDocId);
+                    docUri = DocumentsContract.createDocument(resolver, parentUri, mimeFor(name), name);
+                    if (docUri == null) continue;
+                    docId = DocumentsContract.getDocumentId(docUri);
+                }
+                OutputStream out = openSafOutputStream(docUri);
+                if (out == null) continue;
+                try (InputStream in = new FileInputStream(child); OutputStream target = out) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) != -1) target.write(buf, 0, n);
+                    target.flush();
+                }
+                long[] remoteMeta = queryDocStamp(docUri);
+                mount.files.put(rel, new TermuxEntry(docUri, docId, lm, ls, remoteMeta[0], remoteMeta[1]));
+            } catch (Exception e) {
+                Log.w(TAG, "Could not push " + rel + " to Termux: " + e.getMessage());
+            }
+        }
+    }
+
+    private long[] queryDocStamp(Uri docUri) {
+        String[] proj = new String[] {
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                DocumentsContract.Document.COLUMN_SIZE
+        };
+        try (Cursor c = getContentResolver().query(docUri, proj, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                return new long[] {
+                        c.isNull(0) ? 0L : c.getLong(0),
+                        c.isNull(1) ? 0L : c.getLong(1)
+                };
+            }
+        } catch (Throwable ignored) {
+        }
+        return new long[] { 0L, 0L };
+    }
+
+    public void syncTermuxMounts() {
+        boolean hasMounts;
+        synchronized (termuxMounts) {
+            hasMounts = !termuxMounts.isEmpty();
+        }
+        if (!hasMounts || !termuxSyncBusy.compareAndSet(false, true)) return;
+        io.execute(() -> {
+            try {
+                java.util.List<TermuxMount> snapshot;
+                synchronized (termuxMounts) {
+                    snapshot = new java.util.ArrayList<>(termuxMounts.values());
+                }
+                long now = System.currentTimeMillis();
+                for (TermuxMount mount : snapshot) {
+                    pushLocalChanges(mount, mount.mirrorRoot, "");
+                    if (now - mount.lastPullMs >= 2500L) {
+                        pullTermuxSubtree(mount, "", mount.treeDocId);
+                        mount.lastPullMs = System.currentTimeMillis();
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Termux mount sync failed", t);
+            } finally {
+                termuxSyncBusy.set(false);
+            }
+        });
     }
 
     /**

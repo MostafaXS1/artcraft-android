@@ -12,54 +12,58 @@ use std::sync::Mutex;
 const MODIFIER_FONT_BYTES: &[u8] = include_bytes!("modifier_symbols.ttf");
 const TOPBAR_SYMBOLS1_BYTES: &[u8] = include_bytes!("topbar_symbols1.ttf");
 const TOPBAR_SYMBOLS2_BYTES: &[u8] = include_bytes!("topbar_symbols2.ttf");
-static FONT_INSTALLED: AtomicBool = AtomicBool::new(false);
-
 fn ensure_modifier_fonts(ctx: &egui::Context) {
-    if FONT_INSTALLED.load(Ordering::Relaxed) {
+    let (has_mod, has_sym1, has_sym2) = ctx.fonts(|f| {
+        let data = &f.definitions().font_data;
+        (
+            data.contains_key("modifier-symbols"),
+            data.contains_key("topbar-symbols-1"),
+            data.contains_key("topbar-symbols-2"),
+        )
+    });
+    if has_mod && has_sym1 && has_sym2 {
         return;
     }
-    let already = ctx.fonts(|f| f.definitions().font_data.contains_key("modifier-symbols"));
-    if already {
-        FONT_INSTALLED.store(true, Ordering::Relaxed);
-        return;
-    }
-    ctx.add_font(egui::epaint::text::FontInsert::new(
-        "modifier-symbols",
-        egui::FontData::from_static(MODIFIER_FONT_BYTES),
-        vec![
-            egui::epaint::text::InsertFontFamily {
-                family: egui::FontFamily::Proportional,
-                priority: egui::epaint::text::FontPriority::Lowest,
-            },
-            egui::epaint::text::InsertFontFamily {
-                family: egui::FontFamily::Monospace,
-                priority: egui::epaint::text::FontPriority::Lowest,
-            },
-        ],
-    ));
-    // Tiny subsets (~3KB + ~7KB) containing only symbol glyphs (✂, ⎘, 📋, 🔍, ⌕) with zero
-    // Latin characters, so Highest ensures crisp monochrome icons instead of OS color emoji.
-    for (name, bytes) in [
-        ("topbar-symbols-1", TOPBAR_SYMBOLS1_BYTES),
-        ("topbar-symbols-2", TOPBAR_SYMBOLS2_BYTES),
-    ] {
+    if !has_mod {
         ctx.add_font(egui::epaint::text::FontInsert::new(
-            name,
-            egui::FontData::from_static(bytes),
+            "modifier-symbols",
+            egui::FontData::from_static(MODIFIER_FONT_BYTES),
             vec![
                 egui::epaint::text::InsertFontFamily {
                     family: egui::FontFamily::Proportional,
-                    priority: egui::epaint::text::FontPriority::Highest,
+                    priority: egui::epaint::text::FontPriority::Lowest,
                 },
                 egui::epaint::text::InsertFontFamily {
                     family: egui::FontFamily::Monospace,
-                    priority: egui::epaint::text::FontPriority::Highest,
+                    priority: egui::epaint::text::FontPriority::Lowest,
                 },
             ],
         ));
     }
+    // Tiny subsets (~3KB + ~7KB) containing only symbol glyphs (✂, ⎘, 📋, 🔍, ⌕) with zero
+    // Latin characters, so Highest ensures crisp monochrome icons instead of OS color emoji.
+    for (present, name, bytes) in [
+        (has_sym1, "topbar-symbols-1", TOPBAR_SYMBOLS1_BYTES),
+        (has_sym2, "topbar-symbols-2", TOPBAR_SYMBOLS2_BYTES),
+    ] {
+        if !present {
+            ctx.add_font(egui::epaint::text::FontInsert::new(
+                name,
+                egui::FontData::from_static(bytes),
+                vec![
+                    egui::epaint::text::InsertFontFamily {
+                        family: egui::FontFamily::Proportional,
+                        priority: egui::epaint::text::FontPriority::Highest,
+                    },
+                    egui::epaint::text::InsertFontFamily {
+                        family: egui::FontFamily::Monospace,
+                        priority: egui::epaint::text::FontPriority::Highest,
+                    },
+                ],
+            ));
+        }
+    }
     ctx.request_repaint();
-    FONT_INSTALLED.store(true, Ordering::Relaxed);
 }
 
 /// Whether a hardware keyboard is attached.

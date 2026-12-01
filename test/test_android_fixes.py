@@ -93,7 +93,37 @@ class TestAppCrashes(unittest.TestCase):
     def test_solidcraft_guards_opening_a_file(self):
         text = (ROOT / "adapters" / "solidcraft" / "src" / "lib.rs").read_text()
         self.assertIn("catch_unwind", text)
-        self.assertIn("open_path_with", text)
+        self.assertIn("open_path_async", text)
+        self.assertIn("RUST_MIN_STACK", text)
+        self.assertIn("pick_open_blocking_worker", text)
+        self.assertIn("Depth24PlusStencil8", text)
+
+    def test_solidcraft_worker_threads_use_8mib_stack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            (src / "Cargo.toml").write_text("[workspace]\n")
+            file_load = src / "crates" / "ui-egui" / "src" / "file_load.rs"
+            file_load.parent.mkdir(parents=True)
+            file_load.write_text(
+                '        let _ = std::thread::Builder::new().name("file-load-picture".into()).spawn(move || {\n'
+                '    let spawned = std::thread::Builder::new().name("file-load".into()).spawn(move || {\n'
+            )
+            open_meshing = src / "crates" / "ui-egui" / "src" / "open_meshing.rs"
+            open_meshing.write_text(
+                '        let spawned = threads()\n'
+                '            && std::thread::Builder::new()\n'
+                '                .name("open-meshing".into())\n'
+                '                .spawn(move || {\n'
+            )
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "upstream_patches.py"), str(src), "solidcraft", "SolidCraft"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('.name("file-load-picture".into()).stack_size(8 << 20)', file_load.read_text())
+            self.assertIn('.name("file-load".into()).stack_size(8 << 20)', file_load.read_text())
+            self.assertIn(".stack_size(8 << 20)", open_meshing.read_text())
 
     def test_lightcraft_opens_a_busy_library_unprotected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -107,6 +137,12 @@ class TestAppCrashes(unittest.TestCase):
                 "                return Err(LockError::InUse(owner));\n"
                 "            }\n"
             )
+            library = src / "crates" / "engine" / "src" / "library.rs"
+            library.parent.mkdir(parents=True)
+            library.write_text(
+                "fn unlocked_warning(lock: Option<&LibraryLock>) -> Option<String> {\n"
+                "    lock.filter(|l| !l.held()).map(|_| {\n"
+            )
             result = subprocess.run(
                 [sys.executable, str(ROOT / "lib" / "upstream_patches.py"), str(src), "lightcraft", "LightCraft"],
                 capture_output=True,
@@ -115,6 +151,25 @@ class TestAppCrashes(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('cfg(target_os = "android")', lock.read_text())
             self.assertIn("locked on Android", lock.read_text())
+            self.assertIn('if cfg!(target_os = "android")', library.read_text())
+
+    def test_tracedraw_modifier_fonts_reinstall_after_set_fonts(self):
+        text = (ROOT / "templates" / "android" / "topbar_modifiers.rs").read_text()
+        self.assertNotIn("static FONT_INSTALLED: AtomicBool", text)
+        self.assertIn('data.contains_key("modifier-symbols")', text)
+        self.assertIn('data.contains_key("topbar-symbols-1")', text)
+        self.assertIn('data.contains_key("topbar-symbols-2")', text)
+
+    def test_designcraft_uses_rfd_dialogs_and_no_download_service(self):
+        text = (ROOT / "lib" / "launcher_generator.py").read_text()
+        self.assertIn('rfd_dep = \'rfd = "0.17"\\n\' if re.search(r"\\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft", "designcraft")', text)
+        self.assertIn('self.inner.show_file_dialogs(Some(&*frame));', text)
+        # Ensure browser-download bypass (`download: Some(...)` / `open_async: Some(...)`) is removed from DesignCraft's SAF recipe.
+        dc_section = text.split('"designcraft": {', 1)[1].split('"deckcraft": {', 1)[0]
+        self.assertNotIn("download:", dc_section)
+        self.assertNotIn("open_async:", dc_section)
+        self.assertIn("RFD_SAF_SETUP", dc_section)
+        self.assertIn("RFD_SAF_POLL", dc_section)
 
     def test_coiman_defaults_home_and_prefix(self):
         text = (ROOT / "adapters" / "coimanide" / "shim" / "termux_shim.c").read_text()
@@ -122,6 +177,23 @@ class TestAppCrashes(unittest.TestCase):
         self.assertIn('export HOME=\\"${HOME:-', text)
         self.assertIn('export PREFIX=\\"${PREFIX:-', text)
         self.assertIn("safe.directory", text)
+        self.assertIn("core.filemode", text)
+        self.assertIn("mounts.tsv", text)
+        self.assertIn("stat -c", text)
+
+        tools_rs = (ROOT / "adapters" / "coimanide" / "patches" / "android_termux.rs").read_text()
+        self.assertIn("pub fn probe_tool(", tools_rs)
+        self.assertIn("translate_lsp_to_termux", tools_rs)
+
+        adapter_lib = (ROOT / "adapters" / "coimanide" / "src" / "lib.rs").read_text()
+        self.assertIn("coiman_ide::hooks::set_file_picker", adapter_lib)
+        self.assertIn("sync_termux_mounts", adapter_lib)
+
+        prepare_sh = (ROOT / "adapters" / "coimanide" / "prepare.sh").read_text()
+        self.assertIn("com.termux.documents", prepare_sh)
+        self.assertIn("Open Termux Folder...", prepare_sh)
+        self.assertIn("Open Termux File...", prepare_sh)
+        self.assertIn("translate_lsp_to_termux", prepare_sh)
 
 
 class TestBuildPatches(unittest.TestCase):

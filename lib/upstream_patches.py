@@ -490,6 +490,17 @@ elif app == "lightcraft":
     ):
         fixed.append("crates/catalog/src/lock.rs (Android: a busy library lock opens unprotected)")
     if fix(
+        "crates/engine/src/library.rs",
+        'fn unlocked_warning(lock: Option<&LibraryLock>) -> Option<String> {\n'
+        '    lock.filter(|l| !l.held()).map(|_| {\n',
+        'fn unlocked_warning(lock: Option<&LibraryLock>) -> Option<String> {\n'
+        '    if cfg!(target_os = "android") {\n'
+        '        return None;\n'
+        '    }\n'
+        '    lock.filter(|l| !l.held()).map(|_| {\n',
+    ):
+        fixed.append("crates/engine/src/library.rs (Android: suppress catalog.lock warning)")
+    if fix(
         "crates/ui-egui/src/region.rs",
         '/// Size of a slider drag\'s whole-frame draft when full size would be too slow (the CPU renders\n'
         '/// it, or full-size drafts of this drag went over [`DRAFT_BUDGET_MS`]), against the render at rest.\n'
@@ -2445,6 +2456,34 @@ elif app == "solidcraft":
         '}\n',
     ):
         fixed.append("crates/craft-plugin-wasm/src/lib.rs (cfg android precompile fallback)")
+
+    # Android Bionic threads default to 1 MiB stacks, while SolidCore B-Rep kernel algorithms
+    # recurse deeply and expect 8 MiB stacks (see crates/kernel/src/par.rs).
+    if fix(
+        "crates/ui-egui/src/file_load.rs",
+        '        let _ = std::thread::Builder::new().name("file-load-picture".into()).spawn(move || {',
+        '        let _ = std::thread::Builder::new().name("file-load-picture".into()).stack_size(8 << 20).spawn(move || {',
+    ):
+        fixed.append("crates/ui-egui/src/file_load.rs (8 MiB stack for file-load-picture)")
+    if fix(
+        "crates/ui-egui/src/file_load.rs",
+        '    let spawned = std::thread::Builder::new().name("file-load".into()).spawn(move || {',
+        '    let spawned = std::thread::Builder::new().name("file-load".into()).stack_size(8 << 20).spawn(move || {',
+    ):
+        fixed.append("crates/ui-egui/src/file_load.rs (8 MiB stack for file-load)")
+    if fix(
+        "crates/ui-egui/src/open_meshing.rs",
+        '        let spawned = threads()\n'
+        '            && std::thread::Builder::new()\n'
+        '                .name("open-meshing".into())\n'
+        '                .spawn(move || {',
+        '        let spawned = threads()\n'
+        '            && std::thread::Builder::new()\n'
+        '                .name("open-meshing".into())\n'
+        '                .stack_size(8 << 20)\n'
+        '                .spawn(move || {',
+    ):
+        fixed.append("crates/ui-egui/src/open_meshing.rs (8 MiB stack for open-meshing)")
 
 elif app == "notecraft":
     if fix(

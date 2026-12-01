@@ -217,6 +217,40 @@ impl Bridge {
             .map_err(|e| e.to_string())
     }
 
+    pub fn request_termux_open(&self, id: u64) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(&*activity, jni_str!("safRequestTermuxOpen"), jni_sig!("(J)V"), &[JValue::Long(id as i64)])?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn request_termux_folder(&self, id: u64) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(&*activity, jni_str!("safRequestTermuxFolder"), jni_sig!("(J)V"), &[JValue::Long(id as i64)])?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn sync_termux_mounts(&self) {
+        let _ = self.vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+            let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+            if let Err(err) = env.call_method(&*activity, jni_str!("syncTermuxMounts"), jni_sig!("()V"), &[]) {
+                env.exception_clear();
+                return Err(err);
+            }
+            Ok(())
+        });
+    }
+
     pub fn poll(&self) -> Result<Option<String>, String> {
         self.vm
             .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
@@ -372,6 +406,20 @@ impl Bridge {
     pub fn pick_open_blocking(&self, id: u64, multiple: bool, timeout: Duration) -> Result<PickAnswer, String> {
         let _nonblocking = NonblockingCallbacks::enable();
         self.request_open(id, multiple)?;
+        self.wait_answer(id, timeout)
+    }
+
+    /// Blocking file picker rooted at Termux's DocumentsProvider (`com.termux.documents`).
+    pub fn pick_termux_open_blocking(&self, id: u64, timeout: Duration) -> Result<PickAnswer, String> {
+        let _nonblocking = NonblockingCallbacks::enable();
+        self.request_termux_open(id)?;
+        self.wait_answer(id, timeout)
+    }
+
+    /// Blocking folder picker rooted at Termux's DocumentsProvider (`com.termux.documents`).
+    pub fn pick_termux_folder_blocking(&self, id: u64, timeout: Duration) -> Result<PickAnswer, String> {
+        let _nonblocking = NonblockingCallbacks::enable();
+        self.request_termux_folder(id)?;
         self.wait_answer(id, timeout)
     }
 
