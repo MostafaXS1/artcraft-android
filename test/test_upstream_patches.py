@@ -626,5 +626,69 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(res2.returncode, 0)
             self.assertEqual(res2.stdout.strip(), "")
 
+    def test_prowave_unclosed_match_arms_patch(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            main_rs = tmp_src / "crates" / "prowave-app" / "src" / "main.rs"
+            menus_rs = tmp_src / "crates" / "prowave-app" / "src" / "menus.rs"
+            main_rs.parent.mkdir(parents=True, exist_ok=True)
+            main_rs.write_text(
+                '        "tideswing" | "riptide" => {\n'
+                '            let kind = if kind == "riptide" {\n'
+                '                FxKind::FreqShift\n'
+                '            } else {\n'
+                '                FxKind::AutoPan\n'
+                '        "tideswing" | "riptide" | "breakwater" | "whitecap" => {\n'
+            )
+            menus_rs.write_text(
+                "/// Logic's default key commands for the entries this app implements.\n"
+                "\n"
+                "pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {\n"
+                "\n"
+                "pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {\n"
+                "    shortcut(label)\n"
+                "}\n"
+                "/// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`\n"
+                "/// has the others).\n"
+                "fn shortcut(label: &str) -> Option<KeyboardShortcut> {\n"
+                '        "Split at Playhead" => {\n'
+                '            crate::region_edit::can_split(p, &s.tracks) || crate::waterline::can_split(p, &s.tracks)\n'
+                '        "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),\n'
+            )
+            tracks_rs = tmp_src / "crates" / "prowave-app" / "src" / "tracks_area.rs"
+            tracks_rs.write_text(
+                "    ] {\n"
+                "        g.line_segment([at + a, at + b], stroke(c));\n"
+                "    }\n"
+                "fn draw_solo_tool(g: &Painter, at: Pos2, c: Color32) {}\n"
+                "        if i == 0 && v.tool == TrackTool::Marquee {\n"
+                "            draw_marquee_tool(g, icon_at, TEXT);\n"
+                "        if i == 0 && v.tool == TrackTool::Solo {\n"
+                "        }\n"
+                "            // The Marquee tool works on time, not on regions: they are not clicked or dragged.\n"
+                "            if v.tool == TrackTool::Marquee {\n"
+                "\n"
+                "            // Eddy: the loop's repeats, and the handle that drags them out of the region's right\n"
+            )
+
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "prowave", "ProWave"]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("crates/prowave-app/src/main.rs", res.stdout)
+            self.assertIn("crates/prowave-app/src/menus.rs", res.stdout)
+            self.assertIn("crates/prowave-app/src/tracks_area.rs", res.stdout)
+            self.assertIn("// Repaired duplicated arm header left open upstream", main_rs.read_text())
+            self.assertEqual(main_rs.read_text().count('"tideswing" | "riptide"'), 1)
+            self.assertEqual(menus_rs.read_text().count("pub(crate) fn shortcut("), 1)
+            self.assertEqual(menus_rs.read_text().count("\nfn shortcut("), 0)
+            self.assertEqual(menus_rs.read_text().count('"Split at Playhead"'), 1)
+            self.assertIn("        }\n", menus_rs.read_text())
+            self.assertIn("        } else if i == 0 && v.tool == TrackTool::Solo {\n", tracks_rs.read_text())
+            self.assertIn("            if v.tool == TrackTool::Marquee {\n                continue;\n            }\n", tracks_rs.read_text())
+
+            res2 = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res2.returncode, 0)
+            self.assertEqual(res2.stdout.strip(), "")
+
 if __name__ == "__main__":
     unittest.main()

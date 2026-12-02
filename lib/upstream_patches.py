@@ -2579,6 +2579,89 @@ elif app == "anicraft":
     ):
         fixed.append("src/test_movie.rs (IMEOutput storytold fields)")
 
+elif app == "prowave":
+    if fix(
+        "crates/prowave-app/src/main.rs",
+        '        "tideswing" | "riptide" => {\n'
+        '            let kind = if kind == "riptide" {\n'
+        '                FxKind::FreqShift\n'
+        '            } else {\n'
+        '                FxKind::AutoPan\n'
+        '        "tideswing" | "riptide" | "breakwater" | "whitecap" => {\n',
+        '        // Repaired duplicated arm header left open upstream\n'
+        '        "tideswing" | "riptide" | "breakwater" | "whitecap" => {\n',
+    ):
+        fixed.append("crates/prowave-app/src/main.rs (drop duplicate half-merged tideswing match arm)")
+    if fix(
+        "crates/prowave-app/src/menus.rs",
+        "/// Logic's default key commands for the entries this app implements.\n"
+        "\n"
+        "pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {\n"
+        "\n"
+        "pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {\n",
+        "// Repaired orphaned duplicate shortcut header left open upstream\n"
+        "pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {\n",
+    ):
+        fixed.append("crates/prowave-app/src/menus.rs (drop duplicate half-merged shortcut header)")
+    if fix(
+        "crates/prowave-app/src/menus.rs",
+        "/// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`\n"
+        "/// has the others).\n"
+        "fn shortcut(label: &str) -> Option<KeyboardShortcut> {\n",
+        "/// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`\n"
+        "/// has the others).\n"
+        "pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {\n",
+    ):
+        fixed.append("crates/prowave-app/src/menus.rs (make shortcut pub(crate))")
+    if fix(
+        "crates/prowave-app/src/menus.rs",
+        '        "Split at Playhead" => {\n'
+        '            crate::region_edit::can_split(p, &s.tracks) || crate::waterline::can_split(p, &s.tracks)\n'
+        '        "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),\n',
+        '        "Split at Playhead" => {\n'
+        '            crate::region_edit::can_split(p, &s.tracks) || crate::waterline::can_split(p, &s.tracks)\n'
+        '        }\n',
+    ):
+        fixed.append("crates/prowave-app/src/menus.rs (close Split at Playhead arm)")
+    if fix(
+        "crates/prowave-app/src/tracks_area.rs",
+        "    ] {\n"
+        "        g.line_segment([at + a, at + b], stroke(c));\n"
+        "    }\n"
+        "fn draw_solo_tool(g: &Painter, at: Pos2, c: Color32) {\n",
+        "    ] {\n"
+        "        g.line_segment([at + a, at + b], stroke(c));\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "fn draw_solo_tool(g: &Painter, at: Pos2, c: Color32) {\n",
+    ):
+        fixed.append("crates/prowave-app/src/tracks_area.rs (close draw_marquee_tool)")
+    if fix(
+        "crates/prowave-app/src/tracks_area.rs",
+        "        if i == 0 && v.tool == TrackTool::Marquee {\n"
+        "            draw_marquee_tool(g, icon_at, TEXT);\n"
+        "        if i == 0 && v.tool == TrackTool::Solo {\n",
+        "        if i == 0 && v.tool == TrackTool::Marquee {\n"
+        "            draw_marquee_tool(g, icon_at, TEXT);\n"
+        "        } else if i == 0 && v.tool == TrackTool::Solo {\n",
+    ):
+        fixed.append("crates/prowave-app/src/tracks_area.rs (close Marquee tool icon branch)")
+    if fix(
+        "crates/prowave-app/src/tracks_area.rs",
+        "            // The Marquee tool works on time, not on regions: they are not clicked or dragged.\n"
+        "            if v.tool == TrackTool::Marquee {\n"
+        "\n"
+        "            // Eddy: the loop's repeats, and the handle that drags them out of the region's right\n",
+        "            // The Marquee tool works on time, not on regions: they are not clicked or dragged.\n"
+        "            if v.tool == TrackTool::Marquee {\n"
+        "                continue;\n"
+        "            }\n"
+        "\n"
+        "            // Eddy: the loop's repeats, and the handle that drags them out of the region's right\n",
+    ):
+        fixed.append("crates/prowave-app/src/tracks_area.rs (close Marquee region skip)")
+
 
 if fixed:
     print(f"  Repaired upstream compile errors still present in {title}: {', '.join(fixed)}")

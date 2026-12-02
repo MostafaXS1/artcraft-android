@@ -29,6 +29,11 @@ class TestToolchain(unittest.TestCase):
         res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, f"needs_apk2 logic check failed: {res.stderr}")
 
+    def test_verify_apk_signature_supports_v3_and_signer1_formats(self):
+        with open(TOOLCHAIN_SCRIPT, "r") as fh:
+            text = fh.read()
+        self.assertIn("Signer #1|V[0-9.]+ Signer:", text)
+
 
 if __name__ == "__main__":
     unittest.main()

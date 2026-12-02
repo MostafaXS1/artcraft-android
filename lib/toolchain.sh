@@ -101,10 +101,10 @@ verify_apk_signature() {
     certs="$(apksigner verify --print-certs "$apk" 2>&1)" || {
         fail "The built APK $apk is not signed (apksigner: $certs). Check the signing key and ARTCRAFT_KEYSTORE_PASSWORD."
     }
-    if ! grep -q 'Signer #1' <<<"$certs"; then
+    if ! grep -Eq 'Signer #1|V[0-9.]+ Signer:' <<<"$certs"; then
         fail "The built APK $apk has no signing certificate. Check the signing key and ARTCRAFT_KEYSTORE_PASSWORD."
     fi
-    echo "Verified the APK signature: $(grep -m1 'Signer #1' <<<"$certs" | sed 's/^[[:space:]]*//')"
+    echo "Verified the APK signature: $(grep -Em1 'Signer #1|V[0-9.]+ Signer:' <<<"$certs" | sed 's/^[[:space:]]*//')"
 }
 
 # Prove the packaged APK really carries the Android file bridge the adapter declares. The
