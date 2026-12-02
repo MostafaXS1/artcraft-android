@@ -237,7 +237,9 @@ impl Drop for HumanMotionCraftAndroidApp {
 
 impl eframe::App for HumanMotionCraftAndroidApp {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.state.mirror.sync(&self.bridge);
+        if self.state.mirror.sync(&self.bridge) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
         self.inner.logic(ctx, frame);
     }
 

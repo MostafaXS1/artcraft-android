@@ -226,7 +226,9 @@ impl Drop for DiagramCraftApp {
 
 impl eframe::App for DiagramCraftApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.state.mirror.sync(&self.bridge);
+        if self.state.mirror.sync(&self.bridge) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
         watch_incoming(&self.bridge, ctx);
         if let Some(path) = drain_incoming(&self.bridge, &self.state, &mut self.intent_warmup) {
             // Store the path to load in the next ui() call when we have access to the frame

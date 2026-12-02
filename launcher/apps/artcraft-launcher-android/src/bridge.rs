@@ -15,6 +15,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+/// Error string returned by [`Bridge::install_apk`] when Android rejects an update because the
+/// installed APK was signed with a different key (for example pre-0.7.0 builds).
+pub const SIGNATURE_MISMATCH: &str = "signature_mismatch";
+
 use log::{debug, info, warn};
 use serde::{Deserialize, Serialize};
 
@@ -102,6 +106,7 @@ impl Bridge {
                 // The user has to allow installs from this app first; Java has opened that page.
                 Some("permission") => "Allow ArtCraft Launcher to install apps, then try again.".into(),
                 Some("aborted") => artcraft_launcher_core::protocol::INSTALL_CANCELLED.into(),
+                Some("signature_mismatch") => SIGNATURE_MISMATCH.into(),
                 Some(why) => why.to_string(),
                 None => "the install failed".into(),
             }),

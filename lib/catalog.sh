@@ -145,5 +145,10 @@ resolve_app_catalog() {
                 BUILD_SOURCE="v0.11.0"
             fi
             ;;
+        vectorcraft)
+            if [[ "$BUILD_SOURCE" == "stable" ]]; then
+                BUILD_SOURCE="v0.24.1"
+            fi
+            ;;
     esac
 }

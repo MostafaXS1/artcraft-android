@@ -575,8 +575,10 @@ mod saf {
     #[derive(Default)]
     struct Tracked {
         path: String,
-        /// Last-known stamp of every staged path already seen for this pick.
+        /// Last-committed stamp of every staged path already seen for this pick.
         stamps: HashMap<String, (u64, u64)>,
+        /// Changed files waiting for writes to settle (or retry backoff) before committing.
+        pending: HashMap<String, ((u64, u64), Instant)>,
         /// When the stem family was last listed. Listing every frame would read the whole staged
         /// directory 60 times a second; a sibling written by the app is still found within a frame
         /// or two.
@@ -585,12 +587,16 @@ mod saf {
 
     /// How often the staged directory is listed for new files sharing the tracked stem.
     const SCAN_INTERVAL: Duration = Duration::from_millis(200);
+    /// Quiet window before committing so mid-stream / chunked writes don't produce corrupt saves.
+    const SETTLE_DELAY: Duration = Duration::from_millis(200);
+    /// Backoff before retrying a transient SAF commit error.
+    const RETRY_DELAY: Duration = Duration::from_millis(1000);
 
     /// The stamp of a file that has only just been discovered. It differs from the stamp of any
-    /// file that exists (a missing file's stamp is `(0, 0)` too, but there is nothing to commit
-    /// then), so the first look at a newly discovered file counts as a change and it is
-    /// committed even when the app had already finished writing it.
-    const UNSEEN_STAMP: (u64, u64) = (0, 0);
+    /// file that exists (and `stamp.1 == 0` is skipped anyway), so the first look at a newly
+    /// discovered file counts as a change and it is committed even when the app had already
+    /// finished writing it.
+    const UNSEEN_STAMP: (u64, u64) = (u64::MAX, u64::MAX);
 
     impl SaveMirror {
         /// Watch `path` (a staged save or open destination) for writes.
@@ -610,46 +616,72 @@ mod saf {
             entries.insert(path.to_owned(), tracked);
         }
 
-        /// Commit every tracked file whose contents changed since the last sync.
-        pub fn sync(&self, bridge: &Bridge) {
+        /// Commit every settled tracked file whose contents changed since the last commit.
+        /// Returns `true` when at least one file is still waiting to settle or retry.
+        pub fn sync(&self, bridge: &Bridge) -> bool {
+            self.sync_inner(bridge, false)
+        }
+
+        /// Immediately commit every changed non-empty tracked file (used on focus loss / exit).
+        pub fn flush(&self, bridge: &Bridge) {
+            let _ = self.sync_inner(bridge, true);
+        }
+
+        fn sync_inner(&self, bridge: &Bridge, immediate: bool) -> bool {
             let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+            let now = Instant::now();
+            let mut waiting = false;
             for tracked in entries.values_mut() {
-                if tracked.scanned.is_none_or(|at| at.elapsed() >= SCAN_INTERVAL) {
+                if immediate || tracked.scanned.is_none_or(|at| at.elapsed() >= SCAN_INTERVAL) {
                     for candidate in family(&tracked.path) {
-                        // A file that appears beside the staged path *after* the pick is the
-                        // app's own write: the app adds or replaces the extension after the
-                        // picker returned (GridCraft's "Book" becomes "Book.xlsx"), so it
-                        // writes a sibling of the staged path. Adopt such a file with a
-                        // baseline that differs from any real stamp, so the change is noticed
-                        // right here: the file may already be fully written, and recording its
-                        // current stamp would make it look unchanged and leave the chosen
-                        // document empty.
-                        //
-                        // A sibling that already existed when the pick happened is in `stamps`
-                        // from `track` and keeps its real stamp, so it is never pushed into the
-                        // new document.
                         tracked.stamps.entry(candidate.clone()).or_insert(UNSEEN_STAMP);
                     }
-                    tracked.scanned = Some(Instant::now());
+                    tracked.scanned = Some(now);
                 }
                 let candidates: Vec<String> = tracked.stamps.keys().cloned().collect();
                 for candidate in candidates {
                     let stamp = file_stamp(&candidate);
-                    if tracked.stamps.get(&candidate) == Some(&stamp) {
+                    // An empty file is the staged placeholder or an in-progress truncate: never commit 0B.
+                    if stamp.1 == 0 {
+                        tracked.pending.remove(&candidate);
                         continue;
                     }
-                    tracked.stamps.insert(candidate.clone(), stamp);
-                    // An empty file is the staged copy the picker itself just created, not a write.
-                    if stamp.1 == 0 {
+                    if tracked.stamps.get(&candidate) == Some(&stamp) {
+                        tracked.pending.remove(&candidate);
                         continue;
+                    }
+                    if !immediate {
+                        let ready = match tracked.pending.get(&candidate) {
+                            Some(&(pending_stamp, ready_at)) if pending_stamp == stamp => now >= ready_at,
+                            _ => {
+                                tracked.pending.insert(candidate.clone(), (stamp, now + SETTLE_DELAY));
+                                false
+                            }
+                        };
+                        if !ready {
+                            waiting = true;
+                            continue;
+                        }
                     }
                     match bridge.commit(&candidate) {
-                        Ok(status) if status == "NONE" || status == "OK" => {}
-                        Ok(status) => log::error!("Could not save {candidate}: {status}"),
-                        Err(error) => log::error!("Could not save {candidate}: {error}"),
+                        Ok(status) if status == "NONE" || status == "OK" => {
+                            tracked.stamps.insert(candidate.clone(), stamp);
+                            tracked.pending.remove(&candidate);
+                        }
+                        Ok(status) => {
+                            log::error!("Could not save {candidate}: {status}");
+                            tracked.pending.insert(candidate, (stamp, now + RETRY_DELAY));
+                            waiting = true;
+                        }
+                        Err(error) => {
+                            log::error!("Could not save {candidate}: {error}");
+                            tracked.pending.insert(candidate, (stamp, now + RETRY_DELAY));
+                            waiting = true;
+                        }
                     }
                 }
             }
+            waiting
         }
     }
 
@@ -663,11 +695,12 @@ mod saf {
         let Ok(entries) = std::fs::read_dir(parent) else { return paths };
         for entry in entries.flatten() {
             let candidate = entry.path();
-            if candidate.file_stem().is_some_and(|other| other == stem)
-                && let Some(candidate) = candidate.to_str()
-                && candidate != path
-            {
-                paths.push(candidate.to_owned());
+            if candidate.file_stem().is_some_and(|other| other == stem) {
+                if let Some(candidate) = candidate.to_str() {
+                    if candidate != path {
+                        paths.push(candidate.to_owned());
+                    }
+                }
             }
         }
         paths

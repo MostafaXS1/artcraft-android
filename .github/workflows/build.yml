@@ -661,6 +661,13 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md --draft=false --prerelease=false
             gh release upload "$TAG" all-apks/*.apk --clobber
+          elif [ "$TAG" = "v0.7.2" ] && gh release view v0.7.1 >/dev/null 2>&1; then
+            while IFS= read -r asset; do
+              [ -n "$asset" ] && gh release delete-asset v0.7.1 "$asset" --yes || true
+            done < <(gh release view v0.7.1 --json assets --jq '.assets[].name')
+            gh release edit v0.7.1 --tag "$TAG" --title "$TAG" --target "$GITHUB_SHA" --notes-file release-notes.md --draft=false --prerelease=false --latest
+            gh release upload "$TAG" all-apks/*.apk --clobber
+            gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/v0.7.1" || true
           else
             gh release create "$TAG" all-apks/*.apk \
               --target "$GITHUB_SHA" \

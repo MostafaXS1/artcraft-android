@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.7.1 — 2026-12-02
+## v0.7.2 — 2026-12-02
 
 **Added**: More virtual buttons (`Undo/Redo/Cut/Copy/Paste/Find/Delete/Space`)
 **Added**: Toggling all virtual buttons with active press highlights and compact icon mode
@@ -13,6 +13,10 @@
 **Added**: Per-app categories and search result details in the Android launcher
 **Added**: Kinetic scrolling for the Hand (pan) tool in PDFCraft
 **Added**: Browse folder picker button for the Dictionaries folder in WordCraft
+**Fixed**: Saving 0 B or corrupted files across apps when overwriting documents or committing staged exports
+**Fixed**: SolidCraft crashing when loading designs due to Android thread-local key limits
+**Fixed**: ArtCraft Launcher failing app updates with a signature mismatch error (automatically prompts clean replacement)
+**Fixed**: VectorCraft missing icons (restored VectorCraft v0.24.1 UI)
 **Fixed**: SolidCraft crashing when opening designs
 **Fixed**: LightCraft showing a library lock popup on launch
 **Fixed**: DesignCraft failing with a read-only library error when exporting or saving

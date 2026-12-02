@@ -216,7 +216,7 @@ impl SafState {
     }
 }
 
-fn saf_poll(bridge: &saf::Bridge, state: &SafState) {
+fn saf_poll(bridge: &saf::Bridge, state: &SafState) -> bool {
     for _ in 0..16 {
         let raw = match bridge.poll() {
             Ok(Some(raw)) => raw,
@@ -244,7 +244,7 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState) {
         }
         rfd::artcraft_saf::deliver(id, paths);
     }
-    state.mirror.sync(bridge);
+    state.mirror.sync(bridge)
 }
 
 fn install_saf_launcher(bridge: saf::Bridge, state: Arc<SafState>) {
@@ -365,7 +365,9 @@ impl Drop for AniCraftAndroidApp {
 
 impl EframeApp for AniCraftAndroidApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        saf_poll(&self.bridge, &self.state);
+        if saf_poll(&self.bridge, &self.state) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
         watch_incoming(&self.bridge, ctx);
         drain_incoming(&mut self.inner, &self.bridge, &self.state, &mut self.intent_warmup);
     }
@@ -385,7 +387,7 @@ impl EframeApp for AniCraftAndroidApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.state.mirror.sync(&self.bridge);
+        self.state.mirror.flush(&self.bridge);
     }
 }
 

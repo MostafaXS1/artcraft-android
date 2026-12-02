@@ -283,7 +283,9 @@ impl Drop for FieldCraftAndroidApp {
 
 impl eframe::App for FieldCraftAndroidApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.state.mirror.sync(&self.bridge);
+        if self.state.mirror.sync(&self.bridge) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
         if self.intent_warmup > 0 {
             self.intent_warmup -= 1;
         } else if self.intent_warmup == 0 {
@@ -313,7 +315,7 @@ impl eframe::App for FieldCraftAndroidApp {
         ensure_screen_rect(&self.app, ctx, raw);
         apply_android_modifiers(&mut self.modifiers, raw);
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
-            self.state.mirror.sync(&self.bridge);
+            self.state.mirror.flush(&self.bridge);
         }
     }
 
@@ -325,7 +327,7 @@ impl eframe::App for FieldCraftAndroidApp {
     }
 
     fn on_exit(&mut self) {
-        self.state.mirror.sync(&self.bridge);
+        self.state.mirror.flush(&self.bridge);
     }
 }
 

@@ -292,12 +292,12 @@ fn saf_folder_path(bridge: &saf::Bridge, state: &SafState) -> Option<String> {
 }
 '''
 SYNC_SAF_POLL = '''
-fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) {
-    state.mirror.sync(bridge);
+fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
+    state.mirror.sync(bridge)
 }
 '''
 RFD_SAF_POLL = '''
-fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) {
+fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
     for _ in 0..16 {
         let raw = match bridge.poll() {
             Ok(Some(raw)) => raw,
@@ -331,7 +331,7 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) {
         }
         rfd::artcraft_saf::deliver(id, paths);
     }
-    state.mirror.sync(bridge);
+    state.mirror.sync(bridge)
 }
 '''
 RFD_SAF_SETUP = '''
@@ -533,7 +533,7 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, inbox: SafInbox) -> S
 }
 ''',
         "poll": '''
-fn saf_poll(bridge: &saf::Bridge, state: &SafState, inbox: &SafInbox) {
+fn saf_poll(bridge: &saf::Bridge, state: &SafState, inbox: &SafInbox) -> bool {
     for _ in 0..16 {
         let raw = match bridge.poll() {
             Ok(Some(raw)) => raw,
@@ -607,7 +607,7 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState, inbox: &SafInbox) {
     }
     // A save through `pick_save` is written by the app itself to the staged path; push it to the
     // chosen SAF document once the write lands.
-    state.mirror.sync(bridge);
+    state.mirror.sync(bridge)
 }
 ''',
     },
@@ -791,7 +791,7 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, inbox: SafInbox) -> S
 }
 ''',
         "poll": '''
-fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) {
+fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
     for _ in 0..16 {
         let raw = match bridge.poll() {
             Ok(Some(raw)) => raw,
@@ -868,7 +868,7 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) {
     }
     // A save through `pick_save` is written by the app itself to the staged path; push it to the
     // chosen SAF document once the write lands.
-    state.mirror.sync(bridge);
+    state.mirror.sync(bridge)
 }
 ''',
     },
@@ -1104,12 +1104,12 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, inbox: SafInbox) -> S
 }
 ''',
         "poll": '''
-fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) {
+fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
     // Picker answers are consumed by the dialog's worker thread (`wait_answer_worker`), never here:
     // both would `poll()` the same queue and the frame could steal the answer the dialog is waiting
     // for. The frame only mirrors a finished path-based save to its chosen SAF document, once the
     // engine has written the staged file.
-    state.mirror.sync(bridge);
+    state.mirror.sync(bridge)
 }
 ''',
     },
@@ -2212,7 +2212,7 @@ PERSIST_METHODS = r'''
         if let Some(dir) = self.persist.clone() {
             persist_save(&mut self.inner, &dir);
         }
-        self.saf_state.mirror.sync(&self.saf_bridge);
+        self.saf_state.mirror.flush(&self.saf_bridge);
     }
 '''
 
@@ -3363,11 +3363,13 @@ fn install_cadcraft_io() {
         saf_new_init = ", saf_bridge, saf_state, saf_inbox"
         saf_poll_method = '''
     /// Drain any finished Android file-picker requests and hand the results to the app.
-    fn poll_file_picker(&mut self) {
-        saf_poll(&self.saf_bridge, &self.saf_state, &self.saf_inbox);
+    fn poll_file_picker(&mut self, ctx: &egui::Context) {
+        if saf_poll(&self.saf_bridge, &self.saf_state, &self.saf_inbox) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
     }
 '''
-        saf_logic_poll = "        self.poll_file_picker();\n"
+        saf_logic_poll = "        self.poll_file_picker(ctx);\n"
         # Open documents the system handed us (ACTION_VIEW/ACTION_SEND). The Activity stages each
         # file off the UI thread and queues its private path; wait a couple of frames so the app has
         # finished its own start-up, then open one per frame exactly like a picked file.

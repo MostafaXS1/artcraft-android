@@ -877,8 +877,10 @@ mod saf {
     #[derive(Default)]
     struct Tracked {
         path: String,
-        /// Last-known stamp of every staged path already seen for this pick.
+        /// Last-committed stamp of every staged path already seen for this pick.
         stamps: HashMap<String, (u64, u64)>,
+        /// Changed files waiting for writes to settle (or retry backoff) before committing.
+        pending: HashMap<String, ((u64, u64), Instant)>,
         /// When the stem family was last listed. Listing every frame would read the whole staged
         /// directory 60 times a second; a sibling written by the app is still found within a frame
         /// or two.
@@ -887,12 +889,13 @@ mod saf {
 
     /// How often the staged directory is listed for new files sharing the tracked stem.
     const SCAN_INTERVAL: Duration = Duration::from_millis(200);
+    /// Quiet window before committing so mid-stream / chunked writes don't produce corrupt saves.
+    const SETTLE_DELAY: Duration = Duration::from_millis(200);
+    /// Backoff before retrying a transient SAF commit error.
+    const RETRY_DELAY: Duration = Duration::from_millis(1000);
 
-    /// The stamp of a file that has only just been discovered. It differs from the stamp of any
-    /// file that exists (a missing file's stamp is `(0, 0)` too, but there is nothing to commit
-    /// then), so the first look at a newly discovered file counts as a change and it is
-    /// committed even when the app had already finished writing it.
-    const UNSEEN_STAMP: (u64, u64) = (0, 0);
+    /// The stamp of a file that has only just been discovered.
+    const UNSEEN_STAMP: (u64, u64) = (u64::MAX, u64::MAX);
 
     impl SaveMirror {
         /// Watch `path` (a staged save or open destination) for writes.
@@ -912,46 +915,71 @@ mod saf {
             entries.insert(path.to_owned(), tracked);
         }
 
-        /// Commit every tracked file whose contents changed since the last sync.
-        pub fn sync(&self, bridge: &Bridge) {
+        /// Commit every settled tracked file whose contents changed since the last commit.
+        /// Returns `true` when at least one file is still waiting to settle or retry.
+        pub fn sync(&self, bridge: &Bridge) -> bool {
+            self.sync_inner(bridge, false)
+        }
+
+        /// Immediately commit every changed non-empty tracked file (used on focus loss / exit).
+        pub fn flush(&self, bridge: &Bridge) {
+            let _ = self.sync_inner(bridge, true);
+        }
+
+        fn sync_inner(&self, bridge: &Bridge, immediate: bool) -> bool {
             let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+            let now = Instant::now();
+            let mut waiting = false;
             for tracked in entries.values_mut() {
-                if tracked.scanned.is_none_or(|at| at.elapsed() >= SCAN_INTERVAL) {
+                if immediate || tracked.scanned.is_none_or(|at| at.elapsed() >= SCAN_INTERVAL) {
                     for candidate in family(&tracked.path) {
-                        // A file that appears beside the staged path *after* the pick is the
-                        // app's own write: the app adds or replaces the extension after the
-                        // picker returned (GridCraft's "Book" becomes "Book.xlsx"), so it
-                        // writes a sibling of the staged path. Adopt such a file with a
-                        // baseline that differs from any real stamp, so the change is noticed
-                        // right here: the file may already be fully written, and recording its
-                        // current stamp would make it look unchanged and leave the chosen
-                        // document empty.
-                        //
-                        // A sibling that already existed when the pick happened is in `stamps`
-                        // from `track` and keeps its real stamp, so it is never pushed into the
-                        // new document.
                         tracked.stamps.entry(candidate.clone()).or_insert(UNSEEN_STAMP);
                     }
-                    tracked.scanned = Some(Instant::now());
+                    tracked.scanned = Some(now);
                 }
                 let candidates: Vec<String> = tracked.stamps.keys().cloned().collect();
                 for candidate in candidates {
                     let stamp = file_stamp(&candidate);
-                    if tracked.stamps.get(&candidate) == Some(&stamp) {
+                    if stamp.1 == 0 {
+                        tracked.pending.remove(&candidate);
                         continue;
                     }
-                    tracked.stamps.insert(candidate.clone(), stamp);
-                    // An empty file is the staged copy the picker itself just created, not a write.
-                    if stamp.1 == 0 {
+                    if tracked.stamps.get(&candidate) == Some(&stamp) {
+                        tracked.pending.remove(&candidate);
                         continue;
+                    }
+                    if !immediate {
+                        let ready = match tracked.pending.get(&candidate) {
+                            Some(&(pending_stamp, ready_at)) if pending_stamp == stamp => now >= ready_at,
+                            _ => {
+                                tracked.pending.insert(candidate.clone(), (stamp, now + SETTLE_DELAY));
+                                false
+                            }
+                        };
+                        if !ready {
+                            waiting = true;
+                            continue;
+                        }
                     }
                     match bridge.commit(&candidate) {
-                        Ok(status) if status == "NONE" || status == "OK" => {}
-                        Ok(status) => log::error!("Could not save {candidate}: {status}"),
-                        Err(error) => log::error!("Could not save {candidate}: {error}"),
+                        Ok(status) if status == "NONE" || status == "OK" => {
+                            tracked.stamps.insert(candidate.clone(), stamp);
+                            tracked.pending.remove(&candidate);
+                        }
+                        Ok(status) => {
+                            log::error!("Could not save {candidate}: {status}");
+                            tracked.pending.insert(candidate, (stamp, now + RETRY_DELAY));
+                            waiting = true;
+                        }
+                        Err(error) => {
+                            log::error!("Could not save {candidate}: {error}");
+                            tracked.pending.insert(candidate, (stamp, now + RETRY_DELAY));
+                            waiting = true;
+                        }
                     }
                 }
             }
+            waiting
         }
     }
 
@@ -1199,8 +1227,8 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> 
     }
 }
 
-fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) {
-    state.mirror.sync(bridge);
+fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
+    state.mirror.sync(bridge)
 }
 
 /// On-device input diagnostics (reported through `adb logcat`).
@@ -1468,8 +1496,10 @@ impl AndroidShell {
     }
 
     /// Drain any finished Android file-picker requests and hand the results to the app.
-    fn poll_file_picker(&mut self) {
-        saf_poll(&self.saf_bridge, &self.saf_state, &self.saf_inbox);
+    fn poll_file_picker(&mut self, ctx: &egui::Context) {
+        if saf_poll(&self.saf_bridge, &self.saf_state, &self.saf_inbox) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
     }
 
     fn open_incoming(&mut self, path: &str) {
@@ -1554,7 +1584,7 @@ impl AndroidShell {
         if let Some(dir) = self.persist.clone() {
             persist_save(&mut self.inner, &dir);
         }
-        self.saf_state.mirror.sync(&self.saf_bridge);
+        self.saf_state.mirror.flush(&self.saf_bridge);
     }
 
     /// Keep the system-bar icon contrast on the app's active theme: egui's light/dark choice is
@@ -1666,7 +1696,7 @@ impl eframe::App for AndroidShell {
         }
         self.watch_incoming(ctx);
         self.poll_incoming_files();
-        self.poll_file_picker();
+        self.poll_file_picker(ctx);
         self.persist_tick();
         let _ = frame;
         self.inner.logic(ctx);
@@ -1742,6 +1772,11 @@ fn android_main(android_app: android_activity::AndroidApp) {
             .with_max_level(log::LevelFilter::Info)
             .with_tag("com.artcraft.solidcraft"),
     );
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("SolidCraft panic: {info}");
+        default_hook(info);
+    }));
     log::info!("{ARTCRAFT_ANDROID_SHELL_MARKER} ready ({})", saf::SAF_MARKER);
     apply_immersive_fullscreen(&android_app);
     egui_winit::android_activity::set_activity(android_app.activity_as_ptr());

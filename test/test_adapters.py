@@ -184,10 +184,8 @@ class TestAdapters(unittest.TestCase):
             / "VectorCraftActivity.java"
         ).read_text()
 
-        # Folder picker must be wired to vcRequestFolder instead of returning None. Newer
-        # VectorCraft takes its dialogs from the framework host, so the shell exposes the
-        # bridge method and the Activity answers it (no Services::start_pick call any more).
-        self.assertIn("fn request_folder(", vc_lib)
+        # Folder picker must be wired to vcRequestFolder instead of returning None
+        self.assertIn("PickRequest::Folder =>", vc_lib)
         self.assertIn('jni_str!("vcRequestFolder")', vc_lib)
         self.assertNotIn("PickRequest::Folder => return None", vc_lib)
 

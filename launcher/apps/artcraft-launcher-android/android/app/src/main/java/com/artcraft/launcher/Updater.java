@@ -329,10 +329,29 @@ final class Updater {
                     answerBridge(false, "aborted");
                 } else {
                     String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                    answerBridge(false, "failed: " + (msg == null ? "the installer refused it" : msg));
+                    if (isSignatureMismatch(status, msg)) {
+                        answerBridge(false, "signature_mismatch");
+                    } else {
+                        answerBridge(false, "failed: " + (msg == null ? "the installer refused it" : msg));
+                    }
                 }
             }
         }, new IntentFilter(APP_INSTALL_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    private static boolean isSignatureMismatch(int status, String msg) {
+        if (msg != null) {
+            String lower = msg.toLowerCase(java.util.Locale.US);
+            if (lower.contains("downgrade") || lower.contains("no_matching_abis")) {
+                return false;
+            }
+            if (lower.contains("signatures do not match")
+                    || lower.contains("update_incompatible")
+                    || lower.contains("inconsistent_certificates")) {
+                return true;
+            }
+        }
+        return status == PackageInstaller.STATUS_FAILURE_CONFLICT;
     }
 
     /** Answers the waiting bridge request, once. */

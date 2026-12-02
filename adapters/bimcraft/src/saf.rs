@@ -374,37 +374,126 @@ pub fn picker_paths(value: &serde_json::Value) -> Vec<String> {
 /// storage, so later saves to the same path sync too.
 #[derive(Default)]
 pub struct SaveMirror {
-    entries: Mutex<HashMap<String, (u64, u64)>>,
+    entries: std::sync::Mutex<std::collections::HashMap<String, Tracked>>,
 }
+
+#[derive(Default)]
+struct Tracked {
+    path: String,
+    stamps: std::collections::HashMap<String, (u64, u64)>,
+    pending: std::collections::HashMap<String, ((u64, u64), std::time::Instant)>,
+    scanned: Option<std::time::Instant>,
+}
+
+const SCAN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
+const SETTLE_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1000);
+const UNSEEN_STAMP: (u64, u64) = (u64::MAX, u64::MAX);
 
 impl SaveMirror {
     /// Watch `path` (a staged save or open destination) for writes.
     pub fn track(&self, _id: u64, path: &str) {
-        let (mtime, size) = file_stamp(path);
         let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
-        entries.entry(path.to_owned()).or_insert((mtime, size));
+        if let Some(existing) = entries.get_mut(path) {
+            for candidate in family(path) {
+                existing.stamps.entry(candidate.clone()).or_insert_with(|| file_stamp(&candidate));
+            }
+            return;
+        }
+        let mut tracked = Tracked { path: path.to_owned(), ..Tracked::default() };
+        for candidate in family(path) {
+            tracked.stamps.insert(candidate.clone(), file_stamp(&candidate));
+        }
+        tracked.scanned = Some(std::time::Instant::now());
+        entries.insert(path.to_owned(), tracked);
     }
 
-    /// Commit every tracked file whose contents changed since the last sync.
-    pub fn sync(&self, bridge: &Bridge) {
+    /// Commit every settled tracked file whose contents changed since the last commit.
+    /// Returns `true` when at least one file is still waiting to settle or retry.
+    pub fn sync(&self, bridge: &Bridge) -> bool {
+        self.sync_inner(bridge, false)
+    }
+
+    /// Immediately commit every changed non-empty tracked file (used on focus loss / exit).
+    pub fn flush(&self, bridge: &Bridge) {
+        let _ = self.sync_inner(bridge, true);
+    }
+
+    fn sync_inner(&self, bridge: &Bridge, immediate: bool) -> bool {
         let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
-        for (path, (mtime, size)) in entries.iter_mut() {
-            let (now_mtime, now_size) = file_stamp(path);
-            if (now_mtime, now_size) == (*mtime, *size) {
-                continue;
+        let now = std::time::Instant::now();
+        let mut waiting = false;
+        for tracked in entries.values_mut() {
+            if immediate || tracked.scanned.is_none_or(|at| at.elapsed() >= SCAN_INTERVAL) {
+                for candidate in family(&tracked.path) {
+                    tracked.stamps.entry(candidate.clone()).or_insert(UNSEEN_STAMP);
+                }
+                tracked.scanned = Some(now);
             }
-            *mtime = now_mtime;
-            *size = now_size;
-            if now_size == 0 {
-                continue;
+            let candidates: Vec<String> = tracked.stamps.keys().cloned().collect();
+            for candidate in candidates {
+                let stamp = file_stamp(&candidate);
+                if stamp.1 == 0 {
+                    tracked.pending.remove(&candidate);
+                    continue;
+                }
+                if tracked.stamps.get(&candidate) == Some(&stamp) {
+                    tracked.pending.remove(&candidate);
+                    continue;
+                }
+                if !immediate {
+                    let ready = match tracked.pending.get(&candidate) {
+                        Some(&(pending_stamp, ready_at)) if pending_stamp == stamp => now >= ready_at,
+                        _ => {
+                            tracked.pending.insert(candidate.clone(), (stamp, now + SETTLE_DELAY));
+                            false
+                        }
+                    };
+                    if !ready {
+                        waiting = true;
+                        continue;
+                    }
+                }
+                match bridge.commit(&candidate) {
+                    Ok(status) if status == "NONE" || status == "OK" => {
+                        tracked.stamps.insert(candidate.clone(), stamp);
+                        tracked.pending.remove(&candidate);
+                    }
+                    Ok(status) => {
+                        log::error!("Could not save {candidate}: {status}");
+                        tracked.pending.insert(candidate, (stamp, now + RETRY_DELAY));
+                        waiting = true;
+                    }
+                    Err(error) => {
+                        log::error!("Could not save {candidate}: {error}");
+                        tracked.pending.insert(candidate, (stamp, now + RETRY_DELAY));
+                        waiting = true;
+                    }
+                }
             }
-            match bridge.commit(path) {
-                Ok(status) if status == "NONE" || status == "OK" => {}
-                Ok(status) => log::error!("Could not save {path}: {status}"),
-                Err(error) => log::error!("Could not save {path}: {error}"),
+        }
+        waiting
+    }
+}
+
+fn family(path: &str) -> Vec<String> {
+    let mut paths = vec![path.to_owned()];
+    let staged = std::path::Path::new(path);
+    let (Some(parent), Some(stem)) = (staged.parent(), staged.file_stem()) else {
+        return paths;
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else { return paths };
+    for entry in entries.flatten() {
+        let candidate = entry.path();
+        if candidate.file_stem().is_some_and(|other| other == stem) {
+            if let Some(candidate) = candidate.to_str() {
+                if candidate != path {
+                    paths.push(candidate.to_owned());
+                }
             }
         }
     }
+    paths
 }
 
 fn file_stamp(path: &str) -> (u64, u64) {

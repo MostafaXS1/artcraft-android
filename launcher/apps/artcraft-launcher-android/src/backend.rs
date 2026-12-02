@@ -24,7 +24,7 @@ use artcraft_launcher_native::http::{self, Fetched, Http, Stop, Transfer};
 use artcraft_launcher_native::paths::Paths;
 use artcraft_launcher_native::screenshots;
 
-use crate::bridge::Bridge;
+use crate::bridge::{Bridge, SIGNATURE_MISMATCH};
 use crate::catalog::{self, SUITE_ANDROID};
 
 /// The platform the launcher runs on.
@@ -798,7 +798,32 @@ fn install(shared: &Shared, bridge: &Bridge, http: Option<&Http>, app_id: &str) 
             shared.emit(Event::Progress { app: app_id.to_string(), phase: JobPhase::Installing });
             bridge.notify(&notify_id, &format!("Installing {app_name}"), "Confirm the system prompt to finish.", "downloads", None, true);
             let package = catalog::package_for(app_id);
-            match bridge.install_apk(&package, &dest, INSTALL_TIMEOUT) {
+            let outcome = match bridge.install_apk(&package, &dest, INSTALL_TIMEOUT) {
+                Err(why) if why == SIGNATURE_MISMATCH => {
+                    // Older releases (such as v0.6.0 and earlier) used a different signing key.
+                    // Android forbids an in-place upgrade across keys, so prompt an uninstall and
+                    // immediately install the already-downloaded APK once removed.
+                    bridge.notify(
+                        &notify_id,
+                        &format!("Replace {app_name} to update"),
+                        "Existing install uses an older signing key. Confirm uninstall to continue.",
+                        "downloads",
+                        None,
+                        true,
+                    );
+                    match bridge.uninstall(&package, INSTALL_TIMEOUT) {
+                        Ok(true) => {
+                            shared.redetect.store(true, Ordering::SeqCst);
+                            bridge.notify(&notify_id, &format!("Installing {app_name}"), "Confirm the system prompt to finish.", "downloads", None, true);
+                            bridge.install_apk(&package, &dest, INSTALL_TIMEOUT)
+                        }
+                        Ok(false) => Err(INSTALL_CANCELLED.into()),
+                        Err(why) => Err(format!("Installed version uses a different signing key; uninstall it first ({why}).")),
+                    }
+                }
+                other => other,
+            };
+            match outcome {
                 Ok(()) => {
                     let _ = std::fs::remove_file(&dest);
                     shared.redetect.store(true, Ordering::SeqCst);

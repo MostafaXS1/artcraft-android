@@ -1313,13 +1313,25 @@ public final class CapsuleCraftActivity extends NativeActivity {
                 Log.e(TAG, "safCommit refusing non-content URI: " + uri);
                 return "ERROR: Only content:// URIs are supported for SAF commit";
             }
-            OutputStream out = openSafOutputStream(uri);
-            if (out == null) return "ERROR: Android document provider did not open an output stream";
-            try (InputStream in = new FileInputStream(new File(path)); OutputStream target = out) {
-                byte[] buffer = new byte[64 * 1024];
-                int count;
-                while ((count = in.read(buffer)) != -1) target.write(buffer, 0, count);
-                target.flush();
+            File srcFile = new File(path);
+            if (!srcFile.isFile()) {
+                return "ERROR: Staged file does not exist: " + path;
+            }
+            // Open staged source before truncating destination URI so missing files cannot wipe to 0B.
+            try (InputStream in = new FileInputStream(srcFile)) {
+                OutputStream out = openSafOutputStream(uri);
+                if (out == null) return "ERROR: Android document provider did not open an output stream";
+                try (OutputStream target = out) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    long total = 0;
+                    while ((count = in.read(buffer)) != -1) {
+                        target.write(buffer, 0, count);
+                        total += count;
+                    }
+                    target.flush();
+                    Log.i(TAG, "Committed " + total + " bytes from " + path + " to " + uri);
+                }
             }
             return "OK";
         } catch (Exception e) {
@@ -1332,18 +1344,58 @@ public final class CapsuleCraftActivity extends NativeActivity {
         ContentResolver resolver = getContentResolver();
         // Try truncating modes first ("t" = truncate, not text) so overwriting with a smaller
         // file does not leave stale trailing bytes from the previous contents.
-        for (String mode : new String[] {"wt", "rwt", "w"}) {
+        String[] modes = new String[] {"wt", "rwt", "w"};
+        for (int i = 0; i < modes.length; i++) {
+            String mode = modes[i];
+            boolean isLast = (i == modes.length - 1);
             try {
-                OutputStream out = resolver.openOutputStream(uri, mode);
-                if (out != null) return out;
-            } catch (IllegalArgumentException | UnsupportedOperationException | java.io.FileNotFoundException e) {
-                if ("w".equals(mode)) throw e;
+                android.content.res.AssetFileDescriptor afd = resolver.openAssetFileDescriptor(uri, mode);
+                if (afd != null) {
+                    java.io.FileOutputStream fos = afd.createOutputStream();
+                    if (!mode.contains("t")) {
+                        try {
+                            fos.getChannel().truncate(0);
+                        } catch (Exception ignored) { }
+                    }
+                    final java.io.FileDescriptor fd = fos.getFD();
+                    return new java.io.FilterOutputStream(fos) {
+                        @Override
+                        public void write(byte[] b, int off, int len) throws java.io.IOException {
+                            out.write(b, off, len);
+                        }
+                        @Override
+                        public void close() throws java.io.IOException {
+                            try {
+                                out.flush();
+                            } finally {
+                                try {
+                                    fd.sync();
+                                } catch (Exception ignored) { }
+                                try {
+                                    out.close();
+                                } finally {
+                                    try { afd.close(); } catch (Exception ignored) { }
+                                }
+                            }
+                        }
+                    };
+                }
+            } catch (IllegalArgumentException | UnsupportedOperationException | SecurityException | java.io.IOException e) {
+                if (isLast) {
+                    OutputStream direct = resolver.openOutputStream(uri, mode);
+                    if (direct != null) return direct;
+                    if (e instanceof java.io.FileNotFoundException) {
+                        throw (java.io.FileNotFoundException) e;
+                    }
+                    java.io.FileNotFoundException wrapped = new java.io.FileNotFoundException(e.getMessage());
+                    wrapped.initCause(e);
+                    throw wrapped;
+                }
             }
         }
         return null;
     }
 
-    /** The staged path's stem, ignoring any extension: {@code …/media/Book.xlsx} → {@code …/media/Book}. */
     private static String stagedStem(String path) {
         File file = new File(path);
         String name = file.getName();
@@ -1353,19 +1405,32 @@ public final class CapsuleCraftActivity extends NativeActivity {
         return parent == null ? stem : new File(parent, stem).getAbsolutePath();
     }
 
-    /** The remembered URI of a staged path whose extension the app rewrote, if there is one. */
     private String uriForSibling(String path) {
         String stem = stagedStem(path);
+        File target = new File(path);
+        File targetParent = target.getParentFile();
+        String targetName = target.getName();
+        String fallback = null;
         try {
             for (Map.Entry<String, ?> entry : getSharedPreferences(PREFS, MODE_PRIVATE).getAll().entrySet()) {
                 if (!entry.getKey().startsWith("uri:") || !(entry.getValue() instanceof String uriText)) continue;
                 String staged = entry.getKey().substring("uri:".length());
-                if (stagedStem(staged).equals(stem)) return uriText;
+                if (staged.equals(stem)) return uriText;
+                if (fallback == null && stagedStem(staged).equals(stem)) {
+                    fallback = uriText;
+                    continue;
+                }
+                File stagedFile = new File(staged);
+                File stagedParent = stagedFile.getParentFile();
+                boolean sameParent = targetParent == null ? stagedParent == null : targetParent.equals(stagedParent);
+                if (fallback == null && sameParent && targetName.startsWith(stagedFile.getName() + ".")) {
+                    fallback = uriText;
+                }
             }
         } catch (Exception e) {
             Log.w(TAG, "Could not look up a staged document", e);
         }
-        return null;
+        return fallback;
     }
 
     /**

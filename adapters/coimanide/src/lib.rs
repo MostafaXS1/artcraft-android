@@ -649,7 +649,9 @@ impl Drop for CoimanAndroidApp {
 
 impl eframe::App for CoimanAndroidApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.state.mirror.sync(&self.bridge);
+        if self.state.mirror.sync(&self.bridge) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
         if self
             .last_termux_sync
             .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(800))
@@ -683,7 +685,7 @@ impl eframe::App for CoimanAndroidApp {
         // business now.
         apply_android_modifiers(&mut self.modifiers, raw);
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
-            self.state.mirror.sync(&self.bridge);
+            self.state.mirror.flush(&self.bridge);
             self.bridge.sync_termux_mounts();
             coiman_core::android_termux::sync_mounts_blocking();
         }
@@ -701,7 +703,7 @@ impl eframe::App for CoimanAndroidApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.state.mirror.sync(&self.bridge);
+        self.state.mirror.flush(&self.bridge);
         self.bridge.sync_termux_mounts();
         coiman_core::android_termux::sync_mounts_blocking();
     }

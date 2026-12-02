@@ -260,5 +260,58 @@ class TestBuildPatches(unittest.TestCase):
         self.assertIn("--retry 5", text)
 
 
+class TestSafCommitAndMirror(unittest.TestCase):
+    def test_saf_commit_validates_source_and_truncates_safely(self):
+        java_files = [
+            ROOT / "templates" / "android" / "SafActivity.java",
+            ROOT / "templates" / "android" / "__CLASS__.java",
+            *sorted((ROOT / "adapters").glob("*/java/com/artcraft/*/*Activity.java")),
+        ]
+        for path in java_files:
+            text = path.read_text()
+            self.assertIn("if (!srcFile.isFile())", text, path)
+            self.assertIn("try (InputStream in = new FileInputStream(srcFile))", text, path)
+            self.assertLess(
+                text.index("try (InputStream in = new FileInputStream(srcFile))"),
+                text.index("OutputStream out = openSafOutputStream(uri)"),
+                f"openSafOutputStream must run after FileInputStream opens in {path}",
+            )
+            self.assertIn("fos.getChannel().truncate(0)", text, path)
+            self.assertIn("fd.sync()", text, path)
+
+    def test_save_mirrors_have_settle_flush_and_family(self):
+        rust_files = [
+            ROOT / "templates" / "android" / "saf_bridge.rs",
+            ROOT / "adapters" / "solidcraft" / "src" / "lib.rs",
+            *sorted((ROOT / "adapters").glob("*/src/saf.rs")),
+        ]
+        for path in rust_files:
+            text = path.read_text()
+            self.assertIn("SETTLE_DELAY", text, path)
+            self.assertIn("pub fn flush(", text, path)
+            self.assertIn("fn family(", text, path)
+            self.assertIn("Ok(status) if status == \"NONE\" || status == \"OK\" => {", text, path)
+
+
+class TestSolidCraftAndSignatureFixes(unittest.TestCase):
+    def test_solidcraft_wraps_pthread_keys(self):
+        c_src = (ROOT / "adapters" / "solidcraft" / "tls_keys_wrap.c").read_text()
+        build_rs = (ROOT / "adapters" / "solidcraft" / "build.rs").read_text()
+        self.assertIn("__wrap_pthread_key_create", c_src)
+        self.assertIn("MAX_VKEYS", c_src)
+        self.assertIn("--wrap={sym}", build_rs)
+
+    def test_launcher_recovers_from_signature_mismatch(self):
+        updater = (
+            ROOT / "launcher" / "apps" / "artcraft-launcher-android"
+            / "android" / "app" / "src" / "main" / "java" / "com" / "artcraft" / "launcher" / "Updater.java"
+        ).read_text()
+        bridge = (ROOT / "launcher" / "apps" / "artcraft-launcher-android" / "src" / "bridge.rs").read_text()
+        backend = (ROOT / "launcher" / "apps" / "artcraft-launcher-android" / "src" / "backend.rs").read_text()
+        self.assertIn("signature_mismatch", updater)
+        self.assertIn("SIGNATURE_MISMATCH", bridge)
+        self.assertIn("SIGNATURE_MISMATCH", backend)
+
+
 if __name__ == "__main__":
     unittest.main()

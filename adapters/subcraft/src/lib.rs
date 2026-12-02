@@ -441,7 +441,9 @@ impl eframe::App for SubCraftAndroidApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Commit any staged save destination the app rewrote before the app runs, and deliver files
         // the system handed us through the app's own picker queue.
-        self.state.mirror.sync(&self.bridge);
+        if self.state.mirror.sync(&self.bridge) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
         watch_incoming(&self.bridge, ctx);
         drain_incoming(&self.bridge, &self.state, &mut self.intent_warmup);
     }
@@ -452,7 +454,7 @@ impl eframe::App for SubCraftAndroidApp {
         ensure_screen_rect(&self.app, ctx, raw);
         apply_android_modifiers(&mut self.modifiers, raw);
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
-            self.state.mirror.sync(&self.bridge);
+            self.state.mirror.flush(&self.bridge);
         }
         self.inner.raw_input_hook(ctx, raw);
     }
@@ -473,7 +475,7 @@ impl eframe::App for SubCraftAndroidApp {
 
     // Built with `wgpu` only (no `glow`), so `on_exit` takes no GL context (eframe 0.36).
     fn on_exit(&mut self) {
-        self.state.mirror.sync(&self.bridge);
+        self.state.mirror.flush(&self.bridge);
         self.inner.on_exit();
     }
 }

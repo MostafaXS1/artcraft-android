@@ -183,7 +183,7 @@ impl SafState {
     }
 }
 
-fn saf_poll(bridge: &saf::Bridge, state: &SafState) {
+fn saf_poll(bridge: &saf::Bridge, state: &SafState) -> bool {
     for _ in 0..16 {
         let raw = match bridge.poll() {
             Ok(Some(raw)) => raw,
@@ -211,7 +211,7 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState) {
         }
         rfd::artcraft_saf::deliver(id, paths);
     }
-    state.mirror.sync(bridge);
+    state.mirror.sync(bridge)
 }
 
 fn install_saf_launcher(bridge: saf::Bridge, state: Arc<SafState>) {
@@ -330,7 +330,9 @@ impl EframeApp for TransitAndroidApp {
         if let Ok(mut g) = EGUI_CTX.lock() {
             *g = Some(ctx.clone());
         }
-        saf_poll(&self.bridge, &self.state);
+        if saf_poll(&self.bridge, &self.state) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
         watch_incoming(&self.bridge, ctx);
         drain_incoming(&self.bridge, &self.state, &mut self.intent_warmup);
         self.inner.logic(ctx);
@@ -352,7 +354,7 @@ impl EframeApp for TransitAndroidApp {
     }
 
     fn on_exit(&mut self) {
-        self.state.mirror.sync(&self.bridge);
+        self.state.mirror.flush(&self.bridge);
         self.inner.shut_down();
     }
 }

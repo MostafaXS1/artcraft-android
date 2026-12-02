@@ -244,7 +244,9 @@ impl eframe::App for NoteCraftAndroidApp {
         if let Ok(mut g) = EGUI_CTX.lock() {
             *g = Some(ctx.clone());
         }
-        self.state.mirror.sync(&self.bridge);
+        if self.state.mirror.sync(&self.bridge) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
         watch_incoming(&self.bridge, ctx);
         drain_incoming(&mut self.inner, &self.bridge, &self.state, &mut self.intent_warmup);
     }
