@@ -633,6 +633,16 @@ class TestUpstreamPatches(unittest.TestCase):
             menus_rs = tmp_src / "crates" / "prowave-app" / "src" / "menus.rs"
             main_rs.parent.mkdir(parents=True, exist_ok=True)
             main_rs.write_text(
+                "    /// The track whose Deepwater window is open.\n"
+                "    pub show_deepwater: Option<usize>,\n"
+                "    /// View > Show Colors: the colours window (Tinge).\n"
+                "    pub show_colors: bool,\n"
+                "    /// The track whose Deepwater window is open.\n"
+                "    pub show_deepwater: Option<usize>,\n"
+                "            show_deepwater: None,\n"
+                "            show_colors: false,\n"
+                "\n"
+                "            show_deepwater: None,\n"
                 '        "tideswing" | "riptide" => {\n'
                 '            let kind = if kind == "riptide" {\n'
                 '                FxKind::FreqShift\n'
@@ -678,6 +688,8 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn("crates/prowave-app/src/menus.rs", res.stdout)
             self.assertIn("crates/prowave-app/src/tracks_area.rs", res.stdout)
             self.assertIn("// Repaired duplicated arm header left open upstream", main_rs.read_text())
+            self.assertEqual(main_rs.read_text().count("pub show_deepwater:"), 1)
+            self.assertEqual(main_rs.read_text().count("show_deepwater: None,"), 1)
             self.assertEqual(main_rs.read_text().count('"tideswing" | "riptide"'), 1)
             self.assertEqual(menus_rs.read_text().count("pub(crate) fn shortcut("), 1)
             self.assertEqual(menus_rs.read_text().count("\nfn shortcut("), 0)

@@ -2582,6 +2582,26 @@ elif app == "anicraft":
 elif app == "prowave":
     if fix(
         "crates/prowave-app/src/main.rs",
+        "    /// View > Show Colors: the colours window (Tinge).\n"
+        "    pub show_colors: bool,\n"
+        "    /// The track whose Deepwater window is open.\n"
+        "    pub show_deepwater: Option<usize>,\n",
+        "    /// View > Show Colors: the colours window (Tinge).\n"
+        "    pub show_colors: bool,\n"
+        "    // Repaired duplicate show_deepwater field left upstream\n",
+    ):
+        fixed.append("crates/prowave-app/src/main.rs (drop duplicate show_deepwater field)")
+    if fix(
+        "crates/prowave-app/src/main.rs",
+        "            show_colors: false,\n"
+        "\n"
+        "            show_deepwater: None,\n",
+        "            show_colors: false,\n"
+        "            // Repaired duplicate show_deepwater init left upstream\n",
+    ):
+        fixed.append("crates/prowave-app/src/main.rs (drop duplicate show_deepwater init)")
+    if fix(
+        "crates/prowave-app/src/main.rs",
         '        "tideswing" | "riptide" => {\n'
         '            let kind = if kind == "riptide" {\n'
         '                FxKind::FreqShift\n'
