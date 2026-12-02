@@ -2211,6 +2211,25 @@ elif app == "filmcraft":
         'impl Exporter {\n',
     ):
         fixed.append("crates/export/src/job.rs (Exporter Drop cleanup)")
+
+    # Smooth playback (#182): on Android cpal 0.16's AAudio backend reports
+    # AudioTrack.getMinBufferSize (a byte count) as the minimum frame count, so the 512-frame
+    # buffer FilmCraft asks for is rejected and the stream runs on the large default buffer: the
+    # audio clock then advances in ~85-110 ms steps on some devices (Snapdragon 8 Elite). The
+    # Program monitor picked its frame from that raw clock and showed ~12 pictures a second,
+    # skipping 2-3 frames each time (yellow drop dot), while the UI and the Timeline playhead
+    # (already smoothed) ran at 60 fps. Show the frame on the same smoothed clock: wall time since
+    # the last drawn position, eased 10% per UI frame toward the audio clock, never stepping back,
+    # jumping at once past 0.25 s (seeks, loops). A no-op where the audio clock is already smooth.
+    if fix(
+        "crates/ui-egui/src/app/playback.rs",
+        '            self.session.set_playhead(t);\n'
+        '            self.playback.smooth_playhead = Some((self.smooth_playhead(t, now), now));\n',
+        '            let shown = self.smooth_playhead(t, now);\n'
+        '            self.session.set_playhead(shown);\n'
+        '            self.playback.smooth_playhead = Some((shown, now));\n',
+    ):
+        fixed.append("crates/ui-egui/src/app/playback.rs (Program frame follows the smoothed playback clock)")
 elif app == "vectorcraft":
     if fix("crates/render/src/images.rs", '#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]'):
         fixed.append("crates/render/src/images.rs (Android meminfo)")

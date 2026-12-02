@@ -1047,6 +1047,10 @@ pub struct MediaCodecDecoder {
     crop: (u32, u32, u32, u32),
     stride: usize,
     slice_height: usize,
+    /// Whether the codec's output format gave `stride` / `slice-height` (then they describe the
+    /// buffer's real layout).
+    stride_reported: bool,
+    slice_height_reported: bool,
     color_format: i32,
     fed: u64,
     eos_seen: bool,
@@ -1182,6 +1186,8 @@ impl MediaCodecDecoder {
             crop,
             stride,
             slice_height,
+            stride_reported: false,
+            slice_height_reported: false,
             color_format: 21,
             fed: 0,
             eos_seen: false,
@@ -1203,11 +1209,13 @@ impl MediaCodecDecoder {
         }
         if let Some(s) = fmt.i32("stride").filter(|&s| s > 0) {
             self.stride = s as usize;
+            self.stride_reported = true;
         } else if let Some(w) = fmt.i32("width").filter(|&w| w > 0) {
             self.stride = self.stride.max(w as usize);
         }
         if let Some(sh) = fmt.i32("slice-height").filter(|&h| h > 0) {
             self.slice_height = sh as usize;
+            self.slice_height_reported = true;
         } else if let Some(h) = fmt.i32("height").filter(|&h| h > 0) {
             self.slice_height = self.slice_height.max(h as usize);
         }
@@ -1242,6 +1250,11 @@ impl MediaCodecDecoder {
                     let info = output_buffer.info();
                     let flags = info.flags();
                     let pts = info.presentation_time_us();
+                    // A picture this decoder returned but could not read. Reported as an error
+                    // once the buffer is released, so HybridDecoder switches to FilmCraft's
+                    // software decoder instead of the clip silently getting no pictures
+                    // ("MEDIA UNREADABLE").
+                    let mut unreadable: Option<String> = None;
 
                     if (flags & 2) == 0 {
                         if self.is_direct_surface {
@@ -1277,8 +1290,22 @@ impl MediaCodecDecoder {
                         let offset = info.offset() as usize;
                         let size = info.size() as usize;
                         if let Some(slice) = buf_data.get(offset..offset.saturating_add(size)) {
-                            let stride = self.stride.max(self.info.coded.0 as usize);
-                            let slice_height = self.slice_height.max(self.info.coded.1 as usize);
+                            // Use the stride the codec reports as is; assume the coded (16-aligned)
+                            // width only when it reports none. Forcing at least the coded width broke
+                            // odd sizes: a 514x360 stream (coded 528x368) handed over tightly packed
+                            // with a 514-byte stride was read 14 bytes per row off, the planes looked
+                            // too short and every picture was dropped ("MEDIA UNREADABLE").
+                            let stride = if self.stride_reported { self.stride } else { self.stride.max(self.info.coded.0 as usize) };
+                            // Rows: keep at least the coded height (as before) whenever the buffer
+                            // holds that many; take the reported height only when it does not.
+                            let coded_rows = self.slice_height.max(self.info.coded.1 as usize);
+                            let slice_height = if self.slice_height_reported
+                                && slice.len() < stride.saturating_mul(coded_rows).saturating_mul(3) / 2
+                            {
+                                self.slice_height
+                            } else {
+                                coded_rows
+                            };
 
                             if self.color_format == 19 {
                                 // COLOR_FormatYUV420Planar (I420)
@@ -1310,6 +1337,15 @@ impl MediaCodecDecoder {
                                             v_plane.extend_from_slice(vrow);
                                         }
                                     }
+                                    // A crop row outside the buffer was skipped above, leaving a short
+                                    // plane: report it so the drain returns an error and HybridDecoder
+                                    // switches to software (the incomplete picture is discarded with it).
+                                    if y_plane.len() != cw * ch || u_plane.len() != cuw * cuh || v_plane.len() != cuw * cuh {
+                                        unreadable = Some(format!(
+                                            "MediaCodec I420 crop {cw}x{ch}+{ox}+{oy} runs outside the {}-byte buffer",
+                                            slice.len()
+                                        ));
+                                    }
                                     let data = filmcraft_frame::PixelData::Yuv8 {
                                         planes: [Arc::new(y_plane), Arc::new(u_plane), Arc::new(v_plane)],
                                         chroma: filmcraft_frame::Chroma::C420,
@@ -1327,6 +1363,11 @@ impl MediaCodecDecoder {
                                         },
                                         draft: false,
                                     });
+                                } else {
+                                    unreadable = Some(format!(
+                                        "MediaCodec I420 picture too small: {} bytes for stride {stride} x {slice_height} rows",
+                                        slice.len()
+                                    ));
                                 }
                             } else {
                                 // Default: COLOR_FormatYUV420SemiPlanar (NV12)
@@ -1376,14 +1417,23 @@ impl MediaCodecDecoder {
                                     }
                                     Err(e) => {
                                         log::warn!("MediaCodecDecoder biplanar::to_frame failed: {e}");
+                                        unreadable = Some(format!("MediaCodec picture could not be read: {e}"));
                                     }
                                 }
                             }
+                        } else {
+                            unreadable = Some(format!(
+                                "MediaCodec output range {offset}+{size} is outside its {}-byte buffer",
+                                buf_data.len()
+                            ));
                         }
                         }
                     }
 
                     let _ = self.codec.release_output_buffer(output_buffer, false);
+                    if let Some(why) = unreadable {
+                        return Err(CodecError::Decode(why));
+                    }
                     if (flags & 4) != 0 {
                         self.eos_seen = true;
                         break;
