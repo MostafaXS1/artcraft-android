@@ -30,11 +30,13 @@ import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintDocumentInfo;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.os.Process;
 import android.print.PrintManager;
 import android.os.Parcelable;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.View;
@@ -43,19 +45,35 @@ import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 public class TraceDrawActivity extends NativeActivity {
     private static final String TAG = "tracedraw";
+    private final ConcurrentLinkedQueue<String> fontResults = new ConcurrentLinkedQueue<String>();
+    private static final int REQ_FONT_FILES = 0x5146;
+    private static final int REQ_FONT_FOLDER = 0x5145;
+    private static final long FONT_MAX_ONE = 32L * 1024 * 1024;
+    private static final long FONT_MAX_BYTES = 4L * 1024 * 1024 * 1024;
+    private static final int FONT_MAX_FILES = 5000;
+    private static final int FONT_MAX_FOLDERS = 1000;
+    private final Map<Integer, Long> fontRequestIds = new HashMap<Integer, Long>();
 
     static {
         // The same library NativeActivity loads (android.app.lib_name), so
@@ -116,6 +134,7 @@ public class TraceDrawActivity extends NativeActivity {
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false);
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
                 controller.hide(WindowInsets.Type.systemBars());
@@ -152,11 +171,33 @@ public class TraceDrawActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        applyImmersiveFullscreen();
+        if (getWindow() != null) {
+            getWindow().setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+        }
         Window win = getWindow();
         if (win != null) {
+            win.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                android.view.WindowManager.LayoutParams lp = win.getAttributes();
+                lp.layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                win.setAttributes(lp);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                win.setDecorFitsSystemWindows(false);
+            }
+            try {
+                win.setStatusBarColor(0x00000000);
+                win.setNavigationBarColor(0x00000000);
+            } catch (Throwable ignored) {}
             win.getDecorView().post(this::applyImmersiveFullscreen);
+            win.getDecorView().setOnSystemUiVisibilityChangeListener(visibility -> {
+                if ((visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) {
+                    win.getDecorView().post(this::applyImmersiveFullscreen);
+                }
+            });
         }
+        applyImmersiveFullscreen();
         textInput = new TextInputView(this);
         addContentView(textInput, new ViewGroup.LayoutParams(1, 1));
         // The screen's safe area, read again at every layout (a rotation,
@@ -529,6 +570,10 @@ public class TraceDrawActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FONT_FILES || requestCode == REQ_FONT_FOLDER) {
+            handleFontResult(requestCode, resultCode, data);
+            return;
+        }
         boolean tree = treeRequests.remove(requestCode);
         if (resultCode != RESULT_OK || data == null) {
             nativeDocumentResult(requestCode, null, null, null);
@@ -1116,6 +1161,179 @@ public class TraceDrawActivity extends NativeActivity {
             for (int i = 0; i < group.getChildCount(); i++) {
                 applyPointerIconRecursive(group.getChildAt(i), icon);
             }
+        }
+    }
+
+    // ---- Font import (File > Add Font File… / Add Font Folder…) ------------------------------
+
+    private File fontStorageDir() {
+        File ext = getExternalFilesDir(null);
+        if (ext != null && (ext.isDirectory() || ext.mkdirs())) {
+            return ext;
+        }
+        return getFilesDir();
+    }
+
+    public String tdFilesDir() {
+        return fontStorageDir().getAbsolutePath();
+    }
+
+    public String tdPollFonts() {
+        return fontResults.poll();
+    }
+
+    public void tdRequestFontFiles(long id, boolean multiple) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                fontRequestIds.put(REQ_FONT_FILES, id);
+                startActivityForResult(intent, REQ_FONT_FILES);
+            } catch (Exception e) {
+                fontEvent(id, "error", "Could not open the font picker: " + e, null);
+            }
+        });
+    }
+
+    public void tdRequestFontFolder(long id) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                fontRequestIds.put(REQ_FONT_FOLDER, id);
+                startActivityForResult(intent, REQ_FONT_FOLDER);
+            } catch (Exception e) {
+                fontEvent(id, "error", "Could not open the font folder picker: " + e, null);
+            }
+        });
+    }
+
+    private void handleFontResult(int requestCode, int resultCode, Intent data) {
+        Long boxedId = fontRequestIds.remove(requestCode);
+        if (boxedId == null) return;
+        final long id = boxedId;
+        if (resultCode != RESULT_OK || data == null) {
+            fontEvent(id, "cancel", "Font import cancelled", null);
+            return;
+        }
+        final File cache = new File(fontStorageDir(), "custom-fonts");
+        Thread worker = new Thread(() -> {
+            JSONArray paths = new JSONArray();
+            long[] copied = {0};
+            boolean[] limit = {false};
+            try {
+                if (!cache.isDirectory() && !cache.mkdirs()) {
+                    throw new Exception("Could not create the imported fonts folder");
+                }
+                if (requestCode == REQ_FONT_FOLDER) {
+                    Uri tree = data.getData();
+                    if (tree == null) throw new Exception("No font folder was chosen");
+                    fontScanTree(tree, cache, paths, copied, limit);
+                } else {
+                    ClipData clip = data.getClipData();
+                    if (clip != null) {
+                        for (int i = 0; i < clip.getItemCount() && paths.length() < FONT_MAX_FILES; ++i) {
+                            Uri uri = clip.getItemAt(i).getUri();
+                            if (uri != null) fontCopyOne(uri, cache, paths, copied, limit);
+                        }
+                    } else if (data.getData() != null) {
+                        fontCopyOne(data.getData(), cache, paths, copied, limit);
+                    }
+                }
+                fontEvent(id, "ok", "Imported " + paths.length() + " font file(s)", paths);
+            } catch (Exception e) {
+                Log.w(TAG, "Font import failed", e);
+                fontEvent(id, "error", e.toString(), paths);
+            }
+        }, "artcraft-font-import");
+        worker.start();
+    }
+
+    private void fontScanTree(Uri tree, File cache, JSONArray paths, long[] copied, boolean[] limit) throws Exception {
+        ContentResolver resolver = getContentResolver();
+        ArrayDeque<String> pending = new ArrayDeque<String>();
+        pending.add(DocumentsContract.getTreeDocumentId(tree));
+        int visited = 0;
+        while (!pending.isEmpty() && visited < FONT_MAX_FOLDERS && paths.length() < FONT_MAX_FILES && copied[0] < FONT_MAX_BYTES) {
+            String parentId = pending.removeFirst();
+            visited++;
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
+            String[] cols = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+            };
+            try (Cursor cursor = resolver.query(children, cols, null, null, null)) {
+                if (cursor == null) continue;
+                while (cursor.moveToNext()) {
+                    String childId = cursor.getString(0);
+                    String mime = cursor.getString(1);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        if (visited + pending.size() < FONT_MAX_FOLDERS) pending.addLast(childId);
+                        else limit[0] = true;
+                        continue;
+                    }
+                    if (paths.length() >= FONT_MAX_FILES) { limit[0] = true; break; }
+                    Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, childId);
+                    fontCopyOne(file, cache, paths, copied, limit);
+                }
+            }
+        }
+        if (!pending.isEmpty() || visited >= FONT_MAX_FOLDERS || paths.length() >= FONT_MAX_FILES) limit[0] = true;
+    }
+
+    private void fontCopyOne(Uri uri, File cache, JSONArray paths, long[] copied, boolean[] limit) {
+        String name = displayName(uri);
+        if (name == null) return;
+        String lower = name.toLowerCase(Locale.ROOT);
+        String extension = lower.endsWith(".ttf") ? ".ttf"
+            : lower.endsWith(".otf") ? ".otf"
+            : lower.endsWith(".ttc") ? ".ttc"
+            : lower.endsWith(".otc") ? ".otc" : null;
+        if (extension == null) return;
+        File target = new File(cache, "font-" + java.util.UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + extension);
+        File staging = new File(cache, target.getName() + ".tmp");
+        long total = 0;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) return;
+            try (FileOutputStream output = new FileOutputStream(staging)) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count == 0) continue;
+                    total += count;
+                    if (total > FONT_MAX_ONE || total > FONT_MAX_BYTES - copied[0]) {
+                        limit[0] = true;
+                        throw new Exception("Font import limit exceeded");
+                    }
+                    output.write(buffer, 0, count);
+                }
+            }
+            if (total < 4) { staging.delete(); return; }
+            if (target.exists() && !target.delete()) throw new Exception("Old font cache file cannot be replaced");
+            if (!staging.renameTo(target)) throw new Exception("Could not save the imported font");
+            paths.put(target.getAbsolutePath());
+            copied[0] += total;
+        } catch (Exception e) {
+            staging.delete();
+            Log.w(TAG, "Skipping font " + name + ": " + e);
+        }
+    }
+
+    private void fontEvent(long id, String status, String message, JSONArray paths) {
+        try {
+            JSONObject value = new JSONObject();
+            value.put("id", id);
+            value.put("kind", "font");
+            value.put("status", status);
+            value.put("message", message == null ? "" : message);
+            value.put("paths", paths == null ? new JSONArray() : paths);
+            fontResults.offer(value.toString());
+        } catch (Exception e) {
+            Log.w(TAG, "Could not send the font import result", e);
         }
     }
 

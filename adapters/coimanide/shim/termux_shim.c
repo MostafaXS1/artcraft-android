@@ -266,9 +266,10 @@ static void *tail_file(void *raw) {
         }
         if (n < 0 && errno == EINTR) continue;
         if (file_exists(args->exit_path) || file_exists(args->result_exit_path) || g_stop || g_remote_done) {
-            /* One final read after the remote wrote its exit marker. */
-            n = read(fd, buffer, sizeof(buffer));
-            if (n > 0) {
+            /* Drain every remaining byte up to EOF after the remote wrote its exit marker so large
+             * git diffs/logs or LSP JSON-RPC responses are never truncated at 64 KiB. */
+            while ((n = read(fd, buffer, sizeof(buffer))) > 0 || (n < 0 && errno == EINTR)) {
+                if (n < 0) continue;
                 size_t written = 0;
                 while (written < (size_t)n) {
                     ssize_t w = write(args->output, buffer + written, (size_t)n - written);
@@ -278,6 +279,7 @@ static void *tail_file(void *raw) {
                     }
                     written += (size_t)w;
                 }
+                if (written < (size_t)n) break;
             }
             break;
         }
@@ -343,10 +345,10 @@ static int read_exit_code(const char *path) {
     return (int)value;
 }
 
-/* Whether Termux can see this path at all: shared storage is the only place both apps can
- * reach. The roots can be overridden (colon separated) for a different mount. */
+/* Whether Termux can see this path at all: shared storage and Termux's own files directory are
+ * directly reachable from Termux's UID. */
 static bool path_is_shared(const char *path) {
-    static const char *default_roots = "/storage:/sdcard";
+    static const char *default_roots = "/storage:/sdcard:/data/data/com.termux:/data/user/0/com.termux";
     const char *roots = getenv("COIMAN_TERMUX_SHARED_ROOTS");
     if (!roots || !*roots) roots = default_roots;
     const char *cursor = roots;
@@ -361,6 +363,76 @@ static bool path_is_shared(const char *path) {
         cursor = end + 1;
     }
     return false;
+}
+
+#define MAX_MOUNTS 32
+struct mount_entry {
+    char mirror[PATH_MAX_LEN];
+    char termux[PATH_MAX_LEN];
+    size_t mirror_len;
+};
+static struct mount_entry g_mounts[MAX_MOUNTS];
+static size_t g_mount_count = 0;
+
+static void load_mounts(const char *request_root) {
+    g_mount_count = 0;
+    char mounts_path[PATH_MAX_LEN];
+    snprintf(mounts_path, sizeof(mounts_path), "%s/mounts.tsv", request_root);
+    FILE *f = fopen(mounts_path, "r");
+    if (!f) return;
+    char line[PATH_MAX_LEN * 2 + 8];
+    while (g_mount_count < MAX_MOUNTS && fgets(line, sizeof(line), f)) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+        char *tab = strchr(line, '\t');
+        if (!tab || tab == line) continue;
+        *tab = '\0';
+        const char *mirror = line;
+        char *termux = tab + 1;
+        char *tab2 = strchr(termux, '\t');
+        if (tab2) *tab2 = '\0';
+        if (!mirror[0] || !termux[0]) continue;
+        snprintf(g_mounts[g_mount_count].mirror, PATH_MAX_LEN, "%s", mirror);
+        snprintf(g_mounts[g_mount_count].termux, PATH_MAX_LEN, "%s", termux);
+        g_mounts[g_mount_count].mirror_len = strlen(g_mounts[g_mount_count].mirror);
+        g_mount_count++;
+    }
+    fclose(f);
+}
+
+static bool match_mount_prefix(const char *text, const struct mount_entry *m) {
+    if (strncmp(text, m->mirror, m->mirror_len) != 0) return false;
+    char next = text[m->mirror_len];
+    return next == '\0' || next == '/' || next == ':';
+}
+
+/* Rewrites `<mirror>/...`, `file://<mirror>/...`, or `--flag=<mirror>/...` to the real Termux
+ * path inside `/data/data/com.termux/files/...`. */
+static const char *translate_arg(const char *input, char *out, size_t cap) {
+    if (g_mount_count == 0 || !input || !*input) return input;
+    for (size_t i = 0; i < g_mount_count; i++) {
+        const struct mount_entry *m = &g_mounts[i];
+        /* Direct prefix match */
+        if (match_mount_prefix(input, m)) {
+            snprintf(out, cap, "%s%s", m->termux, input + m->mirror_len);
+            return out;
+        }
+        /* file:// URI match */
+        if (strncmp(input, "file://", 7) == 0 && match_mount_prefix(input + 7, m)) {
+            snprintf(out, cap, "file://%s%s", m->termux, input + 7 + m->mirror_len);
+            return out;
+        }
+        /* Flag/path like `-C/mirror/path` or `--manifest-path=/mirror/path` */
+        const char *hit = strstr(input, m->mirror);
+        if (hit && hit > input && (hit[-1] == '=' || (hit - input == 2 && input[0] == '-'))) {
+            size_t prefix_len = (size_t)(hit - input);
+            if (match_mount_prefix(hit, m)) {
+                snprintf(out, cap, "%.*s%s%s", (int)prefix_len, input, m->termux, hit + m->mirror_len);
+                return out;
+            }
+        }
+    }
+    return input;
 }
 
 int main(int argc, char **argv) {
@@ -397,8 +469,10 @@ int main(int argc, char **argv) {
         return 127;
     }
 
+    char rand_part[32];
+    get_random_token(rand_part, 24);
     char token[64];
-    get_random_token(token, 32);
+    snprintf(token, sizeof(token), "%d-%s", (int)getpid(), rand_part);
 
     char in_secret[64];
     get_random_token(in_secret, 32);
@@ -448,22 +522,29 @@ int main(int argc, char **argv) {
     touch_file(in_path);
     touch_file(alive_path);
     mkdirs(result_dir);
+    load_mounts(request_root);
 
-    char cwd[PATH_MAX_LEN];
-    if (!getcwd(cwd, sizeof(cwd))) snprintf(cwd, sizeof(cwd), "%s", TERMUX_HOME);
+    char raw_cwd[PATH_MAX_LEN];
+    char cwd_buf[PATH_MAX_LEN];
+    if (!getcwd(raw_cwd, sizeof(raw_cwd))) snprintf(raw_cwd, sizeof(raw_cwd), "%s", TERMUX_HOME);
+    const char *cwd = translate_arg(raw_cwd, cwd_buf, sizeof(cwd_buf));
     const char *workdir = path_is_shared(cwd) ? cwd : "";
-    if (!workdir[0] && (strncmp(cwd, "/data/", 6) == 0 || strstr(cwd, "/Android/data/") != NULL)) {
-        /* The app's own storage is invisible to Termux (another app's files). Saying so beats
-         * running the command in Termux's home folder without a word. */
+    if (!workdir[0] && strcmp(tool, "__terminal__") == 0
+        && (strncmp(cwd, "/data/", 6) == 0 || strstr(cwd, "/Android/data/") != NULL)) {
+        /* Only warn in interactive terminal mode; background probes (--version) run from temp_dir
+         * cleanly in Termux's $HOME without polluting stderr. */
         fail(
-            "Coiman IDE: Termux cannot reach %s (it is the app's private storage); the command "
-            "runs in Termux's home folder instead.",
+            "Coiman IDE: Termux cannot reach %s (it is the app's private storage); the session "
+            "starts in Termux's home folder instead.",
             cwd);
     }
 
     int columns = 80, lines = 24;
     const char *size = getenv("COIMAN_TERMUX_SIZE");
-    if (size) sscanf(size, "%dx%d", &columns, &lines);
+    if (size) {
+        sscanf(size, "%dx%d", &columns, &lines);
+        write_file(size_path, size, strlen(size));
+    }
     if (columns < 2 || columns > 1000) columns = 80;
     if (lines < 2 || lines > 1000) lines = 24;
 
@@ -474,18 +555,25 @@ int main(int argc, char **argv) {
     }
     fprintf(script, "#!%s\n", TERMUX_BASH);
     fprintf(script, "# Generated by Coiman IDE for one Termux invocation.\n");
+    /* Termux's RUN_COMMAND does not always export HOME/PREFIX, and git, cargo and the
+     * language servers all need them (git reads $HOME/.gitconfig, the servers need a
+     * writable home). Default them to Termux's own locations. */
+    fprintf(script, "export HOME=\"${HOME:-%s}\"\n", TERMUX_HOME);
+    fprintf(script, "export PREFIX=\"${PREFIX:-/data/data/com.termux/files/usr}\"\n");
     fprintf(script, "rm -f ");
     shell_quote(script, script_path);
     fprintf(script, " 2>/dev/null\n");
     fprintf(script, "echo 1 > ");
     shell_quote(script, started_path);
-    fprintf(script, "\nexport PATH=\"$PREFIX/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH\"\n");
-    /* A project folder lives in shared storage, so it belongs to the editor app and not to
-     * Termux. Without this, git refuses to work in it ("detected dubious ownership"). */
+    fprintf(script, "\nexport PATH=\"$PREFIX/bin:$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$PATH\"\n");
+    /* A project folder in shared storage belongs to the editor app UID rather than Termux, and
+     * Android FUSE synthesizes executable mode bits. Ignore safe.directory and core.filemode. */
     fprintf(script, "if [ -z \"${GIT_CONFIG_COUNT:-}\" ]; then\n");
-    fprintf(script, "  export GIT_CONFIG_COUNT=1\n");
+    fprintf(script, "  export GIT_CONFIG_COUNT=2\n");
     fprintf(script, "  export GIT_CONFIG_KEY_0=safe.directory\n");
     fprintf(script, "  export GIT_CONFIG_VALUE_0='*'\n");
+    fprintf(script, "  export GIT_CONFIG_KEY_1=core.filemode\n");
+    fprintf(script, "  export GIT_CONFIG_VALUE_1=false\n");
     fprintf(script, "fi\n");
     for (char **entry = environ; entry && *entry; entry++) {
         if (strncmp(*entry, "COIMAN_TERMUX_", 14) == 0) continue;
@@ -513,11 +601,18 @@ int main(int argc, char **argv) {
     fprintf(script, "  (\n");
     fprintf(script, "    exec 3> \"$fifo\" || exit 0\n");
     fprintf(script, "    sent=0\n");
+    fprintf(script, "    idle=0\n");
     fprintf(script, "    while :; do\n");
+    fprintf(script, "      done_seen=0\n");
+    fprintf(script, "      if [ -f ");
+    shell_quote(script, in_done_path);
+    fprintf(script, " ]; then done_seen=1; fi\n");
     fprintf(script, "      if [ -f ");
     shell_quote(script, in_path);
     fprintf(script, " ]; then\n");
-    fprintf(script, "        size=$(wc -c < ");
+    fprintf(script, "        size=$(stat -c %%s ");
+    shell_quote(script, in_path);
+    fprintf(script, " 2>/dev/null || wc -c < ");
     shell_quote(script, in_path);
     fprintf(script, " 2>/dev/null || echo 0)\n");
     fprintf(script, "        size=${size//[^0-9]/}\n");
@@ -526,12 +621,13 @@ int main(int argc, char **argv) {
     shell_quote(script, in_path);
     fprintf(script, " 2>/dev/null | head -c $((size - sent)) >&3 2>/dev/null\n");
     fprintf(script, "          sent=$size\n");
+    fprintf(script, "          idle=0\n");
+    fprintf(script, "        else\n");
+    fprintf(script, "          idle=$((idle + 1))\n");
     fprintf(script, "        fi\n");
     fprintf(script, "      fi\n");
-    fprintf(script, "      if [ -f ");
-    shell_quote(script, in_done_path);
-    fprintf(script, " ]; then break; fi\n");
-    fprintf(script, "      sleep 0.02\n");
+    fprintf(script, "      if [ \"$done_seen\" -eq 1 ]; then break; fi\n");
+    fprintf(script, "      if [ \"$idle\" -lt 25 ]; then sleep 0.02; else sleep 0.06; fi\n");
     fprintf(script, "    done\n");
     fprintf(script, "    exec 3>&-\n");
     fprintf(script, "  ) &\n");
@@ -565,15 +661,23 @@ int main(int argc, char **argv) {
         fprintf(script, "export COIMAN_SIZE_FILE=");
         shell_quote(script, size_path);
         fprintf(script, "\n");
-        char command[512];
+        char command[1024];
         snprintf(
             command,
             sizeof(command),
             "stty rows %d cols %d 2>/dev/null; "
+            "MY_TTY=$(tty 2>/dev/null); [ -c \"$MY_TTY\" ] || MY_TTY=/dev/tty; "
+            "last_s=\"\"; "
             "(while :; do "
             "if [ -f \"$COIMAN_SIZE_FILE\" ]; then "
             "s=$(cat \"$COIMAN_SIZE_FILE\" 2>/dev/null); "
-            "case \"$s\" in *x*) stty -F /dev/tty rows \"${s#*x}\" cols \"${s%%x*}\" 2>/dev/null;; esac; "
+            "if [ -n \"$s\" ] && [ \"$s\" != \"$last_s\" ]; then "
+            "last_s=\"$s\"; "
+            "case \"$s\" in *x*) "
+            "stty -F \"$MY_TTY\" rows \"${s#*x}\" cols \"${s%%%%x*}\" 2>/dev/null || stty rows \"${s#*x}\" cols \"${s%%%%x*}\" < \"$MY_TTY\" 2>/dev/null; "
+            "kill -WINCH $$ 2>/dev/null; "
+            ";; esac; "
+            "fi; "
             "fi; sleep 0.1; done) & "
             "exec bash -i",
             lines,
@@ -614,8 +718,10 @@ int main(int argc, char **argv) {
         fprintf(script, "; exit 127; }\n");
         shell_quote(script, tool);
         for (int i = 1; i < argc; i++) {
+            char arg_buf[PATH_MAX_LEN];
+            const char *arg = translate_arg(argv[i], arg_buf, sizeof(arg_buf));
             fputc(' ', script);
-            shell_quote(script, argv[i]);
+            shell_quote(script, arg);
         }
         fprintf(script, " < \"$stdin_source\" > ");
         shell_quote(script, out_path);
@@ -634,7 +740,7 @@ int main(int argc, char **argv) {
     shell_quote(script, alive_path);
     fprintf(script, " 2>/dev/null || echo 0)\n");
     fprintf(script, "    beat=${beat//[^0-9]/}\n");
-    fprintf(script, "    if [ -n \"$beat\" ] && [ $((now - beat)) -gt 20 ]; then kill -TERM \"$child\" 2>/dev/null; break; fi\n");
+    fprintf(script, "    if [ -n \"$beat\" ] && [ $((now - beat)) -gt 300 ]; then kill -TERM \"$child\" 2>/dev/null; break; fi\n");
     fprintf(script, "    sleep 1\n");
     fprintf(script, "  done\n");
     fprintf(script, ") &\n");

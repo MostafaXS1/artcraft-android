@@ -2,6 +2,7 @@ package com.artcraft.photocraft;
 
 import android.Manifest;
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -20,11 +21,13 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.ActionMode;
 import android.view.DragEvent;
+import android.view.DragAndDropPermissions;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
@@ -54,10 +57,12 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
@@ -74,6 +79,15 @@ public final class PhotoCraftActivity extends NativeActivity {
     private static final int REQ_FOLDER = 0x5046;
     private static final String PREFS = "photocraft_saf_uri_map";
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
+    /** Font import results (File > Add Font File… / Add Font Folder…), kept apart from document picks. */
+    private final ConcurrentLinkedQueue<String> fontResults = new ConcurrentLinkedQueue<>();
+    private static final int REQ_FONT_FILES = 0x5146;
+    private static final int REQ_FONT_FOLDER = 0x5145;
+    private static final long FONT_MAX_ONE = 32L * 1024 * 1024;
+    private static final long FONT_MAX_BYTES = 4L * 1024 * 1024 * 1024;
+    private static final int FONT_MAX_FILES = 5000;
+    private static final int FONT_MAX_FOLDERS = 1000;
+
     private final Map<Integer, Long> requestIds = new HashMap<>();
     private final Map<Long, String> suggestedNames = new HashMap<>();
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -130,7 +144,18 @@ public final class PhotoCraftActivity extends NativeActivity {
         return imeQueue.poll();
     }
 
+    private volatile boolean imeShowImplicitFlag = false;
+
     public void imeShow() {
+        imeShowWithFlags(false);
+    }
+
+    public void imeShowImplicit() {
+        imeShowWithFlags(true);
+    }
+
+    private void imeShowWithFlags(boolean implicit) {
+        imeShowImplicitFlag = implicit;
         runOnUiThread(() -> {
             try {
                 if (inputView != null) {
@@ -146,7 +171,7 @@ public final class PhotoCraftActivity extends NativeActivity {
                     }
                     InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                     if (imm != null) {
-                        imm.showSoftInput(inputView, 0);
+                        imm.showSoftInput(inputView, implicit ? InputMethodManager.SHOW_IMPLICIT : 0);
                     }
                 }
             } catch (Throwable ignored) {}
@@ -276,7 +301,7 @@ public final class PhotoCraftActivity extends NativeActivity {
 
         @Override
         public boolean onCheckIsTextEditor() {
-            return isFocused() && getVisibility() == View.VISIBLE;
+            return getVisibility() == View.VISIBLE;
         }
 
         @Override
@@ -384,13 +409,20 @@ public final class PhotoCraftActivity extends NativeActivity {
         public boolean onDrag(View view, DragEvent event) {
             try {
                 switch (event.getAction()) {
-                    case DragEvent.ACTION_DRAG_STARTED:
-                        // Accept only drags that actually carry files; returning false here keeps
-                        // text/other drags free for whatever else wants them.
+                    case DragEvent.ACTION_DRAG_STARTED: {
+                        // Accept drags that declare file-related MIME types. Note that
+                        // event.getClipData() is null during ACTION_DRAG_STARTED on Android,
+                        // so we inspect ClipDescription here and validate URIs on ACTION_DROP.
+                        ClipDescription desc = event.getClipDescription();
+                        if (desc != null && hasFileMimeType(desc)) {
+                            return true;
+                        }
                         return !collectDragUris(event.getClipData()).isEmpty();
+                    }
                     case DragEvent.ACTION_DRAG_ENTERED:
                     case DragEvent.ACTION_DRAG_LOCATION:
                     case DragEvent.ACTION_DRAG_EXITED:
+                    case DragEvent.ACTION_DRAG_ENDED:
                         // Take the enter as well: the framework keeps a drag with the view that
                         // accepted the enter and hands the drop to that same view, so declining
                         // the enter here would swallow the drop before it arrives.
@@ -398,20 +430,45 @@ public final class PhotoCraftActivity extends NativeActivity {
                     case DragEvent.ACTION_DROP: {
                         List<Uri> uris = collectDragUris(event.getClipData());
                         if (uris.isEmpty()) return false;
-                        // The drag grant is temporary; keep it if the source offered a persistable
-                        // one, then copy on the I/O thread while the drop access still holds.
+                        // Request temporary read access to content:// URIs carried by the drop;
+                        // without this, Android denies ContentResolver access with SecurityException.
+                        DragAndDropPermissions permissions = null;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            permissions = requestDragAndDropPermissions(event);
+                        }
+                        // Keep a persistable grant if the source offered one, then copy on the I/O
+                        // thread while the drop permission is held.
                         for (Uri uri : uris) persistDroppedPermission(uri);
-                        stageDroppedFiles(uris);
+                        stageDroppedFiles(uris, permissions);
                         return true;
                     }
                     default:
-                        // ENDED (the drag ended) and anything else: nothing to do.
                         return false;
                 }
             } catch (Throwable error) {
                 Log.e(TAG, "Could not handle a dragged file", error);
                 return false;
             }
+        }
+
+        private boolean hasFileMimeType(ClipDescription desc) {
+            int count = desc.getMimeTypeCount();
+            for (int i = 0; i < count; i++) {
+                String mimeType = desc.getMimeType(i);
+                if (mimeType != null && (mimeType.startsWith("application/") ||
+                        mimeType.startsWith("image/") ||
+                        mimeType.startsWith("video/") ||
+                        mimeType.startsWith("audio/") ||
+                        mimeType.startsWith("text/") ||
+                        mimeType.startsWith("font/") ||
+                        mimeType.startsWith("model/") ||
+                        mimeType.startsWith("vnd.android.") ||
+                        "message/rfc822".equals(mimeType) ||
+                        "*/*".equals(mimeType))) {
+                    return true;
+                }
+            }
+            return false;
         }
     };
 
@@ -805,7 +862,8 @@ public final class PhotoCraftActivity extends NativeActivity {
         applyImmersiveFullscreen();
         Window window = getWindow();
         if (window != null) {
-            window.getDecorView().post(this::applyImmersiveFullscreen);
+            window.setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+        window.getDecorView().post(this::applyImmersiveFullscreen);
         }
         installCaptionBarInsets();
         suppressSelectionHandles();
@@ -862,8 +920,18 @@ public final class PhotoCraftActivity extends NativeActivity {
         if (hasFocus) {
             applyImmersiveFullscreen();
             suppressSelectionHandles();
-            if (inputView != null && inputView.getVisibility() == View.VISIBLE && !inputView.isFocused()) {
-                inputView.requestFocus();
+            if (inputView != null && inputView.getVisibility() == View.VISIBLE) {
+                if (!inputView.isFocused()) {
+                    inputView.requestFocus();
+                }
+                inputView.post(() -> {
+                    if (inputView != null && inputView.getVisibility() == View.VISIBLE) {
+                        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.showSoftInput(inputView, imeShowImplicitFlag ? InputMethodManager.SHOW_IMPLICIT : 0);
+                        }
+                    }
+                });
             }
         }
     }
@@ -943,17 +1011,26 @@ public final class PhotoCraftActivity extends NativeActivity {
      * mirroring the shared-file path: the copy runs off the UI thread and the shell picks each
      * path up on a later {@link #intentPoll()}.
      */
-    private void stageDroppedFiles(List<Uri> uris) {
+    private void stageDroppedFiles(List<Uri> uris, DragAndDropPermissions permissions) {
         io.execute(() -> {
-            for (Uri uri : uris) {
-                try {
-                    File stage = newStageFile(displayName(uri), uri);
-                    copyUriToFile(uri, stage);
-                    rememberUri(stage, uri);
-                    intentPaths.offer(stage.getAbsolutePath());
-                    Log.i(TAG, "Dropped file staged: " + stage.getAbsolutePath());
-                } catch (Exception e) {
-                    Log.e(TAG, "Could not stage the dropped file: " + uri, e);
+            try {
+                for (Uri uri : uris) {
+                    try {
+                        File stage = newStageFile(displayName(uri), uri);
+                        copyUriToFile(uri, stage);
+                        rememberUri(stage, uri);
+                        intentPaths.offer(stage.getAbsolutePath());
+                        wakeNativeLoop();
+                        Log.i(TAG, "Dropped file staged: " + stage.getAbsolutePath());
+                    } catch (Exception e) {
+                        Log.e(TAG, "Could not stage the dropped file: " + uri, e);
+                    }
+                }
+            } finally {
+                if (permissions != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        permissions.release();
+                    } catch (Throwable ignored) {}
                 }
             }
         });
@@ -986,6 +1063,40 @@ public final class PhotoCraftActivity extends NativeActivity {
     }
 
     public String pcPollPickerResult() { return results.poll(); }
+    /** The font import result queue (see pcRequestFontFiles). */
+    public String pcPollFonts() { return fontResults.poll(); }
+
+    /** Pick one or more font files; the copies land in app-private custom-fonts/. */
+    public void pcRequestFontFiles(long id, boolean multiple) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                requestIds.put(REQ_FONT_FILES, id);
+                startActivityForResult(intent, REQ_FONT_FILES);
+            } catch (Exception e) {
+                fontEvent(id, "error", "Could not open the font picker: " + e, null);
+            }
+        });
+    }
+
+    /** Pick a folder of fonts; it is walked with a bound and the fonts copied into custom-fonts/. */
+    public void pcRequestFontFolder(long id) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                requestIds.put(REQ_FONT_FOLDER, id);
+                startActivityForResult(intent, REQ_FONT_FOLDER);
+            } catch (Exception e) {
+                fontEvent(id, "error", "Could not open the font folder picker: " + e, null);
+            }
+        });
+    }
+
 
     public void pcRequestOpen(long id, boolean multiple) {
         runOnUiThread(() -> {
@@ -993,7 +1104,7 @@ public final class PhotoCraftActivity extends NativeActivity {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
-                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
                 requestIds.put(REQ_OPEN, id);
                 startActivityForResult(intent, REQ_OPEN);
@@ -1082,6 +1193,10 @@ public final class PhotoCraftActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FONT_FILES || requestCode == REQ_FONT_FOLDER) {
+            handleFontResult(requestCode, resultCode, data);
+            return;
+        }
         if (requestCode != REQ_OPEN && requestCode != REQ_SAVE && requestCode != REQ_FOLDER) return;
         Long boxedId = requestIds.remove(requestCode);
         if (boxedId == null) return;
@@ -1116,7 +1231,9 @@ public final class PhotoCraftActivity extends NativeActivity {
             try {
                 String name = displayName(uri);
                 if (name == null || name.trim().isEmpty()) name = suggestedNames.getOrDefault(id, "Untitled.pcraft");
+                name = extensionLast(name);
                 name = keepSuggestedExtension(name, suggestedNames.get(id));
+                uri = renameDocument(uri, name);
                 File stage = newStageFile(name, uri);
                 rememberUri(stage, uri);
                 enqueueSave(id, stage.getAbsolutePath());
@@ -1169,9 +1286,7 @@ public final class PhotoCraftActivity extends NativeActivity {
             if (!srcFile.exists()) {
                 return "ERROR: Staged file does not exist: " + path;
             }
-            // Use binary "w" mode to avoid text translation / truncation causing 0B files
-            OutputStream out = getContentResolver().openOutputStream(uri, "w");
-            if (out == null) out = getContentResolver().openOutputStream(uri, "wt");
+            OutputStream out = openSafOutputStream(uri);
             if (out == null) return "ERROR: Android document provider did not open an output stream";
             try (InputStream in = new FileInputStream(srcFile); OutputStream target = out) {
                 byte[] buffer = new byte[64 * 1024];
@@ -1191,6 +1306,21 @@ public final class PhotoCraftActivity extends NativeActivity {
         }
     }
 
+    private OutputStream openSafOutputStream(Uri uri) throws java.io.FileNotFoundException {
+        ContentResolver resolver = getContentResolver();
+        // Try truncating modes first ("t" = truncate, not text) so overwriting with a smaller
+        // file does not leave stale trailing bytes from the previous contents.
+        for (String mode : new String[] {"wt", "rwt", "w"}) {
+            try {
+                OutputStream out = resolver.openOutputStream(uri, mode);
+                if (out != null) return out;
+            } catch (IllegalArgumentException | UnsupportedOperationException | java.io.FileNotFoundException e) {
+                if ("w".equals(mode)) throw e;
+            }
+        }
+        return null;
+    }
+
     private static String stagedStem(String path) {
         File file = new File(path);
         String name = file.getName();
@@ -1202,11 +1332,20 @@ public final class PhotoCraftActivity extends NativeActivity {
 
     private String uriForSibling(String path) {
         String stem = stagedStem(path);
+        File targetFile = new File(path);
+        String targetName = targetFile.getName();
+        File targetParent = targetFile.getParentFile();
         try {
             for (Map.Entry<String, ?> entry : getSharedPreferences(PREFS, MODE_PRIVATE).getAll().entrySet()) {
                 if (!entry.getKey().startsWith("uri:") || !(entry.getValue() instanceof String uriText)) continue;
                 String staged = entry.getKey().substring("uri:".length());
                 if (stagedStem(staged).equals(stem)) return uriText;
+                File stagedFile = new File(staged);
+                File stagedParent = stagedFile.getParentFile();
+                boolean sameParent = targetParent == null ? stagedParent == null : targetParent.equals(stagedParent);
+                if (sameParent && targetName.startsWith(stagedFile.getName() + ".")) {
+                    return uriText;
+                }
             }
         } catch (Exception e) {
             Log.w(TAG, "Could not look up a staged document", e);
@@ -1222,6 +1361,43 @@ public final class PhotoCraftActivity extends NativeActivity {
         int suggestedDot = suggested.lastIndexOf('.');
         if (suggestedDot <= 0 || suggestedDot >= suggested.length() - 1) return name;
         return name + suggested.substring(suggestedDot);
+    }
+
+    /**
+     * Move a duplicate-file counter added by the Android picker after the extension (e.g.
+     * {@code Presets.pcpresets (1)}) ahead of the extension ({@code Presets (1).pcpresets}) so
+     * the app keeps the real extension and maps back to the SAF document.
+     */
+    private static String extensionLast(String name) {
+        if (name == null) return name;
+        int close = name.lastIndexOf(')');
+        if (close != name.length() - 1) return name;
+        int open = name.lastIndexOf('(', close);
+        if (open <= 0) return name;
+        String counter = name.substring(open);
+        String head = name.substring(0, open).trim();
+        int dot = head.lastIndexOf('.');
+        if (dot <= 0) return name;
+        return head.substring(0, dot) + " " + counter + head.substring(dot);
+    }
+
+    private Uri renameDocument(Uri uri, String name) {
+        try {
+            String current = displayName(uri);
+            if (current == null || current.equals(name)) return uri;
+            Uri renamed = DocumentsContract.renameDocument(getContentResolver(), uri, name);
+            if (renamed == null) return uri;
+            try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(renamed, "rw")) {
+                return renamed;
+            } catch (Exception e) {
+                try {
+                    DocumentsContract.renameDocument(getContentResolver(), renamed, current);
+                } catch (Exception ignored) { }
+                return uri;
+            }
+        } catch (Exception e) {
+            return uri;
+        }
     }
 
     /**
@@ -1448,4 +1624,132 @@ public final class PhotoCraftActivity extends NativeActivity {
         });
     }
 
+
+    // ---- Font import (File > Add Font File… / Add Font Folder…) ------------------------------
+
+    private void handleFontResult(int requestCode, int resultCode, Intent data) {
+        Long boxedId = requestIds.remove(requestCode);
+        if (boxedId == null) return;
+        final long id = boxedId;
+        if (resultCode != RESULT_OK || data == null) {
+            fontEvent(id, "cancel", "Font import cancelled", null);
+            return;
+        }
+        final File cache = new File(appStorageDir(), "custom-fonts");
+        Thread worker = new Thread(() -> {
+            JSONArray paths = new JSONArray();
+            long[] copied = {0};
+            boolean[] limit = {false};
+            try {
+                if (!cache.isDirectory() && !cache.mkdirs()) {
+                    throw new Exception("Could not create the imported fonts folder");
+                }
+                if (requestCode == REQ_FONT_FOLDER) {
+                    Uri tree = data.getData();
+                    if (tree == null) throw new Exception("No font folder was chosen");
+                    fontScanTree(tree, cache, paths, copied, limit);
+                } else {
+                    ClipData clip = data.getClipData();
+                    if (clip != null) {
+                        for (int i = 0; i < clip.getItemCount() && paths.length() < FONT_MAX_FILES; ++i) {
+                            Uri uri = clip.getItemAt(i).getUri();
+                            if (uri != null) fontCopyOne(uri, cache, paths, copied, limit);
+                        }
+                    } else if (data.getData() != null) {
+                        fontCopyOne(data.getData(), cache, paths, copied, limit);
+                    }
+                }
+                fontEvent(id, "ok", "Imported " + paths.length() + " font file(s)", paths);
+            } catch (Exception e) {
+                Log.w(TAG, "Font import failed", e);
+                fontEvent(id, "error", e.toString(), paths);
+            }
+        }, "artcraft-font-import");
+        worker.start();
+    }
+
+    private void fontScanTree(Uri tree, File cache, JSONArray paths, long[] copied, boolean[] limit) throws Exception {
+        ContentResolver resolver = getContentResolver();
+        ArrayDeque<String> pending = new ArrayDeque<>();
+        pending.add(DocumentsContract.getTreeDocumentId(tree));
+        int visited = 0;
+        while (!pending.isEmpty() && visited < FONT_MAX_FOLDERS && paths.length() < FONT_MAX_FILES && copied[0] < FONT_MAX_BYTES) {
+            String parentId = pending.removeFirst();
+            visited++;
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
+            String[] cols = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+            };
+            try (Cursor cursor = resolver.query(children, cols, null, null, null)) {
+                if (cursor == null) continue;
+                while (cursor.moveToNext()) {
+                    String childId = cursor.getString(0);
+                    String mime = cursor.getString(1);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        if (visited + pending.size() < FONT_MAX_FOLDERS) pending.addLast(childId);
+                        else limit[0] = true;
+                        continue;
+                    }
+                    if (paths.length() >= FONT_MAX_FILES) { limit[0] = true; break; }
+                    Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, childId);
+                    fontCopyOne(file, cache, paths, copied, limit);
+                }
+            }
+        }
+        if (!pending.isEmpty() || visited >= FONT_MAX_FOLDERS || paths.length() >= FONT_MAX_FILES) limit[0] = true;
+    }
+
+    private void fontCopyOne(Uri uri, File cache, JSONArray paths, long[] copied, boolean[] limit) {
+        String name = displayName(uri);
+        if (name == null) return;
+        String lower = name.toLowerCase(Locale.ROOT);
+        String extension = lower.endsWith(".ttf") ? ".ttf"
+            : lower.endsWith(".otf") ? ".otf"
+            : lower.endsWith(".ttc") ? ".ttc"
+            : lower.endsWith(".otc") ? ".otc" : null;
+        if (extension == null) return;
+        File target = new File(cache, "font-" + java.util.UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + extension);
+        File staging = new File(cache, target.getName() + ".tmp");
+        long total = 0;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) return;
+            try (FileOutputStream output = new FileOutputStream(staging)) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count == 0) continue;
+                    total += count;
+                    if (total > FONT_MAX_ONE || total > FONT_MAX_BYTES - copied[0]) {
+                        limit[0] = true;
+                        throw new Exception("Font import limit exceeded");
+                    }
+                    output.write(buffer, 0, count);
+                }
+            }
+            if (total < 4) { staging.delete(); return; }
+            if (target.exists() && !target.delete()) throw new Exception("Old font cache file cannot be replaced");
+            if (!staging.renameTo(target)) throw new Exception("Could not save the imported font");
+            paths.put(target.getAbsolutePath());
+            copied[0] += total;
+        } catch (Exception e) {
+            staging.delete();
+            Log.w(TAG, "Skipping font " + name + ": " + e);
+        }
+    }
+
+    private void fontEvent(long id, String status, String message, JSONArray paths) {
+        try {
+            JSONObject value = new JSONObject();
+            value.put("id", id);
+            value.put("kind", "font");
+            value.put("status", status);
+            value.put("message", message == null ? "" : message);
+            value.put("paths", paths == null ? new JSONArray() : paths);
+            fontResults.offer(value.toString());
+        } catch (Exception e) {
+            Log.w(TAG, "Could not send the font import result", e);
+        }
+    }
 }

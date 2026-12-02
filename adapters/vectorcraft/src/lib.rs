@@ -25,12 +25,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use vectorcraft_engine::Session;
-use vectorcraft_ui_egui::picks::PickRequest;
-use vectorcraft_ui_egui::{FilePick, Inbox, Services, VectorcraftApp};
+use vectorcraft_ui_egui::{Inbox, Services, VectorcraftApp};
 
 // Shared with the generated launchers: brings the device's own system fonts into the egui fallback
 // chain and makes them visible to the app's own font scanners (see templates/android/system_fonts.rs).
 mod system_fonts;
+mod gpu_fallback;
 mod mcp_http;
 mod mobile_text_bar;
 mod touch_gestures;
@@ -126,6 +126,24 @@ impl AndroidFileBridge {
             .map_err(|e| e.to_string())
     }
 
+    fn request_folder(&self, id: u64) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it
+                // without taking ownership or attempting to delete the reference.
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("vcRequestFolder"),
+                    jni_sig!("(J)V"),
+                    &[JValue::Long(id as i64)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
     fn poll_result(&self) -> Result<Option<String>, String> {
         self.vm
             .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
@@ -137,6 +155,64 @@ impl AndroidFileBridge {
                     .call_method(
                         &*activity,
                         jni_str!("vcPollPickerResult"),
+                        jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )?
+                    .l()?;
+                if value.is_null() {
+                    return Ok(None);
+                }
+                let value = JString::cast_local(env, value)?;
+                let value: String = value.try_to_string(env)?;
+                Ok(Some(value))
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Ask for one or more font files (File › Add Font File…).
+    pub fn request_font_files(&self, id: u64, multiple: bool) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("vcRequestFontFiles"),
+                    jni_sig!("(JZ)V"),
+                    &[JValue::Long(id as i64), JValue::Bool(multiple)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Ask for a folder of fonts (File › Add Font Folder…).
+    pub fn request_font_folder(&self, id: u64) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("vcRequestFontFolder"),
+                    jni_sig!("(J)V"),
+                    &[JValue::Long(id as i64)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// The next finished font import, as the JSON the Activity queued.
+    pub fn poll_fonts(&self) -> Result<Option<String>, String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                let value = env
+                    .call_method(
+                        &*activity,
+                        jni_str!("vcPollFonts"),
                         jni_sig!("()Ljava/lang/String;"),
                         &[],
                     )?
@@ -295,77 +371,6 @@ impl PickState {
             .unwrap_or_else(|e| e.into_inner())
             .is_empty()
     }
-}
-
-/// A MIME type for an open dialog, from its first file-type filter (every file when it has none).
-fn mime_for_filters(pick: &FilePick) -> String {
-    pick.filters
-        .first()
-        .and_then(|(_, exts)| exts.first().map(|s| s.as_str()))
-        .map(mime_for_extension)
-        .unwrap_or_else(|| "*/*".to_string())
-}
-
-fn mime_for_name(name: &str) -> String {
-    let ext = Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default();
-    mime_for_extension(ext)
-}
-
-fn mime_for_extension(ext: &str) -> String {
-    match ext.to_ascii_lowercase().as_str() {
-        "svg" | "svgz" => "image/svg+xml",
-        "pdf" => "application/pdf",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "tif" | "tiff" => "image/tiff",
-        "bmp" => "image/bmp",
-        _ => "*/*",
-    }
-    .to_string()
-}
-
-/// Show `request`'s Android picker off the UI thread; the answer arrives on the receiver. `None`
-/// when this host can't (a folder picker): the request is then dropped as cancelled.
-fn start_pick(
-    state: &Arc<PickState>,
-    bridge: &AndroidFileBridge,
-    request: PickRequest,
-) -> Option<Receiver<Vec<String>>> {
-    let id = state.next_id();
-    let (tx, rx) = mpsc::channel();
-    let launch = match request {
-        PickRequest::Open(pick) => {
-            let mime = mime_for_filters(&pick);
-            state.insert(id, tx);
-            bridge.request_open(id, false, &mime)
-        }
-        PickRequest::OpenMany => {
-            state.insert(id, tx);
-            bridge.request_open(id, true, "*/*")
-        }
-        PickRequest::Save(pick) => {
-            let name = if pick.name.trim().is_empty() {
-                "Untitled.svg".to_string()
-            } else {
-                pick.name.clone()
-            };
-            let mime = mime_for_name(&name);
-            state.insert(id, tx);
-            bridge.request_save(id, &name, &mime)
-        }
-        PickRequest::Folder => return None,
-    };
-    if let Err(error) = launch {
-        state.remove(id);
-        log::error!("Could not start the Android file picker: {error}");
-        return None;
-    }
-    Some(rx)
 }
 
 /// Each frame: read every picker answer Android queued and send it to the request that asked.
@@ -538,6 +543,10 @@ fn install_persist_env(app: &AndroidApp) {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        let home = app.internal_data_path().unwrap_or_else(|| base.clone()).join("home");
+        let _ = fs::create_dir_all(&home);
+        std::env::set_var("HOME", &home);
+        std::env::set_var("XDG_DATA_HOME", &base);
     }
     log::info!("settings directory: {}", config.display());
 }
@@ -879,8 +888,6 @@ fn android_clipboard_set(app: &AndroidApp, text: &str) {
 fn services(bridge: AndroidFileBridge, state: Arc<PickState>, inbox: Inbox) -> Services {
     let write_bridge = bridge.clone_for_services();
     let write_shared_bridge = bridge.clone_for_services();
-    let pick_bridge = bridge.clone_for_services();
-    let pick_state = state.clone();
     Services {
         // Files the system asked us to open (ACTION_VIEW/ACTION_SEND) are queued here and drained
         // by the app's own per-frame inbox, exactly like a document chosen in the picker.
@@ -895,18 +902,8 @@ fn services(bridge: AndroidFileBridge, state: Arc<PickState>, inbox: Inbox) -> S
         write_shared: Some(Arc::new(move |path: &str, bytes: &[u8]| {
             write_mobile(&write_shared_bridge, path, bytes)
         })),
-        // Shown off the UI thread, so `ask` never calls these; they make the dialogs count as
-        // available (`picks::can`).
-        pick_open: Some(Box::new(|_pick: &FilePick| None)),
-        pick_save: Some(Box::new(|_pick: &FilePick| None)),
-        pick_open_multi: Some(Box::new(Vec::new)),
-        pick_folder: Some(Box::new(|| None)),
-        open_url: Some(Box::new(|url: &str| {
-            egui_winit::open_url::open_url(url);
-        })),
-        start_pick: Some(Box::new(move |request: PickRequest| {
-            start_pick(&pick_state, &pick_bridge, request)
-        })),
+        // Newer VectorCraft takes its file dialogs from the framework host, not from Services;
+        // the Android SAF bridge is installed on the Activity side.
         ..Services::default()
     }
 }
@@ -964,6 +961,7 @@ struct VectorCraftAndroidApp {
     // when the one-time orphan sweep of the directory is due.
     staged_seen: Vec<String>,
     staged_sweep_at: Option<std::time::Instant>,
+    last_system_theme: Option<egui::Theme>,
     _mcp: Option<mcp_http::Endpoint>,
 }
 
@@ -1141,7 +1139,7 @@ impl VectorCraftAndroidApp {
         // A focused egui field, or text the app edits on its canvas: the canvas asks for the
         // keyboard through egui's IME output instead of focusing a field.
         let editing = ctx.egui_wants_keyboard_input() || ctx.output(|o| o.ime.is_some());
-        if editing != self.editing {
+        if editing != self.editing && !(!editing && !ctx.input(|i| i.focused)) {
             self.editing = editing;
             if editing {
                 self.bridge.app.set_ime_editor_info(
@@ -1210,23 +1208,33 @@ impl eframe::App for VectorCraftAndroidApp {
         watch_incoming(&self.bridge, ctx);
         drain_incoming(&self.bridge, &self.intent_inbox, &mut self.intent_warmup);
         self.staged_prune_tick();
-        // Sync appearance when system theme changes
-        let is_light = egui_winit::system_theme::system_theme() == Some(egui::Theme::Light);
-        let cur_is_light = matches!(
-            self.inner.ui.brightness,
-            vectorcraft_ui_egui::theme::Brightness::Light
-                | vectorcraft_ui_egui::theme::Brightness::MediumLight
-        );
-        if cur_is_light != is_light {
-            let b = if is_light {
-                vectorcraft_ui_egui::theme::Brightness::Light
-            } else {
-                vectorcraft_ui_egui::theme::Brightness::MediumDark
-            };
-            self.inner.ui.brightness = b;
-            vectorcraft_ui_egui::theme::apply(ctx, b);
+        // Sync appearance only when the Android system theme itself changes, so a user's
+        // manual Brightness choice in Preferences is preserved across frames and launches.
+        let sys_theme = egui_winit::system_theme::system_theme();
+        if sys_theme != self.last_system_theme {
+            self.last_system_theme = sys_theme;
+            if let Some(theme) = sys_theme {
+                let is_light = theme == egui::Theme::Light;
+                let cur_is_light = matches!(
+                    self.inner.ui.brightness,
+                    vectorcraft_ui_egui::theme::Brightness::Light
+                        | vectorcraft_ui_egui::theme::Brightness::MediumLight
+                );
+                if cur_is_light != is_light {
+                    let b = if is_light {
+                        vectorcraft_ui_egui::theme::Brightness::Light
+                    } else {
+                        vectorcraft_ui_egui::theme::Brightness::MediumDark
+                    };
+                    let _ = self.inner.session.execute(
+                        "prefs.set",
+                        &serde_json::json!({"key": "uiBrightness", "value": b.id()}),
+                    );
+                    self.inner.ui.brightness = b;
+                }
+            }
         }
-        self.inner.logic(ctx);
+        self.inner.tick(ctx);
         self.persist_tick();
     }
 
@@ -1243,10 +1251,11 @@ impl eframe::App for VectorCraftAndroidApp {
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
             self.persist_now();
         }
-        self.inner.raw_input_hook(ctx, raw);
+        self.inner.raw_input(ctx, raw);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        gpu_fallback::mark_ok();
         system_fonts::install_system_fonts(ui.ctx());
         self.inner.ui(ui);
         mobile_text_bar::show_text_bar(ui.ctx());
@@ -1279,6 +1288,7 @@ fn android_main(android_app: AndroidApp) {
     egui_winit::android_activity::set_vm(android_app.vm_as_ptr());
     install_persist_env(&android_app);
     system_fonts::install_font_env(&android_app);
+    let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let bridge = match AndroidFileBridge::new(android_app.clone()) {
         Ok(bridge) => bridge,
         Err(error) => {
@@ -1300,10 +1310,28 @@ fn android_main(android_app: AndroidApp) {
         ..Default::default()
     };
     options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
+    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
-        create.instance_descriptor.backends = eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL;
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
+        create.device_descriptor = std::sync::Arc::new(|adapter: &eframe::wgpu::Adapter| {
+            let supported = adapter.limits();
+            let base = if adapter.get_info().backend == eframe::wgpu::Backend::Gl {
+                eframe::wgpu::Limits::downlevel_webgl2_defaults()
+            } else {
+                eframe::wgpu::Limits::default()
+            };
+            let base = base.or_worse_values_from(&supported);
+            eframe::wgpu::DeviceDescriptor {
+                label: Some("VectorCraft wgpu device"),
+                required_limits: eframe::wgpu::Limits {
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_buffer_size: supported.max_buffer_size,
+                    ..base
+                },
+                ..Default::default()
+            }
+        });
     }
     let app_bridge = bridge.clone_for_services();
     let app_picks = picks.clone();
@@ -1320,7 +1348,8 @@ fn android_main(android_app: AndroidApp) {
             let (control_tx, control_rx) = std::sync::mpsc::channel();
             if let Ok(mut g) = CONTROL_TX.lock() { *g = Some(control_tx); }
             app = app.with_control(control_rx);
-            if egui_winit::system_theme::system_theme() == Some(egui::Theme::Light) {
+            let initial_system_theme = egui_winit::system_theme::system_theme();
+            if initial_system_theme == Some(egui::Theme::Light) {
                 app.ui.brightness = vectorcraft_ui_egui::theme::Brightness::Light;
             }
             let persist = persist_dir(&app_bridge.app);
@@ -1362,11 +1391,13 @@ fn android_main(android_app: AndroidApp) {
                 intent_warmup: 2,
                 staged_seen: Vec::new(),
                 staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+                last_system_theme: initial_system_theme,
                 _mcp,
             }))
         }),
     );
     if let Err(error) = result {
         log::error!("VectorCraft Android exited with an error: {error}");
+        gpu_guard.record_error();
     }
 }

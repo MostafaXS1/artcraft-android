@@ -27,6 +27,7 @@ use std::thread;
 mod coiman_text_bar;
 mod saf;
 mod system_fonts;
+mod gpu_fallback;
 mod termux;
 mod touch_gestures;
 
@@ -129,7 +130,10 @@ fn install_persist_env(app: &AndroidApp) -> Option<PathBuf> {
         }
     }
 
-    install_bundled_themes(&base, &config.join("coiman-ide").join("themes"));
+    let themes_src_base = app
+        .internal_data_path()
+        .unwrap_or_else(|| PathBuf::from("/data/user/0/com.artcraft.coimanide/files"));
+    install_bundled_themes(&themes_src_base, &config.join("coiman-ide").join("themes"));
     Some(config)
 }
 
@@ -157,13 +161,13 @@ fn device_is_phone(app: &AndroidApp) -> Option<bool> {
     }
 }
 
-/// Applies the 95% phone zoom to Coiman's user settings once per device.
+/// Applies the 75% phone zoom to Coiman's user settings once per device.
 ///
 /// `settings.toml` belongs to the user, so the choice is remembered with a `device_class` sidecar:
-/// the first launch on a phone sets 95%, while a user who later changes the zoom by hand keeps it.
+/// the first launch on a phone sets 75%, while a user who later changes the zoom by hand keeps it.
 #[cfg(target_os = "android")]
 fn apply_phone_zoom_once(app: &AndroidApp) {
-    const PHONE_ZOOM: &str = "0.95";
+    const PHONE_ZOOM: &str = "0.75";
     let Some(settings) = coiman_core::settings::user_settings_path() else { return };
     let Some(folder) = settings.parent() else { return };
     let marker = folder.join("device_class");
@@ -199,14 +203,12 @@ fn install_bundled_themes(base: &Path, target: &Path) {
     // the files dir on Android (e.g. /data/user/0/<pkg>/files), so that's base/coiman-themes.
     let source = base.join("coiman-themes");
 
-    // Wait for Java extraction to complete (up to 10 seconds).
-    // On first install, the Java onCreate() runs extractThemes() but it may not finish
-    // before android_main() starts. The Java code creates the directory first, then writes
-    // files - so we must wait for at least one .json file to appear, not just the directory.
+    // Java extractThemes() runs synchronously before this returns, so themes should already exist;
+    // keep a brief 500ms grace window in case of delayed filesystem visibility.
     let mut attempts = 0;
     let mut has_json = false;
     let mut entries = std::fs::read_dir(&source);
-    while attempts < 100 {
+    while attempts < 10 {
         if let Ok(e) = &mut entries {
             for entry in e {
                 if let Ok(entry) = entry {
@@ -218,7 +220,7 @@ fn install_bundled_themes(base: &Path, target: &Path) {
             }
             if has_json { break; }
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(50));
         entries = std::fs::read_dir(&source);
         attempts += 1;
     }
@@ -546,8 +548,49 @@ impl SafState {
     }
 }
 
-/// Install the launcher `rfd`'s Android backend calls for every (blocking) dialog.
+/// Install the launcher `rfd` and `coiman_ide::hooks::set_file_picker` call for file/folder dialogs.
 fn install_saf_launcher(bridge: saf::Bridge, state: Arc<SafState>) {
+    let hook_bridge = bridge.clone_ref();
+    let hook_state = Arc::clone(&state);
+    coiman_ide::hooks::set_file_picker(Box::new(move |request: &coiman_ide::hooks::PickRequest| {
+        let id = hook_state.next_id();
+        let is_termux = request
+            .title
+            .as_deref()
+            .is_some_and(|title| title.starts_with("termux:"));
+        let answer = match request.kind {
+            coiman_ide::hooks::PickKind::File if is_termux => {
+                hook_bridge.pick_termux_open_blocking(id, saf::PICK_TIMEOUT)
+            }
+            coiman_ide::hooks::PickKind::Folder if is_termux => {
+                hook_bridge.pick_termux_folder_blocking(id, saf::PICK_TIMEOUT)
+            }
+            coiman_ide::hooks::PickKind::File => {
+                hook_bridge.pick_open_blocking(id, false, saf::PICK_TIMEOUT)
+            }
+            coiman_ide::hooks::PickKind::Save => {
+                hook_bridge.pick_blocking(id, request.file_name.as_deref(), saf::PICK_TIMEOUT)
+            }
+            coiman_ide::hooks::PickKind::Folder => {
+                hook_bridge.pick_folder_blocking(id, saf::PICK_TIMEOUT)
+            }
+        };
+        match answer {
+            Ok(saf::PickAnswer::Paths(paths)) => {
+                let path = PathBuf::from(paths.into_iter().next()?);
+                if request.kind != coiman_ide::hooks::PickKind::Folder {
+                    hook_state.mirror.track(id, &path.to_string_lossy());
+                }
+                Some(path)
+            }
+            Ok(saf::PickAnswer::Cancelled) => None,
+            Err(error) => {
+                log::error!("Android file picker: {error}");
+                None
+            }
+        }
+    }));
+
     rfd::artcraft_saf::install_blocking(Arc::new(move |kind| {
         let id = state.next_id();
         let answer = match kind {
@@ -595,6 +638,7 @@ struct CoimanAndroidApp {
     /// app's per-frame poll drains. `intent_warmup` skips the first couple of frames so Coiman has
     /// finished restoring its own session, and goes negative if the host has no intent bridge.
     intent_warmup: i64,
+    last_termux_sync: Option<std::time::Instant>,
 }
 
 impl Drop for CoimanAndroidApp {
@@ -606,6 +650,14 @@ impl Drop for CoimanAndroidApp {
 impl eframe::App for CoimanAndroidApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.state.mirror.sync(&self.bridge);
+        if self
+            .last_termux_sync
+            .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(800))
+        {
+            self.last_termux_sync = Some(std::time::Instant::now());
+            self.bridge.sync_termux_mounts();
+            coiman_core::android_termux::sync_mounts_async();
+        }
         watch_incoming(&self.bridge, ctx);
         drain_incoming(
             &self.bridge,
@@ -632,10 +684,13 @@ impl eframe::App for CoimanAndroidApp {
         apply_android_modifiers(&mut self.modifiers, raw);
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
             self.state.mirror.sync(&self.bridge);
+            self.bridge.sync_termux_mounts();
+            coiman_core::android_termux::sync_mounts_blocking();
         }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        gpu_fallback::mark_ok();
         system_fonts::install_system_fonts(ui.ctx());
         eframe::App::ui(&mut self.inner, ui, frame);
         // Inside the pass, the output says whether a text surface asked for the keyboard.
@@ -645,8 +700,10 @@ impl eframe::App for CoimanAndroidApp {
         self.keyboard.apply(ui.ctx(), &self.bridge);
     }
 
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.state.mirror.sync(&self.bridge);
+        self.bridge.sync_termux_mounts();
+        coiman_core::android_termux::sync_mounts_blocking();
     }
 }
 
@@ -728,6 +785,7 @@ fn android_main(android_app: AndroidApp) {
     let _config_dir = install_persist_env(&android_app);
     apply_phone_zoom_once(&android_app);
     system_fonts::install_font_env(&android_app);
+    let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     termux::install_env(&android_app);
     // Coiman's own log (what the app did, and why it stopped) lives in the app's config folder.
     // The desktop build starts it in main(); here the shell starts it instead, so a crash on the
@@ -751,16 +809,37 @@ fn android_main(android_app: AndroidApp) {
         ..Default::default()
     };
     native.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
+    let gpu_guard = gpu_fallback::configure_wgpu(&mut native, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut native.wgpu_options.wgpu_setup {
-        create.instance_descriptor.backends = eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL;
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
+        create.device_descriptor = std::sync::Arc::new(|adapter: &eframe::wgpu::Adapter| {
+            let supported = adapter.limits();
+            let base = if adapter.get_info().backend == eframe::wgpu::Backend::Gl {
+                eframe::wgpu::Limits::downlevel_webgl2_defaults()
+            } else {
+                eframe::wgpu::Limits::default()
+            };
+            let base = base.or_worse_values_from(&supported);
+            eframe::wgpu::DeviceDescriptor {
+                label: Some("wgpu device"),
+                required_limits: eframe::wgpu::Limits {
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_buffer_size: supported.max_buffer_size,
+                    ..base
+                },
+                ..Default::default()
+            }
+        });
     }
     let app_bridge = bridge.clone_ref();
     let result = eframe::run_native(
         "Coiman IDE",
         native,
         Box::new(move |cc| {
+            if device_is_phone(app_bridge.android_app()) == Some(true) {
+                cc.egui_ctx.set_zoom_factor(0.75);
+            }
             let inner = coiman_ide::app::CodeApp::new(None, &cc.egui_ctx);
             Ok(Box::new(CoimanAndroidApp {
                 inner,
@@ -769,11 +848,13 @@ fn android_main(android_app: AndroidApp) {
                 modifiers: egui::Modifiers::default(),
                 keyboard: Keyboard::new(),
                 intent_warmup: 2,
+                last_termux_sync: None,
                 bridge: app_bridge.clone_ref(),
             }))
         }),
     );
     if let Err(error) = result {
         log::error!("Coiman Android exited with an error: {error}");
+        gpu_guard.record_error();
     }
 }

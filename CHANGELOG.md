@@ -1,5 +1,42 @@
 # Changelog
 
+## v0.7.1 — 2026-12-02
+
+**Added**: More virtual buttons (`Undo/Redo/Cut/Copy/Paste/Find/Delete/Space`)
+**Added**: Toggling all virtual buttons with active press highlights and compact icon mode
+**Added**: Scrollable topbar to prevent overlap on smaller screens
+**Added**: Optional fullscreen (immersive mode) toggle. Useful for tablets.
+**Added**: Better font importing across creative apps (under the `File` menu)
+**Added**: Rotating the canvas with your finger in graphics editing apps (enable under `Preferences` > `Enhanced Controls` > `Rotate view with trackpad`)
+**Added**: In-app Termux file explorer in Coiman IDE to browse and open Termux folders/files directly without system picker prompts, along with automatic file sync, Git, terminal, language server, and OpenCode support
+**Added**: Multi-file selection when picking files across apps
+**Added**: Per-app categories and search result details in the Android launcher
+**Added**: Kinetic scrolling for the Hand (pan) tool in PDFCraft
+**Added**: Browse folder picker button for the Dictionaries folder in WordCraft
+**Fixed**: SolidCraft crashing when opening designs
+**Fixed**: LightCraft showing a library lock popup on launch
+**Fixed**: DesignCraft failing with a read-only library error when exporting or saving
+**Fixed**: TraceDraw showing blank white squares on topbar buttons and overlapping floating canvas keys
+**Fixed**: FilmCraft video export failures and mobile interface scaling
+**Fixed**: Coiman IDE slow startup delay, Termux background error notifications, terminal window sizing on mobile, and overlapping virtual modifier keys
+**Fixed**: Coiman pinch-to-zoom accidentally scaling the whole UI on Android (now restricted to the terminal panel)
+**Fixed**: NoteCraft not opening `.one` / `.onetoc2` / `.onepkg` files
+**Fixed**: Opening `.dwg` / `.dwt` files in CADCraft directly from Android file managers like Google Files
+**Fixed**: Crashes on PowerVR GPUs
+**Fixed**: Physical and on-screen keyboard input reliability, duplicate typed characters, and the virtual keyboard closing when switching languages (globe icon)
+**Fixed**: File drag-and-drop between Android apps
+**Fixed**: Overwriting existing files leaving leftover data at the end of saved documents
+**Fixed**: FigCraft Layers panel touch drag-and-drop and Android system/user font scanning
+**Fixed**: PDFCraft Bengali/Indic font fallbacks and Android print dialog options and progress handling
+**Fixed**: WordCraft opening shared files, language pack fonts, AutoSave saving in place, and DOCX export
+**Fixed**: PhotoCraft brush, settings, and canvas cursor persistence, startup stability, and popup/camera preview sizing
+**Fixed**: VectorCraft two-finger rotation and pan, exporting 0B files, preserving brightness settings, and keeping dropdown menus in front of dialogs
+**Fixed**: MaterialCraft two-finger pan in graph editors and stuck touch drag handling
+**Fixed**: App installations failing due to unsigned APKs and improved UI scaling on phones and tablets
+**Changed**: Updated apps and adapters to latest base
+
+---
+
 ## v0.7.0 — 2026-11-21
 
 > **Summary:**  

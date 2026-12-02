@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 // Shared with the generated launchers: brings the device's own system fonts into the egui fallback
 // chain and makes them visible to the app's own font scanners (see templates/android/system_fonts.rs).
 mod system_fonts;
+mod gpu_fallback;
 mod mcp_http;
 mod mobile_text_bar;
 mod touch_gestures;
@@ -251,6 +252,64 @@ impl AndroidFileBridge {
             })
             .map_err(|e| e.to_string())
     }
+
+    /// Ask for one or more font files (File › Add Font File…).
+    pub fn request_font_files(&self, id: u64, multiple: bool) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("pcRequestFontFiles"),
+                    jni_sig!("(JZ)V"),
+                    &[JValue::Long(id as i64), JValue::Bool(multiple)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Ask for a folder of fonts (File › Add Font Folder…).
+    pub fn request_font_folder(&self, id: u64) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("pcRequestFontFolder"),
+                    jni_sig!("(J)V"),
+                    &[JValue::Long(id as i64)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// The next finished font import, as the JSON the Activity queued.
+    pub fn poll_fonts(&self) -> Result<Option<String>, String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                let value = env
+                    .call_method(
+                        &*activity,
+                        jni_str!("pcPollFonts"),
+                        jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )?
+                    .l()?;
+                if value.is_null() {
+                    return Ok(None);
+                }
+                let value = JString::cast_local(env, value)?;
+                let value: String = value.try_to_string(env)?;
+                Ok(Some(value))
+            })
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Default)]
@@ -441,7 +500,9 @@ fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: Pat
     let prefs_bridge = bridge.clone_for_services();
     let load_prefs_path = prefs_path.clone();
 
-    let recovery_dir = prefs_path.parent().map(|p| p.join("recovery"));
+    let app_dir = prefs_path.parent().map(Path::to_path_buf);
+    let recovery_dir = app_dir.as_ref().map(|p| p.join("recovery"));
+    let presets_dir = app_dir.map(|p| p.join("Presets"));
     let recover_dir = recovery_dir.clone();
     let store: SharedRecovery = Rc::new(RefCell::new(recovery_dir.map(RecoveryStore::new)));
     let (s1, s2, s4, s5) = (store.clone(), store.clone(), store.clone(), store.clone());
@@ -568,6 +629,7 @@ fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: Pat
         adopt_autosave: Some(Box::new(move |id: u64, key: &str| {
             let _ = with_store(&store, |s| s.adopt(id, key));
         })),
+        preset_store: presets_dir.map(photocraft_engine::preset_store::open_dir_async),
         ..Services::default()
     }
 }
@@ -850,6 +912,7 @@ struct PhotoCraftAndroidApp {
     staged_seen: Vec<String>,
     staged_sweep_at: Option<std::time::Instant>,
     persist_last: Option<std::time::Instant>,
+    focus_lost_flush: bool,
     _mcp: Option<mcp_http::Endpoint>,
 }
 
@@ -1003,10 +1066,14 @@ impl PhotoCraftAndroidApp {
             return;
         }
         self.persist_last = Some(now);
-        self.persist_now();
+        self.inner.session.sync_preset_store();
+        if let Some(flush) = self.inner.services.flush_autosaves.as_mut() {
+            let _ = flush();
+        }
     }
 
     fn persist_now(&mut self) {
+        self.inner.flush_persistence();
         if let Some(flush) = self.inner.services.flush_autosaves.as_mut() {
             let _ = flush();
         }
@@ -1023,7 +1090,7 @@ impl PhotoCraftAndroidApp {
         // A focused egui field, or text the app edits on its canvas: the canvas asks for the
         // keyboard through egui's IME output instead of focusing a field.
         let editing = ctx.egui_wants_keyboard_input() || ctx.output(|o| o.ime.is_some());
-        if editing != self.editing {
+        if editing != self.editing && !(!editing && !ctx.input(|i| i.focused)) {
             self.editing = editing;
             if editing {
                 self.bridge.app.set_ime_editor_info(
@@ -1105,13 +1172,20 @@ impl eframe::App for PhotoCraftAndroidApp {
                 self.inner.set_theme(ctx, target_kind);
             }
         }
+        let is_phone = ctx.content_rect().width() < 600.0;
+        self.inner.compact_layout = is_phone;
         self.inner.logic(ctx, frame);
+        if self.focus_lost_flush {
+            self.focus_lost_flush = false;
+            self.persist_now();
+        }
         if self.inner.session.has_jobs() || !self.inner.jobs.opens.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        gpu_fallback::mark_ok();
         system_fonts::install_system_fonts(ui.ctx());
         self.inner.ui(ui, _frame);
         mobile_text_bar::show_text_bar(ui.ctx());
@@ -1128,6 +1202,8 @@ impl eframe::App for PhotoCraftAndroidApp {
             android_activity::hardware_keyboard_connected(),
         );
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
+            photocraft_ui_egui::prefs_ui::autosave_now(&mut self.inner);
+            self.focus_lost_flush = true;
             self.persist_now();
         }
         self.inner.raw_input_hook(ctx, raw);
@@ -1135,6 +1211,7 @@ impl eframe::App for PhotoCraftAndroidApp {
 
     fn on_exit(&mut self) {
         self.persist_now();
+        self.inner.on_exit();
     }
 }
 
@@ -1202,7 +1279,7 @@ fn android_main(android_app: AndroidApp) {
     log::info!("{ANDROID_SHELL_MARKER} ready; ARTCRAFT_ANDROID_NATIVE_IME_V1");
     egui_winit::android_activity::set_activity(android_app.activity_as_ptr());
     egui_winit::android_activity::set_vm(android_app.vm_as_ptr());
-    system_fonts::install_font_env(&android_app);
+    let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let bridge = match AndroidFileBridge::new(android_app.clone()) {
         Ok(bridge) => bridge,
         Err(error) => {
@@ -1226,6 +1303,9 @@ fn android_main(android_app: AndroidApp) {
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
     }
+    // Runs after `files_dir` env setup so `HOME` and `XDG_DATA_HOME` stay pointed at internal
+    // storage (which supports symlinks into `/system/fonts` and `/storage/emulated/0/Fonts`).
+    system_fonts::install_font_env(&android_app);
     let prefs_path = files_dir.join("PhotoCraft").join("preferences.json");
     if let Some(parent) = prefs_path.parent() {
         if let Err(error) = fs::create_dir_all(parent) {
@@ -1240,6 +1320,7 @@ fn android_main(android_app: AndroidApp) {
             .with_drag_and_drop(true),
         renderer: eframe::Renderer::Wgpu,
         android_app: Some(android_app),
+        persistence_path: prefs_path.parent().map(|dir| dir.join("ui.ron")),
         ..Default::default()
     };
     // The adapter's real texture and buffer limits, so large documents stay on the GPU canvas;
@@ -1247,11 +1328,28 @@ fn android_main(android_app: AndroidApp) {
     // app and the generated launchers use.
     options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
     photocraft_ui_egui::gpu_canvas::use_adapter_limits(&mut options.wgpu_options.wgpu_setup);
+    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
-        create.instance_descriptor.backends =
-            eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL;
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
+        create.device_descriptor = std::sync::Arc::new(|adapter: &eframe::wgpu::Adapter| {
+            let supported = adapter.limits();
+            let base = if adapter.get_info().backend == eframe::wgpu::Backend::Gl {
+                eframe::wgpu::Limits::downlevel_webgl2_defaults()
+            } else {
+                eframe::wgpu::Limits::default()
+            };
+            let base = base.or_worse_values_from(&supported);
+            eframe::wgpu::DeviceDescriptor {
+                label: Some("wgpu device"),
+                required_limits: eframe::wgpu::Limits {
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_buffer_size: supported.max_buffer_size,
+                    ..base
+                },
+                ..Default::default()
+            }
+        });
     }
     let app_bridge = bridge.clone_for_services();
     let app_picker = picker.clone();
@@ -1279,7 +1377,7 @@ fn android_main(android_app: AndroidApp) {
             let control_rx = match std::net::TcpListener::bind("127.0.0.1:0") {
                 Ok(listener) => {
                     let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_else(|_| "127.0.0.1:0".to_string());
-                    let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string();
+                    let token = generate_control_token();
                     let rx = control_server::start(listener, token.clone(), cc.egui_ctx.clone());
                     let _ = CONTROL_INFO.set((addr, token));
                     Some(rx)
@@ -1334,11 +1432,45 @@ fn android_main(android_app: AndroidApp) {
                 staged_seen: Vec::new(),
                 staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
                 persist_last: None,
+                focus_lost_flush: false,
                 _mcp,
             }))
         }),
     );
     if let Err(error) = result {
         log::error!("PhotoCraft Android exited with an error: {error}");
+        gpu_guard.record_error();
     }
 }
+
+/// Generate a fresh 256-bit random hex token for authenticating local control server IPC.
+fn generate_control_token() -> String {
+    let mut bytes = [0u8; 32];
+    let mut filled = false;
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        use std::io::Read;
+        if f.read_exact(&mut bytes).is_ok() {
+            filled = true;
+        }
+    }
+    if !filled {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(12345);
+        let pid = std::process::id() as u128;
+        let mut seed = now ^ (pid << 64);
+        for byte in &mut bytes {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            *byte = (seed >> 56) as u8;
+        }
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for &b in &bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+

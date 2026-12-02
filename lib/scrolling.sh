@@ -617,6 +617,456 @@ elif app == "deckcraft":
     if fix("crates/ui-egui/src/app/keys.rs", deck_keys_old, deck_keys_new):
         fixed.append("crates/ui-egui/src/app/keys.rs (enable Cmd+Shift+Z for redo)")
 
+elif app == "photocraft":
+    # 1. Allow concurrent pinch-to-zoom and pan navigation (Issue #164)
+    wheel_enum_old = (
+        "pub enum Wheel {\n"
+        "    /// Multiply the zoom by this factor around the pointer.\n"
+        "    Zoom(f32),\n"
+        "    /// Step N rungs on the zoom ladder (positive = in, negative = out).\n"
+        "    SnapZoom(i32),\n"
+        "    /// Move the image by this many screen points (egui's content direction).\n"
+        "    Pan(Vec2),\n"
+        "}\n"
+    )
+    wheel_enum_new = (
+        "pub enum Wheel {\n"
+        "    /// Multiply the zoom by this factor around the pointer.\n"
+        "    Zoom(f32),\n"
+        "    /// Multiply the zoom by this factor and pan simultaneously.\n"
+        "    ZoomAndPan(f32, Vec2),\n"
+        "    /// Step N rungs on the zoom ladder (positive = in, negative = out).\n"
+        "    SnapZoom(i32),\n"
+        "    /// Move the image by this many screen points (egui's content direction).\n"
+        "    Pan(Vec2),\n"
+        "}\n"
+    )
+    if fix("crates/ui-egui/src/canvas/wheel_nav.rs", wheel_enum_old, wheel_enum_new):
+        fixed.append("crates/ui-egui/src/canvas/wheel_nav.rs (Wheel::ZoomAndPan variant)")
+
+    classify_old = (
+        "pub fn classify(i: Input) -> Option<Wheel> {\n"
+        "    if i.pinch_zooms && i.zoom_delta.is_finite() && i.zoom_delta > 0.0 && i.zoom_delta != 1.0 {\n"
+        "        return Some(Wheel::Zoom(i.zoom_delta));\n"
+        "    }\n"
+    )
+    classify_new = (
+        "pub fn classify(i: Input) -> Option<Wheel> {\n"
+        "    if i.pinch_zooms && i.zoom_delta.is_finite() && i.zoom_delta > 0.0 && i.zoom_delta != 1.0 {\n"
+        "        let scroll_finite = i.scroll.x.is_finite() && i.scroll.y.is_finite();\n"
+        "        if scroll_finite && (i.scroll.x.abs() > 0.1 || i.scroll.y.abs() > 0.1) {\n"
+        "            return Some(Wheel::ZoomAndPan(i.zoom_delta, i.scroll));\n"
+        "        }\n"
+        "        return Some(Wheel::Zoom(i.zoom_delta));\n"
+        "    }\n"
+    )
+    if fix("crates/ui-egui/src/canvas/wheel_nav.rs", classify_old, classify_new):
+        fixed.append("crates/ui-egui/src/canvas/wheel_nav.rs (classify returns ZoomAndPan during concurrent pinch+pan)")
+
+    canvas_match_old = "            (Some(crate::wheel_nav::Wheel::Zoom(f)), Some(p)) => {\n"
+    canvas_match_new = (
+        "            (Some(crate::wheel_nav::Wheel::ZoomAndPan(f, scroll)), Some(p)) => {\n"
+        "                let nz = crate::zoom_levels::clamp(view.zoom * f, view.doc_size);\n"
+        "                if nz != view.zoom * f {\n"
+        "                    crate::wheel_nav::settle(input.ctx, input.wheel_owner);\n"
+        "                }\n"
+        "                if nz != view.zoom {\n"
+        "                    let at = wheel_anchor(&input.xf, p, view.doc_size);\n"
+        "                    zoom_about(view, &input.xf, at, nz, false, input.ppp);\n"
+        "                }\n"
+        "                let d = input.xf.unmap_vec(scroll) / (view.zoom / input.ppp);\n"
+        "                view.center[0] -= d.x;\n"
+        "                view.center[1] -= d.y;\n"
+        "            }\n"
+        "            (Some(crate::wheel_nav::Wheel::Zoom(f)), Some(p)) => {\n"
+    )
+    if fix("crates/ui-egui/src/canvas.rs", canvas_match_old, canvas_match_new):
+        fixed.append("crates/ui-egui/src/canvas.rs (apply concurrent zoom and pan)")
+
+    cr_match_old = "            Some(crate::wheel_nav::Wheel::Pan(delta)) => state.pan(delta, viewport, size),\n"
+    cr_match_new = (
+        "            Some(crate::wheel_nav::Wheel::Pan(delta)) => state.pan(delta, viewport, size),\n"
+        "            Some(crate::wheel_nav::Wheel::ZoomAndPan(factor, delta)) => {\n"
+        "                let zoom = state.scale(viewport, size) * factor;\n"
+        "                if zoom != zoom.clamp(MIN_ZOOM, MAX_ZOOM) {\n"
+        "                    crate::wheel_nav::settle(ui.ctx(), cr_wheel);\n"
+        "                }\n"
+        "                state.zoom_at(zoom, at, viewport, size);\n"
+        "                state.pan(delta, viewport, size);\n"
+        "            }\n"
+    )
+    if fix("crates/ui-egui/src/dialogs/camera_raw_preview_ui.rs", cr_match_old, cr_match_new):
+        fixed.append("crates/ui-egui/src/dialogs/camera_raw_preview_ui.rs (handle ZoomAndPan)")
+
+    liq_match_old = (
+        "            Some(crate::wheel_nav::Wheel::Pan(v)) => {\n"
+        "                d.center = [d.center[0] - f64::from(v.x / d.zoom), d.center[1] - f64::from(v.y / d.zoom)];\n"
+        "                None\n"
+        "            }\n"
+    )
+    liq_match_new = (
+        "            Some(crate::wheel_nav::Wheel::Pan(v)) => {\n"
+        "                d.center = [d.center[0] - f64::from(v.x / d.zoom), d.center[1] - f64::from(v.y / d.zoom)];\n"
+        "                None\n"
+        "            }\n"
+        "            Some(crate::wheel_nav::Wheel::ZoomAndPan(f, v)) => {\n"
+        "                d.center = [d.center[0] - f64::from(v.x / d.zoom), d.center[1] - f64::from(v.y / d.zoom)];\n"
+        "                let z = d.zoom * f;\n"
+        "                if z != z.clamp(ZOOM_MIN, ZOOM_MAX) {\n"
+        "                    crate::wheel_nav::settle(ctx, wheel_id);\n"
+        "                }\n"
+        "                Some(z.clamp(ZOOM_MIN, ZOOM_MAX))\n"
+        "            }\n"
+    )
+    if fix("crates/ui-egui/src/dialogs/liquify_ui.rs", liq_match_old, liq_match_new):
+        fixed.append("crates/ui-egui/src/dialogs/liquify_ui.rs (handle ZoomAndPan)")
+
+elif app == "vectorcraft":
+    # 1. Two-finger rotation and zoom on touchscreens (input.rs)
+    # On touchscreens, pointer.hover_pos() is None during multi-touch and resp.hovered()
+    # is often false. Use a fallback pivot and allow trackpad_turn to rotate the view.
+    input_wheel_old = (
+        "    if resp.hovered() {\n"
+        "        if (factor - 1.0).abs() > 1e-6\n"
+        "            && let (Some(p), Some(vm)) = (hover, app.view_mut())\n"
+        "        {\n"
+        "            zoom_about(vm, rect, p, vm.zoom * factor);\n"
+        "        }\n"
+        "        if scroll != egui::Vec2::ZERO {\n"
+        "            scroll_view(app, ui, scroll);\n"
+        "        }\n"
+        "        if let Some(p) = hover\n"
+        "            && let Some(deg) = trackpad_turn(ui, app.session.prefs.trackpad_rotate_view)\n"
+        "            && let Some(vm) = app.view_mut()\n"
+        "        {\n"
+        "            rotate_about(vm, rect, p, deg);\n"
+        "        }\n"
+        "    }\n"
+    )
+    input_wheel_new = (
+        "    let pivot = hover.or_else(|| pointer.interact_pos()).filter(|p| rect.contains(*p)).unwrap_or_else(|| rect.center());\n"
+        "    if resp.hovered() || resp.contains_pointer() || (factor - 1.0).abs() > 1e-6 || scroll != egui::Vec2::ZERO {\n"
+        "        if (factor - 1.0).abs() > 1e-6\n"
+        "            && let Some(vm) = app.view_mut()\n"
+        "        {\n"
+        "            zoom_about(vm, rect, pivot, vm.zoom * factor);\n"
+        "        }\n"
+        "        if scroll != egui::Vec2::ZERO {\n"
+        "            scroll_view(app, ui, scroll);\n"
+        "        }\n"
+        "    }\n"
+        "    if let Some(deg) = trackpad_turn(ui, app.session.prefs.trackpad_rotate_view)\n"
+        "        && let Some(vm) = app.view_mut()\n"
+        "    {\n"
+        "        rotate_about(vm, rect, pivot, deg);\n"
+        "    }\n"
+    )
+    if fix("crates/ui-egui/src/canvas/input.rs", input_wheel_old, input_wheel_new):
+        fixed.append("crates/ui-egui/src/canvas/input.rs (touch rotation and zoom pivot)")
+
+    # 2. Touch rotation recognition without touch suppression or deadzone lockout (view.rs)
+    turn_rad_old = (
+        "    let (deg, now) = ui.input(|i| {\n"
+        "        let rad: f32 =\n"
+        "            if i.multi_touch().is_some() { 0.0 } else { i.events.iter().map(|e| if let egui::Event::Rotate(r) = e { *r } else { 0.0 }).sum() };\n"
+        "        (f64::from(rad).to_degrees(), i.time)\n"
+        "    });\n"
+    )
+    turn_rad_new = (
+        "    let (deg, now) = ui.input(|i| {\n"
+        "        let from_events: f32 = i.events.iter().map(|e| if let egui::Event::Rotate(r) = e { *r } else { 0.0 }).sum();\n"
+        "        let rad: f32 = if from_events != 0.0 { from_events } else { i.multi_touch().map_or(0.0, |t| t.rotation_delta) };\n"
+        "        (f64::from(rad).to_degrees(), i.time)\n"
+        "    });\n"
+    )
+    if fix("crates/ui-egui/src/canvas/view.rs", turn_rad_old, turn_rad_new):
+        fixed.append("crates/ui-egui/src/canvas/view.rs (touch rotation recognition)")
+
+    turn_deadzone_old = (
+        "    let turn = if t.turning {\n"
+        "        Some(deg)\n"
+        "    } else if t.total.abs() >= ROTATE_DEAD_ZONE {\n"
+        "        t.turning = true;\n"
+        "        Some(t.total)\n"
+        "    } else {\n"
+        "        None\n"
+        "    };\n"
+    )
+    turn_deadzone_new = (
+        "    let turn = if t.turning || cfg!(target_os = \"android\") {\n"
+        "        Some(deg)\n"
+        "    } else if t.total.abs() >= ROTATE_DEAD_ZONE {\n"
+        "        t.turning = true;\n"
+        "        Some(t.total)\n"
+        "    } else {\n"
+        "        None\n"
+        "    };\n"
+    )
+    if fix("crates/ui-egui/src/canvas/view.rs", turn_deadzone_old, turn_deadzone_new):
+        fixed.append("crates/ui-egui/src/canvas/view.rs (touch rotation responsiveness)")
+
+    # 3. Fluid 2-finger pan on touchscreens/trackpads instead of converting vertical drag to zoom
+    view_wheel_old = (
+        "                } else if *unit == egui::MouseWheelUnit::Point || !animate {\n"
+        "                    zoom *= (f64::from(d.y) * WHEEL_ZOOM).exp();\n"
+        "                    scroll.x += d.x;\n"
+        "                } else {\n"
+    )
+    view_wheel_new = (
+        "                } else if *source == egui::MouseWheelSource::Trackpad || cfg!(target_os = \"android\") {\n"
+        "                    scroll += d;\n"
+        "                } else if *unit == egui::MouseWheelUnit::Point || !animate {\n"
+        "                    zoom *= (f64::from(d.y) * WHEEL_ZOOM).exp();\n"
+        "                    scroll.x += d.x;\n"
+        "                } else {\n"
+    )
+    if fix("crates/ui-egui/src/canvas/view.rs", view_wheel_old, view_wheel_new):
+        fixed.append("crates/ui-egui/src/canvas/view.rs (trackpad/touch 2-finger panning)")
+
+elif app == "materialcraft":
+    # Two-finger panning in the graph editors (main graph, function graph, FX-Map/pattern graph).
+    # `touch_gestures.rs` emits `Event::MouseWheel { source: Trackpad, .. }` on 2-finger drag,
+    # which `GraphCamera::zoom_from_input` previously fed into `smooth_scroll_delta.y` (zoom)
+    # while ignoring `x` and `hover_pos()` being `None` during multi-touch.
+    graph_cam_old = (
+        "    /// Zoom around the pointer by the wheel or a pinch. `zoom_direction` is -1 for inverted zoom.\n"
+        "    pub(crate) fn zoom_from_input(&mut self, ui: &Ui, view: Rect, zoom_direction: f32) {\n"
+        "        const PINCH_TO_SCROLL_POINTS: f32 = 200.0;\n"
+        "        const ZOOM_PER_SCROLL_POINT: f32 = 0.0025;\n"
+        "\n"
+        "        self.zoom = self.zoom.clamp(crate::state::GraphCamera::ZOOM.0, crate::state::GraphCamera::ZOOM.1);\n"
+        "        if !ui.rect_contains_pointer(view) {\n"
+        "            return;\n"
+        "        }\n"
+        "\n"
+        "        let Some(pointer) = ui.input(|input| input.pointer.hover_pos()).filter(|pointer| view.contains(*pointer)) else { return };\n"
+        "\n"
+        "        let scroll = zoom_direction * ui.input(|input| input.smooth_scroll_delta.y + input.zoom_delta().ln() * PINCH_TO_SCROLL_POINTS);\n"
+        "        if scroll.is_finite() && scroll != 0.0 {\n"
+        "            let before = self.to_graph(pointer);\n"
+        "            self.zoom = (self.zoom * (scroll * ZOOM_PER_SCROLL_POINT).exp()).clamp(crate::state::GraphCamera::ZOOM.0, crate::state::GraphCamera::ZOOM.1);\n"
+        "            self.pan = before.to_vec2() - (pointer - self.origin) / self.zoom;\n"
+        "        }\n"
+        "    }\n"
+    )
+    graph_cam_new = (
+        "    /// Zoom around the pointer by the wheel or a pinch, and pan on trackpad/touch two-finger drag. `zoom_direction` is -1 for inverted zoom.\n"
+        "    pub(crate) fn zoom_from_input(&mut self, ui: &Ui, view: Rect, zoom_direction: f32) {\n"
+        "        const PINCH_TO_SCROLL_POINTS: f32 = 200.0;\n"
+        "        const ZOOM_PER_SCROLL_POINT: f32 = 0.0025;\n"
+        "\n"
+        "        self.zoom = self.zoom.clamp(crate::state::GraphCamera::ZOOM.0, crate::state::GraphCamera::ZOOM.1);\n"
+        "        let pointer = ui.input(|input| {\n"
+        "            input\n"
+        "                .pointer\n"
+        "                .hover_pos()\n"
+        "                .or_else(|| input.pointer.interact_pos())\n"
+        "                .or_else(|| input.multi_touch().map(|t| t.center_pos))\n"
+        "        });\n"
+        "        let inside = ui.rect_contains_pointer(view) || pointer.is_some_and(|p| view.contains(p));\n"
+        "        if !inside {\n"
+        "            return;\n"
+        "        }\n"
+        "        let pivot = pointer.filter(|p| view.contains(*p)).unwrap_or_else(|| view.center());\n"
+        "\n"
+        "        let (pan_delta, wheel_zoom, pinch_zoom) = ui.input(|input| {\n"
+        "            let mut pan = Vec2::ZERO;\n"
+        "            let mut wheel = 0.0_f32;\n"
+        "            for event in &input.events {\n"
+        "                if let egui::Event::MouseWheel { unit, delta, source, modifiers, .. } = event {\n"
+        "                    let pts = match unit {\n"
+        "                        egui::MouseWheelUnit::Point => *delta,\n"
+        "                        egui::MouseWheelUnit::Line => *delta * 20.0,\n"
+        "                        egui::MouseWheelUnit::Page => *delta * view.height(),\n"
+        "                    };\n"
+        "                    if (*source == egui::MouseWheelSource::Trackpad || cfg!(target_os = \"android\"))\n"
+        "                        && !modifiers.ctrl\n"
+        "                        && !modifiers.command\n"
+        "                    {\n"
+        "                        pan += pts;\n"
+        "                    } else {\n"
+        "                        wheel += pts.y;\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "            (pan, wheel, input.zoom_delta().ln() * PINCH_TO_SCROLL_POINTS)\n"
+        "        });\n"
+        "\n"
+        "        if pan_delta.is_finite() && pan_delta != Vec2::ZERO {\n"
+        "            self.pan -= pan_delta / self.zoom;\n"
+        "        }\n"
+        "\n"
+        "        let scroll = zoom_direction * (wheel_zoom + pinch_zoom);\n"
+        "        if scroll.is_finite() && scroll != 0.0 {\n"
+        "            let before = self.to_graph(pivot);\n"
+        "            self.zoom = (self.zoom * (scroll * ZOOM_PER_SCROLL_POINT).exp()).clamp(crate::state::GraphCamera::ZOOM.0, crate::state::GraphCamera::ZOOM.1);\n"
+        "            self.pan = before.to_vec2() - (pivot - self.origin) / self.zoom;\n"
+        "        }\n"
+        "    }\n"
+    )
+    if fix("crates/ui-egui/src/graph/graph_camera.rs", graph_cam_old, graph_cam_new):
+        fixed.append("crates/ui-egui/src/graph/graph_camera.rs (two-finger pan and touch zoom pivot)")
+
+    # Release commit (65f7bfd3) variant without `zoom_direction: f32`.
+    graph_cam_old_v1 = (
+        "    pub(crate) fn zoom_from_input(&mut self, ui: &Ui, view: Rect) {\n"
+        "        self.zoom = self.zoom.clamp(crate::state::GraphCamera::ZOOM.0, crate::state::GraphCamera::ZOOM.1);\n"
+        "        if !ui.rect_contains_pointer(view) {\n"
+        "            return;\n"
+        "        }\n"
+        "\n"
+        "        let Some(pointer) = ui.input(|input| input.pointer.hover_pos()).filter(|pointer| view.contains(*pointer)) else { return };\n"
+        "\n"
+        "        let scroll = ui.input(|input| input.smooth_scroll_delta.y + input.zoom_delta().ln() * 200.0);\n"
+        "        if scroll.is_finite() && scroll != 0.0 {\n"
+        "            let before = self.to_graph(pointer);\n"
+        "            self.zoom = (self.zoom * (scroll * 0.0025).exp()).clamp(crate::state::GraphCamera::ZOOM.0, crate::state::GraphCamera::ZOOM.1);\n"
+        "            self.pan = before.to_vec2() - (pointer - self.origin) / self.zoom;\n"
+        "        }\n"
+        "    }\n"
+    )
+    graph_cam_new_v1 = (
+        "    pub(crate) fn zoom_from_input(&mut self, ui: &Ui, view: Rect) {\n"
+        "        const PINCH_TO_SCROLL_POINTS: f32 = 200.0;\n"
+        "        const ZOOM_PER_SCROLL_POINT: f32 = 0.0025;\n"
+        "\n"
+        "        self.zoom = self.zoom.clamp(crate::state::GraphCamera::ZOOM.0, crate::state::GraphCamera::ZOOM.1);\n"
+        "        let pointer = ui.input(|input| {\n"
+        "            input\n"
+        "                .pointer\n"
+        "                .hover_pos()\n"
+        "                .or_else(|| input.pointer.interact_pos())\n"
+        "                .or_else(|| input.multi_touch().map(|t| t.center_pos))\n"
+        "        });\n"
+        "        let inside = ui.rect_contains_pointer(view) || pointer.is_some_and(|p| view.contains(p));\n"
+        "        if !inside {\n"
+        "            return;\n"
+        "        }\n"
+        "        let pivot = pointer.filter(|p| view.contains(*p)).unwrap_or_else(|| view.center());\n"
+        "\n"
+        "        let (pan_delta, wheel_zoom, pinch_zoom) = ui.input(|input| {\n"
+        "            let mut pan = Vec2::ZERO;\n"
+        "            let mut wheel = 0.0_f32;\n"
+        "            for event in &input.events {\n"
+        "                if let egui::Event::MouseWheel { unit, delta, source, modifiers, .. } = event {\n"
+        "                    let pts = match unit {\n"
+        "                        egui::MouseWheelUnit::Point => *delta,\n"
+        "                        egui::MouseWheelUnit::Line => *delta * 20.0,\n"
+        "                        egui::MouseWheelUnit::Page => *delta * view.height(),\n"
+        "                    };\n"
+        "                    if (*source == egui::MouseWheelSource::Trackpad || cfg!(target_os = \"android\"))\n"
+        "                        && !modifiers.ctrl\n"
+        "                        && !modifiers.command\n"
+        "                    {\n"
+        "                        pan += pts;\n"
+        "                    } else {\n"
+        "                        wheel += pts.y;\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "            (pan, wheel, input.zoom_delta().ln() * PINCH_TO_SCROLL_POINTS)\n"
+        "        });\n"
+        "\n"
+        "        if pan_delta.is_finite() && pan_delta != Vec2::ZERO {\n"
+        "            self.pan -= pan_delta / self.zoom;\n"
+        "        }\n"
+        "\n"
+        "        let scroll = wheel_zoom + pinch_zoom;\n"
+        "        if scroll.is_finite() && scroll != 0.0 {\n"
+        "            let before = self.to_graph(pivot);\n"
+        "            self.zoom = (self.zoom * (scroll * ZOOM_PER_SCROLL_POINT).exp()).clamp(crate::state::GraphCamera::ZOOM.0, crate::state::GraphCamera::ZOOM.1);\n"
+        "            self.pan = before.to_vec2() - (pivot - self.origin) / self.zoom;\n"
+        "        }\n"
+        "    }\n"
+    )
+    if fix("crates/ui-egui/src/graph/graph_camera.rs", graph_cam_old_v1, graph_cam_new_v1):
+        fixed.append("crates/ui-egui/src/graph/graph_camera.rs (two-finger pan and touch zoom pivot, v1)")
+
+    # Cancel any half-started single-finger drag when a second finger lands or Android cancels the touch.
+    gesture_old = (
+        "pub(crate) fn cancelled(ui: &Ui) -> bool {\n"
+        "    ui.input(|input| !input.focused || input.key_pressed(egui::Key::Escape))\n"
+        "}\n"
+    )
+    gesture_new = (
+        "pub(crate) fn cancelled(ui: &Ui) -> bool {\n"
+        "    ui.input(|input| {\n"
+        "        !input.focused\n"
+        "            || input.key_pressed(egui::Key::Escape)\n"
+        "            || (cfg!(target_os = \"android\")\n"
+        "                && (input.multi_touch().is_some()\n"
+        "                    || (input.events.iter().any(|e| matches!(e, egui::Event::PointerGone)) && !input.pointer.any_released())))\n"
+        "    })\n"
+        "}\n"
+    )
+    if fix("crates/ui-egui/src/graph/gesture.rs", gesture_old, gesture_new):
+        fixed.append("crates/ui-egui/src/graph/gesture.rs (cancel drag on multi-touch/PointerGone)")
+
+elif app == "pdfcraft":
+    # Kinetic scrolling when panning with the Hand tool: feed pointer drag samples into
+    # `DocView::fling` and launch the coast on `drag_stopped_id`.
+    if fix(
+        "crates/ui-egui/src/canvas/fling.rs",
+        "    fn push(&mut self, now: f64, delta: Vec2) {",
+        "    /// Records pointer drag samples for the Hand tool and starts a coast when released.\n"
+        "    pub(crate) fn read_drag(&mut self, now: f64, dragging: bool, stopped: bool, delta: Vec2, glide: bool) {\n"
+        "        if dragging {\n"
+        "            self.stop();\n"
+        "            self.push(now, delta);\n"
+        "        } else if stopped {\n"
+        "            if glide && self.enabled {\n"
+        "                self.velocity = self.lift_velocity(now);\n"
+        "                self.at = now;\n"
+        "            }\n"
+        "            self.samples.clear();\n"
+        "        }\n"
+        "    }\n\n"
+        "    fn push(&mut self, now: f64, delta: Vec2) {",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/fling.rs (Hand tool drag kinetic coast)")
+
+    if fix(
+        "crates/ui-egui/src/canvas.rs",
+        "struct GlideCx {\n    now: f64,\n    may_glide: bool,",
+        "struct GlideCx {\n    now: f64,\n    may_glide: bool,\n    hand: bool,",
+    ):
+        fixed.append("crates/ui-egui/src/canvas.rs (GlideCx::hand)")
+
+    if fix(
+        "crates/ui-egui/src/canvas.rs",
+        "    let motion = GlideCx { now, may_glide, key_scroll, key_side, auto_delta, zoom_delta, edge_delta, wheel_scrolled };",
+        "    let hand_tool = app.quick_tool == QuickTool::Hand;\n"
+        "    let motion = GlideCx { now, may_glide, hand: hand_tool, key_scroll, key_side, auto_delta, zoom_delta, edge_delta, wheel_scrolled };",
+    ):
+        fixed.append("crates/ui-egui/src/canvas.rs (pass hand to GlideCx)")
+
+    if fix(
+        "crates/ui-egui/src/canvas.rs",
+        "    let GlideCx { now, may_glide, key_scroll, key_side, auto_delta, zoom_delta, edge_delta, wheel_scrolled } = *cx;\n"
+        "    let over_page = ui.rect_contains_pointer(avail);\n"
+        "    view.fling.read(&crate::motion::gesture_wheel_events(ui.ctx()), now, may_glide && over_page);",
+        "    let GlideCx { now, may_glide, hand, key_scroll, key_side, auto_delta, zoom_delta, edge_delta, wheel_scrolled } = *cx;\n"
+        "    let over_page = ui.rect_contains_pointer(avail);\n"
+        "    view.fling.read(&crate::motion::gesture_wheel_events(ui.ctx()), now, may_glide && over_page);\n"
+        "    if hand && let Some(id) = view.page_widget {\n"
+        "        let dragging = ui.ctx().is_being_dragged(id);\n"
+        "        let stopped = ui.ctx().drag_stopped_id() == Some(id);\n"
+        "        if dragging || stopped {\n"
+        "            let moved = if dragging {\n"
+        "                if ui.ctx().drag_started_id() == Some(id) {\n"
+        "                    ui.input(|i| i.pointer.total_drag_delta()).unwrap_or(Vec2::ZERO)\n"
+        "                } else {\n"
+        "                    ui.input(|i| i.pointer.delta())\n"
+        "                }\n"
+        "            } else {\n"
+        "                Vec2::ZERO\n"
+        "            };\n"
+        "            view.fling.read_drag(now, dragging, stopped, moved, may_glide);\n"
+        "        }\n"
+        "    }",
+    ):
+        fixed.append("crates/ui-egui/src/canvas.rs (feed Hand tool drag into Fling)")
+
 if fixed:
     print(f"  Added two-finger-scroll patches to {title}: {', '.join(fixed)}")
 PY

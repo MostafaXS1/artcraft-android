@@ -158,17 +158,6 @@ if lib_rs.is_file():
     if ime_poll.strip() not in txt and time_stmt in txt:
         txt = txt.replace(time_stmt, time_stmt + "\n" + ime_poll, 1)
 
-    if "ImeResetCompleted" not in txt:
-        target1 = "WindowEvent::DoubleTapGesture { .. } => EventResponse {"
-        repl1 = "WindowEvent::DoubleTapGesture { .. }\n            | WindowEvent::ImeResetCompleted { .. } => EventResponse {"
-        if target1 in txt:
-            txt = txt.replace(target1, repl1, 1)
-
-        target2 = 'WindowEvent::ActivationTokenDone { .. } => "WindowEvent::ActivationTokenDone",\n'
-        repl2 = target2 + '        WindowEvent::ImeResetCompleted { .. } => "WindowEvent::ImeResetCompleted",\n'
-        if target2 in txt:
-            txt = txt.replace(target2, repl2, 1)
-
     txt = txt.replace("if !is_toggling_ime && ime.should_interrupt_composition {", "if !cfg!(target_os = \"android\") && !is_toggling_ime && ime.should_interrupt_composition {")
 
     lib_rs.write_text(txt)
@@ -215,6 +204,8 @@ if wgpu_winit.is_file():
         wgpu_winit.write_text(txt)
 PY
 
+python3 "$ROOT/lib/patch_egui_winit_safe_area.py" "$SRC_ABS/vendor/egui/crates/egui-winit" "$ROOT"
+
 # Update SolidCraft workspace Cargo.toml
 python3 - "$SRC_ABS/Cargo.toml" <<'PY'
 from pathlib import Path
@@ -257,6 +248,13 @@ if m:
         new_inner += ' "apps/solidcraft-android"'
         s = s[:m.start(1)] + new_inner + s[m.end(1):]
 
+# Optimize release profile for low memory usage (prevent OOM on heavy geometry crates)
+s = re.sub(
+    r'(?ms)\[profile\.release\].*?(?=\n\[|\Z)',
+    '[profile.release]\nopt-level = 2\nlto = "off"\ncodegen-units = 1\ndebug = false\n',
+    s
+)
+
 tomllib.loads(s)
 p.write_text(s)
 print("Updated SolidCraft Cargo.toml")
@@ -265,6 +263,9 @@ PY
 mkdir -p "$DEST"
 cp -a "$ADAPTER/." "$DEST/"
 rm -f "$DEST/prepare.sh" "$DEST/README.md"
+if grep -q "pub fn supported_msaa_samples" "$SRC_ABS/crates/ui-egui/src/gpu.rs" 2>/dev/null; then
+    sed -i 's/eframe::egui_wgpu::supported_msaa_samples/solidcraft_ui_egui::gpu::supported_msaa_samples/g' "$DEST/src/lib.rs"
+fi
 cp -f "$ROOT/templates/android/system_fonts.rs" "$DEST/src/system_fonts.rs"
 cp -f "$ROOT/templates/android/mobile_text_bar.rs" "$DEST/src/mobile_text_bar.rs"
 cp -f "$ROOT/templates/android/touch_gestures.rs" "$DEST/src/touch_gestures.rs"

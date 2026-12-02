@@ -69,7 +69,29 @@ EXT_MIME = {
     "ai": ("application/postscript",),
     "ait": ("application/postscript",),
     "eps": ("application/postscript",),
-    "dxf": ("image/vnd.dxf",),
+    "dxf": ("image/vnd.dxf", "application/dxf", "application/x-dxf"),
+    # AutoCAD. Android's own MIME database reports `application/acad` for .dwg, but file
+    # managers and cloud providers disagree (image/vnd.dwg, application/x-dwg, ...), and a
+    # content:// URI has no path for the by-extension filter to match. List every spelling
+    # so the "Open with" chooser offers the app and "Always" can stick (issue #197).
+    "dwg": (
+        "application/acad",
+        "application/x-acad",
+        "application/autocad_dwg",
+        "application/x-autocad",
+        "application/dwg",
+        "application/x-dwg",
+        "image/vnd.dwg",
+        "image/x-dwg",
+        "drawing/dwg",
+    ),
+    "dwt": (
+        "application/acad",
+        "application/x-acad",
+        "application/autocad_dwg",
+        "application/dwt",
+        "image/vnd.dwg",
+    ),
     "emf": ("image/emf",),
     "wmf": ("image/wmf",),
     # Raster / photographic
@@ -185,8 +207,8 @@ EXT_MIME = {
     # NoteCraft
     "notecraft": ("application/x-notecraft",),
     "note": ("application/x-notecraft",),
-    "onetoc2": ("application/onenote",),
-    "one": ("application/onenote",),
+    "onetoc2": ("application/onenote", "application/octet-stream"),
+    "one": ("application/onenote", "application/msonenote", "application/x-onenote", "application/octet-stream"),
     # DiagramCraft (Visio)
     "vsdx": ("application/vnd.ms-visio.drawing.main+xml", "application/vnd.visio"),
     "vssx": ("application/vnd.ms-visio.stencil.main+xml",),
@@ -298,6 +320,8 @@ EXT_MIME = {
     "pixel": ("application/x-pixelcraft",),
     "ase": ("image/x-aseprite", "application/x-aseprite"),
     "aseprite": ("image/x-aseprite", "application/x-aseprite"),
+    # ClothCraft
+    "clothcraft": ("application/x-clothcraft",),
 }
 
 # App -> the document extensions it offers to open. Kept to the app's own document formats (a
@@ -359,6 +383,7 @@ ASSOCIATIONS = {
     "papercraft": ["papercraft", "crumbs", "fig", "svg"],
     "pixelcraft": ["pixel", "ase", "aseprite", "png", "gif"],
     "ferrite": ["md", "markdown", "txt", "json", "toml", "yaml", "yml", "csv"],
+    "clothcraft": ["clothcraft", "obj", "svg", "dxf", "gltf", "glb", "json"],
     "coimanide": [
         "rs", "toml", "py", "pyw", "js", "mjs", "cjs", "ts", "tsx", "jsx", "json", "jsonc",
         "md", "markdown", "txt", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "java", "kt", "kts",

@@ -61,6 +61,7 @@
 - [57. Mobile Text Selection Context Bar](#57-mobile-text-selection-context-bar)
 - [58. Integrated Topbar Modifier Controls](#58-integrated-topbar-modifier-controls)
 - [59. Platform Hardening & Build Reliability](#59-platform-hardening--build-reliability)
+- [60. Hardware-Accelerated Video Rendering & Playback Engine (MediaCodec NDK & FFmpeg Integration)](#60-hardware-accelerated-video-rendering--playback-engine-mediacodec-ndk--ffmpeg-integration)
 
 ## 1. Project Overview
 
@@ -71,21 +72,19 @@ ArtCraft Android Builder produces locally-signed, 64-bit ARM (`arm64-v8a`) Andro
 - **Template-based generation**: Shared Java/Rust templates provide common Android functionality
 - **App-specific adapters**: Complex apps can have custom ports
 - **Vendor patching**: Critical crates (winit, egui-winit, rfd, arboard, egui-wgpu, android-activity) are patched for Android support
-- **Single orchestration**: `lib/build-common.sh` coordinates the entire build process
+- **Modular orchestration**: `lib/build-common.sh` acts as a clean coordinator (< 250 lines), delegating toolchain, catalog, source, patching, and packaging responsibilities to modular sub-scripts
 
 ## 2. Supported Apps
 
-From `lib/build-common.sh` and `README.md`:
+From `lib/catalog.sh`, `lib/build-common.sh`, and `README.md`:
 ```text
 photocraft vectorcraft filmcraft lightcraft pdfcraft effectcraft
 designcraft figcraft wordcraft soundcraft deckcraft cadcraft gridcraft
 subcraft solidcraft materialcraft texturecraft
-anicraft bimcraft capsulecraft diagramcraft earthcraft
-humanmotioncraft mapcraft notecraft paintcraft picassosuite
-prowave rustgis tracedraw transit coimanide
-pcbcraft fieldcraft papercraft ferrite
+notecraft diagramcraft paintcraft bimcraft tracedraw picassosuite capsulecraft humanmotioncraft
+rustgis earthcraft mapcraft prowave transit anicraft coimanide pcbcraft fieldcraft papercraft ferrite pixelcraft clothcraft
 ```
-Total: 36 apps. CI matrix builds all of them.
+Total: 38 buildable applications + 1 ArtCraft Launcher = 39 built by repository; 7 external community applications tracked via launcher catalog; 46 applications across the ecosystem.
 
 ## 3. Repository Structure
 
@@ -98,25 +97,58 @@ artcraft-android-builder/
 ├── README.md               # User documentation
 ├── CHANGELOG.md            # Change history
 ├── lib/
-│   ├── build-common.sh     # Main orchestrator (~4110 lines)
+│   ├── build-common.sh     # Modular coordinator script (~245 lines)
+│   ├── toolchain.sh        # SDK/NDK/JDK discovery, constants, tool verification
+│   ├── catalog.sh          # App catalog resolution, titles, repos, origins
+│   ├── source.sh           # Source acquisition, clone/checkout, integrity checks
+│   ├── upstream_patches.py # Standalone upstream compile fixes
+│   ├── launcher_generator.py # Generates GameActivity launchers & SAF recipes
+│   ├── vendoring.sh        # Dependency vendoring & workspace setup
+│   ├── cargo_patches.py    # Cargo workspace patching & crate overrides
+│   ├── signing.sh          # Keystore & certificate generation
+│   ├── packaging.sh        # cargo-ndk compilation, Gradle assembly, verification
 │   ├── android_project.py  # Generates AndroidManifest.xml, Gradle project, themes
 │   ├── app_icons.py        # Generates adaptive/legacy launcher icons
 │   ├── file_associations.py # Central intent filter registry
 │   ├── scrolling.sh        # Two-finger scroll/momentum patches
 │   ├── ime.sh              # WordCraft Backspace-at-paragraph-start patch
-│   └── subcraft.sh         # SubCraft file handoff patch
+│   ├── font_import.sh      # File > Add Font File… / Add Font Folder… (creative apps)
+│   ├── export_paths.sh     # Default export folders (Pictures/Movies/Documents/Music)
+│   ├── topbar_modifiers.sh # Configurable Shift/Ctrl/Alt + action buttons
+│   ├── fullscreen_toggle.sh # Immersive-mode toggle and JNI bridge
+│   ├── about_dialog.sh     # Unofficial-port disclaimer in About
+│   ├── subcraft.sh         # SubCraft file handoff patch
+│   └── ffmpeg_android.sh   # Builds Android FFmpeg / libvpx / opus / mediacodec libraries
+├── test/                   # Validation and unit test suite
+│   ├── check_releases.py        # Release tag and upstream sync validator
+│   ├── test_adapters.py         # Tests for all custom adapters
+│   ├── test_android_project.py  # Tests for Gradle project generation
+│   ├── test_cargo_patches.py    # Tests for Cargo workspace patching
+│   ├── test_catalog.py          # Tests for app catalog resolution
+│   ├── test_file_associations.py # Tests for file associations & MIME
+│   ├── test_font_import.py      # Tests for the File > Add Font File… patches
+│   ├── test_android_fixes.py    # Signing, SAF multi-select, DWG, export folders, crash guards
+│   ├── test_launcher_generator.py # Tests for launcher generator
+│   ├── test_source.py           # Tests for source tree completeness
+│   ├── test_toolchain.py        # Tests for toolchain and SDK discovery
+│   └── test_upstream_patches.py # Tests for upstream compile fixes
 ├── templates/
 │   ├── android/            # Shared Java/Rust modules
 │   │   ├── SafActivity.java
 │   │   ├── saf_bridge.rs
+│   │   ├── font_import.rs
 │   │   ├── system_fonts.rs
+│   │   ├── mobile_text_bar.rs
+│   │   ├── topbar_modifiers.rs
+│   │   ├── touch_gestures.rs
 │   │   └── UpdateCheck.java
 │   └── gradle/             # Gradle wrapper template
-├── adapters/               # Per-app custom adapters
-├── vendor/                 # Vendored patched crates
+├── adapters/               # 25 per-app custom adapters
+├── vendor/                 # 17 vendored patched crates
 ├── .github/workflows/      # CI configuration
 ├── docs/                   # Documentation
 ├── source/                 # Upstream checkouts (per-app, preserved)
+├── sources/                # Local read-only clones for porting (gitignored)
 ├── build/                  # Isolated Cargo target dirs per app
 ├── output/                 # Built APKs
 ├── logs/                   # Build logs
@@ -131,21 +163,21 @@ artcraft-android-builder/
 
 ## 4. Build System Architecture
 
-### 4.1 Hybrid Orchestration Model
-The system uses a hybrid approach:
-- **Bash orchestration** (`lib/build-common.sh`): Toolchain verification, environment setup, git operations, build stage management, locking
-- **Python logic** (embedded via heredocs): Cargo.toml parsing, manifest generation, template instantiation, dependency patching
+### 4.1 Hybrid Modular Orchestration Model
+The system uses a decentralized modular approach:
+- **Modular Bash orchestration** (`lib/build-common.sh`): Coordinates the 8 pipeline stages, delegating toolchain bootstrapping, catalog mapping, source checkouts, crate vendoring, keystore signing, and Gradle packaging to dedicated sub-modules.
+- **Dedicated Python modules**: Standalone scripts manage AST inspection, upstream compile fixing (`lib/upstream_patches.py`), GameActivity launcher generation (`lib/launcher_generator.py`), and Cargo workspace patching (`lib/cargo_patches.py`).
 
 ### 4.2 Build Configuration
-**Constants in `lib/build-common.sh`:**
+**Constants:**
 ```bash
-BUILDER_VERSION="0.2.0"
+BUILDER_VERSION="0.7.1"  # Set in lib/build-common.sh
 UPDATE_API_URL="https://api.github.com/repos/MostafaXS1/artcraft-android/releases/latest"
 UPDATE_PAGE_URL="https://github.com/MostafaXS1/artcraft-android/releases/latest"
-GENERATOR_VERSION="55"  # Bumped when generated launcher template changes
+GENERATOR_VERSION="85"   # Set in lib/launcher_generator.py
 ```
 
-**Repository mappings:**
+**Repository mappings (`lib/catalog.sh`):**
 ```bash
 REPO="https://github.com/storytold/$APP.git"  # Default for most apps
 # SubCraft and SolidCraft exceptions
@@ -155,7 +187,7 @@ APP_ORIGIN="https://github.com/tangency-labs/solidcraft"
 REPO="https://github.com/tangency-labs/solidcraft.git"
 ```
 
-**Locking mechanism:**
+**Locking mechanism (`lib/toolchain.sh`):**
 - Uses `flock` on `.artcraft-build.lock` to ensure only one build runs at a time
 - Records PID in lock file
 - Prevents concurrent builds that would corrupt the launcher crate
@@ -168,21 +200,19 @@ Simple wrappers that:
 2. Call `lib/build-common.sh "$MODE" "$@"`
 
 ### 5.2 `lib/build-common.sh` Main Flow
-Key responsibilities in order:
-1. Argument parsing and validation
-2. App metadata resolution (TITLE, REPO, origins)
-3. Environment setup and locking
-4. Tool validation (git, cargo, python3 with tomllib)
-5. SDK/JDK/NDK discovery and bootstrap
-6. Source fetch/reuse
-7. Upstream fixes and patches
-8. Launcher preparation (adapter or generator)
-9. Vendoring and Cargo.toml patching
-10. Android project generation
-11. Signing key management
-12. Build execution (cargo-ndk + Gradle)
-13. Verification
-14. Output copy
+Key responsibilities delegated to modular sub-scripts:
+1. Argument parsing and mode validation (`lib/toolchain.sh`)
+2. App metadata resolution via `resolve_app_catalog` (`lib/catalog.sh`)
+3. Environment setup and locking (`lib/toolchain.sh`)
+4. Tool validation and SDK/NDK/JDK discovery (`lib/toolchain.sh`)
+5. Source fetch/reuse and tree integrity checks (`lib/source.sh`)
+6. Upstream fixes (`lib/upstream_patches.py`) and shell patches (`scrolling.sh`, `subcraft.sh`, `ime.sh`)
+7. Launcher preparation (`adapters/$APP/prepare.sh` or `lib/launcher_generator.py`)
+8. Vendoring (`lib/vendoring.sh`) and Cargo workspace patching (`lib/cargo_patches.py`)
+9. Android project generation (`lib/android_project.py`, `lib/app_icons.py`)
+10. Signing key management (`lib/signing.sh`)
+11. Build execution: `cargo ndk` + Gradle assemble (`lib/packaging.sh`)
+12. Bridge verification and output copy (`lib/packaging.sh`)
 
 ## 6. Build Pipeline Stages
 
@@ -224,7 +254,7 @@ For apps embedding shared fonts (WordCraft, PdfCraft):
 
 ## 8. Upstream Fixes and Patches
 
-### 8.1 Upstream Compile Fixes (Python in build-common.sh)
+### 8.1 Upstream Compile Fixes (`lib/upstream_patches.py`)
 Guarded fixes applied only if broken text present and not already fixed:
 
 **PhotoCraft:**
@@ -236,6 +266,17 @@ Guarded fixes applied only if broken text present and not already fixed:
   - harfrust to 0.13.3
   - quick-xml to 0.41
   - rstar to 0.12
+
+**Coiman IDE:**
+- Patches upstream dependencies and Termux command shims
+
+**FilmCraft (v0.21.0):**
+- `GpuCompositor` already has `output_readback_buf`, so the patch adds it only when the checkout lacks it (a duplicate field/init broke the build); `surface_pipeline` is still added, `plane_pool` is not (see below).
+- `render_export_rgba8` was renamed `render_export_rgba8_prepared`; the injected surface path calls whichever name the checkout has.
+- `crates/gpu/src/export_renderer.rs` imports `prepare_with`, not `prepare`, so the surface path uses `prepare_with(plan, uploads_raw_16bit())`.
+- The `plane_pool` texture-pool tweak is **not** applied: it changes `plane_texture`'s return type and the `Uploaded` initializers together, and a half-applied version fails with E0063/E0308/E0271. The Android upload-cache bound stays.
+- `Biplanar` gained `chroma_stride`; `templates/filmcraft/android_mediacodec.rs` sets it to the luma stride (NV12 keeps chroma on the luma pitch).
+- The generated `GpuFrameRenderer::render_rgba8` returns `Option<(usize, usize, Vec<u8>)>` to match the trait.
 
 ### 8.2 App-Side Patches (Shell Scripts)
 
@@ -266,22 +307,20 @@ if [[ -x "adapters/$APP/prepare.sh" ]]; then
     echo "Using app-specific adapter: adapters/$APP/prepare.sh"
     bash "adapters/$APP/prepare.sh" "$APP" "$TITLE" "$SRC" "$MODE"
 else
-    # Run inline Python generator
-    python3 - "$ROOT" "$SRC" "$APP" "$TITLE" "$TARGET_SDK" "$APPNAME" "$PACKAGENAME" "$APPICON" <<'PY'
-    ...
-    PY
+    # Run standalone Python generator
+    python3 "$ROOT/lib/launcher_generator.py" "$ROOT" "$SRC" "$APP" "$TITLE" "$TARGET_SDK" "$APPNAME" "$PACKAGENAME" "$APPICON"
 fi
 ```
 
 ### 9.2 Adapter Overview
-Apps using custom adapters: `photocraft`, `vectorcraft`, `subcraft`
+Apps using custom adapters: `photocraft`, `vectorcraft`, `subcraft`, etc.
 - Have complete control over Android shell
 - May have custom JNI SAF bridges
 - Copied into `source/$APP/apps/$APP-android/` by `prepare.sh`
 - Builder does not rewrite adapter sources
 
 ### 9.3 Generated Launcher Overview
-All other apps use the inline Python generator in `lib/build-common.sh` (starting around line ~613).
+All other apps use the standalone Python generator in `lib/launcher_generator.py`.
 - Creates Android crate directory structure
 - Generates Rust launcher code
 - Configures Cargo.toml with dependencies
@@ -291,7 +330,7 @@ All other apps use the inline Python generator in `lib/build-common.sh` (startin
 
 ### 10.1 Generator Constants and Flow
 ```python
-GENERATOR_VERSION = "55"
+GENERATOR_VERSION = "85"
 # Marker file: .artcraft-android-builder-generated contains version
 ```
 
@@ -325,6 +364,7 @@ The generator creates `android_main` function that wires:
 - **Persistence/UI scale**: Load prefs, apply device scale on first phone launch, save periodically
 
 ### 10.4 SAF Apps Configuration
+Defined in `lib/toolchain.sh` (and imported in `lib/launcher_generator.py`):
 ```python
 SAF_APPS = {
     "designcraft", "deckcraft", "gridcraft", "wordcraft", "lightcraft",
@@ -364,7 +404,7 @@ serde_json = "..." # if needed
 
 ## 11. Cargo Workspace Patching and Vendoring
 
-For each build, `lib/build-common.sh` applies patches to `source/$APP/Cargo.toml` via Python regex replacements in `[patch.crates-io]`:
+For each build, `lib/cargo_patches.py` applies patches to `source/$APP/Cargo.toml` via Python regex replacements in `[patch.crates-io]`:
 
 ### 11.1 Vendored Crate Replacements
 | Crate | Vendor Path | Purpose |
@@ -910,7 +950,7 @@ Location: `files/media/`
 - Fails silently (no network, rate limit, etc.)
 - Needs `INTERNET` permission
 
-**BUILDER_VERSION:** Set in `lib/build-common.sh` (currently 0.2.0)
+**BUILDER_VERSION:** Set in `lib/build-common.sh` (currently 0.7.1)
 
 ## 23. Icons and Theming
 
@@ -1060,6 +1100,14 @@ ARTCRAFT_KEY_PASSWORD="$ARTCRAFT_KEYSTORE_PASSWORD"
 ### 28.2 CI Verification
 - Checks APK size >= 1MB
 - Runs `unzip -tq` on APK
+- On failure, mirrors the last 150 log lines into the public run summary (the raw job log needs authentication)
+
+### 28.3 Host Test Suite
+`python3 -m unittest discover -s test -p 'test_*.py'` runs 73 tests across 11 files (launcher
+generator, upstream patches, cargo patches, catalog, toolchain, source, file associations,
+adapters, Android project, font import). `bash scripts/test_all.sh -q` also runs `bash -n` on
+every shell script and byte-compiles the Python. The host Rust test needs a writable `TMPDIR`
+(`scripts/test_all.sh` uses `/tmp`, which is not writable on Termux).
 - Validates all artifacts before bundling/release
 
 ## 29. Adapters (Custom Ports)
@@ -1117,7 +1165,7 @@ Located in `vendor/` with Android-specific patches:
 **File:** `.github/workflows/build.yml`
 
 ### 31.1 Triggers
-- **Push to branches/tags:** Defaults to building all 32 apps and launcher.
+- **Push to branches/tags:** Defaults to building all 38 apps and launcher.
 - **Commit Message Directives:** Pushes can specify which apps to build via commit message or description tags:
   - `[build: wordcraft]` or `[ci: wordcraft]` — Builds only WordCraft.
   - `[build: wordcraft, filmcraft]` — Builds WordCraft and FilmCraft.
@@ -1153,7 +1201,8 @@ Located in `vendor/` with Android-specific patches:
 3. Run `build.sh` or `build-debug.sh` for each app
 4. Verify APK integrity
 5. Upload artifacts per app
-6. On tag push: create GitHub release with all APKs
+6. On failure, mirror the log tail into the run summary and upload the build log artifact
+7. On tag push: create GitHub release with all APKs
 
 **See:** `docs/ci-workflow.md` for detailed architecture.
 
@@ -1203,7 +1252,7 @@ adb install -r output/soundcraft-0.12.1.apk
 | Permissions not in manifest | Stale launcher/Cargo.toml | Delete `source/<app>/apps/<app>-android/` and rebuild |
 | Permission dialog doesn't appear | Runtime request issue | Check SafActivity.java, ensure requested in safRequestStoragePermission() |
 | Generator version mismatch | Template changed | Delete launcher dir or bump GENERATOR_VERSION |
-| Build fails with Python syntax error | Bad escaping in templates | Check f-string escaping in lib/build-common.sh |
+| Build fails with Python syntax error | Bad escaping in templates | Check f-string escaping in lib/launcher_generator.py |
 | ANR on file picker | NonblockingCallbacks not used | Check android-activity vendor patch |
 | Keyboard doesn't work | Native IME not polled | Check generated `poll_ime` sets editor info and polls `text_input_state`, and that the launcher was regenerated (GENERATOR_VERSION) |
 | Fonts missing | Symlink issues | Must use internal storage for HOME/XDG_DATA_HOME |
@@ -1222,7 +1271,7 @@ adb install -r output/soundcraft-0.12.1.apk
 - **Font links**: Must be in internal storage (external can't symlink)
 - **Intent pending**: Only adapters define it; generated launchers may need handling
 - **isHighDensityDevice naming**: Returns true for small screens (width < 600dp), not high DPI
-- **Docs say 13 apps** in some places, code supports 14
+- **Docs drift**: older revisions said 13/14 apps; the builder and CI now agree on 38.
 
 ### 33.3 Testing Permissions
 ```bash
@@ -1244,7 +1293,18 @@ adb shell appops set com.artcraft.<app> MANAGE_EXTERNAL_STORAGE allow
 
 | File | Purpose |
 |------|---------|
-| `lib/build-common.sh` | Main orchestrator, launcher generator, SAF recipes, vendoring, patches |
+| `build.sh` / `build-debug.sh` | Main application build entry points |
+| `build-launcher.sh` | Dedicated ArtCraft Launcher build entry point |
+| `lib/build-common.sh` | Modular coordinator script (< 250 lines) |
+| `lib/toolchain.sh` | SDK/NDK/JDK discovery, constants, tool verification, lock management |
+| `lib/catalog.sh` | App catalog resolution, titles, repository URLs, custom origin checks |
+| `lib/source.sh` | Source acquisition, git shallow cloning, integrity checks, craft fonts |
+| `lib/upstream_patches.py` | Standalone script for upstream compile fixes (PhotoCraft, CADCraft, Coiman IDE) |
+| `lib/launcher_generator.py` | Standalone GameActivity launcher generator & per-app SAF recipes |
+| `lib/vendoring.sh` | Crate vendoring and workspace setup |
+| `lib/cargo_patches.py` | Cargo workspace patching, crates-io overrides, winit stripping, updater injection |
+| `lib/signing.sh` | Keystore management and local certificate signing |
+| `lib/packaging.sh` | cargo-ndk compilation, Gradle assembly, bridge verification, output copying |
 | `lib/android_project.py` | Manifest/Gradle/theme generation from Cargo metadata |
 | `lib/file_associations.py` | Intent filter registry (EXT_MIME, ASSOCIATIONS) |
 | `lib/app_icons.py` | Adaptive icon generation (mipmaps + monochrome) |
@@ -1253,9 +1313,17 @@ adb shell appops set com.artcraft.<app> MANAGE_EXTERNAL_STORAGE allow
 | `lib/ime.sh` | WordCraft Backspace-at-paragraph-start patch |
 | `lib/subcraft.sh` | SubCraft file handoff patch adding `files::deliver_android` |
 | `templates/android/SafActivity.java` | Shared Activity base (SAF, IME, permissions, fullscreen, etc.) |
-| `templates/android/saf_bridge.rs` | Rust SAF JNI bridge with SaveMirror, NonblockingCallbacks |
+| `templates/android/saf_bridge.rs` | Rust SAF JNI bridge with SaveMirror, NonblockingCallbacks, font import (`request_font_files`, `poll_fonts`) |
+| `templates/android/font_import.rs` | Shared File › Add Font File… / Add Font Folder… module (bounded scan, status window, per-app `register`) |
+| `lib/font_import.sh` | Builder patch that adds the two font commands to an app's File menu and wires the shell |
 | `templates/android/system_fonts.rs` | System font integration with linking |
 | `templates/android/UpdateCheck.java` | GitHub update checker |
+| `test/check_releases.py` | Release tag and upstream sync validator |
+| `test/test_launcher_generator.py` | Unit tests for launcher generator |
+| `test/test_upstream_patches.py` | Unit tests for upstream compile fixes |
+| `test/test_cargo_patches.py` | Unit tests for Cargo workspace patching |
+| `test/test_toolchain.py` | Unit tests for toolchain and SDK discovery |
+| `test/test_catalog.py` | Unit tests for app catalog resolution |
 | `adapters/*/prepare.sh` | Adapter preparation scripts |
 | `adapters/*/Cargo.toml` | Adapter launcher configurations |
 | `adapters/*/src/lib.rs` | Adapter launcher implementations |
@@ -1278,7 +1346,7 @@ adb shell appops set com.artcraft.<app> MANAGE_EXTERNAL_STORAGE allow
 ### 35.2 Common Tasks
 
 **Adding permissions:**
-1. Add to `[[package.metadata.android.uses_permission]]` in `lib/build-common.sh` manifest template
+1. Add to `[[package.metadata.android.uses_permission]]` in `lib/launcher_generator.py` manifest template
 2. Request at runtime in `templates/android/SafActivity.java` if needed
 3. Regenerate launcher: delete `source/<app>/apps/<app>-android/` or bump GENERATOR_VERSION
 
@@ -1339,8 +1407,8 @@ SubCraft uses external app-private storage via `install_persist_env()`:
 
 ---
 
-**Document Version:** 56  
-**Last Updated:** November 3, 2026  
+**Document Version:** 57  
+**Last Updated:** November 29, 2026  
 **Maintained by:** ArtCraft Android Builder Team
 
 
@@ -1654,7 +1722,7 @@ See `adapters/photocraft/src/lib.rs` for full implementation:
 On Android, the Rust standard library `std::env::temp_dir()` defaults to `/data/local/tmp` if the `TMPDIR` environment variable is unset. Non-rooted Android applications running in their sandbox lack read/write permissions to `/data/local/tmp`, triggering `Permission denied (os error 13)` whenever an engine allocates temporary files or spills memory to disk (e.g. PhotoCraft raster tile spilling: `"could not create a scratch file in /data/local/tmp: Permission denied (os error 13); spilling is paused"`).
 
 **System-Wide Solution**:
-All 18 custom adapters and the generated launcher templates in `lib/build-common.sh` set `TMPDIR` at the very start of `android_main` before initializing any engine services or preferences:
+All 18 custom adapters and the generated launcher templates in `lib/launcher_generator.py` set `TMPDIR` at the very start of `android_main` before initializing any engine services or preferences:
 ```rust
 #[allow(unused_unsafe)]
 unsafe {
@@ -1903,16 +1971,18 @@ bash build.sh -app
 ## 51. Version History & Changelog Notes
 
 ### 51.1 Generator Version
-`GENERATOR_VERSION = "55"` in lib/build-common.sh
+`GENERATOR_VERSION = "85"` in `lib/launcher_generator.py`
 Bump when launcher template changes significantly.
 
 ### 51.2 Builder Version
-`BUILDER_VERSION = "0.4.1"` (current)
+`BUILDER_VERSION = "0.7.1"` (current, set in `lib/build-common.sh`)
 Shown in UpdateCheck, included in APK metadata.
 
 ### 51.3 Key Milestones
-- v0.2.0: Previous version
-- v0.4.0: Current version with expanded agents.md, SoundCraft audio routing fixes
+- v0.2.0: Early builder with the first SAF bridge
+- v0.4.0: Expanded agents.md, SoundCraft audio routing fixes
+- v0.7.0: Launcher opened to community apps, `Android/media` storage migration
+- v0.7.1: Current builder version (modular build pipeline, issue #73)
 
 ## 52. Contributing Guidelines
 
@@ -2166,3 +2236,112 @@ Rather than employing floating button overlays that obscure canvas artwork, ArtC
 - **Upstream Asset Sync**: AniCraft upstream introduced an updated official engraved rabbit mascot icon across high-resolution tile formats.
 - **Asset Pipeline**: Master vector and raster assets (`adapters/anicraft/assets/app-icon/`) are processed via `lib/app_icons.py` to generate full-bleed adaptive vector layers (`res/mipmap-*/ic_launcher.png`, `ic_launcher_foreground.xml`) and legacy mipmaps, ensuring consistent presentation across modern Android launcher grids.
 
+---
+
+## 60. Hardware-Accelerated Video Rendering & Playback Engine (MediaCodec NDK & FFmpeg Integration)
+
+### 60.1 Architectural Context
+Video playback, multi-track scrubbing, frame extraction, and high-resolution exporting on Android devices face strict battery, memory bandwidth, and thermal dissipation budgets. CPU software decoding and encoding (via software libavcodec decoders like `libx264`, `libvpx`, `dav1d`) are prohibitively slow for real-time mobile timeline previews, causing UI stutter, dropped frames, export bottlenecks (~1 fps), and rapid thermal throttling.
+
+ArtCraft Android implements a suite-wide hardware-accelerated video rendering, playback, and export engine.
+
+### 60.2 Android NDK AMediaCodec Integration & FFmpeg CLI Binding
+- **Framework Driver**: Utilizes Android's NDK `AMediaCodec` C API (`libmediandk.so`), available on API 21+.
+- **Named MediaCodec Decoder Wrappers**: In FFmpeg CLI, passing `-hwaccel mediacodec` alone does not bind MediaCodec to default decoders and silently falls back to CPU software decoding. Instead, FFmpeg requires explicit named decoder wrappers passed before the `-i` parameter:
+  - H.264 / AVC: `-c:v h264_mediacodec`
+  - HEVC / H.265: `-c:v hevc_mediacodec`
+  - VP9: `-c:v vp9_mediacodec`
+  - AV1: `-c:v av1_mediacodec`
+- **Zero-Staging Memory Path**: In FFmpeg's `amediacodec_ndk` wrapper, decoded output buffers have hardware alignment stride and cropping already resolved, returning standard planar (RGBA/NV12/YUV420P) memory buffers. This allows direct texture upload to egui (`TextureHandle`) with zero intermediate staging copies and without requiring OpenGL surface context sharing.
+- **Hardware-Accelerated Encoding**: Export and rendering passes across the video suite utilize `-c:v h264_mediacodec -b:v <bitrate> -pix_fmt nv12`, bypassing slow CPU software encoders (`libx264 -preset medium`) and increasing rendering speed by up to 10-20x.
+- **Global Header Handling**: MediaCodec writes SPS/PPS parameter sets directly in-band in the initial frame packets. Setting `AV_CODEC_FLAG_GLOBAL_HEADER` causes MediaCodec container stalls; global headers are explicitly omitted for `_mediacodec` encoders.
+
+### 60.3 Builder-Level Custom FFmpeg Pipeline (`lib/ffmpeg_android.sh`)
+- Automated build script cross-compiles FFmpeg for `aarch64-linux-android` with:
+  - `--enable-jni --enable-mediacodec`
+  - `--enable-libx264 --enable-libvpx --enable-libopus`
+  - `--disable-vulkan --disable-static --enable-shared`
+- Output binaries (`ffmpeg`, `ffprobe`) are bundled into the APK under `extra-jniLibs/arm64-v8a/` and discovered dynamically at runtime via `/proc/self/maps` and native library directories.
+
+### 60.4 Video Suite Integration Details & CPU Fallback Elimination
+1. **PicassoSuite (`adapters/picassosuite/prepare.sh`)**:
+   - `vendor/ffmpeg-sys-next/build.rs`: Configures `--enable-mediacodec --enable-jni` automatically on `target_os == "android"`.
+   - `crates/picasso-decode/src/hw.rs` & `lib.rs`: Eliminates the startup latency benchmark trap where initial 50–100ms MediaCodec initialization caused `Trial` benchmarks to permanently force CPU decoding (`faster_way = false`); Android forces `faster_way = Some(true)` and disables trial step down.
+   - `crates/picasso-export/src/lib.rs` & `video.rs`: Introduces `Hardware::MediaCodec` as default on Android across `ExportSpec`, `Options::default()`, and `DeliverForm`, targeting `h264_mediacodec` / `hevc_mediacodec` with `Pixel::NV12`, automatic bitrate steering, parameter set header synchronization, and zero B-frames (`set_max_b_frames(0)`).
+2. **FilmCraft (`templates/filmcraft/android_mediacodec.rs`)**:
+   - **Zero-Copy Surface Pipeline**: Implemented surface encoder via `AMediaCodec_createInputSurface` with `COLOR_FormatSurface` (2130706441), `priority = 0`, and `operating-rate = 10000.0`. Surfaces are hooked directly to `VideoEncoder::input_surface(&self)`, activating `job.rs`'s `step_surface_batch` hardware surface pipeline.
+   - **Direct In-Place Buffer Conversion (`rgba_to_nv12_direct`)**: In buffer fallback mode, Rayon-parallelized integer color conversion writes directly into `input_buf.buffer_mut()`, eliminating intermediate `Vec<u8>` heap allocations and full-frame `memcpy` overhead.
+   - **Elimination of `HybridDecoder` CPU Fallback Trap**: Removed `HybridDecoder` tripwire from `decoder_factory`, returning `MediaCodecDecoder` directly so SPS/PPS parameter set changes or temporary dequeue timeouts never permanently degrade the session to CPU software decoding.
+
+
+
+## 62. Android Platform Fixes (signing, SAF, associations, export folders)
+
+### 62.1 Signing (install errors)
+An APK with no certificate cannot be installed at all ("The installation package does not
+contain any certificates"). The builder now:
+- validates the keystore with `keytool -list` before building and **fails** instead of emitting an
+  unsigned APK (`lib/signing.sh`);
+- verifies the finished APK with `apksigner verify --print-certs` and fails if it has no
+  `Signer #1` (`verify_apk_signature` in `lib/toolchain.sh`, called from `lib/packaging.sh`);
+- keeps the checked-in `keys/.keystore-password` in CI when no secret password is configured
+  (writing `android` there used to break signing for every release).
+
+### 62.2 SAF multi-select
+`ACTION_OPEN_DOCUMENT` always sets `EXTRA_ALLOW_MULTIPLE=true` in the shared Activity and in every
+adapter Activity, so a user can select several files at once. Apps that only take one path simply
+use the first; apps with a list import get them all.
+
+### 62.3 File associations (issue #197)
+`dwg`/`dwt` had no MIME entry, so CADCraft only matched by path pattern — which never matches a
+`content://` URI, so Google Files did not offer the app and "Always" could not stick. `dwg`/`dwt`
+now advertise `application/acad`, `application/x-acad`, `application/autocad_dwg`,
+`image/vnd.dwg`, `image/x-dwg`, … so the MIME-based `VIEW`/`SEND` filters match.
+
+### 62.4 Default export folders
+`lib/export_paths.sh` points `XDG_PICTURES_DIR`, `XDG_VIDEOS_DIR`, `XDG_MUSIC_DIR`,
+`XDG_DOCUMENTS_DIR` and `XDG_DOWNLOAD_DIR` at `/storage/emulated/0/{Pictures,Movies,Music,Documents,Download}`
+in every staged shell, so apps that honour the XDG user dirs export where the user can find the file.
+
+### 62.5 Crash guards
+- **LightCraft**: a busy `catalog.lock` ("This library is already open…") is treated as unprotected
+  on Android, so the shell, the MCP backend and an export can each open the library.
+- **SolidCraft**: opening a file the system handed the app runs inside `catch_unwind`, so a bad
+  template cannot abort the process.
+- **Coiman IDE**: the generated Termux script defaults `HOME`/`PREFIX` (git, cargo and the language
+  servers need them) and keeps `safe.directory=*` for shared-storage projects.
+
+## 61. Android Font Import (File › Add Font File… / Add Font Folder…)
+
+Every creative app with a recipe gets two commands at the **bottom of its File menu**:
+`Add Font File…` (one or more `.ttf` / `.otf` / `.ttc` / `.otc`) and `Add Font Folder…`
+(a bounded recursive walk). The imported faces are registered with the app's **own text
+engine**, so they are usable for real text and document export, not only listed in a picker.
+
+### 61.1 Pieces
+
+| Piece | Role |
+|-------|------|
+| `templates/android/font_import.rs` | Shared UI-side module: the pending request, the bounded folder scan, the status window, and `register` (the app's text-engine call, appended per app). |
+| `lib/font_import.sh` | Builder patch: copies the module into the app's UI crate (`crates/ui-egui/src/`, or `apps/tracedraw/src/`), appends the app's `register`, inserts the two File-menu rows, marks them live/enabled, routes the commands, and wires `pump`/`show` into the Android shell. Guarded and idempotent. |
+| `templates/android/SafActivity.java` | `safRequestFontFiles` / `safRequestFontFolder` / `safPollFonts`: a **separate** request code and result queue, so a font pick can never be mistaken for a document open/save. Copies into app-private `custom-fonts/`. |
+| `templates/android/saf_bridge.rs` | `request_font_files` / `request_font_folder` / `poll_fonts` JNI wrappers. |
+| `adapters/photocraft`, `adapters/vectorcraft` | The same three methods on their own Activity + bridge (`pc*`, `vc*`), because those apps use custom SAF bridges. |
+
+Recipes exist for **PhotoCraft, VectorCraft, DesignCraft, TraceDraw, FigCraft and EffectCraft**;
+an app without a recipe is skipped with a log line, so its build is unaffected.
+
+### 61.2 Limits and safety
+
+- One font file ≤ 32 MiB; one import ≤ 5,000 files and 4 GiB; a folder walk ≤ 1,000 folders.
+- The copy runs on a worker thread; the UI only registers a few faces per frame.
+- No all-files access: everything goes through SAF into app-private storage.
+- Imported fonts are re-indexed on startup (`restore`) and the shared user font folders
+  (`/storage/emulated/0/Fonts`) are re-scanned periodically (`sync_user_dirs` / `poll_user_dirs`).
+- A second run of `lib/font_import.sh` is a no-op, and a fresh checkout is re-patched.
+
+### 61.3 Adding another app
+
+Add a recipe to `lib/font_import.sh` with: the UI crate directory, the app's `register`
+implementation, the File-menu anchor, the invoke anchor, the enabled/live anchor, and the
+shell's open/folder/poll calls. `test/test_font_import.py` covers the shape.

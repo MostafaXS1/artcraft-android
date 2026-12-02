@@ -3,6 +3,7 @@
 //! shared Android platform shell (immersive fullscreen and the Ctrl/Alt modifier-key fix).
 
 mod system_fonts;
+mod gpu_fallback;
 mod mobile_text_bar;
 mod touch_gestures;
 mod mcp_http;
@@ -754,6 +755,16 @@ mod saf {
             self.wait_answer_worker(id, timeout)
         }
 
+        pub fn pick_open_blocking_worker(&self, id: u64, multiple: bool, timeout: Duration) -> Result<PickAnswer, String> {
+            self.request_open(id, multiple)?;
+            self.wait_answer_worker(id, timeout)
+        }
+
+        pub fn pick_folder_blocking_worker(&self, id: u64, timeout: Duration) -> Result<PickAnswer, String> {
+            self.request_folder(id)?;
+            self.wait_answer_worker(id, timeout)
+        }
+
         fn wait_answer_worker(&self, id: u64, timeout: Duration) -> Result<PickAnswer, String> {
             let deadline = Instant::now() + timeout;
             loop {
@@ -1050,6 +1061,99 @@ fn saf_folder_path(bridge: &saf::Bridge, state: &SafState) -> Option<String> {
     }
 }
 
+fn run_picker_worker<T, F>(f: F) -> std::pin::Pin<Box<dyn std::future::Future<Output = T>>>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    struct Slot<T> {
+        value: Option<T>,
+        waker: Option<std::task::Waker>,
+    }
+    struct WorkerFuture<T> {
+        slot: Arc<std::sync::Mutex<Slot<T>>>,
+    }
+    impl<T> std::future::Future for WorkerFuture<T> {
+        type Output = T;
+        fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+            let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(value) = guard.value.take() {
+                return std::task::Poll::Ready(value);
+            }
+            guard.waker = Some(cx.waker().clone());
+            std::task::Poll::Pending
+        }
+    }
+    let slot = Arc::new(std::sync::Mutex::new(Slot { value: None, waker: None }));
+    let worker_slot = Arc::clone(&slot);
+    if let Err(err) = std::thread::Builder::new().name("saf-picker".into()).spawn(move || {
+        let value = f();
+        let waker = {
+            let mut guard = worker_slot.lock().unwrap_or_else(|e| e.into_inner());
+            guard.value = Some(value);
+            guard.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+        if let Ok(g) = EGUI_CTX.lock()
+            && let Some(ctx) = g.as_ref()
+        {
+            ctx.request_repaint();
+        }
+    }) {
+        log::error!("Failed to spawn SAF picker worker: {err}");
+    }
+    Box::pin(WorkerFuture { slot })
+}
+
+fn saf_open_paths_worker(bridge: &saf::Bridge, state: &SafState, multiple: bool) -> Vec<String> {
+    let id = saf_next_id(state);
+    match bridge.pick_open_blocking_worker(id, multiple, saf::PICK_TIMEOUT) {
+        Ok(saf::PickAnswer::Paths(paths)) => {
+            for path in &paths {
+                state.mirror.track(id, path);
+            }
+            paths
+        }
+        Ok(saf::PickAnswer::Cancelled) => Vec::new(),
+        Err(error) => {
+            log::error!("Android open picker: {error}");
+            Vec::new()
+        }
+    }
+}
+
+fn saf_save_path_worker(bridge: &saf::Bridge, state: &SafState, name: &str) -> Option<String> {
+    let id = saf_next_id(state);
+    match bridge.pick_blocking_worker(id, Some(name), saf::PICK_TIMEOUT) {
+        Ok(saf::PickAnswer::Paths(paths)) => {
+            let path = paths.into_iter().next();
+            if let Some(path) = &path {
+                state.mirror.track(id, path);
+            }
+            path
+        }
+        Ok(saf::PickAnswer::Cancelled) => None,
+        Err(error) => {
+            log::error!("Android save picker: {error}");
+            None
+        }
+    }
+}
+
+fn saf_folder_path_worker(bridge: &saf::Bridge, state: &SafState) -> Option<String> {
+    let id = saf_next_id(state);
+    match bridge.pick_folder_blocking_worker(id, saf::PICK_TIMEOUT) {
+        Ok(saf::PickAnswer::Paths(paths)) => paths.into_iter().next(),
+        Ok(saf::PickAnswer::Cancelled) => None,
+        Err(error) => {
+            log::error!("Android folder picker: {error}");
+            None
+        }
+    }
+}
+
 fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> Services {
     let open_bridge = bridge.clone_ref();
     let open_state = Arc::clone(&state);
@@ -1057,28 +1161,39 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> 
     let save_state = Arc::clone(&state);
     let file_bridge = bridge.clone_ref();
     let file_state = Arc::clone(&state);
+    let files_bridge = bridge.clone_ref();
+    let files_state = Arc::clone(&state);
+    let folder_bridge = bridge.clone_ref();
+    let folder_state = Arc::clone(&state);
     Services {
+        // Run every SAF wait on a worker thread so the frame loop continues pumping `Suspended` /
+        // `Resumed` lifecycle events and tears down/rebuilds the wgpu surface around the picker
+        // instead of panicking with `ERROR_NATIVE_WINDOW_IN_USE_KHR` on resume.
         pick_open: Some(Box::new(move |_exts: &[&str]| {
             let bridge = open_bridge.clone_ref();
             let state = Arc::clone(&open_state);
-            Box::pin(async move {
-                saf_open_paths(&bridge, &state).into_iter().next()
-            })
+            run_picker_worker(move || saf_open_paths_worker(&bridge, &state, false).into_iter().next())
         })),
         pick_save: Some(Box::new(move |name: &str, _exts: &[&str]| {
             let bridge = save_bridge.clone_ref();
             let state = Arc::clone(&save_state);
             let name = name.to_owned();
-            Box::pin(async move {
-                saf_save_path(&bridge, &state, &name)
-            })
+            run_picker_worker(move || saf_save_path_worker(&bridge, &state, &name))
         })),
         pick_file: Some(Box::new(move |_label: &str, _exts: &[&str]| {
             let bridge = file_bridge.clone_ref();
             let state = Arc::clone(&file_state);
-            Box::pin(async move {
-                saf_open_paths(&bridge, &state).into_iter().next()
-            })
+            run_picker_worker(move || saf_open_paths_worker(&bridge, &state, false).into_iter().next())
+        })),
+        pick_files: Some(Box::new(move |_label: &str, _exts: &[&str]| {
+            let bridge = files_bridge.clone_ref();
+            let state = Arc::clone(&files_state);
+            run_picker_worker(move || saf_open_paths_worker(&bridge, &state, true))
+        })),
+        pick_folder: Some(Box::new(move |_label: &str| {
+            let bridge = folder_bridge.clone_ref();
+            let state = Arc::clone(&folder_state);
+            run_picker_worker(move || saf_folder_path_worker(&bridge, &state))
         })),
         ..Services::default()
     }
@@ -1360,7 +1475,12 @@ impl AndroidShell {
     fn open_incoming(&mut self, path: &str) {
         log::info!("Opening the file the system handed the app: {path}");
         self.saf_state.mirror.track(0, path);
-        self.inner.open_path_with(path, &Default::default());
+        // A malformed or unsupported template must not take the whole app down: a
+        // panic here would cross the GameActivity boundary and abort the process.
+        let inner = &mut self.inner;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            inner.open_path_async(path);
+        }));
     }
 
     /// Watch for files the system (or another app's drop) handed the app while it was idle.
@@ -1560,6 +1680,7 @@ impl eframe::App for AndroidShell {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        gpu_fallback::mark_ok();
         system_fonts::install_system_fonts(ui.ctx());
         let _ = frame;
         self.inner.ui(ui);
@@ -1608,6 +1729,7 @@ fn android_main(android_app: android_activity::AndroidApp) {
     #[allow(unused_unsafe)]
     unsafe {
         std::env::set_var("RUST_BACKTRACE", "1");
+        std::env::set_var("RUST_MIN_STACK", "8388608");
         if let Some(path) = android_app.internal_data_path().or_else(|| android_app.external_data_path()) {
             let tmp = path.join("tmp");
             let _ = std::fs::create_dir_all(&tmp);
@@ -1626,6 +1748,7 @@ fn android_main(android_app: android_activity::AndroidApp) {
     egui_winit::android_activity::set_vm(android_app.vm_as_ptr());
     install_persist_env(&android_app);
     system_fonts::install_font_env(&android_app);
+    let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let saf_bridge = saf::Bridge::new(&android_app);
     saf_bridge.request_storage_permission();
     let saf_state = saf_new_state();
@@ -1666,8 +1789,8 @@ fn android_main(android_app: android_activity::AndroidApp) {
     // Vulkan first with a GLES fallback for devices without a usable Vulkan driver, and the
     // adapter's own texture/buffer sizes: egui's 8192 px default cap sends documents wider or
     // taller than that to the CPU compositor (the desktop apps do this in their gpu_canvas).
+    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
-        create.instance_descriptor.backends = eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL;
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.device_descriptor = std::sync::Arc::new(|adapter: &eframe::wgpu::Adapter| {
             let supported = adapter.limits();
@@ -1694,10 +1817,22 @@ fn android_main(android_app: android_activity::AndroidApp) {
         Box::new(move |cc| {
             if let Ok(mut g) = EGUI_CTX.lock() { *g = Some(cc.egui_ctx.clone()); }
             cc.egui_ctx.set_theme(egui::ThemePreference::System);
+            if device_is_high_density(&shell.app) == Some(true) {
+                cc.egui_ctx.set_zoom_factor(0.75);
+            }
             solidcraft_ui_egui::fonts::setup_bundled_fonts(&cc.egui_ctx);
             if let Some(rs) = &cc.wgpu_render_state {
-                let supported = eframe::egui_wgpu::supported_msaa_samples(&rs.adapter, &rs.device, rs.target_format, None);
-                let samples = if supported.contains(&4) { 4 } else if supported.contains(&2) { 2 } else { 1 };
+                let samples = if rs.adapter.get_info().backend == eframe::wgpu::Backend::Gl {
+                    1
+                } else {
+                    let supported = eframe::egui_wgpu::supported_msaa_samples(
+                        &rs.adapter,
+                        &rs.device,
+                        rs.target_format,
+                        Some(eframe::wgpu::TextureFormat::Depth24PlusStencil8),
+                    );
+                    if supported.contains(&4) { 4 } else if supported.contains(&2) { 2 } else { 1 }
+                };
                 shell.inner.set_wgpu_split(rs, 24, 8, samples);
                 solidcraft_ui_egui::gpu::install_picture_renderer(rs);
             }
@@ -1706,5 +1841,6 @@ fn android_main(android_app: android_activity::AndroidApp) {
     );
     if let Err(error) = result {
         log::error!("SolidCraft Android exited with an error: {error}");
+        gpu_guard.record_error();
     }
 }

@@ -323,7 +323,7 @@ impl LauncherUi {
             }
             compact = ui.available_width() < theme::TOOLBAR_COMPACT_BELOW;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Right to left: the view switch at the far right, then the search.
+                // Right to left: the view switch at the far right, then the search, then category filter.
                 crate::bar::view_toggle(ui, &mut self.settings.view, [tl!("Show apps as cards"), tl!("Show apps as a table")]);
                 ui.add_space(4.0);
                 ui.add(
@@ -335,12 +335,14 @@ impl LauncherUi {
                         .margin(vec2(10.0, 0.0)),
                 )
                 .accessible_name(tl!("Search apps"));
+                ui.add_space(4.0);
+                self.category_dropdown(ui);
             });
         });
         compact
     }
 
-    /// The toolbar's second row on narrow windows: just the search field.
+    /// The toolbar's second row on narrow windows: just the search field and category filter.
     fn toolbar_compact_row(&mut self, ui: &mut Ui, _t: &Tokens, _updates: usize) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -353,7 +355,23 @@ impl LauncherUi {
                     .margin(vec2(10.0, 0.0)),
             )
             .accessible_name(tl!("Search apps"));
+            ui.add_space(4.0);
+            self.category_dropdown(ui);
         });
+    }
+
+    fn category_dropdown(&mut self, ui: &mut Ui) {
+        use artcraft_launcher_core::catalog::AppCategory;
+        let selected_label = self.category_filter.map_or("All Categories", AppCategory::label);
+        egui::ComboBox::from_id_salt("category_filter")
+            .selected_text(selected_label)
+            .height(260.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.category_filter, None, "All Categories");
+                for cat in AppCategory::ALL {
+                    ui.selectable_value(&mut self.category_filter, Some(cat), cat.label());
+                }
+            });
     }
 
     /// The toolbar's check button. It queues a forced check through the UI action boundary and is
@@ -725,6 +743,46 @@ impl LauncherUi {
     // ---- table ---------------------------------------------------------------------------
 
     pub(crate) fn table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
+        let pinned_n = ids.iter().take_while(|id| self.settings.is_pinned(id)).count();
+        let (pinned, rest) = ids.split_at(pinned_n);
+        if !pinned.is_empty() {
+            let t = Tokens::get(ui.ctx());
+            widgets::hud(ui, tl!("Pinned"), t.faint);
+            ui.add_space(8.0);
+            self.table_section(ui, pinned);
+            if !rest.is_empty() {
+                ui.add_space(20.0);
+            }
+        }
+
+        let suite_ids: Vec<&'static str> = rest.iter().copied().filter(|id| is_suite_app(id)).collect();
+        let community_ids: Vec<&'static str> = rest.iter().copied().filter(|id| !is_suite_app(id)).collect();
+
+        if !suite_ids.is_empty() {
+            Self::collapsible_section_header(ui, "ArtCraft Suite", &mut self.settings.suite_collapsed);
+            if !self.settings.suite_collapsed {
+                ui.add_space(8.0);
+                self.table_section(ui, &suite_ids);
+            }
+            if !community_ids.is_empty() {
+                ui.add_space(20.0);
+            }
+        }
+
+        if !community_ids.is_empty() {
+            Self::collapsible_section_header(ui, "Community Apps", &mut self.settings.community_collapsed);
+            if !self.settings.community_collapsed {
+                ui.add_space(8.0);
+                self.table_section(ui, &community_ids);
+            }
+        }
+        ui.add_space(24.0);
+    }
+
+    fn table_section(&mut self, ui: &mut Ui, ids: &[&'static str]) {
+        if ids.is_empty() {
+            return;
+        }
         let width = ui.available_width();
         if width < 640.0 {
             self.mobile_list_view(ui, ids);
@@ -787,31 +845,36 @@ impl LauncherUi {
                     ui.push_id(*id, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
-                            // App Icon
-                            if let Some(icon) = crate::icons::app_image(ui.ctx(), entry.app.id, installed) {
-                                ui.add(icon.fit_to_exact_size(vec2(40.0, 40.0)));
+                            let can_open_detail = AppDetails::by_id(id).is_some();
+                            let info_resp = ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                // App Icon
+                                if let Some(icon) = crate::icons::app_image(ui.ctx(), entry.app.id, installed) {
+                                    ui.add(icon.fit_to_exact_size(vec2(40.0, 40.0)));
+                                }
+
+                                // Title & Version / Status
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    widgets::wordmark_in(ui, entry.app, 15.0, installed);
+
+                                    let ver_text = match (status == AppStatus::UpdateAvailable).then(|| entry.installed_label().zip(entry.latest_label())).flatten() {
+                                        Some((from, to)) => format!("v{from} \u{2192} v{to}"),
+                                        None => match (entry.installed_label(), entry.latest_label()) {
+                                            (Some(installed), _) => format!("v{installed}"),
+                                            (None, Some(latest)) => format!("v{latest}"),
+                                            (None, None) => String::new(),
+                                        },
+                                    };
+                                    if !ver_text.is_empty() {
+                                        ui.label(RichText::new(ver_text).size(12.0).color(t.muted));
+                                    }
+                                });
+                            }).response.interact(Sense::click());
+
+                            if info_resp.clicked() && can_open_detail {
+                                self.detail = Some(id.to_string());
                             }
-
-                            // Title & Version / Status
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                let resp = widgets::wordmark_in(ui, entry.app, 15.0, installed);
-                                if resp.clicked() && AppDetails::by_id(id).is_some() {
-                                    self.detail = Some(id.to_string());
-                                }
-
-                                let ver_text = match (status == AppStatus::UpdateAvailable).then(|| entry.installed_label().zip(entry.latest_label())).flatten() {
-                                    Some((from, to)) => format!("v{from} \u{2192} v{to}"),
-                                    None => match (entry.installed_label(), entry.latest_label()) {
-                                        (Some(installed), _) => format!("v{installed}"),
-                                        (None, Some(latest)) => format!("v{latest}"),
-                                        (None, None) => String::new(),
-                                    },
-                                };
-                                if !ver_text.is_empty() {
-                                    ui.label(RichText::new(ver_text).size(12.0).color(t.muted));
-                                }
-                            });
 
                             // Right side: Action button and menu
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -851,30 +914,35 @@ impl LauncherUi {
                     ui.push_id(*id, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 12.0;
-                            // App Icon
-                            if let Some(icon) = crate::icons::app_image(ui.ctx(), entry.app.id, installed) {
-                                ui.add(icon.fit_to_exact_size(vec2(38.0, 38.0)));
-                            }
+                            let can_open_detail = AppDetails::by_id(id).is_some();
+                            let info_resp = ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 12.0;
+                                // App Icon
+                                if let Some(icon) = crate::icons::app_image(ui.ctx(), entry.app.id, installed) {
+                                    ui.add(icon.fit_to_exact_size(vec2(38.0, 38.0)));
+                                }
 
-                            // App name and author
-                            ui.vertical(|ui| {
-                                ui.set_width(200.0);
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                let resp = widgets::wordmark_in(ui, entry.app, 15.5, installed);
-                                if resp.clicked() && AppDetails::by_id(id).is_some() {
-                                    self.detail = Some(id.to_string());
-                                }
-                                if !entry.app.publisher.is_empty() {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(entry.app.publisher)
-                                                .size(12.0)
-                                                .color(t.muted),
-                                        )
-                                        .truncate(),
-                                    );
-                                }
-                            });
+                                // App name and author
+                                ui.vertical(|ui| {
+                                    ui.set_width(200.0);
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    widgets::wordmark_in(ui, entry.app, 15.5, installed);
+                                    if !entry.app.publisher.is_empty() {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(entry.app.publisher)
+                                                    .size(12.0)
+                                                    .color(t.muted),
+                                            )
+                                            .truncate(),
+                                        );
+                                    }
+                                });
+                            }).response.interact(Sense::click());
+
+                            if info_resp.clicked() && can_open_detail {
+                                self.detail = Some(id.to_string());
+                            }
 
                             // Version
                             let ver_text = match (status == AppStatus::UpdateAvailable).then(|| entry.installed_label().zip(entry.latest_label())).flatten() {

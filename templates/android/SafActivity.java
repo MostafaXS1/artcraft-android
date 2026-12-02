@@ -12,6 +12,9 @@ import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.graphics.pdf.PdfRenderer;
+import java.util.ArrayDeque;
+import java.util.Locale;
+import org.json.JSONObject;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -32,6 +35,7 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.ActionMode;
 import android.view.DragEvent;
+import android.view.DragAndDropPermissions;
 import android.view.MotionEvent;
 import android.view.Display;
 import android.view.Gravity;
@@ -93,6 +97,18 @@ public final class __CLASS__ extends NativeActivity {
     private static final int REQ_PERMISSIONS = 0x5045;
     private static final String PREFS = "__PACKAGE___saf_uri_map";
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
+    /**
+     * Font import results (File &gt; Add Font File… / Add Font Folder…). They have their own queue
+     * and request codes so a font pick can never be mistaken for a document open or save.
+     */
+    private final ConcurrentLinkedQueue<String> fontResults = new ConcurrentLinkedQueue<>();
+    private static final int REQ_FONT_FILES = 0x5146;
+    private static final int REQ_FONT_FOLDER = 0x5145;
+    /** One font file, one import, and one folder walk. */
+    private static final long FONT_MAX_ONE = 32L * 1024 * 1024;
+    private static final long FONT_MAX_BYTES = 4L * 1024 * 1024 * 1024;
+    private static final int FONT_MAX_FILES = 5000;
+    private static final int FONT_MAX_FOLDERS = 1000;
     private final Map<Integer, Long> requestIds = new HashMap<>();
     private final Map<Long, String> suggestedNames = new HashMap<>();
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -102,7 +118,11 @@ public final class __CLASS__ extends NativeActivity {
 
     // The caption-bar (desktop window title bar) height the content view is padded by, so an
     // inset dispatch that finds the same height leaves the view — and its layout — alone.
-    private int captionBarPadding = -1;
+    private int captionBarPadding = 0;
+    private int safeInsetBottom = 0;
+    private int safeInsetLeft = 0;
+    private int safeInsetRight = 0;
+    private int lastInsetsHash = -1;
     // The app's active theme, told to us by the Rust shell through setBarIconAppearance. The
     // padding above the canvas shows this colour, so it has to follow the theme: a light app
     // that reserved the space with the theme's black window background would wear a black bar
@@ -163,7 +183,18 @@ public final class __CLASS__ extends NativeActivity {
         return imeQueue.poll();
     }
 
+    private volatile boolean imeShowImplicitFlag = false;
+
     public void imeShow() {
+        imeShowWithFlags(false);
+    }
+
+    public void imeShowImplicit() {
+        imeShowWithFlags(true);
+    }
+
+    private void imeShowWithFlags(boolean implicit) {
+        imeShowImplicitFlag = implicit;
         runOnUiThread(() -> {
             try {
                 if (inputView != null) {
@@ -179,7 +210,7 @@ public final class __CLASS__ extends NativeActivity {
                     }
                     InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                     if (imm != null) {
-                        imm.showSoftInput(inputView, 0);
+                        imm.showSoftInput(inputView, implicit ? InputMethodManager.SHOW_IMPLICIT : 0);
                     }
                 }
             } catch (Throwable ignored) {}
@@ -309,7 +340,7 @@ public final class __CLASS__ extends NativeActivity {
 
         @Override
         public boolean onCheckIsTextEditor() {
-            return isFocused() && getVisibility() == View.VISIBLE;
+            return getVisibility() == View.VISIBLE;
         }
 
         @Override
@@ -421,36 +452,39 @@ public final class __CLASS__ extends NativeActivity {
         public boolean onDrag(View view, DragEvent event) {
             try {
                 switch (event.getAction()) {
-                    case DragEvent.ACTION_DRAG_STARTED:
-                        // Accept only drags that actually carry files; returning false here keeps
-                        // text/other drags free for whatever else wants them.
-                        // Check ClipDescription for file MIME types
+                    case DragEvent.ACTION_DRAG_STARTED: {
+                        // Accept drags that declare file-related MIME types. Note that
+                        // event.getClipData() is null during ACTION_DRAG_STARTED on Android,
+                        // so we inspect ClipDescription here and validate URIs on ACTION_DROP.
                         ClipDescription desc = event.getClipDescription();
                         if (desc != null && hasFileMimeType(desc)) {
                             return true;
                         }
                         return !collectDragUris(event.getClipData()).isEmpty();
+                    }
                     case DragEvent.ACTION_DRAG_ENTERED:
-                        // Visual feedback could be added here (e.g., highlight drop zone)
-                        return true;
                     case DragEvent.ACTION_DRAG_LOCATION:
-                        // Track drag location for precise drop positioning if needed
+                    case DragEvent.ACTION_DRAG_EXITED:
+                    case DragEvent.ACTION_DRAG_ENDED:
+                        // Take the enter as well: the framework keeps a drag with the view that
+                        // accepted the enter and hands the drop to that same view, so declining
+                        // the enter here would swallow the drop before it arrives.
                         return true;
                     case DragEvent.ACTION_DROP: {
                         List<Uri> uris = collectDragUris(event.getClipData());
                         if (uris.isEmpty()) return false;
-                        // The drag grant is temporary; keep it if the source offered a persistable
-                        // one, then copy on the I/O thread while the drop access still holds.
+                        // Request temporary read access to content:// URIs carried by the drop;
+                        // without this, Android denies ContentResolver access with SecurityException.
+                        DragAndDropPermissions permissions = null;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            permissions = requestDragAndDropPermissions(event);
+                        }
+                        // Keep a persistable grant if the source offered one, then copy on the I/O
+                        // thread while the drop permission is held.
                         for (Uri uri : uris) persistDroppedPermission(uri);
-                        stageDroppedFiles(uris);
+                        stageDroppedFiles(uris, permissions);
                         return true;
                     }
-                    case DragEvent.ACTION_DRAG_EXITED:
-                        // Visual feedback removal could be added here
-                        return true;
-                    case DragEvent.ACTION_DRAG_ENDED:
-                        // Clean up any drag-state if needed
-                        return true;
                     default:
                         return false;
                 }
@@ -460,11 +494,6 @@ public final class __CLASS__ extends NativeActivity {
             }
         }
 
-        /**
-         * Check if the ClipDescription contains file-related MIME types.
-         * This allows accepting drags from desktop/multi-window sources that may not
-         * have URIs immediately available but declare file MIME types.
-         */
         private boolean hasFileMimeType(ClipDescription desc) {
             int count = desc.getMimeTypeCount();
             for (int i = 0; i < count; i++) {
@@ -474,7 +503,11 @@ public final class __CLASS__ extends NativeActivity {
                         mimeType.startsWith("video/") ||
                         mimeType.startsWith("audio/") ||
                         mimeType.startsWith("text/") ||
-                        "message/rfc822".equals(mimeType))) {
+                        mimeType.startsWith("font/") ||
+                        mimeType.startsWith("model/") ||
+                        mimeType.startsWith("vnd.android.") ||
+                        "message/rfc822".equals(mimeType) ||
+                        "*/*".equals(mimeType))) {
                     return true;
                 }
             }
@@ -659,10 +692,62 @@ public final class __CLASS__ extends NativeActivity {
     }
 
     public int getSafeInsetTop() {
-        return captionBarPadding;
+        return Math.max(0, captionBarPadding);
     }
 
-    private void applyImmersiveFullscreen() {
+    public int getSafeInsetBottom() {
+        return safeInsetBottom;
+    }
+
+    public int getSafeInsetLeft() {
+        return safeInsetLeft;
+    }
+
+    public int getSafeInsetRight() {
+        return safeInsetRight;
+    }
+
+    public int getTopbarButtonsMask() {
+        return getSharedPreferences("artcraft_prefs", MODE_PRIVATE)
+                .getInt("topbar_buttons_mask", 0x700);
+    }
+
+    public void setTopbarButtonsMask(final int mask) {
+        getSharedPreferences("artcraft_prefs", MODE_PRIVATE)
+                .edit()
+                .putInt("topbar_buttons_mask", mask)
+                .apply();
+    }
+
+    public boolean isImmersiveFullscreen() {
+        return getSharedPreferences("artcraft_prefs", MODE_PRIVATE)
+                .getBoolean("immersive_fullscreen", true);
+    }
+
+    public void setImmersiveFullscreen(final boolean enabled) {
+        getSharedPreferences("artcraft_prefs", MODE_PRIVATE)
+                .edit()
+                .putBoolean("immersive_fullscreen", enabled)
+                .apply();
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                lastInsetsHash = -1;
+                applyImmersiveFullscreen();
+                applyCaptionBarInsets(null);
+                Window window = getWindow();
+                if (window != null) {
+                    window.getDecorView().requestApplyInsets();
+                }
+                try {
+                    dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_UNKNOWN));
+                    dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_UNKNOWN));
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    public void applyImmersiveFullscreen() {
         Window window = getWindow();
         if (window == null) {
             return;
@@ -670,6 +755,34 @@ public final class __CLASS__ extends NativeActivity {
         if (isDesktopOrFreeform()) {
             return;
         }
+        if (!isImmersiveFullscreen()) {
+            WindowCompat.setDecorFitsSystemWindows(window, false);
+            int barBg = lightTheme ? 0xFFF5F5F5 : 0xFF1E1E1E;
+            try {
+                window.setStatusBarColor(barBg);
+                window.setNavigationBarColor(barBg);
+            } catch (Throwable ignored) {}
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsetsController controller = window.getInsetsController();
+                if (controller != null) {
+                    controller.show(WindowInsets.Type.systemBars());
+                }
+            } else {
+                int visibility = window.getDecorView().getSystemUiVisibility();
+                window.getDecorView().setSystemUiVisibility(
+                        (visibility & (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                                | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR))
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            }
+            return;
+        }
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        try {
+            window.setStatusBarColor(0x00000000);
+            window.setNavigationBarColor(0x00000000);
+        } catch (Throwable ignored) {}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
@@ -750,35 +863,65 @@ public final class __CLASS__ extends NativeActivity {
                 return;
             }
             int top = 0;
+            int bottom = 0;
+            int left = 0;
+            int right = 0;
+            boolean nonImmersive = !isImmersiveFullscreen() && !isDesktopOrFreeform();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 WindowInsets rootInsets = insets != null ? insets : decor.getRootWindowInsets();
                 if (rootInsets != null) {
-                    top = rootInsets.getInsets(WindowInsets.Type.captionBar()).top;
-                    if (top == 0 && isDesktopOrFreeform()) {
-                        top = rootInsets.getInsetsIgnoringVisibility(
-                                WindowInsets.Type.captionBar() | WindowInsets.Type.statusBars()).top;
+                    if (nonImmersive) {
+                        android.graphics.Insets sys = rootInsets.getInsetsIgnoringVisibility(
+                                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                        left = sys.left;
+                        top = sys.top;
+                        right = sys.right;
+                        bottom = sys.bottom;
+                    } else {
+                        top = rootInsets.getInsets(WindowInsets.Type.captionBar()).top;
+                        if (top == 0 && isDesktopOrFreeform()) {
+                            top = rootInsets.getInsetsIgnoringVisibility(
+                                    WindowInsets.Type.captionBar() | WindowInsets.Type.statusBars()).top;
+                        }
                     }
                 }
             } else if (insets != null) {
-                top = insets.getSystemWindowInsetTop();
+                if (nonImmersive) {
+                    left = insets.getSystemWindowInsetLeft();
+                    top = insets.getSystemWindowInsetTop();
+                    right = insets.getSystemWindowInsetRight();
+                    bottom = insets.getSystemWindowInsetBottom();
+                } else {
+                    top = insets.getSystemWindowInsetTop();
+                }
             }
-            if (top == captionBarPadding) {
+            int hash = (top & 0xFF) ^ ((bottom & 0xFF) << 8) ^ ((left & 0xFF) << 16) ^ ((right & 0xFF) << 24);
+            if (hash == lastInsetsHash && top == captionBarPadding && bottom == safeInsetBottom && left == safeInsetLeft && right == safeInsetRight) {
                 return;
             }
+            lastInsetsHash = hash;
             captionBarPadding = top;
-            // The reserved strip is part of the window, not the canvas: give it the app's theme
-            // colour so it reads as the interface rather than as a gap. Transparent when there is
-            // nothing to reserve.
-            content.setBackgroundColor(top > 0 ? (lightTheme ? 0xFFF5F5F5 : 0xFF1E1E1E) : 0x00000000);
-            content.setPadding(0, top, 0, 0);
+            safeInsetBottom = bottom;
+            safeInsetLeft = left;
+            safeInsetRight = right;
+            decor.setBackgroundColor((nonImmersive || top > 0) ? (lightTheme ? 0xFFF5F5F5 : 0xFF1E1E1E) : 0xFF000000);
+            content.setBackgroundColor(0x00000000);
+            content.setPadding(0, 0, 0, 0);
             if (content.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
                 ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) content.getLayoutParams();
-                if (mlp.topMargin != top) {
-                    mlp.topMargin = top;
+                if (mlp.leftMargin != 0 || mlp.topMargin != 0 || mlp.rightMargin != 0 || mlp.bottomMargin != 0) {
+                    mlp.leftMargin = 0;
+                    mlp.topMargin = 0;
+                    mlp.rightMargin = 0;
+                    mlp.bottomMargin = 0;
                     content.setLayoutParams(mlp);
                     content.requestLayout();
                 }
             }
+            try {
+                dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_UNKNOWN));
+                dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_UNKNOWN));
+            } catch (Throwable ignored) {}
         } catch (Throwable error) {
             Log.i(TAG, "Could not inset the interface below the window's title bar", error);
         }
@@ -863,12 +1006,16 @@ public final class __CLASS__ extends NativeActivity {
                 // Remembered for the caption-bar strip: the padding above the canvas is painted in
                 // the app's theme colour, so it has to flip with the theme too.
                 this.lightTheme = lightTheme;
-                if (captionBarPadding > 0) {
-                    View content = getWindow() != null
-                            ? getWindow().getDecorView().findViewById(android.R.id.content) : null;
-                    if (content != null) {
-                        content.setBackgroundColor(lightTheme ? 0xFFF5F5F5 : 0xFF1E1E1E);
-                    }
+                int barBg = lightTheme ? 0xFFF5F5F5 : 0xFF1E1E1E;
+                View decor = getWindow() != null ? getWindow().getDecorView() : null;
+                if (decor != null && (!isImmersiveFullscreen() || captionBarPadding > 0)) {
+                    decor.setBackgroundColor(barBg);
+                }
+                if (getWindow() != null && !isImmersiveFullscreen()) {
+                    try {
+                        getWindow().setStatusBarColor(barBg);
+                        getWindow().setNavigationBarColor(barBg);
+                    } catch (Throwable ignored) {}
                 }
                 Window window = getWindow();
                 if (window == null) {
@@ -991,7 +1138,8 @@ public final class __CLASS__ extends NativeActivity {
         applyImmersiveFullscreen();
         Window window = getWindow();
         if (window != null) {
-            window.getDecorView().post(this::applyImmersiveFullscreen);
+            window.setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+        window.getDecorView().post(this::applyImmersiveFullscreen);
         }
         // Keep the interface below a desktop window's title bar, driven by the window's own inset
         // dispatches so a resize, a windowing-mode change or a title bar coming and going all
@@ -1053,8 +1201,18 @@ public final class __CLASS__ extends NativeActivity {
             refreshWindowInsets();
             applyImmersiveFullscreen();
             suppressSelectionHandles();
-            if (inputView != null && inputView.getVisibility() == View.VISIBLE && !inputView.isFocused()) {
-                inputView.requestFocus();
+            if (inputView != null && inputView.getVisibility() == View.VISIBLE) {
+                if (!inputView.isFocused()) {
+                    inputView.requestFocus();
+                }
+                inputView.post(() -> {
+                    if (inputView != null && inputView.getVisibility() == View.VISIBLE) {
+                        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.showSoftInput(inputView, imeShowImplicitFlag ? InputMethodManager.SHOW_IMPLICIT : 0);
+                        }
+                    }
+                });
             }
             View decor = getWindow() != null ? getWindow().getDecorView() : null;
             if (decor != null) {
@@ -1072,14 +1230,58 @@ public final class __CLASS__ extends NativeActivity {
         return intentPaths.poll();
     }
 
+    public int intentPending() {
+        return intentPaths.size();
+    }
+
     public String safPoll() { return results.poll(); }
+
+    /** The font import result queue (see {@link #safRequestFontFiles}). */
+    public String safPollFonts() { return fontResults.poll(); }
+
+    /**
+     * Pick one or more font files. The copies land in app-private {@code custom-fonts/}, so the
+     * app's own text engine can register them; nothing outside the sandbox is touched.
+     */
+    public void safRequestFontFiles(long id, boolean multiple) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                requestIds.put(REQ_FONT_FILES, id);
+                startActivityForResult(intent, REQ_FONT_FILES);
+            } catch (Exception e) {
+                fontEvent(id, "error", "Could not open the font picker: " + e, null);
+            }
+        });
+    }
+
+    /**
+     * Pick a folder of fonts. The folder is walked with a bound (5,000 files, 1,000 folders,
+     * 4 GiB) and the fonts copied into app-private {@code custom-fonts/}.
+     */
+    public void safRequestFontFolder(long id) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                requestIds.put(REQ_FONT_FOLDER, id);
+                startActivityForResult(intent, REQ_FONT_FOLDER);
+            } catch (Exception e) {
+                fontEvent(id, "error", "Could not open the font folder picker: " + e, null);
+            }
+        });
+    }
     public void safRequestOpen(long id, boolean multiple) {
         runOnUiThread(() -> {
             try {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
-                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
                 requestIds.put(REQ_OPEN, id);
                 startActivityForResult(intent, REQ_OPEN);
@@ -1202,6 +1404,10 @@ public final class __CLASS__ extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FONT_FILES || requestCode == REQ_FONT_FOLDER) {
+            handleFontResult(requestCode, resultCode, data);
+            return;
+        }
         if (requestCode != REQ_OPEN && requestCode != REQ_SAVE && requestCode != REQ_FOLDER) return;
         Long boxedId = requestIds.remove(requestCode);
         if (boxedId == null) return;
@@ -1316,8 +1522,7 @@ public final class __CLASS__ extends NativeActivity {
                 Log.e(TAG, "safCommit refusing non-content URI: " + uri);
                 return "ERROR: Only content:// URIs are supported for SAF commit";
             }
-            // Use plain "w" mode to avoid text mode translation issues causing 0B files
-            OutputStream out = getContentResolver().openOutputStream(uri, "w");
+            OutputStream out = openSafOutputStream(uri);
             if (out == null) return "ERROR: Android document provider did not open an output stream";
             try (InputStream in = new FileInputStream(new File(path)); OutputStream target = out) {
                 byte[] buffer = new byte[64 * 1024];
@@ -1330,6 +1535,21 @@ public final class __CLASS__ extends NativeActivity {
             Log.e(TAG, "Could not write a selected document", e);
             return "ERROR: Could not write the selected document: " + e.getMessage();
         }
+    }
+
+    private OutputStream openSafOutputStream(Uri uri) throws java.io.FileNotFoundException {
+        ContentResolver resolver = getContentResolver();
+        // Try truncating modes first ("t" = truncate, not text) so overwriting with a smaller
+        // file does not leave stale trailing bytes from the previous contents.
+        for (String mode : new String[] {"wt", "rwt", "w"}) {
+            try {
+                OutputStream out = resolver.openOutputStream(uri, mode);
+                if (out != null) return out;
+            } catch (IllegalArgumentException | UnsupportedOperationException | java.io.FileNotFoundException e) {
+                if ("w".equals(mode)) throw e;
+            }
+        }
+        return null;
     }
 
     /** The staged path's stem, ignoring any extension: {@code …/media/Book.xlsx} → {@code …/media/Book}. */
@@ -1513,7 +1733,10 @@ public final class __CLASS__ extends NativeActivity {
                         if (count <= 0) break;
                         transferred += count;
                     }
-                    return;
+                    if (size > 0 && transferred == size) {
+                        out.flush();
+                        return;
+                    }
                 }
             }
         } catch (Exception ignored) { }
@@ -1623,16 +1846,26 @@ public final class __CLASS__ extends NativeActivity {
      * mirroring {@link #handleIncomingFiles}: the copy runs off the UI thread and the shell
      * picks each path up on a later {@link #intentPoll()}.
      */
-    private void stageDroppedFiles(List<Uri> uris) {
+    private void stageDroppedFiles(List<Uri> uris, DragAndDropPermissions permissions) {
         io.execute(() -> {
-            for (Uri uri : uris) {
-                try {
-                    File stage = newStageFile(displayName(uri), uri);
-                    copyUriToFile(uri, stage);
-                    rememberUri(stage, uri);
-                    intentPaths.offer(stage.getAbsolutePath());
-                } catch (Exception e) {
-                    Log.e(TAG, "Could not stage the dropped file: " + uri, e);
+            try {
+                for (Uri uri : uris) {
+                    try {
+                        File stage = newStageFile(displayName(uri), uri);
+                        copyUriToFile(uri, stage);
+                        rememberUri(stage, uri);
+                        intentPaths.offer(stage.getAbsolutePath());
+                        wakeNativeLoop();
+                        Log.i(TAG, "Dropped file staged: " + stage.getAbsolutePath());
+                    } catch (Exception e) {
+                        Log.e(TAG, "Could not stage the dropped file: " + uri, e);
+                    }
+                }
+            } finally {
+                if (permissions != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        permissions.release();
+                    } catch (Throwable ignored) {}
                 }
             }
         });
@@ -1673,6 +1906,10 @@ public final class __CLASS__ extends NativeActivity {
      * system knows (Wi-Fi, network, cloud), unlike a CUPS-only desktop spooler.
      */
     public String printDocument(String title, byte[] pdf) {
+        return printDocument(title, pdf, null);
+    }
+
+    public String printDocument(String title, byte[] pdf, String optionsJson) {
         if (pdf == null || pdf.length == 0) return "ERROR: there is no document to print";
         PrintManager manager = (PrintManager) getSystemService(PRINT_SERVICE);
         if (manager == null) return "ERROR: this device has no Android print service";
@@ -1684,10 +1921,10 @@ public final class __CLASS__ extends NativeActivity {
                 try (FileOutputStream out = new FileOutputStream(file)) {
                     out.write(pdf);
                 }
-                final int pageCount = countPdfPages(file);
+                PdfDetails details = inspectPdf(file, optionsJson);
                 runOnUiThread(() -> {
                     try {
-                        manager.print(jobName, new PdfPrintAdapter(file, jobName, pageCount), null);
+                        manager.print(jobName, new PdfPrintAdapter(file, jobName, details.pageCount), details.attributes);
                     } catch (Throwable error) {
                         Log.e(TAG, "Could not open the Android print dialog", error);
                     }
@@ -1699,16 +1936,121 @@ public final class __CLASS__ extends NativeActivity {
         return "OK";
     }
 
-    /** Page count from the system's own PDF parser; feeds PrintDocumentInfo below. */
-    private static int countPdfPages(File file) throws Exception {
+    private static final class PdfDetails {
+        final int pageCount;
+        final PrintAttributes attributes;
+
+        PdfDetails(int pageCount, PrintAttributes attributes) {
+            this.pageCount = pageCount;
+            this.attributes = attributes;
+        }
+    }
+
+    /**
+     * Inspects the generated PDF for page count, media dimensions and orientation, merging any
+     * explicit settings (duplex, grayscale) into initial PrintAttributes for the system print dialog.
+     */
+    private static PdfDetails inspectPdf(File file, String optionsJson) {
+        int pageCount = PrintDocumentInfo.PAGE_COUNT_UNKNOWN;
+        PrintAttributes.Builder builder = new PrintAttributes.Builder();
+        builder.setMinMargins(PrintAttributes.Margins.NO_MARGINS);
+
+        PrintAttributes.MediaSize detectedSize = null;
         try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) {
             PdfRenderer renderer = new PdfRenderer(fd);
             try {
-                return renderer.getPageCount();
+                pageCount = renderer.getPageCount();
+                if (pageCount > 0) {
+                    PdfRenderer.Page page = renderer.openPage(0);
+                    try {
+                        detectedSize = matchMediaSize(page.getWidth(), page.getHeight());
+                    } finally {
+                        page.close();
+                    }
+                }
             } finally {
                 renderer.close();
             }
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not inspect PDF with PdfRenderer; falling back to default media size", t);
         }
+
+        if (detectedSize == null) {
+            Locale locale = Locale.getDefault();
+            String country = locale != null ? locale.getCountry() : "";
+            boolean isLetterRegion = "US".equalsIgnoreCase(country) || "CA".equalsIgnoreCase(country) || "MX".equalsIgnoreCase(country);
+            detectedSize = isLetterRegion ? PrintAttributes.MediaSize.NA_LETTER : PrintAttributes.MediaSize.ISO_A4;
+        }
+        builder.setMediaSize(detectedSize);
+
+        boolean hasColorMode = false;
+        if (optionsJson != null && !optionsJson.trim().isEmpty()) {
+            try {
+                JSONObject json = new JSONObject(optionsJson);
+                if (json.has("grayscale")) {
+                    boolean grayscale = json.optBoolean("grayscale", false);
+                    builder.setColorMode(grayscale ? PrintAttributes.COLOR_MODE_MONOCHROME : PrintAttributes.COLOR_MODE_COLOR);
+                    hasColorMode = true;
+                }
+                if (json.has("duplex")) {
+                    String duplex = json.optString("duplex", "default");
+                    if ("long_edge".equalsIgnoreCase(duplex)) {
+                        builder.setDuplexMode(PrintAttributes.DUPLEX_MODE_LONG_EDGE);
+                    } else if ("short_edge".equalsIgnoreCase(duplex)) {
+                        builder.setDuplexMode(PrintAttributes.DUPLEX_MODE_SHORT_EDGE);
+                    } else if ("off".equalsIgnoreCase(duplex) || "none".equalsIgnoreCase(duplex)) {
+                        builder.setDuplexMode(PrintAttributes.DUPLEX_MODE_NONE);
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Could not parse print options JSON: " + optionsJson, t);
+            }
+        }
+        if (!hasColorMode) {
+            builder.setColorMode(PrintAttributes.COLOR_MODE_COLOR);
+        }
+
+        PrintAttributes attributes = null;
+        try {
+            attributes = builder.build();
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not build initial PrintAttributes", t);
+        }
+        return new PdfDetails(pageCount, attributes);
+    }
+
+    /** Match physical page dimensions in points (1/72 inch) to standard Android media sizes and orientation. */
+    private static PrintAttributes.MediaSize matchMediaSize(int widthPts, int heightPts) {
+        if (widthPts <= 0 || heightPts <= 0) return null;
+        boolean isLandscape = widthPts > heightPts;
+        int shortPts = Math.min(widthPts, heightPts);
+        int longPts = Math.max(widthPts, heightPts);
+
+        PrintAttributes.MediaSize base;
+        // A4: 595.28 x 841.89 pt (tolerance ±8 pt)
+        if (Math.abs(shortPts - 595) <= 8 && Math.abs(longPts - 842) <= 8) {
+            base = PrintAttributes.MediaSize.ISO_A4;
+        // Letter: 612 x 792 pt
+        } else if (Math.abs(shortPts - 612) <= 8 && Math.abs(longPts - 792) <= 8) {
+            base = PrintAttributes.MediaSize.NA_LETTER;
+        // Legal: 612 x 1008 pt
+        } else if (Math.abs(shortPts - 612) <= 8 && Math.abs(longPts - 1008) <= 8) {
+            base = PrintAttributes.MediaSize.NA_LEGAL;
+        // A3: 842 x 1191 pt
+        } else if (Math.abs(shortPts - 842) <= 8 && Math.abs(longPts - 1191) <= 8) {
+            base = PrintAttributes.MediaSize.ISO_A3;
+        // A5: 420 x 595 pt
+        } else if (Math.abs(shortPts - 420) <= 8 && Math.abs(longPts - 595) <= 8) {
+            base = PrintAttributes.MediaSize.ISO_A5;
+        // Tabloid: 792 x 1224 pt
+        } else if (Math.abs(shortPts - 792) <= 8 && Math.abs(longPts - 1224) <= 8) {
+            base = PrintAttributes.MediaSize.NA_TABLOID;
+        } else {
+            int widthMils = Math.round((float) widthPts * 1000f / 72f);
+            int heightMils = Math.round((float) heightPts * 1000f / 72f);
+            return new PrintAttributes.MediaSize("CUSTOM", "Custom", widthMils, heightMils);
+        }
+        return isLandscape ? base.asLandscape() : base.asPortrait();
     }
 
     /**
@@ -1757,10 +2099,20 @@ public final class __CLASS__ extends NativeActivity {
                 byte[] buffer = new byte[64 * 1024];
                 int count;
                 while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-                callback.onWriteFinished(null);
+                out.flush();
+                PageRange[] writtenPages = (pages != null && pages.length > 0) ? pages : new PageRange[] { PageRange.ALL_PAGES };
+                callback.onWriteFinished(writtenPages);
             } catch (Throwable error) {
                 callback.onWriteFailed(String.valueOf(error));
             }
+        }
+
+        @Override
+        public void onFinish() {
+            super.onFinish();
+            try {
+                file.delete();
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -1883,5 +2235,141 @@ public final class __CLASS__ extends NativeActivity {
         if (lower.endsWith(".m4a")) return "audio/mp4";
         if (lower.endsWith(".flac")) return "audio/flac";
         return "application/octet-stream";
+    }
+
+    // ---- Font import (File › Add Font File… / Add Font Folder…) ------------------------------
+
+    /**
+     * Finish a font pick. The copy runs off the UI thread; the result is queued for
+     * {@link #safPollFonts()} as {@code {id, kind, status, paths, message}}.
+     */
+    private void handleFontResult(int requestCode, int resultCode, Intent data) {
+        Long boxedId = requestIds.remove(requestCode);
+        if (boxedId == null) return;
+        final long id = boxedId;
+        if (resultCode != RESULT_OK || data == null) {
+            fontEvent(id, "cancel", "Font import cancelled", null);
+            return;
+        }
+        final File cache = new File(appStorageDir(), "custom-fonts");
+        Thread worker = new Thread(() -> {
+            JSONArray paths = new JSONArray();
+            long[] copied = {0};
+            boolean[] limit = {false};
+            try {
+                if (!cache.isDirectory() && !cache.mkdirs()) {
+                    throw new Exception("Could not create the imported fonts folder");
+                }
+                if (requestCode == REQ_FONT_FOLDER) {
+                    Uri tree = data.getData();
+                    if (tree == null) throw new Exception("No font folder was chosen");
+                    fontScanTree(tree, cache, paths, copied, limit);
+                } else {
+                    ClipData clip = data.getClipData();
+                    if (clip != null) {
+                        for (int i = 0; i < clip.getItemCount() && paths.length() < FONT_MAX_FILES; ++i) {
+                            Uri uri = clip.getItemAt(i).getUri();
+                            if (uri != null) fontCopyOne(uri, cache, paths, copied, limit);
+                        }
+                    } else if (data.getData() != null) {
+                        fontCopyOne(data.getData(), cache, paths, copied, limit);
+                    }
+                }
+                fontEvent(id, "ok", "Imported " + paths.length() + " font file(s)", paths);
+            } catch (Exception e) {
+                Log.w(TAG, "Font import failed", e);
+                fontEvent(id, "error", e.toString(), paths);
+            }
+        }, "artcraft-font-import");
+        worker.start();
+    }
+
+    /** Walk a picked document tree, copying every supported font it holds. */
+    private void fontScanTree(Uri tree, File cache, JSONArray paths, long[] copied, boolean[] limit) throws Exception {
+        ContentResolver resolver = getContentResolver();
+        ArrayDeque<String> pending = new ArrayDeque<>();
+        pending.add(DocumentsContract.getTreeDocumentId(tree));
+        int visited = 0;
+        while (!pending.isEmpty() && visited < FONT_MAX_FOLDERS && paths.length() < FONT_MAX_FILES && copied[0] < FONT_MAX_BYTES) {
+            String parentId = pending.removeFirst();
+            visited++;
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
+            String[] cols = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+            };
+            try (Cursor cursor = resolver.query(children, cols, null, null, null)) {
+                if (cursor == null) continue;
+                while (cursor.moveToNext()) {
+                    String childId = cursor.getString(0);
+                    String mime = cursor.getString(1);
+                    long length = cursor.isNull(2) ? -1 : cursor.getLong(2);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        if (visited + pending.size() < FONT_MAX_FOLDERS) pending.addLast(childId);
+                        else limit[0] = true;
+                        continue;
+                    }
+                    if (paths.length() >= FONT_MAX_FILES) { limit[0] = true; break; }
+                    Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, childId);
+                    fontCopyOne(file, cache, paths, copied, limit);
+                }
+            }
+        }
+        if (!pending.isEmpty() || visited >= FONT_MAX_FOLDERS || paths.length() >= FONT_MAX_FILES) limit[0] = true;
+    }
+
+    /** Copy one picked font into the cache, bounded by the per-file and per-import limits. */
+    private void fontCopyOne(Uri uri, File cache, JSONArray paths, long[] copied, boolean[] limit) {
+        String name = displayName(uri);
+        if (name == null) return;
+        String lower = name.toLowerCase(Locale.ROOT);
+        String extension = lower.endsWith(".ttf") ? ".ttf"
+            : lower.endsWith(".otf") ? ".otf"
+            : lower.endsWith(".ttc") ? ".ttc"
+            : lower.endsWith(".otc") ? ".otc" : null;
+        if (extension == null) return;
+        File target = new File(cache, "font-" + java.util.UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + extension);
+        File staging = new File(cache, target.getName() + ".tmp");
+        long total = 0;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) return;
+            try (FileOutputStream output = new FileOutputStream(staging)) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count == 0) continue;
+                    total += count;
+                    if (total > FONT_MAX_ONE || total > FONT_MAX_BYTES - copied[0]) {
+                        limit[0] = true;
+                        throw new Exception("Font import limit exceeded");
+                    }
+                    output.write(buffer, 0, count);
+                }
+            }
+            if (total < 4) { staging.delete(); return; }
+            if (target.exists() && !target.delete()) throw new Exception("Old font cache file cannot be replaced");
+            if (!staging.renameTo(target)) throw new Exception("Could not save the imported font");
+            paths.put(target.getAbsolutePath());
+            copied[0] += total;
+        } catch (Exception e) {
+            staging.delete();
+            Log.w(TAG, "Skipping font " + name + ": " + e);
+        }
+    }
+
+    /** Queue one font import result for {@link #safPollFonts()}. */
+    private void fontEvent(long id, String status, String message, JSONArray paths) {
+        try {
+            JSONObject value = new JSONObject();
+            value.put("id", id);
+            value.put("kind", "font");
+            value.put("status", status);
+            value.put("message", message == null ? "" : message);
+            value.put("paths", paths == null ? new JSONArray() : paths);
+            fontResults.offer(value.toString());
+        } catch (Exception e) {
+            Log.w(TAG, "Could not send the font import result", e);
+        }
     }
 }

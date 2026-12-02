@@ -446,34 +446,34 @@ impl State {
             screen_size_in_pixels / pixels_per_point;
 
         #[cfg(target_os = "android")]
-        let top_inset_points = {
-            let top_pixels = crate::safe_area::top_inset_pixels();
-            if top_pixels > 0.0 && pixels_per_point > 0.0 {
-                top_pixels / pixels_per_point
-            } else {
-                0.0
+        let safe_insets_points = if pixels_per_point > 0.0 {
+            let px = crate::safe_area::inset_pixels();
+            egui::epaint::MarginF32 {
+                left: px.left.max(0.0) / pixels_per_point,
+                top: px.top.max(0.0) / pixels_per_point,
+                right: px.right.max(0.0) / pixels_per_point,
+                bottom: px.bottom.max(0.0) / pixels_per_point,
             }
+        } else {
+            egui::epaint::MarginF32::default()
         };
         #[cfg(not(target_os = "android"))]
-        let top_inset_points = 0.0;
+        let safe_insets_points = egui::epaint::MarginF32::default();
 
-        self.egui_input.screen_rect = (screen_size_in_points.x > 0.0
-            && screen_size_in_points.y > top_inset_points)
-            .then(|| Rect::from_min_max(
-                Pos2::new(0.0, top_inset_points),
-                Pos2::new(screen_size_in_points.x, screen_size_in_points.y),
-            ));
+        let max_x = screen_size_in_points.x - safe_insets_points.right;
+        let max_y = screen_size_in_points.y - safe_insets_points.bottom;
+        self.egui_input.screen_rect = (max_x > safe_insets_points.left
+            && max_y > safe_insets_points.top)
+            .then(|| {
+                Rect::from_min_max(
+                    Pos2::new(safe_insets_points.left, safe_insets_points.top),
+                    Pos2::new(max_x, max_y),
+                )
+            });
 
         #[cfg(target_os = "android")]
         {
-            if top_inset_points > 0.0 {
-                self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 {
-                    top: top_inset_points,
-                    left: 0.0,
-                    right: 0.0,
-                    bottom: 0.0,
-                }));
-            }
+            self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(safe_insets_points));
         }
 
         // Tell egui which viewport is now active:
@@ -996,6 +996,12 @@ impl State {
     /// Returns `true` when the pointer is currently inside the window.
     pub fn is_pointer_in_window(&self) -> bool {
         self.pointer_pos_in_points.is_some()
+    }
+
+    /// Whether a mouse-motion event needs a repaint. Hover, cursors and tool previews always do,
+    /// so this is always true (eframe asks before requesting a repaint for a pointer move).
+    pub fn mouse_motion_needs_repaint(&self) -> bool {
+        true
     }
 
     /// Returns `true` if any pointer button is currently held down.
@@ -1576,12 +1582,9 @@ impl State {
             commands,
             cursor_icon,
             cursor_image,
-            events: _,                    // handled elsewhere
-            mutable_text_under_cursor: _, // only used in eframe web
             ime,
             accesskit_update,
-            num_completed_passes: _,    // `egui::Context::run` handles this
-            request_discard_reasons: _, // `egui::Context::run` handles this
+            ..
         } = platform_output;
 
         for command in commands {
@@ -1602,7 +1605,8 @@ impl State {
         self.apply_cursor(window, event_loop, cursor_icon, cursor_image.as_ref());
 
         let allow_ime = ime.is_some();
-        let is_toggling_ime = self.allow_ime != allow_ime;
+        let is_toggling_ime = self.allow_ime != allow_ime
+            && !(cfg!(target_os = "android") && !allow_ime && !self.egui_input.focused);
         if is_toggling_ime {
             self.allow_ime = allow_ime;
             #[cfg(target_os = "windows")]

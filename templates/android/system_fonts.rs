@@ -54,6 +54,18 @@ const DESKTOP_NAMES: &[(&str, &str)] = &[
     ("NotoSansSinhalaUI-Regular.ttf", "artcraft-sinhala"),
     ("NotoSansTamil-Regular.ttf", "artcraft-tamil"),
     ("NotoSansTamilUI-Regular.ttf", "artcraft-tamil"),
+    ("NotoSansBengali-Regular.ttf", "artcraft-bengali"),
+    ("NotoSansBengaliUI-Regular.ttf", "artcraft-bengali"),
+    ("NotoSansKannada-Regular.ttf", "artcraft-kannada"),
+    ("NotoSansKannadaUI-Regular.ttf", "artcraft-kannada"),
+    ("NotoSansMalayalam-Regular.ttf", "artcraft-malayalam"),
+    ("NotoSansMalayalamUI-Regular.ttf", "artcraft-malayalam"),
+    ("NotoSansGujarati-Regular.ttf", "artcraft-gujarati"),
+    ("NotoSansGujaratiUI-Regular.ttf", "artcraft-gujarati"),
+    ("NotoSansGurmukhi-Regular.ttf", "artcraft-gurmukhi"),
+    ("NotoSansGurmukhiUI-Regular.ttf", "artcraft-gurmukhi"),
+    ("NotoSansOriya-Regular.ttf", "artcraft-oriya"),
+    ("NotoSansOriyaUI-Regular.ttf", "artcraft-oriya"),
 ];
 
 /// One non-Latin script worth falling back to, its probe character and the system font files that
@@ -141,6 +153,9 @@ const SYSTEM_SCRIPTS: &[SystemScript] = &[
         candidates: &[
             ("NotoSansBengali-Regular.ttf", 0),
             ("NotoSansBengaliUI-Regular.ttf", 0),
+            // Recent devices ship the Indic scripts as variable fonts only.
+            ("NotoSansBengali-VF.ttf", 0),
+            ("NotoSansBengaliUI-VF.ttf", 0),
         ],
     },
     SystemScript {
@@ -171,6 +186,8 @@ const SYSTEM_SCRIPTS: &[SystemScript] = &[
         candidates: &[
             ("NotoSansKannada-Regular.ttf", 0),
             ("NotoSansKannadaUI-Regular.ttf", 0),
+            ("NotoSansKannada-VF.ttf", 0),
+            ("NotoSansKannadaUI-VF.ttf", 0),
         ],
     },
     SystemScript {
@@ -179,6 +196,8 @@ const SYSTEM_SCRIPTS: &[SystemScript] = &[
         candidates: &[
             ("NotoSansMalayalam-Regular.ttf", 0),
             ("NotoSansMalayalamUI-Regular.ttf", 0),
+            ("NotoSansMalayalam-VF.ttf", 0),
+            ("NotoSansMalayalamUI-VF.ttf", 0),
         ],
     },
     SystemScript {
@@ -187,6 +206,8 @@ const SYSTEM_SCRIPTS: &[SystemScript] = &[
         candidates: &[
             ("NotoSansGujarati-Regular.ttf", 0),
             ("NotoSansGujaratiUI-Regular.ttf", 0),
+            ("NotoSansGujarati-VF.ttf", 0),
+            ("NotoSansGujaratiUI-VF.ttf", 0),
         ],
     },
     SystemScript {
@@ -195,6 +216,8 @@ const SYSTEM_SCRIPTS: &[SystemScript] = &[
         candidates: &[
             ("NotoSansGurmukhi-Regular.ttf", 0),
             ("NotoSansGurmukhiUI-Regular.ttf", 0),
+            ("NotoSansGurmukhi-VF.ttf", 0),
+            ("NotoSansGurmukhiUI-VF.ttf", 0),
         ],
     },
     SystemScript {
@@ -203,6 +226,8 @@ const SYSTEM_SCRIPTS: &[SystemScript] = &[
         candidates: &[
             ("NotoSansOriya-Regular.ttf", 0),
             ("NotoSansOriyaUI-Regular.ttf", 0),
+            ("NotoSansOriya-VF.ttf", 0),
+            ("NotoSansOriyaUI-VF.ttf", 0),
         ],
     },
     SystemScript {
@@ -584,6 +609,23 @@ enum UserFontFolder {
     Readable { modified: u64, entries: u64 },
 }
 
+/// Bumped each time [`refresh_font_links`] updates user font links (e.g. after "all files
+/// access" is granted or fonts are dropped into `USER_FONT_DIRS`), so shells can trigger a
+/// background font import for newly visible faces.
+static USER_FONT_REV: AtomicU64 = AtomicU64::new(0);
+
+/// Revision counter bumped when `USER_FONT_DIRS` becomes readable or changes after startup.
+#[allow(dead_code)]
+pub fn user_font_revision() -> u64 {
+    USER_FONT_REV.load(Ordering::Relaxed)
+}
+
+/// The external folders scanned for user-supplied fonts (`/storage/emulated/0/Fonts`, …).
+#[allow(dead_code)]
+pub fn user_font_dirs() -> &'static [&'static str] {
+    USER_FONT_DIRS
+}
+
 /// The state of the user's own font folders.
 fn user_font_state() -> Vec<UserFontFolder> {
     USER_FONT_DIRS
@@ -597,13 +639,30 @@ fn user_font_state() -> Vec<UserFontFolder> {
                 }
                 Err(_) => return UserFontFolder::Denied,
             };
-            let count = entries.flatten().count() as u64;
-            let modified = std::fs::metadata(path)
+            let mut count = 0u64;
+            let mut modified = std::fs::metadata(path)
                 .and_then(|meta| meta.modified())
                 .ok()
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|since| since.as_nanos() as u64)
                 .unwrap_or(0);
+            for entry in entries.flatten() {
+                count = count.saturating_add(1);
+                let sub_path = entry.path();
+                if sub_path.is_dir() {
+                    if let Ok(sub_entries) = std::fs::read_dir(&sub_path) {
+                        count = count.saturating_add(sub_entries.flatten().count() as u64);
+                    }
+                    if let Some(sub_mod) = std::fs::metadata(&sub_path)
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|since| since.as_nanos() as u64)
+                    {
+                        modified ^= sub_mod;
+                    }
+                }
+            }
             UserFontFolder::Readable {
                 modified,
                 entries: count,
@@ -686,6 +745,12 @@ pub fn refresh_font_links() {
     let mut linked = 0;
     for target in targets {
         linked = link_fonts(target);
+    }
+    let has_readable_entries = state
+        .iter()
+        .any(|folder| matches!(folder, UserFontFolder::Readable { entries, .. } if *entries > 0));
+    if linked > 0 || has_readable_entries {
+        USER_FONT_REV.fetch_add(1, Ordering::Relaxed);
     }
     report_user_fonts(linked, &state);
     remember_font_state(state);
@@ -875,5 +940,10 @@ pub fn install_font_env(app: &android_activity::AndroidApp) {
         std::env::set_var("XDG_DATA_HOME", &base);
         std::env::set_var("FONTCONFIG_FILE", &conf);
         std::env::set_var("FONTCONFIG_PATH", &conf_dir);
+        if std::env::var_os("CRAFT_FONT_STORE").is_none() {
+            let font_store = base.join("craft-fonts");
+            let _ = std::fs::create_dir_all(&font_store);
+            std::env::set_var("CRAFT_FONT_STORE", &font_store);
+        }
     }
 }

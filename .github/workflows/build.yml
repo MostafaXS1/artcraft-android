@@ -84,7 +84,7 @@ jobs:
               "paintcraft", "bimcraft", "tracedraw", "picassosuite", "capsulecraft",
               "humanmotioncraft", "rustgis", "earthcraft", "mapcraft", "prowave",
               "transit", "anicraft", "coimanide", "pcbcraft", "fieldcraft",
-              "papercraft", "ferrite", "pixelcraft"
+              "papercraft", "ferrite", "pixelcraft", "clothcraft"
           ]
 
           event = os.environ.get("EVENT_NAME", "")
@@ -224,7 +224,11 @@ jobs:
           if [ -n "$ARTCRAFT_KEYSTORE_BASE64" ]; then
             mkdir -p keys
             echo "$ARTCRAFT_KEYSTORE_BASE64" | base64 -d > keys/artcraft-builder.jks
-            echo "${ARTCRAFT_KEYSTORE_PASSWORD:-android}" > keys/.keystore-password
+            # Keep the password shipped with the checked-in keystore when no secret password is
+            # configured; overwriting it with "android" would make every release unsigned.
+            if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
+              echo "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
+            fi
             chmod 700 keys
             chmod 600 keys/artcraft-builder.jks keys/.keystore-password
           fi
@@ -396,6 +400,18 @@ jobs:
             logs/*.zip
           if-no-files-found: ignore
 
+      # The job log needs authentication to read; the run summary is public, so mirror the tail
+      # of the build log there. It is the fastest way to see a compile error from the run page.
+      - name: Report build log on failure
+        if: failure()
+        run: |
+          {
+            echo "### Build log (tail) — ${{ matrix.app }}"
+            echo '```text'
+            tail -n 150 logs/*.log 2>/dev/null || echo "no build log was written"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   build-launcher:
     name: Build ArtCraft Launcher
     needs: [prepare]
@@ -419,7 +435,11 @@ jobs:
           if [ -n "$ARTCRAFT_KEYSTORE_BASE64" ]; then
             mkdir -p keys
             echo "$ARTCRAFT_KEYSTORE_BASE64" | base64 -d > keys/artcraft-builder.jks
-            echo "${ARTCRAFT_KEYSTORE_PASSWORD:-android}" > keys/.keystore-password
+            # Keep the password shipped with the checked-in keystore when no secret password is
+            # configured; overwriting it with "android" would make every release unsigned.
+            if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
+              echo "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
+            fi
             chmod 700 keys
             chmod 600 keys/artcraft-builder.jks keys/.keystore-password
           fi
@@ -564,7 +584,7 @@ jobs:
           fi
 
       - name: Enforce Zero-Failure Policy for Release Run
-        if: needs.prepare.outputs.is_release == 'true'
+        if: needs.prepare.outputs.is_release == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v'))
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           LAUNCHER_RESULT: ${{ needs.build-launcher.result }}
@@ -624,6 +644,29 @@ jobs:
           draft: false
           prerelease: false
           generate_release_notes: true
+
+      - name: Create Release on Release Commit to main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v') && steps.check_apks.outputs.has_apks == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          subject=$(git log -1 --format=%s)
+          TAG="${subject#Release }"
+          TAG="${TAG%% *}"
+          python3 - <<'PY'
+          import pathlib, subprocess
+          body = subprocess.check_output(["git", "log", "-1", "--format=%b"], text=True).strip()
+          pathlib.Path("release-notes.md").write_text(body + "\n", encoding="utf-8")
+          PY
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md --draft=false --prerelease=false
+            gh release upload "$TAG" all-apks/*.apk --clobber
+          else
+            gh release create "$TAG" all-apks/*.apk \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes-file release-notes.md
+          fi
 
       - name: Download all failed build logs
         if: always()
