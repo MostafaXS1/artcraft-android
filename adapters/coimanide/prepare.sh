@@ -1419,7 +1419,7 @@ if "open_termux_explorer" not in fm:
                 dir_listing::is_dir(d)
             });"""
 
-    old_do = """    fn file_manager_do(&mut self, ctx: &egui::Context, out: Vec<Do>) {
+    old_do_head = """    fn file_manager_do(&mut self, ctx: &egui::Context, out: Vec<Do>) {
         if out.is_empty() {
             return;
         }
@@ -1467,20 +1467,8 @@ if "open_termux_explorer" not in fm:
                 Do::NewFolder(dir, name) => {
                     self.path_target = Some(dir);
                     self.finish_new_path(&name, true);
-                }
-                Do::Clip(files, cut) => {
-                    let what = count(files.len());
-                    self.explorer.clipboard = Some((files, cut));
-                    self.status = Some(format!(
-                        "{} {what}: paste in a folder here or in the Explorer",
-                        if cut { "Cut" } else { "Copied" }
-                    ));
-                }
-                Do::Paste(dir) => self.paste_into(&dir),
-                Do::Note(text) => self.status = Some(text),
-            }
-        }"""
-    new_do = """    fn file_manager_do(&mut self, ctx: &egui::Context, out: Vec<Do>) {
+                }"""
+    new_do_head = """    fn file_manager_do(&mut self, ctx: &egui::Context, out: Vec<Do>) {
         if out.is_empty() {
             return;
         }
@@ -1607,25 +1595,7 @@ if "open_termux_explorer" not in fm:
                     }
                     self.path_target = Some(dir);
                     self.finish_new_path(&name, true);
-                }
-                Do::Clip(files, cut) => {
-                    let what = count(files.len());
-                    self.explorer.clipboard = Some((files, cut));
-                    self.status = Some(format!(
-                        "{} {what}: paste in a folder here or in the Explorer",
-                        if cut { "Cut" } else { "Copied" }
-                    ));
-                }
-                Do::Paste(dir) => {
-                    if any_termux(std::slice::from_ref(&dir)) {
-                        self.status = Some("Open the Termux folder first to paste files.".to_owned());
-                        continue;
-                    }
-                    self.paste_into(&dir);
-                }
-                Do::Note(text) => self.status = Some(text),
-            }
-        }"""
+                }"""
 
     for label, old, new in [
         ("preview_of", old_preview, new_preview),
@@ -1636,11 +1606,40 @@ if "open_termux_explorer" not in fm:
         ("nav_row", old_nav, new_nav),
         ("open_termux_explorer", old_pick_method, new_pick_method),
         ("file_manager_view filter", old_view_filter, new_view_filter),
-        ("file_manager_do", old_do, new_do),
+        ("file_manager_do", old_do_head, new_do_head),
     ]:
         if old not in fm:
             raise SystemExit(f"file_manager.rs missing anchor for {label}")
         fm = fm.replace(old, new, 1)
+
+    paste_v9 = "                Do::Paste(dir) => self.paste_into(ctx, &dir),"
+    paste_v8 = "                Do::Paste(dir) => self.paste_into(&dir),"
+    if paste_v9 in fm:
+        fm = fm.replace(
+            paste_v9,
+            """                Do::Paste(dir) => {
+                    if any_termux(std::slice::from_ref(&dir)) {
+                        self.status = Some("Open the Termux folder first to paste files.".to_owned());
+                        continue;
+                    }
+                    self.paste_into(ctx, &dir);
+                }""",
+            1,
+        )
+    elif paste_v8 in fm:
+        fm = fm.replace(
+            paste_v8,
+            """                Do::Paste(dir) => {
+                    if any_termux(std::slice::from_ref(&dir)) {
+                        self.status = Some("Open the Termux folder first to paste files.".to_owned());
+                        continue;
+                    }
+                    self.paste_into(&dir);
+                }""",
+            1,
+        )
+    else:
+        raise SystemExit("file_manager.rs missing anchor for Do::Paste")
     fm_path.write_text(fm)
     print("file_manager.rs: wired Termux browsing, preview, and materialization")
 elif 'self.dialog_dirs.insert("termux_folder"' in fm:

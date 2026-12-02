@@ -250,7 +250,7 @@ pub fn translate_lsp_from_termux(val: &mut serde_json::Value) {
 // ---------------------------------------------------------------------------
 
 use std::collections::HashMap;
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Write as _};
 use std::path::Component;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
@@ -679,40 +679,110 @@ fn record_single_file_mount(local_path: &Path, termux_file: &Path) {
     let _ = std::fs::write(&path, format!("{}\n", lines.join("\n")));
 }
 
+fn parse_tar_octal(field: &[u8]) -> Option<u64> {
+    let trimmed = std::str::from_utf8(field)
+        .ok()?
+        .trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace());
+    if trimmed.is_empty() {
+        return Some(0);
+    }
+    u64::from_str_radix(trimmed, 8).ok()
+}
+
+fn cstr_slice(field: &[u8]) -> &str {
+    let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    std::str::from_utf8(&field[..end]).unwrap_or("")
+}
+
+fn parse_pax_path(payload: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(payload).ok()?;
+    for line in text.lines() {
+        if let Some((_, kv)) = line.split_once(' ')
+            && let Some(val) = kv.strip_prefix("path=")
+        {
+            return Some(val.to_owned());
+        }
+    }
+    None
+}
+
 fn unpack_tar_into(
     bytes: &[u8],
     mirror_root: &Path,
     prune_missing: bool,
     only_if_unmodified_against: Option<&HashMap<PathBuf, FileStamp>>,
 ) -> Result<HashMap<PathBuf, FileStamp>, String> {
-    let mut archive = tar::Archive::new(io::Cursor::new(bytes));
-    let entries = archive
-        .entries()
-        .map_err(|e| format!("Failed to read Termux tar stream: {e}"))?;
     let mut seen_rel: HashMap<PathBuf, FileStamp> = HashMap::new();
     let mut seen_paths: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut next_long_name: Option<String> = None;
+    let mut offset = 0usize;
 
-    for entry_res in entries {
-        let mut entry = entry_res.map_err(|e| format!("Corrupt Termux tar entry: {e}"))?;
-        let rel = match entry
-            .path()
-            .ok()
-            .and_then(|p| sanitize_tar_relpath(p.as_ref()))
-        {
-            Some(r) => r,
-            None => continue,
+    while offset + 512 <= bytes.len() {
+        let hdr = &bytes[offset..offset + 512];
+        offset += 512;
+        if hdr.iter().all(|&b| b == 0) {
+            break;
+        }
+        let size = parse_tar_octal(&hdr[124..136]).unwrap_or(0) as usize;
+        let mtime = parse_tar_octal(&hdr[136..148]).unwrap_or(0);
+        let mode = parse_tar_octal(&hdr[100..108]).unwrap_or(0o644) as u32;
+        let typeflag = hdr[156];
+
+        let aligned = size.div_ceil(512) * 512;
+        if offset + size > bytes.len() {
+            return Err("Truncated Termux tar stream".to_owned());
+        }
+        let payload = &bytes[offset..offset + size];
+        offset = (offset + aligned).min(bytes.len());
+
+        if typeflag == b'L' {
+            let s = std::str::from_utf8(payload)
+                .unwrap_or("")
+                .trim_end_matches('\0');
+            if !s.is_empty() {
+                next_long_name = Some(s.to_owned());
+            }
+            continue;
+        }
+        if typeflag == b'x' {
+            if let Some(p) = parse_pax_path(payload) {
+                next_long_name = Some(p);
+            }
+            continue;
+        }
+        if typeflag == b'g' || typeflag == b'K' || typeflag == b'V' {
+            continue;
+        }
+
+        let raw_name = if let Some(long) = next_long_name.take() {
+            long
+        } else {
+            let name = cstr_slice(&hdr[0..100]);
+            let prefix = if &hdr[257..263] == b"ustar\0" || &hdr[257..263] == b"ustar " {
+                cstr_slice(&hdr[345..500])
+            } else {
+                ""
+            };
+            if prefix.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{prefix}/{name}")
+            }
+        };
+
+        let Some(rel) = sanitize_tar_relpath(Path::new(&raw_name)) else {
+            continue;
         };
         if should_skip_rel(&rel, false) {
             continue;
         }
         let dest = mirror_root.join(&rel);
-        let etype = entry.header().entry_type();
-        if etype.is_dir() {
+        if typeflag == b'5' {
             std::fs::create_dir_all(&dest)
                 .map_err(|e| format!("Failed to create {}: {e}", dest.display()))?;
             continue;
         }
-        if !etype.is_file() {
+        if typeflag != b'0' && typeflag != 0 {
             continue;
         }
         seen_paths.insert(rel.clone());
@@ -727,22 +797,16 @@ fn unpack_tar_into(
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
         }
-        let mut contents = Vec::new();
-        entry
-            .read_to_end(&mut contents)
-            .map_err(|e| format!("Failed reading archive file {}: {e}", rel.display()))?;
         let mut file = std::fs::File::create(&dest)
             .map_err(|e| format!("Failed writing {}: {e}", dest.display()))?;
-        file.write_all(&contents)
+        file.write_all(payload)
             .map_err(|e| format!("Failed writing {}: {e}", dest.display()))?;
-        if let Ok(mtime) = entry.header().mtime()
-            && mtime > 0
-        {
+        if mtime > 0 {
             let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(mtime));
         }
         drop(file);
         #[cfg(unix)]
-        if let Ok(mode) = entry.header().mode() {
+        {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(mode | 0o600));
         }
@@ -761,6 +825,88 @@ fn unpack_tar_into(
         }
     }
     Ok(seen_rel)
+}
+
+fn write_tar_header(
+    out: &mut Vec<u8>,
+    name_bytes: &[u8],
+    mode: u32,
+    size: u64,
+    mtime: u64,
+    typeflag: u8,
+) {
+    let mut hdr = [0u8; 512];
+    let n = name_bytes.len().min(100);
+    hdr[0..n].copy_from_slice(&name_bytes[..n]);
+    let write_oct = |dst: &mut [u8], val: u64| {
+        let s = format!("{:0width$o}\0", val, width = dst.len() - 1);
+        let b = s.as_bytes();
+        let copy_len = b.len().min(dst.len());
+        dst[..copy_len].copy_from_slice(&b[..copy_len]);
+    };
+    write_oct(&mut hdr[100..108], mode as u64);
+    write_oct(&mut hdr[108..116], 0);
+    write_oct(&mut hdr[116..124], 0);
+    write_oct(&mut hdr[124..136], size);
+    write_oct(&mut hdr[136..148], mtime);
+    hdr[148..156].fill(b' ');
+    hdr[156] = typeflag;
+    hdr[257..263].copy_from_slice(b"ustar\0");
+    hdr[263..265].copy_from_slice(b"00");
+    let cksum: u32 = hdr.iter().map(|&b| b as u32).sum();
+    let cs = format!("{cksum:06o}\0 ");
+    hdr[148..156].copy_from_slice(cs.as_bytes());
+    out.extend_from_slice(&hdr);
+}
+
+fn build_tar_bytes(mirror_root: &Path, rels: &[(PathBuf, FileStamp)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (rel, _) in rels {
+        let abs = mirror_root.join(rel);
+        let Ok(contents) = std::fs::read(&abs) else {
+            continue;
+        };
+        let Ok(meta) = std::fs::metadata(&abs) else {
+            continue;
+        };
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            meta.permissions().mode() & 0o7777
+        };
+        #[cfg(not(unix))]
+        let mode = 0o644;
+
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let name_bytes = rel_str.as_bytes();
+        if name_bytes.len() > 100 {
+            let mut long_payload = name_bytes.to_vec();
+            long_payload.push(0);
+            write_tar_header(
+                &mut out,
+                b"././@LongLink",
+                0o644,
+                long_payload.len() as u64,
+                0,
+                b'L',
+            );
+            out.extend_from_slice(&long_payload);
+            let pad = (512 - (long_payload.len() % 512)) % 512;
+            out.resize(out.len() + pad, 0);
+        }
+        write_tar_header(&mut out, name_bytes, mode, contents.len() as u64, mtime, b'0');
+        out.extend_from_slice(&contents);
+        let pad = (512 - (contents.len() % 512)) % 512;
+        out.resize(out.len() + pad, 0);
+    }
+    out.resize(out.len() + 1024, 0);
+    out
 }
 
 fn collect_local_files(
@@ -948,11 +1094,8 @@ fn sync_one_folder_mirror(mirror_root: &Path, pull_remote: bool, timeout_ms: u64
         .collect();
 
     if !changed.is_empty() {
-        let mut builder = tar::Builder::new(Vec::new());
-        for (rel, _) in &changed {
-            let _ = builder.append_path_with_name(mirror_root.join(rel), rel);
-        }
-        if let Ok(tar_bytes) = builder.into_inner() {
+        let tar_bytes = build_tar_bytes(mirror_root, &changed);
+        if !tar_bytes.is_empty() {
             let cmd = format!(
                 "mkdir -p {q} && tar -C {q} -xf -",
                 q = shell_quote(&termux_root.to_string_lossy())
