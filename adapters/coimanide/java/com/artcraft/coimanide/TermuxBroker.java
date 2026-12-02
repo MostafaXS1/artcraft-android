@@ -77,6 +77,7 @@ final class TermuxBroker {
     private final File publicRoot;
     private final Set<String> handled = new HashSet<>();
     private volatile String status = "error: Coiman IDE's Termux bridge is starting.";
+    private volatile long lastWriteProbeMs = 0L;
     private volatile boolean running = true;
     private Thread thread;
 
@@ -136,7 +137,7 @@ final class TermuxBroker {
         }
         File scratchRoot = new File(publicRoot, "scratch");
         File[] scratch = scratchRoot.listFiles();
-        long cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000;
+        long cutoff = System.currentTimeMillis() - 60L * 60 * 1000;
         if (scratch != null) {
             for (File entry : scratch) {
                 if (entry.lastModified() < cutoff) deleteRecursively(entry);
@@ -233,10 +234,9 @@ final class TermuxBroker {
         // 0 = keep the current Termux session (the background task is not shown as a session).
         intent.putExtra(EXTRA_SESSION_ACTION, "0");
         intent.putExtra(EXTRA_COMMAND_LABEL, label.isEmpty() ? "Coiman IDE" : label);
-        if (!result.isEmpty()) {
-            intent.putExtra(EXTRA_RESULT_DIRECTORY, result);
-            intent.putExtra(EXTRA_RESULT_SINGLE_FILE, false);
-        }
+        // Do not pass EXTRA_RESULT_DIRECTORY: run.sh already streams stdout/stderr/exit directly
+        // into scratch/{out,err,exit}, and Termux's asynchronous ResultSender collides with
+        // scratch cleanup on FUSE shared storage ("FileUtils Error: Moving err temp file failed").
         try {
             activity.startService(intent);
             Log.i(TAG, "Sent to Termux: " + (label.isEmpty() ? "command" : label));
@@ -344,15 +344,19 @@ final class TermuxBroker {
             return "error: Coiman IDE cannot create " + publicRoot.getAbsolutePath()
                 + ". Grant 'All files access' in Android Settings > Apps > Coiman IDE.";
         }
-        File probe = new File(publicRoot, ".write-test");
-        try (FileOutputStream out = new FileOutputStream(probe)) {
-            out.write(1);
-        } catch (IOException error) {
-            return "error: Coiman IDE cannot write to " + publicRoot.getAbsolutePath()
-                + ". Grant 'All files access' in Android Settings > Apps > Coiman IDE.";
-        } finally {
-            //noinspection ResultOfMethodCallIgnored
-            probe.delete();
+        long now = System.currentTimeMillis();
+        if (!"ready".equals(status) || now - lastWriteProbeMs > 60_000L) {
+            File probe = new File(publicRoot, ".write-test");
+            try (FileOutputStream out = new FileOutputStream(probe)) {
+                out.write(1);
+                lastWriteProbeMs = now;
+            } catch (IOException error) {
+                return "error: Coiman IDE cannot write to " + publicRoot.getAbsolutePath()
+                    + ". Grant 'All files access' in Android Settings > Apps > Coiman IDE.";
+            } finally {
+                //noinspection ResultOfMethodCallIgnored
+                probe.delete();
+            }
         }
         return "ready";
     }

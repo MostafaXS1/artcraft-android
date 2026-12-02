@@ -130,7 +130,10 @@ fn install_persist_env(app: &AndroidApp) -> Option<PathBuf> {
         }
     }
 
-    install_bundled_themes(&base, &config.join("coiman-ide").join("themes"));
+    let themes_src_base = app
+        .internal_data_path()
+        .unwrap_or_else(|| PathBuf::from("/data/user/0/com.artcraft.coimanide/files"));
+    install_bundled_themes(&themes_src_base, &config.join("coiman-ide").join("themes"));
     Some(config)
 }
 
@@ -200,14 +203,12 @@ fn install_bundled_themes(base: &Path, target: &Path) {
     // the files dir on Android (e.g. /data/user/0/<pkg>/files), so that's base/coiman-themes.
     let source = base.join("coiman-themes");
 
-    // Wait for Java extraction to complete (up to 10 seconds).
-    // On first install, the Java onCreate() runs extractThemes() but it may not finish
-    // before android_main() starts. The Java code creates the directory first, then writes
-    // files - so we must wait for at least one .json file to appear, not just the directory.
+    // Java extractThemes() runs synchronously before this returns, so themes should already exist;
+    // keep a brief 500ms grace window in case of delayed filesystem visibility.
     let mut attempts = 0;
     let mut has_json = false;
     let mut entries = std::fs::read_dir(&source);
-    while attempts < 100 {
+    while attempts < 10 {
         if let Ok(e) = &mut entries {
             for entry in e {
                 if let Ok(entry) = entry {
@@ -219,7 +220,7 @@ fn install_bundled_themes(base: &Path, target: &Path) {
             }
             if has_json { break; }
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(50));
         entries = std::fs::read_dir(&source);
         attempts += 1;
     }
@@ -655,6 +656,7 @@ impl eframe::App for CoimanAndroidApp {
         {
             self.last_termux_sync = Some(std::time::Instant::now());
             self.bridge.sync_termux_mounts();
+            coiman_core::android_termux::sync_mounts_async();
         }
         watch_incoming(&self.bridge, ctx);
         drain_incoming(
@@ -683,6 +685,7 @@ impl eframe::App for CoimanAndroidApp {
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
             self.state.mirror.sync(&self.bridge);
             self.bridge.sync_termux_mounts();
+            coiman_core::android_termux::sync_mounts_blocking();
         }
     }
 
@@ -700,6 +703,7 @@ impl eframe::App for CoimanAndroidApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.state.mirror.sync(&self.bridge);
         self.bridge.sync_termux_mounts();
+        coiman_core::android_termux::sync_mounts_blocking();
     }
 }
 

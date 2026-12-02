@@ -1028,18 +1028,47 @@ print(f"workbench.rs: {count} places now leave the caption buttons' space to the
 PY
 
 # Expose explicit "Open Termux Folder..." and "Open Termux File..." options in the File menu,
-# Explorer empty view, and Welcome page so users can jump straight to com.termux storage.
+# Explorer empty view, and Welcome page so users open an in-app Termux file explorer (via the
+# Termux RUN_COMMAND bridge) instead of an external Android SAF prompt.
 python3 - "$SRC_ABS/crates/coiman-ide/src/app/shell/workbench.rs" "$SRC_ABS/crates/coiman-ide/src/app/shell/welcome.rs" <<'PY'
 from pathlib import Path
 import sys
 
 wb_path, wc_path = Path(sys.argv[1]), Path(sys.argv[2])
 wb = wb_path.read_text()
-if "Open Termux Folder..." not in wb:
-    old_recent_var = "        let mut cmd = None;\n        let mut recent_click = None;\n"
-    new_recent_var = "        let mut cmd = None;\n        let mut recent_click = None;\n        let mut termux_open_file = false;\n        let mut termux_open_folder = false;\n"
-    old_menu = '                item(ui, "Open Folder...", Command::OpenFolder);\n'
-    new_menu = old_menu + '''                #[cfg(target_os = "android")]
+if "open_termux_explorer" not in wb:
+    # Detect legacy SAF blocks cleanly via regex so prepare.sh works on both fresh upstream
+    # clones and an existing source/coimanide checkout built with an earlier adapter revision.
+    import re
+    saf_re = re.compile(
+        r'        #\[cfg\(target_os = "android"\)\]\n        if termux_open_file \{\n'
+        r'.*?        \}\n        #\[cfg\(target_os = "android"\)\]\n        if termux_open_folder \{\n.*?\n        \}',
+        re.S,
+    )
+    saf_exp_re = re.compile(
+        r'                #\[cfg\(target_os = "android"\)\]\n'
+        r'                if self\.explorer\.root\.is_none\(\)\n'
+        r'                    && ui\.button\("Open Termux Folder"\)\.clicked\(\)\n'
+        r'.*?                \}',
+        re.S,
+    )
+    new_saf_handle = '''        #[cfg(target_os = "android")]
+        if termux_open_file || termux_open_folder {
+            self.open_termux_explorer();
+        }'''
+    new_saf_exp = '''                #[cfg(target_os = "android")]
+                if self.explorer.root.is_none() && ui.button("Open Termux Folder").clicked() {
+                    self.open_termux_explorer();
+                }'''
+
+    if saf_re.search(wb) and saf_exp_re.search(wb):
+        wb = saf_re.sub(new_saf_handle, wb, count=1)
+        wb = saf_exp_re.sub(new_saf_exp, wb, count=1)
+    else:
+        old_recent_var = "        let mut cmd = None;\n        let mut recent_click = None;\n"
+        new_recent_var = "        let mut cmd = None;\n        let mut recent_click = None;\n        let mut termux_open_file = false;\n        let mut termux_open_folder = false;\n"
+        old_menu = '                item(ui, "Open Folder...", Command::OpenFolder);\n'
+        new_menu = old_menu + '''                #[cfg(target_os = "android")]
                 if ui.button("Open Termux File...").clicked() {
                     termux_open_file = true;
                     ui.close();
@@ -1050,66 +1079,47 @@ if "Open Termux Folder..." not in wb:
                     ui.close();
                 }
 '''
-    old_recent_handle = '''        if let Some(click) = recent_click {
+        old_recent_handle = '''        if let Some(click) = recent_click {
             self.recent_click(click);
         }'''
-    new_recent_handle = old_recent_handle + '''
-        #[cfg(target_os = "android")]
-        if termux_open_file {
-            if let Some(path) = crate::ui::file_dialog::FileDialog::new()
-                .set_title("termux:Open Termux File...")
-                .pick_file()
-            {
-                self.open_file(&path);
-            }
-        }
-        #[cfg(target_os = "android")]
-        if termux_open_folder {
-            if let Some(path) = crate::ui::file_dialog::FileDialog::new()
-                .set_title("termux:Open Termux Folder...")
-                .pick_folder()
-            {
-                self.dialog_chose("open_folder", &path);
-                self.open_folder(path);
-            }
-        }'''
-    if old_recent_var not in wb or old_menu not in wb or old_recent_handle not in wb:
-        raise SystemExit("workbench.rs File menu no longer has expected structure")
-    wb = (
-        wb.replace(old_recent_var, new_recent_var, 1)
-        .replace(old_menu, new_menu, 1)
-        .replace(old_recent_handle, new_recent_handle, 1)
-    )
-
-    old_exp = '''                if self.explorer.root.is_none()
+        new_recent_handle = old_recent_handle + "\n" + new_saf_handle
+        old_exp = '''                if self.explorer.root.is_none()
                     && ui.button("Open Folder").clicked()
                     && let Some(path) = self.file_dialog("open_folder").pick_folder()
                 {
                     self.dialog_chose("open_folder", &path);
                     self.open_folder(path);
                 }'''
-    new_exp = old_exp + '''
-                #[cfg(target_os = "android")]
-                if self.explorer.root.is_none()
-                    && ui.button("Open Termux Folder").clicked()
-                    && let Some(path) = crate::ui::file_dialog::FileDialog::new()
-                        .set_title("termux:Open Termux Folder")
-                        .pick_folder()
-                {
-                    self.dialog_chose("open_folder", &path);
-                    self.open_folder(path);
-                }'''
-    if old_exp not in wb:
-        raise SystemExit("workbench.rs Explorer panel no longer has Open Folder button")
-    wb = wb.replace(old_exp, new_exp, 1)
+        new_exp = old_exp + "\n" + new_saf_exp
+        if old_recent_var not in wb or old_menu not in wb or old_recent_handle not in wb or old_exp not in wb:
+            raise SystemExit("workbench.rs no longer has expected structure")
+        wb = (
+            wb.replace(old_recent_var, new_recent_var, 1)
+            .replace(old_menu, new_menu, 1)
+            .replace(old_recent_handle, new_recent_handle, 1)
+            .replace(old_exp, new_exp, 1)
+        )
     wb_path.write_text(wb)
-    print("workbench.rs: added Open Termux Folder / File options")
+    print("workbench.rs: Termux open actions routed to in-app explorer")
 
 wc = wc_path.read_text()
-if "Open Termux Folder" not in wc:
-    old_init = "        let mut cmd = None;\n        let mut recent_click = None;\n"
-    new_init = "        let mut cmd = None;\n        let mut recent_click = None;\n        let mut termux_open_folder = false;\n        let mut termux_open_file = false;\n"
-    old_tiles_end = '''                    ui.horizontal(|ui| {
+if "open_termux_explorer" not in wc:
+    import re
+    saf_wc_re = re.compile(
+        r'        #\[cfg\(target_os = "android"\)\]\n        if termux_open_folder \{\n'
+        r'.*?        \}\n        #\[cfg\(target_os = "android"\)\]\n        if termux_open_file \{\n.*?\n        \}',
+        re.S,
+    )
+    new_saf_wc = '''        #[cfg(target_os = "android")]
+        if termux_open_folder || termux_open_file {
+            self.open_termux_explorer();
+        }'''
+    if saf_wc_re.search(wc):
+        wc = saf_wc_re.sub(new_saf_wc, wc, count=1)
+    else:
+        old_init = "        let mut cmd = None;\n        let mut recent_click = None;\n"
+        new_init = "        let mut cmd = None;\n        let mut recent_click = None;\n        let mut termux_open_folder = false;\n        let mut termux_open_file = false;\n"
+        old_tiles_end = '''                    ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = gap;
                         for (icon, title, line, k, c) in tiles {
                             if tile(ui, tile_w, icon, title, line, &k) {
@@ -1117,7 +1127,7 @@ if "Open Termux Folder" not in wc:
                             }
                         }
                     });'''
-    new_tiles_end = old_tiles_end + '''
+        new_tiles_end = old_tiles_end + '''
                     #[cfg(target_os = "android")]
                     {
                         ui.add_space(10.0);
@@ -1131,32 +1141,533 @@ if "Open Termux Folder" not in wc:
                             }
                         });
                     }'''
-    old_ret = "        if let Some(click) = recent_click {"
-    new_ret = '''        #[cfg(target_os = "android")]
-        if termux_open_folder {
-            if let Some(path) = crate::ui::file_dialog::FileDialog::new()
-                .set_title("termux:Open Termux Folder...")
-                .pick_folder()
-            {
-                self.dialog_chose("open_folder", &path);
-                self.open_folder(path);
-            }
-        }
-        #[cfg(target_os = "android")]
-        if termux_open_file {
-            if let Some(path) = crate::ui::file_dialog::FileDialog::new()
-                .set_title("termux:Open Termux File...")
-                .pick_file()
-            {
-                self.open_file(&path);
-            }
-        }
-        if let Some(click) = recent_click {'''
-    if old_init not in wc or old_tiles_end not in wc or old_ret not in wc:
-        raise SystemExit("welcome.rs no longer has the expected shape for Termux buttons")
-    wc = wc.replace(old_init, new_init, 1).replace(old_tiles_end, new_tiles_end, 1).replace(old_ret, new_ret, 1)
+        old_ret = "        if let Some(click) = recent_click {"
+        new_ret = new_saf_wc + "\n        if let Some(click) = recent_click {"
+        if old_init not in wc or old_tiles_end not in wc or old_ret not in wc:
+            raise SystemExit("welcome.rs no longer has the expected shape for Termux buttons")
+        wc = wc.replace(old_init, new_init, 1).replace(old_tiles_end, new_tiles_end, 1).replace(old_ret, new_ret, 1)
     wc_path.write_text(wc)
-    print("welcome.rs: added Open Termux Folder / File buttons")
+    print("welcome.rs: Termux buttons routed to in-app explorer")
+PY
+
+# Wire Coiman's built-in FileManager and dir_listing to browse Termux's filesystem over the
+# RUN_COMMAND bridge and materialize chosen folders/files cleanly into app-private workspaces.
+python3 - "$SRC_ABS/crates/coiman-core/src/project/dir_listing.rs" "$SRC_ABS/crates/coiman-ide/src/app/views/file_manager.rs" <<'PY'
+from pathlib import Path
+import sys
+
+dl_path, fm_path = Path(sys.argv[1]), Path(sys.argv[2])
+dl = dl_path.read_text()
+if "android_termux::list_termux_dir" not in dl:
+    old_list = """pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
+    let mut out = Vec::new();"""
+    new_list = """pub fn is_dir(path: &Path) -> bool {
+    #[cfg(target_os = "android")]
+    if crate::android_termux::is_termux_path(path) {
+        return crate::android_termux::is_termux_dir(path);
+    }
+    path.is_dir()
+}
+
+pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
+    #[cfg(target_os = "android")]
+    if crate::android_termux::is_termux_path(dir) {
+        return crate::android_termux::list_termux_dir(dir);
+    }
+    let mut out = Vec::new();"""
+    old_places = """pub fn places() -> Vec<(String, PathBuf)> {
+    // On a phone: its storage and Termux's home come first.
+    let mut out = crate::mobile::phone().places();"""
+    new_places = """pub fn places() -> Vec<(String, PathBuf)> {
+    // On a phone: its storage and Termux's home come first.
+    let mut out = crate::mobile::phone().places();
+    #[cfg(target_os = "android")]
+    if crate::android_termux::termux_available() {
+        let thome = crate::android_termux::termux_home();
+        if !out.iter().any(|(_, p)| p == &thome) {
+            out.push(("Termux home".to_owned(), thome));
+        }
+    }"""
+    if old_list not in dl or old_places not in dl:
+        raise SystemExit("dir_listing.rs no longer has expected list/places layout")
+    dl = dl.replace(old_list, new_list, 1).replace(old_places, new_places, 1)
+    dl_path.write_text(dl)
+    print("dir_listing.rs: added Termux directory listing and Places entry")
+
+fm = fm_path.read_text()
+if "open_termux_explorer" not in fm:
+    old_preview = """fn preview_of(entry: &Entry) -> Preview {
+    if entry.is_dir {"""
+    new_preview = """fn preview_of(entry: &Entry) -> Preview {
+    #[cfg(target_os = "android")]
+    if coiman_core::android_termux::is_termux_path(&entry.path) {
+        if entry.is_dir {
+            return match coiman_core::android_termux::termux_folder_count(&entry.path) {
+                Ok(n) => Preview::Folder(n),
+                Err(e) => Preview::Unreadable(e),
+            };
+        }
+        if entry.size > PREVIEW_BYTES {
+            return Preview::TooLarge;
+        }
+        return match coiman_core::android_termux::termux_read_head(&entry.path, PREVIEW_BYTES) {
+            Ok(bytes) if bytes.contains(&0) => Preview::Binary,
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(&bytes);
+                Preview::Text(text.lines().take(PREVIEW_LINES).collect::<Vec<_>>().join("\\n"))
+            }
+            Err(e) => Preview::Unreadable(e),
+        };
+    }
+    if entry.is_dir {"""
+
+    old_view_new = "let existing = |dirs: &[PathBuf]| -> Vec<PathBuf> { dirs.iter().filter(|d| d.is_dir()).cloned().collect() };"
+    new_view_new = "let existing = |dirs: &[PathBuf]| -> Vec<PathBuf> { dirs.iter().filter(|d| dir_listing::is_dir(d)).cloned().collect() };"
+
+    old_relist = """    fn relist_all(&mut self) {
+        for pane in &mut self.panes {"""
+    new_relist = """    fn relist_all(&mut self) {
+        #[cfg(target_os = "android")]
+        coiman_core::android_termux::invalidate_termux_cache();
+        for pane in &mut self.panes {"""
+
+    old_cursor = """    fn open_cursor(&mut self, out: &mut Vec<Do>) {
+        let folder = self.focused();
+        let Some(path) = folder.cursor.clone().filter(|c| folder.selected.contains(c)) else { return };
+        if path.is_dir() {"""
+    new_cursor = """    fn open_cursor(&mut self, out: &mut Vec<Do>) {
+        let folder = self.focused();
+        let Some(path) = folder.cursor.clone().filter(|c| folder.selected.contains(c)) else { return };
+        let is_dir = folder
+            .entries
+            .iter()
+            .find(|e| e.path == path)
+            .map(|e| e.is_dir)
+            .unwrap_or_else(|| dir_listing::is_dir(&path));
+        if is_dir {"""
+
+    old_pick_bar = """    fn pick_bar(&mut self, ui: &mut egui::Ui, out: &mut Vec<Do>) {
+        let Some(pick) = self.pick else { return };
+        let pal = theme::colors();
+        let folder = self.focused();
+        let picked = folder.picked();
+        egui::Frame::new()
+            .fill(pal.accent.gamma_multiply(0.15))
+            .stroke(egui::Stroke::new(1.0, pal.accent))
+            .corner_radius(8.0)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let open = match pick {
+                        PickFor::Folder => {
+                            // The one folder picked, else the folder showing.
+                            let target = match picked.as_slice() {
+                                [one] if one.is_dir() => one.clone(),
+                                _ => folder.dir.clone(),
+                            };
+                            ui.label("Choose a folder to open as the project.");
+                            let label = format!("Open \\"{}\\"", name_of(&target));
+                            ui.button(RichText::new(label).strong()).clicked().then_some(Do::OpenProject(target))
+                        }
+                        PickFor::Files => {
+                            let files: Vec<PathBuf> = picked.iter().filter(|p| !p.is_dir()).cloned().collect();
+                            ui.label("Choose files to open (double-click one, or pick several).");
+                            let label = match files.as_slice() {
+                                [] => "Open".to_owned(),
+                                [one] => format!("Open \\"{}\\"", name_of(one)),
+                                many => format!("Open {} files", many.len()),
+                            };
+                            let button = egui::Button::new(RichText::new(label).strong());
+                            ui.add_enabled(!files.is_empty(), button).clicked().then_some(Do::OpenFiles(files))
+                        }
+                    };
+                    if let Some(open) = open {
+                        out.push(open);
+                    }
+                    if ui.button("Cancel").on_hover_text("Escape").clicked() {
+                        out.push(Do::EndPick);
+                    }
+                });
+            });
+        ui.add_space(4.0);
+    }"""
+    new_pick_bar = """    fn pick_bar(&mut self, ui: &mut egui::Ui, out: &mut Vec<Do>) {
+        let Some(pick) = self.pick else { return };
+        let pal = theme::colors();
+        let mut browse = None;
+        let mut refresh_termux = false;
+        {
+            let folder = self.focused();
+            let picked = folder.picked();
+            let is_dir_entry = |p: &PathBuf| {
+                folder
+                    .entries
+                    .iter()
+                    .find(|e| &e.path == p)
+                    .map(|e| e.is_dir)
+                    .unwrap_or_else(|| dir_listing::is_dir(p))
+            };
+            #[cfg(target_os = "android")]
+            let in_termux = coiman_core::android_termux::is_termux_path(&folder.dir);
+            #[cfg(not(target_os = "android"))]
+            let in_termux = false;
+            egui::Frame::new()
+                .fill(pal.accent.gamma_multiply(0.15))
+                .stroke(egui::Stroke::new(1.0, pal.accent))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let open = match pick {
+                            PickFor::Folder => {
+                                // The one folder picked, else the folder showing.
+                                let picked_folder = match picked.as_slice() {
+                                    [one] if is_dir_entry(one) => Some(one.clone()),
+                                    _ => None,
+                                };
+                                let files: Vec<PathBuf> =
+                                    picked.iter().filter(|p| !is_dir_entry(p)).cloned().collect();
+                                let target = picked_folder.clone().unwrap_or_else(|| folder.dir.clone());
+                                if in_termux {
+                                    ui.label("Termux — tap Open to choose this folder, Browse to enter a subfolder, or double-click a file.");
+                                } else {
+                                    ui.label("Choose a folder to open as the project.");
+                                }
+                                let label = format!("Open \\"{}\\"", name_of(&target));
+                                let open_folder =
+                                    ui.button(RichText::new(label).strong()).clicked().then_some(Do::OpenProject(target));
+                                if let Some(sub) = picked_folder
+                                    && ui.button(format!("Browse \\"{}\\"", name_of(&sub))).clicked()
+                                {
+                                    browse = Some(sub);
+                                }
+                                let open_file = match files.as_slice() {
+                                    [] => None,
+                                    [one] => ui
+                                        .button(format!("Open file \\"{}\\"", name_of(one)))
+                                        .clicked()
+                                        .then(|| Do::Open(one.clone())),
+                                    many => ui
+                                        .button(format!("Open {} files", many.len()))
+                                        .clicked()
+                                        .then(|| Do::OpenFiles(files)),
+                                };
+                                open_folder.or(open_file)
+                            }
+                            PickFor::Files => {
+                                let files: Vec<PathBuf> =
+                                    picked.iter().filter(|p| !is_dir_entry(p)).cloned().collect();
+                                ui.label("Choose files to open (double-click one, or pick several).");
+                                let label = match files.as_slice() {
+                                    [] => "Open".to_owned(),
+                                    [one] => format!("Open \\"{}\\"", name_of(one)),
+                                    many => format!("Open {} files", many.len()),
+                                };
+                                let button = egui::Button::new(RichText::new(label).strong());
+                                ui.add_enabled(!files.is_empty(), button).clicked().then_some(Do::OpenFiles(files))
+                            }
+                        };
+                        if let Some(open) = open {
+                            out.push(open);
+                        }
+                        if in_termux && ui.button("Refresh").clicked() {
+                            refresh_termux = true;
+                        }
+                        if ui.button("Cancel").on_hover_text("Escape").clicked() {
+                            out.push(Do::EndPick);
+                        }
+                    });
+                });
+        }
+        if let Some(dir) = browse {
+            self.focused_mut().go(dir);
+        }
+        if refresh_termux {
+            self.relist_all();
+        }
+        ui.add_space(4.0);
+    }"""
+
+    old_nav = "if typed.is_dir() {"
+    new_nav = "if dir_listing::is_dir(&typed) {"
+
+    old_pick_method = """    pub(crate) fn pick_with_file_manager(&mut self, pick: PickFor) {
+        let kind = if pick == PickFor::Folder { "open_folder" } else { "open_file" };
+        let dir = self.dialog_dirs.get(kind).map(Path::to_path_buf).or_else(|| self.explorer.root.clone());
+        self.file_manager.to_open = Some((dir, Some(pick)));
+    }"""
+    new_pick_method = old_pick_method + """
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn open_termux_explorer(&mut self) {
+        let dir = self
+            .file_manager
+            .view
+            .as_ref()
+            .and_then(|v| v.panes.first().map(|p| p.folder().dir.clone()))
+            .filter(|d| coiman_core::android_termux::is_termux_path(d))
+            .unwrap_or_else(coiman_core::android_termux::termux_home);
+        self.file_manager.to_open = Some((Some(dir), Some(PickFor::Folder)));
+    }"""
+
+    old_view_filter = "            let dir = dir.filter(|d| d.is_dir());"
+    new_view_filter = """            let dir = dir.filter(|d| {
+                #[cfg(target_os = "android")]
+                if coiman_core::android_termux::is_termux_path(d) {
+                    return *d == coiman_core::android_termux::termux_home() || dir_listing::is_dir(d);
+                }
+                dir_listing::is_dir(d)
+            });"""
+
+    old_do = """    fn file_manager_do(&mut self, ctx: &egui::Context, out: Vec<Do>) {
+        if out.is_empty() {
+            return;
+        }
+        let picking_files = self.file_manager.view.as_ref().is_some_and(|v| v.pick == Some(PickFor::Files));
+        for action in out {
+            match action {
+                // Choosing for Open File: a file opened is the choice.
+                Do::Open(path) if picking_files => {
+                    self.dialog_chose("open_file", &path);
+                    self.end_pick();
+                    self.open_file(&path);
+                }
+                Do::Open(path) => self.open_file(&path),
+                Do::OpenProject(dir) => {
+                    self.dialog_chose("open_folder", &dir);
+                    self.end_pick();
+                    self.open_folder(dir);
+                }
+                Do::OpenFiles(files) => {
+                    if let Some(first) = files.first() {
+                        self.dialog_chose("open_file", first);
+                    }
+                    self.end_pick();
+                    for file in &files {
+                        self.open_file(file);
+                    }
+                }
+                Do::EndPick => self.end_pick(),
+                Do::Move(files, dir) => self.move_into(&files, &dir),
+                Do::Copy(files, dir) => {
+                    let failed = Self::copy_into_paths(&files, &dir);
+                    self.explorer.refresh();
+                    self.finder.mark_stale();
+                    self.status = Some(if failed.is_empty() {
+                        format!("Copied {} to {}", count(files.len()), name_of(&dir))
+                    } else {
+                        format!("Could not copy {}", failed.join("; "))
+                    });
+                }
+                Do::Delete(paths, permanent) => self.start_delete(ctx, paths, permanent),
+                Do::Rename(path, name) => {
+                    self.path_target = Some(path);
+                    self.finish_rename_path(&name);
+                }
+                Do::NewFolder(dir, name) => {
+                    self.path_target = Some(dir);
+                    self.finish_new_path(&name, true);
+                }
+                Do::Clip(files, cut) => {
+                    let what = count(files.len());
+                    self.explorer.clipboard = Some((files, cut));
+                    self.status = Some(format!(
+                        "{} {what}: paste in a folder here or in the Explorer",
+                        if cut { "Cut" } else { "Copied" }
+                    ));
+                }
+                Do::Paste(dir) => self.paste_into(&dir),
+                Do::Note(text) => self.status = Some(text),
+            }
+        }"""
+    new_do = """    fn file_manager_do(&mut self, ctx: &egui::Context, out: Vec<Do>) {
+        if out.is_empty() {
+            return;
+        }
+        let picking_files = self.file_manager.view.as_ref().is_some_and(|v| v.pick == Some(PickFor::Files));
+        let pick_closes = self.file_manager.view.as_ref().is_some_and(|v| v.pick_closes);
+        #[cfg(target_os = "android")]
+        let any_termux = |paths: &[PathBuf]| paths.iter().any(|p| coiman_core::android_termux::is_termux_path(p));
+        #[cfg(not(target_os = "android"))]
+        let any_termux = |_paths: &[PathBuf]| false;
+        for action in out {
+            match action {
+                Do::Open(path) => {
+                    #[cfg(target_os = "android")]
+                    if coiman_core::android_termux::is_termux_path(&path) {
+                        match coiman_core::android_termux::materialize_termux_file(&path) {
+                            Ok(local) => {
+                                if picking_files || pick_closes {
+                                    self.end_pick();
+                                }
+                                self.open_file(&local);
+                                self.status = Some(format!("Opened Termux file {}", path.display()));
+                            }
+                            Err(e) => {
+                                self.status = Some(format!("Could not open Termux file: {e}"));
+                            }
+                        }
+                        continue;
+                    }
+                    if picking_files {
+                        self.dialog_chose("open_file", &path);
+                        self.end_pick();
+                    }
+                    self.open_file(&path);
+                }
+                Do::OpenProject(dir) => {
+                    #[cfg(target_os = "android")]
+                    if coiman_core::android_termux::is_termux_path(&dir) {
+                        match coiman_core::android_termux::materialize_termux_folder(&dir) {
+                            Ok(mirror) => {
+                                self.end_pick();
+                                self.open_folder(mirror);
+                                self.status = Some(format!("Opened Termux folder {}", dir.display()));
+                            }
+                            Err(e) => {
+                                self.status = Some(format!("Could not open Termux folder: {e}"));
+                            }
+                        }
+                        continue;
+                    }
+                    self.dialog_chose("open_folder", &dir);
+                    self.end_pick();
+                    self.open_folder(dir);
+                }
+                Do::OpenFiles(files) => {
+                    let mut opened = Vec::new();
+                    let mut failed = None;
+                    for file in &files {
+                        #[cfg(target_os = "android")]
+                        if coiman_core::android_termux::is_termux_path(file) {
+                            match coiman_core::android_termux::materialize_termux_file(file) {
+                                Ok(local) => opened.push(local),
+                                Err(e) => {
+                                    failed = Some(e);
+                                    break;
+                                }
+                            }
+                            continue;
+                        }
+                        opened.push(file.clone());
+                    }
+                    if let Some(e) = failed {
+                        self.status = Some(format!("Could not open Termux file: {e}"));
+                        continue;
+                    }
+                    if let Some(first) = opened.first() && !any_termux(&files) {
+                        self.dialog_chose("open_file", first);
+                    }
+                    self.end_pick();
+                    for file in &opened {
+                        self.open_file(file);
+                    }
+                }
+                Do::EndPick => self.end_pick(),
+                Do::Move(files, dir) => {
+                    if any_termux(&files) || any_termux(std::slice::from_ref(&dir)) {
+                        self.status = Some("Open the Termux folder first to organize files.".to_owned());
+                        continue;
+                    }
+                    self.move_into(&files, &dir);
+                }
+                Do::Copy(files, dir) => {
+                    if any_termux(&files) || any_termux(std::slice::from_ref(&dir)) {
+                        self.status = Some("Open the Termux folder first to copy files.".to_owned());
+                        continue;
+                    }
+                    let failed = Self::copy_into_paths(&files, &dir);
+                    self.explorer.refresh();
+                    self.finder.mark_stale();
+                    self.status = Some(if failed.is_empty() {
+                        format!("Copied {} to {}", count(files.len()), name_of(&dir))
+                    } else {
+                        format!("Could not copy {}", failed.join("; "))
+                    });
+                }
+                Do::Delete(paths, permanent) => {
+                    if any_termux(&paths) {
+                        self.status = Some("Open the Termux folder first to delete files.".to_owned());
+                        continue;
+                    }
+                    self.start_delete(ctx, paths, permanent);
+                }
+                Do::Rename(path, name) => {
+                    if any_termux(std::slice::from_ref(&path)) {
+                        self.status = Some("Open the Termux folder first to rename files.".to_owned());
+                        continue;
+                    }
+                    self.path_target = Some(path);
+                    self.finish_rename_path(&name);
+                }
+                Do::NewFolder(dir, name) => {
+                    if any_termux(std::slice::from_ref(&dir)) {
+                        self.status = Some("Open the Termux folder first to create folders.".to_owned());
+                        continue;
+                    }
+                    self.path_target = Some(dir);
+                    self.finish_new_path(&name, true);
+                }
+                Do::Clip(files, cut) => {
+                    let what = count(files.len());
+                    self.explorer.clipboard = Some((files, cut));
+                    self.status = Some(format!(
+                        "{} {what}: paste in a folder here or in the Explorer",
+                        if cut { "Cut" } else { "Copied" }
+                    ));
+                }
+                Do::Paste(dir) => {
+                    if any_termux(std::slice::from_ref(&dir)) {
+                        self.status = Some("Open the Termux folder first to paste files.".to_owned());
+                        continue;
+                    }
+                    self.paste_into(&dir);
+                }
+                Do::Note(text) => self.status = Some(text),
+            }
+        }"""
+
+    for label, old, new in [
+        ("preview_of", old_preview, new_preview),
+        ("View::new", old_view_new, new_view_new),
+        ("relist_all", old_relist, new_relist),
+        ("open_cursor", old_cursor, new_cursor),
+        ("pick_bar", old_pick_bar, new_pick_bar),
+        ("nav_row", old_nav, new_nav),
+        ("open_termux_explorer", old_pick_method, new_pick_method),
+        ("file_manager_view filter", old_view_filter, new_view_filter),
+        ("file_manager_do", old_do, new_do),
+    ]:
+        if old not in fm:
+            raise SystemExit(f"file_manager.rs missing anchor for {label}")
+        fm = fm.replace(old, new, 1)
+    fm_path.write_text(fm)
+    print("file_manager.rs: wired Termux browsing, preview, and materialization")
+elif 'self.dialog_dirs.insert("termux_folder"' in fm:
+    old_fn = """    #[cfg(target_os = "android")]
+    pub(crate) fn open_termux_explorer(&mut self) {
+        let dir = self
+            .dialog_dirs
+            .get("termux_folder")
+            .map(Path::to_path_buf)
+            .filter(|d| coiman_core::android_termux::is_termux_path(d))
+            .unwrap_or_else(coiman_core::android_termux::termux_home);
+        self.file_manager.to_open = Some((Some(dir), Some(PickFor::Folder)));
+    }"""
+    new_fn = """    #[cfg(target_os = "android")]
+    pub(crate) fn open_termux_explorer(&mut self) {
+        let dir = self
+            .file_manager
+            .view
+            .as_ref()
+            .and_then(|v| v.panes.first().map(|p| p.folder().dir.clone()))
+            .filter(|d| coiman_core::android_termux::is_termux_path(d))
+            .unwrap_or_else(coiman_core::android_termux::termux_home);
+        self.file_manager.to_open = Some((Some(dir), Some(PickFor::Folder)));
+    }"""
+    fm = fm.replace(old_fn, new_fn, 1).replace('                                self.dialog_dirs.insert("termux_folder".to_owned(), dir.clone());\n', "", 1)
+    fm_path.write_text(fm)
+    print("file_manager.rs: updated open_termux_explorer DialogDirs usage")
 PY
 
 # The themes the user has in VS Code, bundled with the app.
@@ -1448,15 +1959,32 @@ if "public String termuxStatus()" not in text:
         File reqDir = new File(getFilesDir(), "coiman-termux");
         reqDir.mkdirs();
         File mountsFile = new File(reqDir, "mounts.tsv");
+        java.util.LinkedHashSet<String> seenMirrors = new java.util.LinkedHashSet<>();
         StringBuilder sb = new StringBuilder();
         synchronized (termuxMounts) {
             for (TermuxMount m : termuxMounts.values()) {
-                sb.append(m.mirrorRoot.getAbsolutePath())
+                String mirror = m.mirrorRoot.getAbsolutePath();
+                seenMirrors.add(mirror);
+                sb.append(mirror)
                         .append('\t')
                         .append(m.termuxRoot)
                         .append('\t')
                         .append(m.treeUri.toString())
                         .append('\n');
+            }
+        }
+        if (mountsFile.isFile()) {
+            try {
+                byte[] existing = java.nio.file.Files.readAllBytes(mountsFile.toPath());
+                for (String line : new String(existing, java.nio.charset.StandardCharsets.UTF_8).split("\\r?\\n")) {
+                    String trimmed = line.trim();
+                    if (trimmed.isEmpty()) continue;
+                    String[] parts = trimmed.split("\\t");
+                    if (parts.length >= 2 && !seenMirrors.contains(parts[0]) && parts.length < 3) {
+                        sb.append(trimmed).append('\n');
+                    }
+                }
+            } catch (Exception ignored) {
             }
         }
         try (FileOutputStream out = new FileOutputStream(mountsFile)) {
