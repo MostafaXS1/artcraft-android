@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/filmcraft",
   "branch": "main",
-  "head": "431d5df1b1d0d2f4732e7b3d9140787ea96df575",
-  "head_date": "2026-11-29T21:16:21Z",
-  "commits": 4360,
+  "head": "0b4de505f1ab8fe4f0629d5affd7d01cf638af5d",
+  "head_date": "2026-12-01T23:42:15Z",
+  "commits": 4414,
   "unattributed_commits": 12,
   "contributors": [
     {
@@ -34,6 +34,19 @@
       "last_commit": "2026-11-20T11:09:44Z"
     },
     {
+      "login": "vangel76",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 169,
+      "commits": 399,
+      "lines_added": 55074,
+      "lines_deleted": 5341,
+      "binary_added": 1,
+      "binary_deleted": 14,
+      "first_commit": "2026-10-10T13:47:11Z",
+      "last_commit": "2026-11-28T21:04:16Z"
+    },
+    {
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
@@ -47,30 +60,17 @@
       "last_commit": "2026-11-29T21:16:21Z"
     },
     {
-      "login": "vangel76",
-      "people_entry": true,
-      "github_name": null,
-      "prs": 168,
-      "commits": 357,
-      "lines_added": 52787,
-      "lines_deleted": 5102,
-      "binary_added": 1,
-      "binary_deleted": 14,
-      "first_commit": "2026-10-10T13:47:11Z",
-      "last_commit": "2026-11-08T17:27:08Z"
-    },
-    {
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 32,
-      "commits": 292,
-      "lines_added": 11915,
-      "lines_deleted": 7968,
+      "prs": 33,
+      "commits": 297,
+      "lines_added": 11927,
+      "lines_deleted": 7972,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T01:04:56Z",
-      "last_commit": "2026-11-28T22:34:04Z"
+      "last_commit": "2026-12-01T23:42:15Z"
     },
     {
       "login": "Felix-Helleckes",
@@ -190,6 +190,19 @@
       "last_commit": "2026-10-08T17:06:13Z"
     },
     {
+      "login": "whatever-industries",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 9,
+      "commits": 38,
+      "lines_added": 20443,
+      "lines_deleted": 3465,
+      "binary_added": 1,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-11T11:06:14Z",
+      "last_commit": "2026-12-01T10:02:23Z"
+    },
+    {
       "login": "marshiyar",
       "people_entry": true,
       "github_name": null,
@@ -227,19 +240,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-13T14:21:17Z",
       "last_commit": "2026-11-19T22:11:01Z"
-    },
-    {
-      "login": "whatever-industries",
-      "people_entry": true,
-      "github_name": null,
-      "prs": 3,
-      "commits": 31,
-      "lines_added": 14468,
-      "lines_deleted": 2175,
-      "binary_added": 1,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-11T11:06:14Z",
-      "last_commit": "2026-11-26T17:11:45Z"
     },
     {
       "login": "kler",
@@ -2783,36 +2783,36 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1212,
-      "lines_added": 470985,
-      "lines_deleted": 29923
+      "commits": 1218,
+      "lines_added": 472830,
+      "lines_deleted": 30069
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 214,
-      "lines_added": 27121,
-      "lines_deleted": 2155
+      "commits": 233,
+      "lines_added": 27318,
+      "lines_deleted": 2207
     },
     {
       "id": "openai/codex",
       "company": "OpenAI",
       "model": "Codex",
       "version": "",
-      "commits": 67,
-      "lines_added": 16574,
-      "lines_deleted": 2017
+      "commits": 68,
+      "lines_added": 16879,
+      "lines_deleted": 2069
     },
     {
       "id": "anthropic/claude-haiku/5.5",
       "company": "Anthropic",
       "model": "Claude Haiku",
       "version": "5.5",
-      "commits": 40,
-      "lines_added": 821,
-      "lines_deleted": 102
+      "commits": 41,
+      "lines_added": 829,
+      "lines_deleted": 103
     },
     {
       "id": "anthropic/claude",
