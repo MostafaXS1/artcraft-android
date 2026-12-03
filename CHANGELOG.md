@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.7.3 — 2026-12-03
+
+**Added**: Interface scale selector (`File` > `Options` > `Interface size`) in GridCraft
+**Fixed**: Right-click registering as left-click on Android 16 / One UI 8.0 across apps (GridCraft, PhotoCraft, WordCraft, etc.), and right-click / click-and-drag cell selection on Samsung DeX
+**Fixed**: Mouse hover and button clicks (such as `Install` buttons) on ArtCraft Launcher
+**Fixed**: PDFCraft UI being completely unresponsive on Android and Samsung DeX
+**Fixed**: CADCraft mobile UI scaling and overly wide Options dialogs on small screens (also added a `50%` scale preset)
+**Fixed**: PhotoCraft failing to open saved works or images and leaving `0 B` Quick Export / staged SAF files on Android 14+ (also applied the `0 B` SAF copy fallback across all apps)
+**Fixed**: Coiman IDE Python Run console missing keyboard input and shifting output lines horizontally
+
+---
+
 ## v0.7.2 — 2026-12-02
 
 **Added**: More virtual buttons (`Undo/Redo/Cut/Copy/Paste/Find/Delete/Space`)
