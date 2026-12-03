@@ -32,8 +32,19 @@ fn main() {
 
     let cc = env_tool("CC", &target).unwrap_or_else(|| "clang".to_string());
     let ar = env_tool("AR", &target).unwrap_or_else(|| "llvm-ar".to_string());
+    let clang_target = env::var("_CARGO_NDK_LINK_TARGET")
+        .ok()
+        .filter(|val| !val.trim().is_empty())
+        .unwrap_or_else(|| format!("--target={target}28"));
 
-    let cc_status = Command::new(&cc)
+    let mut cc_cmd = Command::new(&cc);
+    cc_cmd.arg(&clang_target);
+    if let Ok(sysroot) = env::var("CARGO_NDK_SYSROOT_PATH") {
+        if !sysroot.trim().is_empty() {
+            cc_cmd.arg(format!("--sysroot={sysroot}"));
+        }
+    }
+    let cc_status = cc_cmd
         .args(["-O2", "-fPIC", "-c", "tls_keys_wrap.c", "-o"])
         .arg(&obj_path)
         .status()
