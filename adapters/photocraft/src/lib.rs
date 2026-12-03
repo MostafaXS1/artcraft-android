@@ -13,9 +13,10 @@ use photocraft_codecs::{ChannelLayout, EncodeOptions, Image};
 use photocraft_doc::Document;
 use photocraft_engine::Session;
 use photocraft_format::RecoveryStore;
-use craft::host::{FileError, Files, PendingPick, PickId, PickKind, PickRequest, Picked, WriteIntent};
-use eframe::App as _;
-use photocraft_ui_egui::{Inbox, PhotocraftApp, Recoverable, Services};
+use photocraft_ui_egui::{
+    FileDialogAnswer, FileDialogReply, FileDialogRequest, Inbox, PhotocraftApp, Recoverable,
+    Services,
+};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
@@ -31,6 +32,7 @@ mod gpu_fallback;
 mod mcp_http;
 mod mobile_text_bar;
 mod touch_gestures;
+mod control_server;
 
 pub static CONTROL_INFO: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
 
@@ -313,106 +315,60 @@ impl AndroidFileBridge {
 #[derive(Default)]
 struct PickerState {
     next_id: AtomicU64,
-    pending: Mutex<HashMap<u64, PendingEntry>>,
-    answered: Mutex<HashMap<u64, Picked>>,
-    last_folders: Mutex<HashMap<String, PathBuf>>,
-    ctx: Mutex<Option<egui::Context>>,
-}
-
-struct PendingEntry {
-    request: PickRequest,
-    save_bytes: Option<Vec<u8>>,
+    replies: Mutex<HashMap<u64, FileDialogReply>>,
 }
 
 impl PickerState {
     fn launch(
         &self,
         bridge: &AndroidFileBridge,
-        request: PickRequest,
-        save_bytes: Option<Vec<u8>>,
-    ) -> PickId {
+        request: FileDialogRequest,
+        reply: FileDialogReply,
+    ) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-        let kind = request.kind;
-        let save_name = match kind {
-            PickKind::Save => {
-                let fallback = match request.suggested_extension.as_deref() {
-                    Some(ext) if !ext.is_empty() => format!("Untitled.{ext}"),
-                    _ => "Untitled.pcraft".to_string(),
-                };
-                request
-                    .file_name
-                    .as_deref()
-                    .and_then(|s| Path::new(s).file_name())
+        let launch_result = match request {
+            FileDialogRequest::Open { multiple, .. } => {
+                self.replies
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(id, reply);
+                bridge.request_open(id, multiple)
+            }
+            FileDialogRequest::Save { suggested } => {
+                let name = Path::new(&suggested)
+                    .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .filter(|s| !s.is_empty())
-                    .unwrap_or(fallback)
+                    .unwrap_or_else(|| "Untitled.pcraft".to_string());
+                self.replies
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(id, reply);
+                bridge.request_save(id, &name)
             }
-            _ => String::new(),
-        };
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, PendingEntry { request, save_bytes });
-        let launch_result = match kind {
-            PickKind::Open | PickKind::OpenMany => {
-                bridge.request_open(id, kind == PickKind::OpenMany)
+            FileDialogRequest::Folder { .. } => {
+                self.replies
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(id, reply);
+                bridge.request_folder(id)
             }
-            PickKind::Save => bridge.request_save(id, &save_name),
-            PickKind::Folder => bridge.request_folder(id),
         };
         if let Err(error) = launch_result {
-            self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-            self.answered.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                id,
-                Picked::Unavailable(format!("Could not start Android file picker: {error}")),
-            );
+            if let Some(reply) = self
+                .replies
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id)
+            {
+                reply.send(Some(FileDialogAnswer::Unavailable(format!(
+                    "Could not start Android file picker: {error}"
+                ))));
+            }
         }
-        if let Some(ctx) = self.ctx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            ctx.request_repaint();
-        }
-        PickId(id)
-    }
-
-    fn take_answer(&self, id: PickId) -> Option<Picked> {
-        self.answered
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id.0)
-    }
-
-    fn forget(&self, id: PickId) {
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id.0);
-        self.answered
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id.0);
-    }
-
-    fn pending_pick(&self) -> Option<PendingPick> {
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .next()
-            .map(|entry| PendingPick {
-                request: entry.request.clone(),
-                sheet: false,
-            })
-    }
-
-    fn last_folder(&self, purpose: &str) -> Option<PathBuf> {
-        self.last_folders
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(purpose)
-            .cloned()
     }
 
     fn poll(&self, bridge: &AndroidFileBridge, ctx: &egui::Context) {
-        *self.ctx.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctx.clone());
         // Each result is one short JSON object queued by PhotoCraftActivity after picker I/O ends.
         for _ in 0..8 {
             let raw = match bridge.poll_result() {
@@ -434,8 +390,8 @@ impl PickerState {
                 log::error!("Android picker result has no request id: {raw}");
                 continue;
             };
-            let Some(entry) = self
-                .pending
+            let Some(reply) = self
+                .replies
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&id)
@@ -451,134 +407,41 @@ impl PickerState {
                 .get("kind")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("");
-            let picked = match status {
-                "cancel" => Picked::Cancelled,
+            let answer = match status {
+                "cancel" => None,
                 "ok" if kind == "open" => {
-                    let paths: Vec<PathBuf> = value
+                    let paths = value
                         .get("paths")
                         .and_then(serde_json::Value::as_array)
                         .into_iter()
                         .flatten()
                         .filter_map(serde_json::Value::as_str)
-                        .map(PathBuf::from)
-                        .collect();
-                    if let Some(parent) = paths.first().and_then(|p| p.parent()) {
-                        self.last_folders
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .insert(entry.request.purpose.clone(), parent.to_path_buf());
-                    }
-                    if paths.is_empty() {
-                        Picked::Cancelled
-                    } else {
-                        Picked::Paths(paths)
-                    }
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
+                    (!paths.is_empty()).then_some(FileDialogAnswer::Paths(paths))
                 }
-                "ok" if kind == "save" => match value.get("path").and_then(serde_json::Value::as_str) {
-                    Some(path_str) => {
-                        let path = PathBuf::from(path_str);
-                        if let Some(parent) = path.parent() {
-                            self.last_folders
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .insert(entry.request.purpose.clone(), parent.to_path_buf());
-                        }
-                        if let Some(bytes) = entry.save_bytes.as_deref() {
-                            match write_mobile(bridge, path_str, bytes) {
-                                Ok(()) => Picked::Saved { path, file_type: None },
-                                Err(err) => Picked::Failed(err),
-                            }
-                        } else {
-                            Picked::Saved { path, file_type: None }
-                        }
-                    }
-                    None => Picked::Unavailable("Android save picker returned no path".to_owned()),
-                },
-                "ok" if kind == "folder" => match value.get("path").and_then(serde_json::Value::as_str) {
-                    Some(path_str) => {
-                        let path = PathBuf::from(path_str);
-                        self.last_folders
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .insert(entry.request.purpose.clone(), path.clone());
-                        Picked::Paths(vec![path])
-                    }
-                    None => Picked::Unavailable("Android folder picker returned no path".to_owned()),
-                },
-                _ => Picked::Unavailable(
+                "ok" if kind == "save" => value
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|path| FileDialogAnswer::SaveTo(path.to_owned())),
+                "ok" if kind == "folder" => value
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|path| FileDialogAnswer::FolderTo(path.to_owned())),
+                _ => Some(FileDialogAnswer::Unavailable(
                     value
                         .get("message")
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("Android file operation failed")
                         .to_owned(),
-                ),
+                )),
             };
-            self.answered
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(id, picked);
+            reply.send(answer);
             ctx.request_repaint();
         }
-        if !self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        if !self.replies.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
-    }
-}
-
-struct SafFiles {
-    bridge: AndroidFileBridge,
-    picker: Arc<PickerState>,
-}
-
-impl Files for SafFiles {
-    fn pick(&self, request: PickRequest) -> PickId {
-        self.picker.launch(&self.bridge, request, None)
-    }
-
-    fn take_answer(&self, id: PickId) -> Option<Picked> {
-        self.picker.take_answer(id)
-    }
-
-    fn forget(&self, id: PickId) {
-        self.picker.forget(id);
-    }
-
-    fn pending_pick(&self) -> Option<PendingPick> {
-        self.picker.pending_pick()
-    }
-
-    fn read(&self, path: &Path) -> Result<Vec<u8>, FileError> {
-        fs::read(path).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => FileError::NotFound(path.to_path_buf()),
-            std::io::ErrorKind::PermissionDenied => FileError::PermissionDenied(path.to_path_buf()),
-            _ => FileError::Other(e.to_string()),
-        })
-    }
-
-    fn write(&self, path: &Path, bytes: &[u8], _intent: WriteIntent) -> Result<bool, FileError> {
-        write_mobile(&self.bridge, &path.to_string_lossy(), bytes)
-            .map(|()| false)
-            .map_err(FileError::Other)
-    }
-
-    fn exists(&self, path: &Path) -> bool {
-        path.exists()
-    }
-
-    fn last_folder(&self, purpose: &str) -> Option<PathBuf> {
-        self.picker.last_folder(purpose)
-    }
-
-    fn save(&self, request: PickRequest, bytes: Vec<u8>) -> PickId {
-        self.picker.launch(&self.bridge, request, Some(bytes))
-    }
-
-    fn can_pick(&self) -> bool {
-        true
-    }
-
-    fn browser_saves(&self) -> bool {
-        false
     }
 }
 
@@ -633,9 +496,9 @@ fn with_store<R>(store: &SharedRecovery, f: impl FnOnce(&mut RecoveryStore) -> R
 
 fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: PathBuf, inbox: Inbox) -> Services {
     let write_bridge = bridge.clone_for_services();
-    let write_new_bridge = bridge.clone_for_services();
-    let files_bridge = bridge.clone_for_services();
     let save_bridge = bridge.clone_for_services();
+    let prefs_bridge = bridge.clone_for_services();
+    let load_prefs_path = prefs_path.clone();
 
     let app_dir = prefs_path.parent().map(Path::to_path_buf);
     let recovery_dir = app_dir.as_ref().map(|p| p.join("recovery"));
@@ -711,18 +574,11 @@ fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: Pat
                 Ok(result.warnings)
             },
         )),
-        files: Some(Arc::new(SafFiles {
-            bridge: files_bridge,
-            picker,
+        file_dialog: Some(Box::new(move |request, _parent, reply| {
+            picker.launch(&bridge, request, reply);
         })),
         write: Some(Box::new(move |path: &str, bytes: &[u8]| {
             write_mobile(&write_bridge, path, bytes)
-        })),
-        write_new: Some(Box::new(move |path: &str, bytes: &[u8]| {
-            if Path::new(path).exists() {
-                return Err(format!("{path} already exists"));
-            }
-            write_mobile(&write_new_bridge, path, bytes)
         })),
         system_theme: Some(Box::new(|_ctx| egui_winit::system_theme::system_theme())),
         open_url: Some(Box::new(|url: &str| {
@@ -732,9 +588,14 @@ fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: Pat
                 Err("Failed to open URL".to_owned())
             }
         })),
-        settings: Some(craft::settings::SettingsStore::open_with(
-            photocraft_engine::prefs::store_options(prefs_path.parent()),
-        )),
+        load_prefs: Some(Box::new(move || fs::read_to_string(&load_prefs_path).ok())),
+        save_prefs: Some(Box::new(move |text: &str| {
+            write_mobile(
+                &prefs_bridge,
+                &prefs_path.to_string_lossy(),
+                text.as_bytes(),
+            )
+        })),
         encode_png: Some(Box::new(|w, h, rgba| {
             let img = Image::from_u8(w, h, ChannelLayout::Rgba, rgba.to_vec())
                 .map_err(|e| e.to_string())?;
@@ -1034,7 +895,7 @@ fn ime_events(edit: &(usize, String, bool)) -> Vec<egui::Event> {
 }
 
 struct PhotoCraftAndroidApp {
-    inner: Box<PhotocraftApp>,
+    inner: PhotocraftApp,
     bridge: AndroidFileBridge,
     picker: Arc<PickerState>,
     ime_text: String,
@@ -1053,7 +914,6 @@ struct PhotoCraftAndroidApp {
     persist_last: Option<std::time::Instant>,
     focus_lost_flush: bool,
     _mcp: Option<mcp_http::Endpoint>,
-    _control_server: Option<craft::automation::server::Listening>,
 }
 
 /// Read the files the system asked this app to open (an `ACTION_VIEW`/`ACTION_SEND` it is registered
@@ -1304,9 +1164,9 @@ impl eframe::App for PhotoCraftAndroidApp {
         if self.inner.session.prefs().interface.appearance_mode == photocraft_engine::prefs::AppearanceMode::Auto {
             let is_light = egui_winit::system_theme::system_theme() == Some(egui::Theme::Light);
             let target_kind = if is_light {
-                photocraft_ui_egui::theme::AppTheme::pro_light()
+                photocraft_ui_egui::theme::ThemeKind::ProLight
             } else {
-                photocraft_ui_egui::theme::AppTheme::pro()
+                photocraft_ui_egui::theme::ThemeKind::Pro
             };
             if self.inner.ui.theme.is_dark() == is_light {
                 self.inner.set_theme(ctx, target_kind);
@@ -1499,13 +1359,12 @@ fn android_main(android_app: AndroidApp) {
         options,
         Box::new(move |cc| {
             let initial_theme = if egui_winit::system_theme::system_theme() == Some(egui::Theme::Light) {
-                photocraft_ui_egui::theme::AppTheme::pro_light()
+                photocraft_ui_egui::theme::ThemeKind::ProLight
             } else {
-                photocraft_ui_egui::theme::AppTheme::pro()
+                photocraft_ui_egui::theme::ThemeKind::Pro
             };
             PhotocraftApp::setup_context(&cc.egui_ctx, initial_theme);
-            let mut app = PhotocraftApp::with_context(
-                cc.egui_ctx.clone(),
+            let mut app = PhotocraftApp::new(
                 Session::new(),
                 services(
                     app_bridge.clone_for_services(),
@@ -1515,25 +1374,17 @@ fn android_main(android_app: AndroidApp) {
                 ),
             );
             app.background_jobs = true;
-            let (control_rx, _control_server) = match std::net::TcpListener::bind("127.0.0.1:0") {
+            let control_rx = match std::net::TcpListener::bind("127.0.0.1:0") {
                 Ok(listener) => {
+                    let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_else(|_| "127.0.0.1:0".to_string());
                     let token = generate_control_token();
-                    let host = craft::ui::runtime::windows::WindowHost::of(&cc.egui_ctx);
-                    match craft::automation::server::serve(listener, token.clone(), host) {
-                        Ok((rx, server)) => {
-                            let addr = server.addr.to_string();
-                            let _ = CONTROL_INFO.set((addr, token));
-                            (Some(rx), Some(server))
-                        }
-                        Err(e) => {
-                            log::warn!("Could not start PhotoCraft control server: {e}");
-                            (None, None)
-                        }
-                    }
+                    let rx = control_server::start(listener, token.clone(), cc.egui_ctx.clone());
+                    let _ = CONTROL_INFO.set((addr, token));
+                    Some(rx)
                 }
                 Err(e) => {
                     log::warn!("Could not bind PhotoCraft control server: {e}");
-                    (None, None)
+                    None
                 }
             };
             if let Some(rx) = control_rx {
@@ -1583,7 +1434,6 @@ fn android_main(android_app: AndroidApp) {
                 persist_last: None,
                 focus_lost_flush: false,
                 _mcp,
-                _control_server,
             }))
         }),
     );

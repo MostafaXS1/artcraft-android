@@ -369,21 +369,17 @@ class TestAdapters(unittest.TestCase):
         self.assertIn('getenv("COIMAN_TERMUX_PTY")', shim_c)
         self.assertIn("bool use_pty = is_terminal ||", shim_c)
 
-    def test_photocraft_wires_craft_files_and_app_theme(self):
-        """Ensure PhotoCraft adapter wires craft::host::Files, AppTheme, and craft::automation server."""
+    def test_photocraft_targets_stable_v023_apis(self):
+        """Ensure PhotoCraft adapter matches stable v0.23.x APIs (FileDialog, ThemeKind, control_server)."""
         cargo = (ROOT / "adapters" / "photocraft" / "Cargo.toml").read_text()
-        self.assertIn('craft = { workspace = true, features = ["ui", "automation", "settings"] }', cargo)
+        self.assertNotIn("craft = ", cargo)
         lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
-        self.assertIn("impl Files for SafFiles", lib_rs)
-        self.assertIn("files: Some(Arc::new(SafFiles", lib_rs)
-        self.assertIn("SettingsStore::open_with(", lib_rs)
-        self.assertIn("AppTheme::pro_light()", lib_rs)
-        self.assertIn("craft::automation::server::serve(", lib_rs)
-        self.assertNotIn("mod control_server;", lib_rs)
-        self.assertNotIn("load_prefs:", lib_rs)
-        self.assertNotIn("save_prefs:", lib_rs)
-        self.assertNotIn("FileDialogRequest", lib_rs)
-        self.assertNotIn("ThemeKind", lib_rs)
+        self.assertIn("FileDialogRequest", lib_rs)
+        self.assertIn("ThemeKind::ProLight", lib_rs)
+        self.assertIn("mod control_server;", lib_rs)
+        self.assertIn("load_prefs:", lib_rs)
+        prepare_sh = (ROOT / "adapters" / "photocraft" / "prepare.sh").read_text()
+        self.assertIn("control_server.rs", prepare_sh)
 
     def test_launcher_generator_wires_pdfcraft_and_cadcraft_runtimes(self):
         """Ensure PDFCraft uses cc.egui_ctx + craft embed::install, and CADCraft wires scaling hooks."""
