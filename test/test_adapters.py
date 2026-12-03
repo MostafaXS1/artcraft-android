@@ -340,5 +340,56 @@ class TestAdapters(unittest.TestCase):
 
         self.assertEqual(checked, 26, f"Expected 26 Java files with SAF openOutputStream checked, got {checked}")
 
+    def test_copy_uri_to_file_falls_back_when_channel_size_is_zero(self):
+        """Ensure copyUriToFile never returns 0B silently when FileChannel.size() is 0 or incomplete."""
+        java_files = list((ROOT / "adapters").glob("*/java/**/*.java"))
+        java_files.append(ROOT / "templates" / "android" / "SafActivity.java")
+        java_files.append(ROOT / "templates" / "android" / "__CLASS__.java")
+
+        checked = 0
+        for f in java_files:
+            text = f.read_text()
+            if "outChannel.transferFrom" not in text:
+                continue
+            rel = f.relative_to(ROOT)
+            self.assertIn(
+                "if (size > 0 && transferred == size)",
+                text,
+                f"{rel} must verify size > 0 && transferred == size before skipping InputStream fallback",
+            )
+            checked += 1
+
+        self.assertGreaterEqual(checked, 23)
+
+    def test_coiman_spawn_args_and_shim_use_pty(self):
+        """Ensure Coiman IDE Run-button spawn_args requests a PTY in termux_shim.c."""
+        pty_rs = (ROOT / "adapters" / "coimanide" / "patches" / "pty_android.rs").read_text()
+        self.assertIn('cmd.env("COIMAN_TERMUX_PTY", "1");', pty_rs)
+        shim_c = (ROOT / "adapters" / "coimanide" / "shim" / "termux_shim.c").read_text()
+        self.assertIn('getenv("COIMAN_TERMUX_PTY")', shim_c)
+        self.assertIn("bool use_pty = is_terminal ||", shim_c)
+
+    def test_photocraft_wires_craft_files_and_app_theme(self):
+        """Ensure PhotoCraft adapter wires craft::host::Files and AppTheme (not wasm FileDialog / ThemeKind)."""
+        cargo = (ROOT / "adapters" / "photocraft" / "Cargo.toml").read_text()
+        self.assertIn('craft = { workspace = true, features = ["ui"] }', cargo)
+        lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
+        self.assertIn("impl Files for SafFiles", lib_rs)
+        self.assertIn("files: Some(Arc::new(SafFiles", lib_rs)
+        self.assertIn("AppTheme::pro_light()", lib_rs)
+        self.assertNotIn("FileDialogRequest", lib_rs)
+        self.assertNotIn("ThemeKind", lib_rs)
+
+    def test_launcher_generator_wires_pdfcraft_and_cadcraft_runtimes(self):
+        """Ensure PDFCraft uses cc.egui_ctx + craft embed::install, and CADCraft wires scaling hooks."""
+        gen = (ROOT / "lib" / "launcher_generator.py").read_text()
+        self.assertIn('"construct_expr": "PdfCraftApp::new(&cc.egui_ctx)"', gen)
+        self.assertIn('craft = { workspace = true, features = ["ui", "window"] }', gen)
+        self.assertIn("craft::ui::shell::embed::install(", gen)
+        self.assertIn("cadcraft_ui_egui::framework::install_headless(&cc.egui_ctx);", gen)
+        self.assertIn("self.inner.close_path(ctx);", gen)
+        self.assertIn("cadcraft_ui_egui::framework::before_ui(ui.ctx(), frame);", gen)
+        self.assertIn("self.inner.before_input(ctx);", gen)
+
 if __name__ == "__main__":
     unittest.main()

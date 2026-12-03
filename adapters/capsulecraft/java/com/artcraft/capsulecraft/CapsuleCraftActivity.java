@@ -1533,7 +1533,10 @@ public final class CapsuleCraftActivity extends NativeActivity {
                         if (count <= 0) break;
                         transferred += count;
                     }
-                    return;
+                    if (size > 0 && transferred == size) {
+                        out.flush();
+                        return;
+                    }
                 }
             }
         } catch (Exception ignored) { }

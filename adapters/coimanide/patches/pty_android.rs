@@ -107,6 +107,7 @@ impl Session {
 
         let mut cmd = Command::new(&shim);
         cmd.env("COIMAN_TERMUX_TOOL", &tool);
+        cmd.env("COIMAN_TERMUX_PTY", "1");
         if program.is_some() {
             cmd.args(args);
         }

@@ -702,5 +702,57 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(res2.returncode, 0)
             self.assertEqual(res2.stdout.strip(), "")
 
+    def test_photocraft_quick_export_cadcraft_scale_and_gridcraft_options_patches(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            export_dlg = tmp_src / "crates" / "ui-egui" / "src" / "dialogs" / "export_dialog.rs"
+            export_dlg.parent.mkdir(parents=True, exist_ok=True)
+            export_dlg.write_text(
+                'fn quick_export(app: &mut PhotocraftApp, p: Value) -> Result<Value, String> {\n'
+                '    let r = app.run("file.export.quickExport", p)?;\n'
+                '    let template = "Exported {path}";\n'
+                '    app.ui.status = crate::i18n::fmt(tl!(template), &[("path", r["path"].as_str().unwrap_or_default())]);\n'
+                '    Ok(r)\n'
+                '}\n'
+            )
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "photocraft", "PhotoCraft"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("app.services.write.as_mut()", export_dlg.read_text())
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            opt_dlg = tmp_src / "crates" / "ui-egui" / "src" / "options" / "dialog.rs"
+            opt_dlg.parent.mkdir(parents=True, exist_ok=True)
+            opt_dlg.write_text(
+                "            ui.set_width(WIDTH);\n"
+                "            for n in [75u16, 100, 125, 150, 175, 200, 250, 300] {\n"
+            )
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "cadcraft", "CADCraft"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            txt = opt_dlg.read_text()
+            self.assertIn("clamp(260.0, WIDTH)", txt)
+            self.assertIn("[50u16, 75, 100", txt)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            gc_opt = tmp_src / "crates" / "ui-egui" / "src" / "backstage" / "options.rs"
+            gc_opt.parent.mkdir(parents=True, exist_ok=True)
+            gc_opt.write_text(
+                '                for l in i18n::Language::for_picker() {\n'
+                '                    if ui.selectable_label(l == lang, l.name()).clicked() {\n'
+                '                        app.run_or_alert("app.language.set", json!({"language": l.code()}));\n'
+                '                    }\n'
+                '                }\n'
+                '            })\n'
+                '            .response\n'
+                '            .labelled_by(label.id);\n'
+                '        ui.end_row();\n'
+                '    });\n'
+                '}\n'
+            )
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "gridcraft", "GridCraft"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn('view.interfaceScale', gc_opt.read_text())
+
 if __name__ == "__main__":
     unittest.main()

@@ -222,6 +222,32 @@ if app == "photocraft":
         '        self.session.sync_preset_store();\n',
     ):
         fixed.append("crates/ui-egui/src/app.rs (flush_persistence)")
+
+    # Quick Export writes via engine atomic_write on disk, bypassing Services::write / Android SAF
+    # commit. Route the exported bytes through app.services.write so SAF content:// documents get
+    # the exported pixels instead of remaining 0 B on Android.
+    if fix(
+        "crates/ui-egui/src/dialogs/export_dialog.rs",
+        'fn quick_export(app: &mut PhotocraftApp, p: Value) -> Result<Value, String> {\n'
+        '    let r = app.run("file.export.quickExport", p)?;\n'
+        '    let template = "Exported {path}";\n'
+        '    app.ui.status = crate::i18n::fmt(tl!(template), &[("path", r["path"].as_str().unwrap_or_default())]);\n'
+        '    Ok(r)\n'
+        '}',
+        'fn quick_export(app: &mut PhotocraftApp, p: Value) -> Result<Value, String> {\n'
+        '    let r = app.run("file.export.quickExport", p)?;\n'
+        '    if let Some(out) = r["path"].as_str().filter(|s| !s.is_empty())\n'
+        '        && let Some(write) = app.services.write.as_mut()\n'
+        '        && let Ok(bytes) = std::fs::read(out)\n'
+        '    {\n'
+        '        write(out, &bytes)?;\n'
+        '    }\n'
+        '    let template = "Exported {path}";\n'
+        '    app.ui.status = crate::i18n::fmt(tl!(template), &[("path", r["path"].as_str().unwrap_or_default())]);\n'
+        '    Ok(r)\n'
+        '}',
+    ):
+        fixed.append("crates/ui-egui/src/dialogs/export_dialog.rs (SAF write on Quick Export)")
 elif app == "cadcraft":
     # cadcraft's own crates/fonts/src/complex.rs was written against harfrust 0.14
     # (FontRef::from_index, ShaperData, UnicodeBuffer::push(u32, u32), shape()), but the
@@ -254,6 +280,67 @@ elif app == "cadcraft":
         ".into_inner()",
     ):
         fixed.append("crates/io/src/svg_read.rs (quick-xml into_inner)")
+
+    # Keep CADCraft's Options dialog inside narrow mobile screens and offer 50% scale
+    # alongside the larger presets (options.rs already allows 0.5..=3.0).
+    if fix(
+        "crates/ui-egui/src/options/dialog.rs",
+        "            ui.set_width(WIDTH);\n",
+        "            ui.set_width((ctx.content_rect().width() - 24.0).clamp(260.0, WIDTH));\n",
+    ):
+        fixed.append("crates/ui-egui/src/options/dialog.rs (responsive width)")
+    if fix(
+        "crates/ui-egui/src/options/dialog.rs",
+        "            for n in [75u16, 100, 125, 150, 175, 200, 250, 300] {\n",
+        "            for n in [50u16, 75, 100, 125, 150, 175, 200, 250, 300] {\n",
+    ):
+        fixed.append("crates/ui-egui/src/options/dialog.rs (50% interface scale)")
+
+elif app == "gridcraft":
+    # Expose GridCraft's Interface size control inside File > Options > General alongside the View
+    # ribbon control so Chromebook/tablet users looking in Options find it right away (#212).
+    if fix(
+        "crates/ui-egui/src/backstage/options.rs",
+        '                for l in i18n::Language::for_picker() {\n'
+        '                    if ui.selectable_label(l == lang, l.name()).clicked() {\n'
+        '                        app.run_or_alert("app.language.set", json!({"language": l.code()}));\n'
+        '                    }\n'
+        '                }\n'
+        '            })\n'
+        '            .response\n'
+        '            .labelled_by(label.id);\n'
+        '        ui.end_row();\n'
+        '    });\n'
+        '}',
+        '                for l in i18n::Language::for_picker() {\n'
+        '                    if ui.selectable_label(l == lang, l.name()).clicked() {\n'
+        '                        app.run_or_alert("app.language.set", json!({"language": l.code()}));\n'
+        '                    }\n'
+        '                }\n'
+        '            })\n'
+        '            .response\n'
+        '            .labelled_by(label.id);\n'
+        '        ui.end_row();\n'
+        '        let label = ui.label(lang.tr("Interface size"));\n'
+        '        let current = app.ui.interface_scale;\n'
+        '        let scale_text = |v: u16| if v == 100 { lang.tr("Auto").to_string() } else { format!("{v}%") };\n'
+        '        egui::ComboBox::from_id_salt("backstage_interface_size")\n'
+        '            .width(160.0)\n'
+        '            .selected_text(scale_text(current))\n'
+        '            .show_ui(ui, |ui| {\n'
+        '                for v in [100u16, 75, 90, 110, 125, 150, 175, 200] {\n'
+        '                    if ui.selectable_label(v == current, scale_text(v)).clicked() {\n'
+        '                        app.run_or_alert("view.interfaceScale", json!({"percent": v}));\n'
+        '                    }\n'
+        '                }\n'
+        '            })\n'
+        '            .response\n'
+        '            .labelled_by(label.id);\n'
+        '        ui.end_row();\n'
+        '    });\n'
+        '}',
+    ):
+        fixed.append("crates/ui-egui/src/backstage/options.rs (Interface size option)")
 
 elif app == "diagramcraft":
     # DiagramCraft's system_dict_dirs() only defines branches for linux, macos, and windows.

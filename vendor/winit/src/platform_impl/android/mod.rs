@@ -1373,15 +1373,62 @@ impl<T: 'static> EventLoop<T> {
                                 self.window_target(),
                             );
                         }
-                        let button = android_mouse_button(motion_event.action_button());
-                        let should_send = if button == event::MouseButton::Left {
+                        let button_state = motion_event.button_state().0;
+                        let mut button = android_mouse_button(motion_event.action_button());
+                        if matches!(button, event::MouseButton::Other(0)) {
+                            // Pre-API-33 or drivers leaving action_button unset: infer from button_state / tracked state.
                             if state == event::ElementState::Pressed {
-                                device_kind::primary_button_on_press_event(&mut self.primary_pointer_down)
-                            } else {
-                                device_kind::primary_button_on_release_event(&mut self.primary_pointer_down)
+                                if (button_state & (device_kind::BUTTON_SECONDARY | device_kind::BUTTON_BACK) != 0)
+                                    && !self.secondary_pointer_down
+                                {
+                                    button = event::MouseButton::Right;
+                                } else if (button_state & device_kind::BUTTON_TERTIARY != 0)
+                                    && !self.tertiary_pointer_down
+                                {
+                                    button = event::MouseButton::Middle;
+                                } else if (button_state & device_kind::BUTTON_PRIMARY != 0)
+                                    && !self.primary_pointer_down
+                                {
+                                    button = event::MouseButton::Left;
+                                }
+                            } else if self.secondary_pointer_down
+                                && (button_state & (device_kind::BUTTON_SECONDARY | device_kind::BUTTON_BACK) == 0)
+                            {
+                                button = event::MouseButton::Right;
+                            } else if self.tertiary_pointer_down
+                                && (button_state & device_kind::BUTTON_TERTIARY == 0)
+                            {
+                                button = event::MouseButton::Middle;
+                            } else if self.primary_pointer_down
+                                && (button_state & device_kind::BUTTON_PRIMARY == 0)
+                            {
+                                button = event::MouseButton::Left;
                             }
-                        } else {
-                            true
+                        }
+                        let pressed = state == event::ElementState::Pressed;
+                        let should_send = match button {
+                            event::MouseButton::Left => {
+                                if pressed {
+                                    device_kind::button_on_press_event(&mut self.primary_pointer_down)
+                                } else {
+                                    device_kind::button_on_release_event(&mut self.primary_pointer_down)
+                                }
+                            }
+                            event::MouseButton::Right => {
+                                if pressed {
+                                    device_kind::button_on_press_event(&mut self.secondary_pointer_down)
+                                } else {
+                                    device_kind::button_on_release_event(&mut self.secondary_pointer_down)
+                                }
+                            }
+                            event::MouseButton::Middle => {
+                                if pressed {
+                                    device_kind::button_on_press_event(&mut self.tertiary_pointer_down)
+                                } else {
+                                    device_kind::button_on_release_event(&mut self.tertiary_pointer_down)
+                                }
+                            }
+                            _ => true,
                         };
                         if should_send {
                             trace!("Button {device_id:?} {state:?} {button:?}");
@@ -1417,51 +1464,109 @@ impl<T: 'static> EventLoop<T> {
                                 | MotionAction::PointerUp
                         );
                         let button_state = motion_event.button_state().0;
-                        let is_secondary = (button_state & 0x2 != 0) || (button_state & 0x8 != 0);
-                        let is_tertiary = button_state & 0x4 != 0;
-                        let (target_button, state) = match motion_event.action() {
+                        let is_secondary = (button_state
+                            & (device_kind::BUTTON_SECONDARY | device_kind::BUTTON_BACK))
+                            != 0;
+                        let is_tertiary = (button_state & device_kind::BUTTON_TERTIARY) != 0;
+                        let mut button_events = [None, None, None];
+                        match motion_event.action() {
                             MotionAction::Down | MotionAction::PointerDown => {
-                                if is_secondary {
-                                    self.secondary_pointer_down = true;
-                                    (event::MouseButton::Right, Some(event::ElementState::Pressed))
-                                } else if is_tertiary {
-                                    self.tertiary_pointer_down = true;
-                                    (event::MouseButton::Middle, Some(event::ElementState::Pressed))
-                                } else if device_kind::primary_button_on_down(&mut self.primary_pointer_down, button_state) {
-                                    (event::MouseButton::Left, Some(event::ElementState::Pressed))
-                                } else {
-                                    (event::MouseButton::Left, None)
+                                if is_secondary
+                                    && device_kind::button_on_press_event(
+                                        &mut self.secondary_pointer_down,
+                                    )
+                                {
+                                    button_events[0] = Some((
+                                        event::MouseButton::Right,
+                                        event::ElementState::Pressed,
+                                    ));
+                                }
+                                if is_tertiary
+                                    && device_kind::button_on_press_event(
+                                        &mut self.tertiary_pointer_down,
+                                    )
+                                {
+                                    button_events[1] = Some((
+                                        event::MouseButton::Middle,
+                                        event::ElementState::Pressed,
+                                    ));
+                                }
+                                // Only fall back to button_state == 0 (tap) on touchpads so a
+                                // physical mouse right-click starting with button_state == 0 on
+                                // One UI 8.0 never emits a spurious Left click.
+                                if device_kind::primary_button_on_down(
+                                    &mut self.primary_pointer_down,
+                                    button_state,
+                                    touchpad,
+                                ) {
+                                    button_events[2] = Some((
+                                        event::MouseButton::Left,
+                                        event::ElementState::Pressed,
+                                    ));
                                 }
                             }
-                            MotionAction::Up | MotionAction::PointerUp => {
-                                if self.secondary_pointer_down {
-                                    self.secondary_pointer_down = false;
-                                    (event::MouseButton::Right, Some(event::ElementState::Released))
-                                } else if self.tertiary_pointer_down {
-                                    self.tertiary_pointer_down = false;
-                                    (event::MouseButton::Middle, Some(event::ElementState::Released))
-                                } else if device_kind::primary_button_on_up(&mut self.primary_pointer_down, button_state) {
-                                    (event::MouseButton::Left, Some(event::ElementState::Released))
-                                } else {
-                                    (event::MouseButton::Left, None)
+                            MotionAction::Move => {
+                                // Sync any button pressed mid-move without an earlier Down/ButtonPress
+                                // (e.g. a drag whose initial Down arrived with button_state == 0).
+                                if is_secondary
+                                    && device_kind::button_on_press_event(
+                                        &mut self.secondary_pointer_down,
+                                    )
+                                {
+                                    button_events[0] = Some((
+                                        event::MouseButton::Right,
+                                        event::ElementState::Pressed,
+                                    ));
+                                }
+                                if is_tertiary
+                                    && device_kind::button_on_press_event(
+                                        &mut self.tertiary_pointer_down,
+                                    )
+                                {
+                                    button_events[1] = Some((
+                                        event::MouseButton::Middle,
+                                        event::ElementState::Pressed,
+                                    ));
+                                }
+                                if (button_state & device_kind::BUTTON_PRIMARY != 0)
+                                    && device_kind::button_on_press_event(
+                                        &mut self.primary_pointer_down,
+                                    )
+                                {
+                                    button_events[2] = Some((
+                                        event::MouseButton::Left,
+                                        event::ElementState::Pressed,
+                                    ));
                                 }
                             }
-                            // A cancelled gesture must not leave a button logically held.
-                            MotionAction::Cancel => {
-                                if self.secondary_pointer_down {
-                                    self.secondary_pointer_down = false;
-                                    (event::MouseButton::Right, Some(event::ElementState::Released))
-                                } else if self.tertiary_pointer_down {
-                                    self.tertiary_pointer_down = false;
-                                    (event::MouseButton::Middle, Some(event::ElementState::Released))
-                                } else if device_kind::primary_button_on_cancel(&mut self.primary_pointer_down) {
-                                    (event::MouseButton::Left, Some(event::ElementState::Released))
-                                } else {
-                                    (event::MouseButton::Left, None)
+                            MotionAction::Up | MotionAction::PointerUp | MotionAction::Cancel => {
+                                if device_kind::button_on_release_event(
+                                    &mut self.secondary_pointer_down,
+                                ) {
+                                    button_events[0] = Some((
+                                        event::MouseButton::Right,
+                                        event::ElementState::Released,
+                                    ));
+                                }
+                                if device_kind::button_on_release_event(
+                                    &mut self.tertiary_pointer_down,
+                                ) {
+                                    button_events[1] = Some((
+                                        event::MouseButton::Middle,
+                                        event::ElementState::Released,
+                                    ));
+                                }
+                                if device_kind::button_on_release_event(
+                                    &mut self.primary_pointer_down,
+                                ) {
+                                    button_events[2] = Some((
+                                        event::MouseButton::Left,
+                                        event::ElementState::Released,
+                                    ));
                                 }
                             }
-                            _ => (event::MouseButton::Left, None),
-                        };
+                            _ => {}
+                        }
                         let pointers: Box<
                             dyn Iterator<Item = android_activity::input::Pointer<'_>>,
                         > = if single_pointer {
@@ -1487,15 +1592,15 @@ impl<T: 'static> EventLoop<T> {
                                 self.window_target(),
                             );
                             if !button_sent {
-                                if let Some(state) = state {
-                                    button_sent = true;
+                                button_sent = true;
+                                for (button, state) in button_events.into_iter().flatten() {
                                     callback(
                                         event::Event::WindowEvent {
                                             window_id,
                                             event: event::WindowEvent::MouseInput {
                                                 device_id,
                                                 state,
-                                                button: target_button,
+                                                button,
                                             },
                                         },
                                         self.window_target(),

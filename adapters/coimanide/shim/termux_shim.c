@@ -641,9 +641,13 @@ int main(int argc, char **argv) {
     fprintf(script, "\n  feeder=''\n");
     fprintf(script, "  stdin_source=/dev/null\n");
     fprintf(script, "fi\n");
-    /* The interactive shell needs a pipe that stays open: with /dev/null it would read end of
-     * file at once and exit, and Coiman closes the terminal panel when its shell ends. */
-    if (strcmp(tool, "__terminal__") == 0) {
+    bool is_terminal = (strcmp(tool, "__terminal__") == 0);
+    const char *pty_env = getenv("COIMAN_TERMUX_PTY");
+    bool use_pty = is_terminal || (pty_env && strcmp(pty_env, "1") == 0);
+
+    /* The interactive shell or PTY task needs a pipe that stays open: with /dev/null it would read
+     * end of file at once and exit cleanly before interactive input arrives. */
+    if (use_pty) {
         fprintf(script, "if [ \"$stdin_source\" = /dev/null ]; then\n");
         fprintf(script, "  stdin_source=\"$fifo_dir/coiman-");
         shell_quote(script, token);
@@ -653,39 +657,72 @@ int main(int argc, char **argv) {
         fprintf(script, "fi\n");
     }
 
-    if (strcmp(tool, "__terminal__") == 0) {
+    if (use_pty) {
+        if (!is_terminal) {
+            fprintf(script, "command -v ");
+            shell_quote(script, tool);
+            fprintf(script, " >/dev/null 2>&1 || { echo ");
+            char missing[512];
+            snprintf(
+                missing,
+                sizeof(missing),
+                "Coiman IDE: '%s' is not installed in Termux. Install it with: pkg install %s",
+                tool,
+                tool);
+            shell_quote(script, missing);
+            fprintf(script, " > ");
+            shell_quote(script, err_path);
+            fprintf(script, "; echo 127 > ");
+            shell_quote(script, exit_path);
+            fprintf(script, "; exit 127; }\n");
+        }
         /* The remote pty is created by `script` at a fixed size. A watcher inside the session
          * reads the size the Rust side writes (the Android view can be resized, rotated or share
          * the screen with the keyboard) and resizes the pty with stty, so the shell and its
-         * programs reflow and receive SIGWINCH. */
+         * programs reflow, translate LF->CRLF (ONLCR) and receive SIGWINCH. */
         fprintf(script, "export COIMAN_SIZE_FILE=");
         shell_quote(script, size_path);
         fprintf(script, "\n");
-        char command[1024];
-        snprintf(
-            command,
-            sizeof(command),
-            "stty rows %d cols %d 2>/dev/null; "
-            "MY_TTY=$(tty 2>/dev/null); [ -c \"$MY_TTY\" ] || MY_TTY=/dev/tty; "
-            "last_s=\"\"; "
-            "(while :; do "
-            "if [ -f \"$COIMAN_SIZE_FILE\" ]; then "
-            "s=$(cat \"$COIMAN_SIZE_FILE\" 2>/dev/null); "
-            "if [ -n \"$s\" ] && [ \"$s\" != \"$last_s\" ]; then "
-            "last_s=\"$s\"; "
-            "case \"$s\" in *x*) "
-            "stty -F \"$MY_TTY\" rows \"${s#*x}\" cols \"${s%%%%x*}\" 2>/dev/null || stty rows \"${s#*x}\" cols \"${s%%%%x*}\" < \"$MY_TTY\" 2>/dev/null; "
-            "kill -WINCH $$ 2>/dev/null; "
-            ";; esac; "
-            "fi; "
-            "fi; sleep 0.1; done) & "
-            "exec bash -i",
-            lines,
-            columns);
+        fprintf(script, "pty_script=\"$fifo_dir/coiman-");
+        shell_quote(script, token);
+        fprintf(script, ".pty.sh\"\n");
+        fprintf(script, "cat > \"$pty_script\" <<'COIMAN_PTY_%s'\n", token);
+        fprintf(script, "#!%s\n", TERMUX_BASH);
+        fprintf(script, "stty rows %d cols %d 2>/dev/null\n", lines, columns);
+        fprintf(
+            script,
+            "MY_TTY=$(tty 2>/dev/null); [ -c \"$MY_TTY\" ] || MY_TTY=/dev/tty\n"
+            "last_s=\"\"\n"
+            "(while :; do\n"
+            "  if [ -f \"$COIMAN_SIZE_FILE\" ]; then\n"
+            "    s=$(cat \"$COIMAN_SIZE_FILE\" 2>/dev/null)\n"
+            "    if [ -n \"$s\" ] && [ \"$s\" != \"$last_s\" ]; then\n"
+            "      last_s=\"$s\"\n"
+            "      case \"$s\" in *x*)\n"
+            "        stty -F \"$MY_TTY\" rows \"${s#*x}\" cols \"${s%%%%x*}\" 2>/dev/null || stty rows \"${s#*x}\" cols \"${s%%%%x*}\" < \"$MY_TTY\" 2>/dev/null\n"
+            "        kill -WINCH $$ 2>/dev/null\n"
+            "      ;; esac\n"
+            "    fi\n"
+            "  fi\n"
+            "  sleep 0.1\n"
+            "done) &\n");
+        if (is_terminal) {
+            fprintf(script, "exec bash -i\n");
+        } else {
+            fprintf(script, "exec ");
+            shell_quote(script, tool);
+            for (int i = 1; i < argc; i++) {
+                char arg_buf[PATH_MAX_LEN];
+                const char *arg = translate_arg(argv[i], arg_buf, sizeof(arg_buf));
+                fputc(' ', script);
+                shell_quote(script, arg);
+            }
+            fprintf(script, "\n");
+        }
+        fprintf(script, "COIMAN_PTY_%s\n", token);
+        fprintf(script, "chmod 700 \"$pty_script\"\n");
         fprintf(script, "if command -v script >/dev/null 2>&1; then\n");
-        fprintf(script, "  script -q -f -c ");
-        shell_quote(script, command);
-        fprintf(script, " /dev/null < \"$stdin_source\" > ");
+        fprintf(script, "  script -q -f -c \"$pty_script\" /dev/null < \"$stdin_source\" > ");
         shell_quote(script, out_path);
         fprintf(script, " 2>&1 &\n");
         fprintf(script, "else\n");
@@ -693,7 +730,19 @@ int main(int argc, char **argv) {
         shell_quote(script, "Coiman IDE: Termux is missing 'script'; run: pkg install util-linux");
         fprintf(script, " > ");
         shell_quote(script, err_path);
-        fprintf(script, "\n  bash -i < \"$stdin_source\" >> ");
+        fprintf(script, "\n  ");
+        if (is_terminal) {
+            fprintf(script, "bash -i");
+        } else {
+            shell_quote(script, tool);
+            for (int i = 1; i < argc; i++) {
+                char arg_buf[PATH_MAX_LEN];
+                const char *arg = translate_arg(argv[i], arg_buf, sizeof(arg_buf));
+                fputc(' ', script);
+                shell_quote(script, arg);
+            }
+        }
+        fprintf(script, " < \"$stdin_source\" >> ");
         shell_quote(script, out_path);
         fprintf(script, " 2>> ");
         shell_quote(script, err_path);
@@ -748,7 +797,7 @@ int main(int argc, char **argv) {
     fprintf(script, "wait \"$child\"; rc=$?\n");
     fprintf(script, "kill \"$watchdog\" 2>/dev/null\n");
     fprintf(script, "[ -n \"$feeder\" ] && kill \"$feeder\" 2>/dev/null\n");
-    fprintf(script, "rm -f \"$fifo\"\n");
+    fprintf(script, "rm -f \"$fifo\" ${pty_script:+\"$pty_script\"}\n");
     fprintf(script, "echo \"$rc\" > ");
     shell_quote(script, exit_path);
     fprintf(script, "\n");

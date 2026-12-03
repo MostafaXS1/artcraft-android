@@ -1473,7 +1473,7 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> 
         "services": "",
         "poll": RFD_SAF_POLL,
         "setup": RFD_SAF_SETUP,
-        "construct_expr": "PdfCraftApp::new(&egui::Context::default())",
+        "construct_expr": "PdfCraftApp::new(&cc.egui_ctx)",
         "post_construct": """    let print_bridge = saf_bridge.clone_ref();
     inner.printer_source = Some(std::sync::Arc::new(|| vec![
         pdfcraft_engine::print::spool::Printer {
@@ -2564,6 +2564,7 @@ try:
     # every open failed with "file formats are not available in this build". The launcher needs the
     # `cadcraft-io` crate to install them.
     io_dep = 'cadcraft-io = { path = "../../crates/io" }\n' if app == "cadcraft" else ''
+    craft_dep = 'craft = { workspace = true, features = ["ui", "window"] }\n' if app == "pdfcraft" else ''
     wordcraft_dep = 'wordcraft-fonts = { workspace = true }\nwordcraft-control-key = { workspace = true }\n' if app == "wordcraft" else ''
     figcraft_dep = 'figcraft-text = { workspace = true }\n' if app == "figcraft" else ''
     platform_dep = (
@@ -2678,7 +2679,7 @@ egui = {{ workspace = true }}
 egui-winit = {{ workspace = true }}
 log = {{ workspace = true }}
 jni = "0.22"
-{serde_dep}{rfd_dep}{cpal_dep}{host_dep}{io_dep}{wordcraft_dep}{figcraft_dep}{platform_dep}{mcp_dep}
+{serde_dep}{rfd_dep}{cpal_dep}{host_dep}{io_dep}{craft_dep}{wordcraft_dep}{figcraft_dep}{platform_dep}{mcp_dep}
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = {{ version = "0.6", default-features = false, features = ["native-activity"] }}
 # Rust `log` records go to logcat (tag = the crate name). Without this every `log::error!`
@@ -2800,7 +2801,9 @@ icon = "@mipmap/ic_launcher"
         inner_ui = "self.inner.ui(ui, frame);"
         inner_hook = "self.inner.raw_input_hook(ctx, raw);"
     else:
-        if has_logic:
+        if app == "cadcraft":
+            inner_logic = "let _ = frame;\n        self.inner.logic(ctx);\n        self.inner.close_path(ctx);"
+        elif has_logic:
             inner_logic = "let _ = frame;\n        self.inner.logic(ctx);"
         else:
             inner_logic = "let _ = (ctx, frame);"
@@ -2809,10 +2812,14 @@ icon = "@mipmap/ic_launcher"
                 "self.inner.perf.host_frame_ms = frame.info().cpu_usage.map(|s| f64::from(s) * 1000.0);\n"
                 "        self.inner.ui(ui);"
             )
+        elif app == "cadcraft":
+            inner_ui = "cadcraft_ui_egui::framework::before_ui(ui.ctx(), frame);\n        self.inner.ui(ui);"
         else:
             inner_ui = "let _ = frame;\n        self.inner.ui(ui);"
         if has_raw_hook:
-            if re.search(r"pub\s+fn\s+raw_input_hook\s*\(\s*&mut\s+self\s*,\s*raw\s*:", ui_text):
+            if app == "cadcraft":
+                inner_hook = "self.inner.raw_input_hook(ctx, raw);\n        self.inner.before_input(ctx);"
+            elif re.search(r"pub\s+fn\s+raw_input_hook\s*\(\s*&mut\s+self\s*,\s*raw\s*:", ui_text):
                 inner_hook = "let _ = ctx;\n        self.inner.raw_input_hook(raw);"
             else:
                 inner_hook = "self.inner.raw_input_hook(ctx, raw);"
@@ -3828,8 +3835,29 @@ impl eframe::App for AndroidShell {{
             "                ctx_fonts.request_repaint();\n"
             "            });\n"
         ),
-        # CADCraft's file formats have to be in place before the app opens anything.
-        "cadcraft": "            install_cadcraft_io();\n",
+        # CADCraft's file formats have to be in place before the app opens anything, and its craft UI
+        # runtime must be installed on the real context so interface scaling & frame hooks run.
+        "cadcraft": (
+            "            install_cadcraft_io();\n"
+            "            cadcraft_ui_egui::framework::install_headless(&cc.egui_ctx);\n"
+        ),
+        # PdfCraft's craft-ui runtime must be installed before PdfCraftApp::new(&cc.egui_ctx) so
+        # frame input/UI hooks run and UI panels/tools respond to input.
+        "pdfcraft": (
+            "            {\n"
+            "                let spec = craft::ui::InstallSpec::new(\n"
+            "                    craft::host::target::ShellInfo::default(),\n"
+            "                    std::sync::Arc::new(craft::window::system::NoWindows),\n"
+            "                );\n"
+            "                if let Err(e) = craft::ui::shell::embed::install(\n"
+            "                    &cc.egui_ctx,\n"
+            "                    spec,\n"
+            "                    &pdfcraft_ui_egui::fonts::ui_fonts(pdfcraft_ui_egui::i18n::Lang::EN),\n"
+            "                ) {\n"
+            "                    log::error!(\"PdfCraft runtime install failed: {e}\");\n"
+            "                }\n"
+            "            }\n"
+        ),
         "materialcraft": "            materialcraft_ui_egui::theme::install(&cc.egui_ctx);\n",
         "solidcraft": """            solidcraft_ui_egui::fonts::setup_bundled_fonts(&cc.egui_ctx);
             if let Some(rs) = &cc.wgpu_render_state {

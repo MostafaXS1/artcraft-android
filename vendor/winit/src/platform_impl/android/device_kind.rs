@@ -56,19 +56,23 @@ pub(crate) struct DeviceKind {
 
 /// Work out what a device is from its source and the tool it was used with.
 pub(crate) fn classify(source: u32, tool: Tool) -> DeviceKind {
-    // A finger on the glass and a stylus are never a pointer, whatever else the source
-    // says: they draw.
-    let on_glass = source & (TYPE_TOUCHSCREEN | TYPE_STYLUS) != 0;
+    // A stylus and the eraser always draw and are never treated as a desktop pointer,
+    // even if a touchscreen/mouse source flag is also present.
+    let is_stylus = (source & TYPE_STYLUS != 0) || tool == Tool::Stylus;
     let pointing = source & (TYPE_MOUSE | TYPE_TRACKBALL | TYPE_MOUSE_RELATIVE | TYPE_TOUCHPAD)
         != 0;
-    let pointer = if on_glass {
+    // Samsung DeX / One UI 8.0 and virtual pointer overlays can tag mouse events with
+    // `TYPE_TOUCHSCREEN` alongside `TYPE_MOUSE` (or report `Tool::Mouse` on a screen
+    // source). Recognise explicit pointing sources and `Tool::Mouse` as pointers; a plain
+    // finger touchscreen has neither `pointing` nor `Tool::Mouse`.
+    let pointer = if is_stylus {
         false
-    } else if pointing {
+    } else if pointing || tool == Tool::Mouse {
         true
+    } else if source & TYPE_TOUCHSCREEN != 0 {
+        false
     } else {
-        // A source that says nothing useful — a device Android has added a flag to, say:
-        // the tool is the only hint left.
-        tool == Tool::Mouse
+        false
     };
     // A touchpad is a pointing device whose tool is a finger.
     let touchpad = pointer
@@ -77,11 +81,25 @@ pub(crate) fn classify(source: u32, tool: Tool) -> DeviceKind {
     DeviceKind { pointer, touchpad }
 }
 
-/// Bitmask for `AMOTION_EVENT_BUTTON_PRIMARY` in `MotionEvent.getButtonState()`.
+/// Bitmasks in `MotionEvent.getButtonState()`.
 pub(crate) const BUTTON_PRIMARY: u32 = 1 << 0;
+pub(crate) const BUTTON_SECONDARY: u32 = 1 << 1;
+pub(crate) const BUTTON_TERTIARY: u32 = 1 << 2;
+pub(crate) const BUTTON_BACK: u32 = 1 << 3;
 
-pub(crate) fn primary_button_on_down(primary_down: &mut bool, button_state: u32) -> bool {
-    let is_primary_or_tap = button_state == 0 || (button_state & BUTTON_PRIMARY != 0);
+/// Handles `Down`/`PointerDown` for the primary pointer button.
+///
+/// Touchpads send `button_state == 0` on tap-to-click, whereas physical mice on One UI 8.0
+/// can send a spurious `ACTION_DOWN` with `button_state == 0` right before
+/// `ACTION_BUTTON_PRESS(SECONDARY)`. Only treat `button_state == 0` as primary press for
+/// touchpads so a physical mouse right-click never turns into a left-click.
+pub(crate) fn primary_button_on_down(
+    primary_down: &mut bool,
+    button_state: u32,
+    allow_tap: bool,
+) -> bool {
+    let is_primary_or_tap = (button_state & BUTTON_PRIMARY != 0)
+        || (allow_tap && button_state == 0);
     if is_primary_or_tap && !*primary_down {
         *primary_down = true;
         true
@@ -90,36 +108,18 @@ pub(crate) fn primary_button_on_down(primary_down: &mut bool, button_state: u32)
     }
 }
 
-pub(crate) fn primary_button_on_up(primary_down: &mut bool, _button_state: u32) -> bool {
-    if *primary_down {
-        *primary_down = false;
+pub(crate) fn button_on_press_event(down: &mut bool) -> bool {
+    if !*down {
+        *down = true;
         true
     } else {
         false
     }
 }
 
-pub(crate) fn primary_button_on_cancel(primary_down: &mut bool) -> bool {
-    if *primary_down {
-        *primary_down = false;
-        true
-    } else {
-        false
-    }
-}
-
-pub(crate) fn primary_button_on_press_event(primary_down: &mut bool) -> bool {
-    if !*primary_down {
-        *primary_down = true;
-        true
-    } else {
-        false
-    }
-}
-
-pub(crate) fn primary_button_on_release_event(primary_down: &mut bool) -> bool {
-    if *primary_down {
-        *primary_down = false;
+pub(crate) fn button_on_release_event(down: &mut bool) -> bool {
+    if *down {
+        *down = false;
         true
     } else {
         false
@@ -189,10 +189,26 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_that_claims_a_mouses_tool_is_still_a_screen() {
-        // The source says what the device is; the tool says what was used with it.
-        let kind = classify(TOUCHSCREEN, Tool::Mouse);
-        assert!(!kind.pointer);
+    fn a_screen_with_a_mouses_tool_or_dex_flags_is_a_pointer() {
+        assert!(classify(TOUCHSCREEN, Tool::Mouse).pointer);
+        assert!(classify(TOUCHSCREEN | MOUSE, Tool::Mouse).pointer);
+        assert!(classify(TOUCHSCREEN | TOUCHPAD, Tool::Finger).pointer);
+        assert!(classify(TOUCHSCREEN | TOUCHPAD, Tool::Finger).touchpad);
+        assert!(!classify(TOUCHSCREEN | STYLUS, Tool::Stylus).pointer);
+    }
+
+    #[test]
+    fn mouse_down_with_zero_button_state_does_not_forge_left_click() {
+        let mut down = false;
+        assert!(!primary_button_on_down(&mut down, 0, false));
+        assert!(!down);
+        assert!(primary_button_on_down(&mut down, BUTTON_PRIMARY, false));
+        assert!(down);
+
+        // Touchpad tap-to-click still emits Primary on button_state == 0.
+        let mut pad_down = false;
+        assert!(primary_button_on_down(&mut pad_down, 0, true));
+        assert!(pad_down);
     }
 
     #[test]
