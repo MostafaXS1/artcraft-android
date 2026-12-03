@@ -30,7 +30,6 @@ mod gpu_fallback;
 mod mcp_http;
 mod mobile_text_bar;
 mod touch_gestures;
-mod control_server;
 
 pub static CONTROL_INFO: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
 
@@ -1060,6 +1059,7 @@ struct PhotoCraftAndroidApp {
     persist_last: Option<std::time::Instant>,
     focus_lost_flush: bool,
     _mcp: Option<mcp_http::Endpoint>,
+    _control_server: Option<craft::automation::server::Listening>,
 }
 
 /// Read the files the system asked this app to open (an `ACTION_VIEW`/`ACTION_SEND` it is registered
@@ -1520,17 +1520,25 @@ fn android_main(android_app: AndroidApp) {
                 ),
             );
             app.background_jobs = true;
-            let control_rx = match std::net::TcpListener::bind("127.0.0.1:0") {
+            let (control_rx, _control_server) = match std::net::TcpListener::bind("127.0.0.1:0") {
                 Ok(listener) => {
-                    let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_else(|_| "127.0.0.1:0".to_string());
                     let token = generate_control_token();
-                    let rx = control_server::start(listener, token.clone(), cc.egui_ctx.clone());
-                    let _ = CONTROL_INFO.set((addr, token));
-                    Some(rx)
+                    let host = craft::ui::runtime::windows::WindowHost::of(&cc.egui_ctx);
+                    match craft::automation::server::serve(listener, token.clone(), host) {
+                        Ok((rx, server)) => {
+                            let addr = server.addr.to_string();
+                            let _ = CONTROL_INFO.set((addr, token));
+                            (Some(rx), Some(server))
+                        }
+                        Err(e) => {
+                            log::warn!("Could not start PhotoCraft control server: {e}");
+                            (None, None)
+                        }
+                    }
                 }
                 Err(e) => {
                     log::warn!("Could not bind PhotoCraft control server: {e}");
-                    None
+                    (None, None)
                 }
             };
             if let Some(rx) = control_rx {
@@ -1580,6 +1588,7 @@ fn android_main(android_app: AndroidApp) {
                 persist_last: None,
                 focus_lost_flush: false,
                 _mcp,
+                _control_server,
             }))
         }),
     );

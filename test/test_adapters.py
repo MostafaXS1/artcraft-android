@@ -370,13 +370,15 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("bool use_pty = is_terminal ||", shim_c)
 
     def test_photocraft_wires_craft_files_and_app_theme(self):
-        """Ensure PhotoCraft adapter wires craft::host::Files and AppTheme (not wasm FileDialog / ThemeKind)."""
+        """Ensure PhotoCraft adapter wires craft::host::Files, AppTheme, and craft::automation server."""
         cargo = (ROOT / "adapters" / "photocraft" / "Cargo.toml").read_text()
-        self.assertIn('craft = { workspace = true, features = ["ui"] }', cargo)
+        self.assertIn('craft = { workspace = true, features = ["ui", "automation"] }', cargo)
         lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
         self.assertIn("impl Files for SafFiles", lib_rs)
         self.assertIn("files: Some(Arc::new(SafFiles", lib_rs)
         self.assertIn("AppTheme::pro_light()", lib_rs)
+        self.assertIn("craft::automation::server::serve(", lib_rs)
+        self.assertNotIn("mod control_server;", lib_rs)
         self.assertNotIn("FileDialogRequest", lib_rs)
         self.assertNotIn("ThemeKind", lib_rs)
 

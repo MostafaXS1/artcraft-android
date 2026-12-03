@@ -1038,7 +1038,7 @@ impl<T: 'static> EventLoop<T> {
                             self.window_target(),
                         );
                     }
-                    if device_kind::primary_button_on_cancel(&mut self.primary_pointer_down) {
+                    if device_kind::button_on_release_event(&mut self.primary_pointer_down) {
                         callback(
                             event::Event::WindowEvent {
                                 window_id,
