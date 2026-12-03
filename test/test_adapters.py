@@ -372,13 +372,16 @@ class TestAdapters(unittest.TestCase):
     def test_photocraft_wires_craft_files_and_app_theme(self):
         """Ensure PhotoCraft adapter wires craft::host::Files, AppTheme, and craft::automation server."""
         cargo = (ROOT / "adapters" / "photocraft" / "Cargo.toml").read_text()
-        self.assertIn('craft = { workspace = true, features = ["ui", "automation"] }', cargo)
+        self.assertIn('craft = { workspace = true, features = ["ui", "automation", "settings"] }', cargo)
         lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
         self.assertIn("impl Files for SafFiles", lib_rs)
         self.assertIn("files: Some(Arc::new(SafFiles", lib_rs)
+        self.assertIn("SettingsStore::open_with(", lib_rs)
         self.assertIn("AppTheme::pro_light()", lib_rs)
         self.assertIn("craft::automation::server::serve(", lib_rs)
         self.assertNotIn("mod control_server;", lib_rs)
+        self.assertNotIn("load_prefs:", lib_rs)
+        self.assertNotIn("save_prefs:", lib_rs)
         self.assertNotIn("FileDialogRequest", lib_rs)
         self.assertNotIn("ThemeKind", lib_rs)
 

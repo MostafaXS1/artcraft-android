@@ -14,6 +14,7 @@ use photocraft_doc::Document;
 use photocraft_engine::Session;
 use photocraft_format::RecoveryStore;
 use craft::host::{FileError, Files, PendingPick, PickId, PickKind, PickRequest, Picked, WriteIntent};
+use eframe::App as _;
 use photocraft_ui_egui::{Inbox, PhotocraftApp, Recoverable, Services};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -635,8 +636,6 @@ fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: Pat
     let write_new_bridge = bridge.clone_for_services();
     let files_bridge = bridge.clone_for_services();
     let save_bridge = bridge.clone_for_services();
-    let prefs_bridge = bridge.clone_for_services();
-    let load_prefs_path = prefs_path.clone();
 
     let app_dir = prefs_path.parent().map(Path::to_path_buf);
     let recovery_dir = app_dir.as_ref().map(|p| p.join("recovery"));
@@ -733,14 +732,9 @@ fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: Pat
                 Err("Failed to open URL".to_owned())
             }
         })),
-        load_prefs: Some(Box::new(move || fs::read_to_string(&load_prefs_path).ok())),
-        save_prefs: Some(Box::new(move |text: &str| {
-            write_mobile(
-                &prefs_bridge,
-                &prefs_path.to_string_lossy(),
-                text.as_bytes(),
-            )
-        })),
+        settings: Some(craft::settings::SettingsStore::open_with(
+            photocraft_engine::prefs::store_options(prefs_path.parent()),
+        )),
         encode_png: Some(Box::new(|w, h, rgba| {
             let img = Image::from_u8(w, h, ChannelLayout::Rgba, rgba.to_vec())
                 .map_err(|e| e.to_string())?;
@@ -1040,7 +1034,7 @@ fn ime_events(edit: &(usize, String, bool)) -> Vec<egui::Event> {
 }
 
 struct PhotoCraftAndroidApp {
-    inner: PhotocraftApp,
+    inner: Box<PhotocraftApp>,
     bridge: AndroidFileBridge,
     picker: Arc<PickerState>,
     ime_text: String,
@@ -1510,7 +1504,8 @@ fn android_main(android_app: AndroidApp) {
                 photocraft_ui_egui::theme::AppTheme::pro()
             };
             PhotocraftApp::setup_context(&cc.egui_ctx, initial_theme);
-            let mut app = PhotocraftApp::new(
+            let mut app = PhotocraftApp::with_context(
+                cc.egui_ctx.clone(),
                 Session::new(),
                 services(
                     app_bridge.clone_for_services(),
