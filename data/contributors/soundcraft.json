@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/soundcraft",
   "branch": "main",
-  "head": "a67a0632809021f7745cd20ddfb0ef1389759717",
-  "head_date": "2026-12-01T10:39:13Z",
-  "commits": 1801,
+  "head": "7f9e5e71ea89a20d23b839b12446a710dc7398cf",
+  "head_date": "2026-12-03T14:40:17Z",
+  "commits": 1811,
   "unattributed_commits": 18,
   "contributors": [
     {
@@ -51,13 +51,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 19,
-      "commits": 117,
-      "lines_added": 14480,
-      "lines_deleted": 993,
+      "commits": 120,
+      "lines_added": 15027,
+      "lines_deleted": 994,
       "binary_added": 1,
       "binary_deleted": 0,
       "first_commit": "2026-11-02T17:23:48Z",
-      "last_commit": "2026-12-01T10:39:13Z"
+      "last_commit": "2026-12-03T14:40:17Z"
     },
     {
       "login": "grovebit",
@@ -229,6 +229,19 @@
       "last_commit": "2026-10-29T12:10:58Z"
     },
     {
+      "login": "JonRC",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 10,
+      "commits": 16,
+      "lines_added": 1226,
+      "lines_deleted": 134,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-02T15:02:39Z",
+      "last_commit": "2026-11-28T09:31:14Z"
+    },
+    {
       "login": "ashokram-si",
       "people_entry": true,
       "github_name": null,
@@ -279,19 +292,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-05T05:37:18Z",
       "last_commit": "2026-11-14T14:55:41Z"
-    },
-    {
-      "login": "JonRC",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 9,
-      "commits": 9,
-      "lines_added": 748,
-      "lines_deleted": 107,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-02T15:34:32Z",
-      "last_commit": "2026-11-28T09:31:14Z"
     },
     {
       "login": "kahache",
@@ -916,6 +916,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-23T16:15:56Z",
       "last_commit": "2026-11-28T22:40:00Z"
+    },
+    {
+      "login": "alehel",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 547,
+      "lines_deleted": 1,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-03T14:40:17Z",
+      "last_commit": "2026-12-03T14:40:17Z"
     },
     {
       "login": "alexandrucaraus",

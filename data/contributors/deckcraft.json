@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "577ada30b42881c7d296c7792893f0199c61dbc2",
-  "head_date": "2026-12-03T01:05:32Z",
-  "commits": 2811,
+  "head": "c405f4005f61c3f914d9abedd8eb870f5de6a92c",
+  "head_date": "2026-12-03T15:02:40Z",
+  "commits": 2813,
   "unattributed_commits": 68,
   "contributors": [
     {
@@ -489,6 +489,19 @@
       "last_commit": "2026-10-23T21:21:03Z"
     },
     {
+      "login": "gmrmad1",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 5,
+      "commits": 7,
+      "lines_added": 585,
+      "lines_deleted": 45,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-15T09:07:52Z",
+      "last_commit": "2026-12-03T14:39:21Z"
+    },
+    {
       "login": "midasmatterhorn",
       "people_entry": false,
       "github_name": null,
@@ -539,19 +552,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-20T17:46:15Z",
       "last_commit": "2026-10-26T11:20:30Z"
-    },
-    {
-      "login": "gmrmad1",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 4,
-      "commits": 6,
-      "lines_added": 232,
-      "lines_deleted": 31,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-15T09:07:52Z",
-      "last_commit": "2026-11-23T22:45:43Z"
     },
     {
       "login": "isaac-levine",
@@ -944,6 +944,19 @@
       "last_commit": "2026-11-05T03:51:29Z"
     },
     {
+      "login": "ZIDAN44",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 2,
+      "commits": 2,
+      "lines_added": 163,
+      "lines_deleted": 7,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-16T09:22:24Z",
+      "last_commit": "2026-12-03T15:02:40Z"
+    },
+    {
       "login": "alexeyvolkoff",
       "people_entry": false,
       "github_name": null,
@@ -1319,19 +1332,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-22T08:42:30Z",
       "last_commit": "2026-10-22T08:42:30Z"
-    },
-    {
-      "login": "ZIDAN44",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 1,
-      "commits": 1,
-      "lines_added": 90,
-      "lines_deleted": 7,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-16T09:22:24Z",
-      "last_commit": "2026-11-16T09:22:24Z"
     }
   ],
   "models": [
