@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.7.4 — 2026-12-06
+
+**Fixed**: PDFCraft settings not persisting across restarts, ignoring Android system light/dark mode, lagging when idle due to eager system-font loading, and missing Cyrillic UI fallback glyphs
+**Fixed**: PDFCraft Search bar (and CADCraft command line) failing to reopen the Android soft keyboard when tapped after dismissing it
+**Fixed**: GridCraft first Save after opening a file opening "Save As" instead of overwriting the opened file
+**Fixed**: `ArtCraftIme.wake()` failing JNI native method lookup (`No implementation found`) across apps
+**Fixed**: WordCraft updated to v0.20.1 (`craft::ui` + `rfd`) with responsive narrow-window Export/Backstage layout, hidden desktop-only file browser button, and DeX window `X` close-button save confirmation prompt
+**Fixed**: DeckCraft not discovering Android system and user fonts
+**Fixed**: EffectCraft Effects and Animation Presets not applying on touchscreens (tapping an already-selected row now applies it)
+
+---
+
 ## v0.7.3 — 2026-12-03
 
 **Added**: Interface scale selector (`File` > `Options` > `Interface size`) in GridCraft
