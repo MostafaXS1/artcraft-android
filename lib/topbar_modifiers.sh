@@ -196,6 +196,23 @@ if app == "photocraft":
             fields_rs.write_text(ftext.replace(target, repl, 1), encoding="utf-8")
             print(f"  Added Topbar Buttons settings under Preferences > Workspace in {title}")
 
+    custom_rows_rs = ui_egui_src / "prefs" / "prefs_ui" / "custom_rows.rs"
+    if custom_rows_rs.is_file():
+        ctext = custom_rows_rs.read_text(encoding="utf-8")
+        ctarget = "    fn page(&mut self, ui: &mut egui::Ui, page: &str, draft: &mut SettingsDraft) -> bool {\n"
+        crepl = (
+            ctarget
+            + '        if page == "workspace" {\n'
+            + "            ui.add_space(6.0);\n"
+            + '            Section::new("Topbar Buttons").initially_open(true).show(ui, |ui, _| {\n'
+            + "                crate::topbar_modifiers::settings_ui(ui);\n"
+            + "            });\n"
+            + "        }\n"
+        )
+        if ctarget in ctext and "topbar_modifiers::settings_ui" not in ctext:
+            custom_rows_rs.write_text(ctext.replace(ctarget, crepl, 1), encoding="utf-8")
+            print(f"  Added Topbar Buttons settings under Preferences > Workspace (v0.24+) in {title}")
+
 elif app == "vectorcraft":
     bar_rs = ui_egui_src / "menus" / "bar.rs"
     if bar_rs.is_file():
