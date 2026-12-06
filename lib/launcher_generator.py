@@ -972,7 +972,7 @@ pub fn load_wordcraft_user_fonts(app: &AndroidApp) {
 }
 
 pub fn saf_new_state() -> Arc<SafState> {
-    init_wordcraft_font_store();
+    wordcraft_engine::packs::use_font_store(true);
     Arc::new(SafState::default())
 }
 
@@ -2317,7 +2317,7 @@ else:
 control_tx_def = ""
 control_init = ""
 ctx_store = ""
-if app in ("cadcraft", "deckcraft", "designcraft", "lightcraft", "soundcraft") or (app == "wordcraft" and "ControlRequest" in ui_text and "with_control" in ui_text):
+if app in ("cadcraft", "deckcraft", "designcraft", "lightcraft", "soundcraft") or (app == "wordcraft" and bool(re.search(r"pub (?:use .*::|struct )ControlRequest\b", ui_text))):
     control_tx_def = f"""pub static CONTROL_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<{ui_ident}::ControlRequest>>> = std::sync::Mutex::new(None);
 pub static EGUI_CTX: std::sync::Mutex<Option<egui::Context>> = std::sync::Mutex::new(None);
 
@@ -2650,7 +2650,7 @@ icon = "@mipmap/ic_launcher"
         imports.append("use " + ui_ident + "::{" + ", ".join([app_type] + services_syms) + "};")
     else:
         imports.append(f"use {ui_ident}::{app_type};")
-    if app in ("cadcraft", "wordcraft", "deckcraft", "designcraft", "gridcraft", "lightcraft", "soundcraft"):
+    if app in ("cadcraft", "deckcraft", "designcraft", "gridcraft", "lightcraft", "soundcraft") or (app == "wordcraft" and bool(re.search(r"pub (?:use .*::|struct )ControlRequest\b", ui_text))):
         imports.append(f"use {ui_ident}::ControlRequest;")
     use_block = "\n".join(imports)
     saf_block = ""
@@ -4527,7 +4527,7 @@ let make: MakeServer = Arc::new(move || {
     default_make = '''    let make: MakeServer = Arc::new(move || {
         Box::new(DefaultMcpServer::new(app_name.clone(), app_version.clone()))
     });'''
-    if app in suites and (app != "wordcraft" or ("ControlRequest" in ui_text and "with_control" in ui_text)):
+    if app in suites and (app != "wordcraft" or bool(re.search(r"pub (?:use .*::|struct )ControlRequest\b", ui_text))):
         mcp_code = mcp_code.replace(default_make, suites[app].strip())
     (staging_dir / "src" / "mcp_http.rs").write_text(mcp_code)
     # The custom IME bridge is removed to allow egui native IME. Do not copy ime_bridge.rs
