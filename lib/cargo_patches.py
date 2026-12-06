@@ -559,6 +559,51 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             except Exception:
                 pass
 
+        # 4. Trigger canvas context menu on touch long-press (cancelling any in-progress stroke).
+        for tool_host_rs in base.glob("craft-libs-*/**/canvas/tool_host.rs"):
+            try:
+                tool_host_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = tool_host_rs.read_text()
+                old_held = """            PressPhase::Down { start, .. } => {
+                self.state.spent = false;
+                self.begin(press_pointer(start, start.origin, start.time, press, self.kind));
+                self.every_move(start, press);
+            }
+            PressPhase::Held { start, .. } => {
+                self.every_move(start, press);
+            }"""
+                new_held = """            PressPhase::Down { start, .. } => {
+                if start.button == PointerButton::Primary && self.ctx.input(|i| i.any_touches()) {
+                    self.ctx.request_repaint_after(std::time::Duration::from_millis(520));
+                }
+                self.state.spent = false;
+                self.begin(press_pointer(start, start.origin, start.time, press, self.kind));
+                self.every_move(start, press);
+            }
+            PressPhase::Held { start, .. } => {
+                if !self.state.spent
+                    && start.button == PointerButton::Primary
+                    && self.time - start.time >= 0.5
+                    && self.ctx.input(|i| i.any_touches())
+                {
+                    self.cancel(CancelReason::HostChanged);
+                    self.state.spent = true;
+                    self.response.context = Some(ContextRequest {
+                        at: start.origin,
+                        mods: press.mods,
+                        momentary: self.momentary,
+                        source: ContextSource::Pointer,
+                    });
+                } else {
+                    self.every_move(start, press);
+                }
+            }"""
+                if old_held in text:
+                    tool_host_rs.write_text(text.replace(old_held, new_held, 1))
+                    print(f"  -> patched craft-ui-canvas touch long-press context menu in {tool_host_rs}")
+            except Exception:
+                pass
+
 
 def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
     """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support."""

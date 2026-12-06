@@ -424,9 +424,11 @@ class TestAdapters(unittest.TestCase):
             scroll_rs = checkout / "crates" / "ui-contract" / "src" / "contract" / "body" / "scroll.rs"
             targets_rs = checkout / "crates" / "ui-panels" / "src" / "docking" / "targets.rs"
             divider_rs = checkout / "crates" / "ui-panels" / "src" / "docking" / "divider.rs"
+            tool_host_rs = checkout / "crates" / "ui-canvas" / "src" / "canvas" / "tool_host.rs"
             popup_rs.parent.mkdir(parents=True)
             scroll_rs.parent.mkdir(parents=True)
             targets_rs.parent.mkdir(parents=True)
+            tool_host_rs.parent.mkdir(parents=True)
             popup_rs.write_text("let p = ContainerProps::new().scroll(Scroll::vertical().strips());\n")
             scroll_rs.write_text(
                 "        if let Some(range) = core.scroll_moved(SCROLL_Y) {\n"
@@ -435,12 +437,23 @@ class TestAdapters(unittest.TestCase):
             )
             targets_rs.write_text("            reach: size.hit.target,\n")
             divider_rs.write_text("        divider.bar = divider.bar.intersect(rect);\n")
+            tool_host_rs.write_text(
+                "            PressPhase::Down { start, .. } => {\n"
+                "                self.state.spent = false;\n"
+                "                self.begin(press_pointer(start, start.origin, start.time, press, self.kind));\n"
+                "                self.every_move(start, press);\n"
+                "            }\n"
+                "            PressPhase::Held { start, .. } => {\n"
+                "                self.every_move(start, press);\n"
+                "            }\n"
+            )
             cargo_patches.patch_craft_libs(cargo_home=base)
             self.assertIn(".scroll(Scroll::vertical())", popup_rs.read_text())
             self.assertNotIn(".strips()", popup_rs.read_text())
             self.assertIn("props.surface == SurfaceKind::Popup", scroll_rs.read_text())
             self.assertIn("reach: size.hit.target.max(24.0),", targets_rs.read_text())
             self.assertNotIn("divider.bar.intersect(rect)", divider_rs.read_text())
+            self.assertIn("self.response.context = Some(ContextRequest", tool_host_rs.read_text())
 
 if __name__ == "__main__":
     unittest.main()

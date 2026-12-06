@@ -5,6 +5,8 @@
 **Fixed**: Backported scrollable context menu behavior for `craft::ui` apps (restored standard vertical scrollbars instead of hover-only scroll strips and enabled touch drag-to-scroll inside popup menus)
 **Fixed**: Coiman IDE terminal failing with `coiman-*.pty.sh: No such file or directory` due to literal quotes in the generated `pty_script`/`fifo` path
 **Fixed**: Sidebar and panel divider resizing on touchscreens by widening divider grab reach and removing half-bar edge clipping in `craft::ui`
+**Fixed**: Long-press right-click on the canvas with brush/drawing tools in `craft::ui` apps (cancels the pending dab and opens the canvas context/brush menu)
+**Fixed**: Restored Topbar Buttons settings under Preferences > Workspace in PhotoCraft v0.24+
 
 ---
 
