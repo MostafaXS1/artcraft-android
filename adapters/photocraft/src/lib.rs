@@ -12,27 +12,40 @@ use jni::{
 use photocraft_codecs::{ChannelLayout, EncodeOptions, Image};
 use photocraft_doc::Document;
 use photocraft_engine::Session;
+use photocraft_format::RecoveryStore;
 use photocraft_ui_egui::{
-    FileDialogAnswer, FileDialogReply, FileDialogRequest, Inbox, PhotocraftApp, Services,
+    FileDialogAnswer, FileDialogReply, FileDialogRequest, Inbox, PhotocraftApp, Recoverable,
+    Services,
 };
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 // Shared with the generated launchers: brings the device's own system fonts into the egui fallback
 // chain and makes them visible to the app's own font scanners (see templates/android/system_fonts.rs).
 mod system_fonts;
+mod gpu_fallback;
+mod mcp_http;
+mod mobile_text_bar;
+mod touch_gestures;
+mod control_server;
 
-// Shared with the generated launchers: turns Android's soft keyboard into egui IME events (see
-// templates/android/ime_bridge.rs). The `mod ime_bridge;` marker also keeps the vendored
-// android-activity, which forwards show/hide to this Activity's imeShow/imeHide, in step.
-mod ime_bridge;
+pub static CONTROL_INFO: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
 
 /// Emitted at startup so a device log (and the packaged `.so` strings) can confirm this shell —
 /// including the Android modifier-key fix and immersive fullscreen — is the one that is running.
 const ANDROID_SHELL_MARKER: &str = "ARTCRAFT_PHOTOCRAFT_ANDROID_SHELL_V2_MODIFIERS_FULLSCREEN";
+
+/// Cleared when the app shuts down, so a background watcher stops talking to the Activity.
+///
+/// Android releases the Activity's Java object as soon as the native thread returns, so a
+/// watcher that kept asking it for files after that would call into a dead object. The flag is
+/// cleared when the app is dropped, which happens before the native thread returns.
+static ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 struct AndroidFileBridge {
     app: AndroidApp,
@@ -147,6 +160,35 @@ impl AndroidFileBridge {
             .map_err(|e| e.to_string())
     }
 
+    /// How many files the system (or a drop) handed us that the shell has not opened yet.
+    /// Asked without taking anything off the queue, so the frame that opens the file still
+    /// finds it there. The watcher's thread uses it to wake an idle app.
+    fn intent_pending(&self) -> Result<usize, String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<usize> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it
+                // without taking ownership or attempting to delete the reference.
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                let value = match env.call_method(
+                    &*activity,
+                    jni_str!("intentPending"),
+                    jni_sig!("()I"),
+                    &[],
+                ) {
+                    Ok(value) => value.i()?,
+                    Err(error) => {
+                        // A missing `intentPending` leaves a pending NoSuchMethodError on the shared
+                        // JNI thread (which the SAF bridge also uses); clear it before returning.
+                        env.exception_clear();
+                        return Err(error);
+                    }
+                };
+                Ok(value.max(0) as usize)
+            })
+            .map_err(|e| e.to_string())
+    }
+
     fn files_dir(&self) -> Result<PathBuf, String> {
         self.vm
             .attach_current_thread(|env| -> jni::errors::Result<PathBuf> {
@@ -194,6 +236,80 @@ impl AndroidFileBridge {
             })
             .map_err(|e| e.to_string())
     }
+
+    pub fn request_folder(&self, id: u64) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("pcRequestFolder"),
+                    jni_sig!("(J)V"),
+                    &[JValue::Long(id as i64)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Ask for one or more font files (File › Add Font File…).
+    pub fn request_font_files(&self, id: u64, multiple: bool) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("pcRequestFontFiles"),
+                    jni_sig!("(JZ)V"),
+                    &[JValue::Long(id as i64), JValue::Bool(multiple)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Ask for a folder of fonts (File › Add Font Folder…).
+    pub fn request_font_folder(&self, id: u64) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("pcRequestFontFolder"),
+                    jni_sig!("(J)V"),
+                    &[JValue::Long(id as i64)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// The next finished font import, as the JSON the Activity queued.
+    pub fn poll_fonts(&self) -> Result<Option<String>, String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                let value = env
+                    .call_method(
+                        &*activity,
+                        jni_str!("pcPollFonts"),
+                        jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )?
+                    .l()?;
+                if value.is_null() {
+                    return Ok(None);
+                }
+                let value = JString::cast_local(env, value)?;
+                let value: String = value.try_to_string(env)?;
+                Ok(Some(value))
+            })
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Default)]
@@ -231,10 +347,11 @@ impl PickerState {
                 bridge.request_save(id, &name)
             }
             FileDialogRequest::Folder { .. } => {
-                reply.send(Some(FileDialogAnswer::Unavailable(
-                    "Choosing folders is not supported by this Android file picker yet. Use Open or Save As for individual files.".into(),
-                )));
-                return;
+                self.replies
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(id, reply);
+                bridge.request_folder(id)
             }
         };
         if let Err(error) = launch_result {
@@ -307,6 +424,10 @@ impl PickerState {
                     .get("path")
                     .and_then(serde_json::Value::as_str)
                     .map(|path| FileDialogAnswer::SaveTo(path.to_owned())),
+                "ok" if kind == "folder" => value
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|path| FileDialogAnswer::FolderTo(path.to_owned())),
                 _ => Some(FileDialogAnswer::Unavailable(
                     value
                         .get("message")
@@ -317,6 +438,9 @@ impl PickerState {
             };
             reply.send(answer);
             ctx.request_repaint();
+        }
+        if !self.replies.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
     }
 }
@@ -346,10 +470,28 @@ fn write_mobile(bridge: &AndroidFileBridge, path: &str, bytes: &[u8]) -> Result<
         ));
     }
     match bridge.commit_if_mapped(path)? {
-        state if state == "NONE" || state == "OK" => Ok(()),
-        state if state.starts_with("ERROR:") => Err(state.trim_start_matches("ERROR:").to_owned()),
+        state if state == "NONE" => {
+            log::debug!("File {path} written to internal/private storage (unmapped)");
+            Ok(())
+        }
+        state if state == "OK" => {
+            log::info!("Successfully committed SAF document for {path} ({} bytes)", bytes.len());
+            Ok(())
+        }
+        state if state.starts_with("ERROR:") => {
+            let msg = state.trim_start_matches("ERROR:").trim();
+            log::error!("Failed to commit SAF document for {path}: {msg}");
+            Err(msg.to_owned())
+        }
         state => Err(format!("Unexpected Android save result: {state}")),
     }
+}
+
+type SharedRecovery = Rc<RefCell<Option<RecoveryStore>>>;
+
+fn with_store<R>(store: &SharedRecovery, f: impl FnOnce(&mut RecoveryStore) -> R) -> Result<R, String> {
+    let mut slot = store.try_borrow_mut().map_err(|_| "crash recovery is busy".to_string())?;
+    Ok(f(slot.as_mut().ok_or("no config directory")?))
 }
 
 fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: PathBuf, inbox: Inbox) -> Services {
@@ -357,13 +499,21 @@ fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: Pat
     let save_bridge = bridge.clone_for_services();
     let prefs_bridge = bridge.clone_for_services();
     let load_prefs_path = prefs_path.clone();
+
+    let app_dir = prefs_path.parent().map(Path::to_path_buf);
+    let recovery_dir = app_dir.as_ref().map(|p| p.join("recovery"));
+    let presets_dir = app_dir.map(|p| p.join("Presets"));
+    let recover_dir = recovery_dir.clone();
+    let store: SharedRecovery = Rc::new(RefCell::new(recovery_dir.map(RecoveryStore::new)));
+    let (s1, s2, s4, s5) = (store.clone(), store.clone(), store.clone(), store.clone());
+
     Services {
         // Files the system asked us to open (ACTION_VIEW/ACTION_SEND) are queued here and drained
         // by the app's own per-frame inbox, exactly like a document chosen in the picker.
         inbox: Some(inbox),
         import: Some(Box::new(
-            |name: &str, bytes: &[u8], max_svg_group_depth: usize| {
-                photocraft_io::import_with_svg_group_depth(name, bytes, max_svg_group_depth)
+            |name: &str, bytes: &[u8], opts: &photocraft_io::ImportOptions| {
+                photocraft_io::import_with_options(name, bytes, opts)
                     .map(|r| (r.document, r.warnings))
                     .map_err(|e| e.to_string())
             },
@@ -430,6 +580,14 @@ fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: Pat
         write: Some(Box::new(move |path: &str, bytes: &[u8]| {
             write_mobile(&write_bridge, path, bytes)
         })),
+        system_theme: Some(Box::new(|_ctx| egui_winit::system_theme::system_theme())),
+        open_url: Some(Box::new(|url: &str| {
+            if egui_winit::open_url::open_url(url) {
+                Ok(())
+            } else {
+                Err("Failed to open URL".to_owned())
+            }
+        })),
         load_prefs: Some(Box::new(move || fs::read_to_string(&load_prefs_path).ok())),
         save_prefs: Some(Box::new(move |text: &str| {
             write_mobile(
@@ -448,6 +606,30 @@ fn services(bridge: AndroidFileBridge, picker: Arc<PickerState>, prefs_path: Pat
             )
             .map_err(|e| e.to_string())
         })),
+        autosave: Some(Box::new(move |doc: &Arc<Document>, revision: u64, path: Option<&str>| {
+            with_store(&s1, |s| s.autosave_checked(doc, revision, path.map(str::to_string)))?
+        })),
+        autosave_results: Some(Box::new(move || with_store(&s4, RecoveryStore::take_completed).unwrap_or_default())),
+        flush_autosaves: Some(Box::new(move || with_store(&s5, RecoveryStore::flush).unwrap_or_default())),
+        discard_autosave: Some(Box::new(move |id: u64| {
+            let _ = with_store(&s2, |s| s.discard(id));
+        })),
+        recover: Some(Box::new(move || {
+            let Some(dir) = recover_dir.as_ref() else { return Vec::new() };
+            photocraft_format::list_recovery(dir)
+                .into_iter()
+                .map(|e| Recoverable {
+                    key: e.info.key.clone(),
+                    name: e.info.document_name.clone(),
+                    path: e.info.original_path.clone(),
+                    load: Box::new(move || photocraft_format::recover(&e).map_err(|e| e.to_string())),
+                })
+                .collect()
+        })),
+        adopt_autosave: Some(Box::new(move |id: u64, key: &str| {
+            let _ = with_store(&store, |s| s.adopt(id, key));
+        })),
+        preset_store: presets_dir.map(photocraft_engine::preset_store::open_dir_async),
         ..Services::default()
     }
 }
@@ -476,6 +658,14 @@ fn apply_android_modifiers(state: &mut egui::Modifiers, raw: &mut egui::RawInput
     let mut kept: Vec<egui::Event> = Vec::with_capacity(raw.events.len());
     for mut event in raw.events.drain(..) {
         match &mut event {
+            egui::Event::ModifiersChanged(m) => {
+                state.shift = m.shift;
+                state.ctrl = m.ctrl;
+                state.alt = m.alt;
+                state.mac_cmd = m.mac_cmd;
+                state.command = m.command || m.ctrl;
+                kept.push(event);
+            }
             egui::Event::Key {
                 key,
                 physical_key,
@@ -492,15 +682,28 @@ fn apply_android_modifiers(state: &mut egui::Modifiers, raw: &mut egui::RawInput
                 }
                 state.mac_cmd = false;
                 state.command = state.ctrl;
-                *modifiers = *state;
+                if matches!(*key, egui::Key::Backspace | egui::Key::Delete) {
+                    *modifiers = egui::Modifiers::default();
+                } else {
+                    modifiers.shift |= state.shift;
+                    modifiers.ctrl |= state.ctrl;
+                    modifiers.alt |= state.alt;
+                    modifiers.command |= state.command;
+                }
                 kept.push(event);
             }
             egui::Event::PointerButton { modifiers, .. } => {
-                *modifiers = *state;
+                modifiers.shift |= state.shift;
+                modifiers.ctrl |= state.ctrl;
+                modifiers.alt |= state.alt;
+                modifiers.command |= state.command;
                 kept.push(event);
             }
             egui::Event::MouseWheel { modifiers, .. } => {
-                *modifiers = *state;
+                modifiers.shift |= state.shift;
+                modifiers.ctrl |= state.ctrl;
+                modifiers.alt |= state.alt;
+                modifiers.command |= state.command;
                 kept.push(event);
             }
             egui::Event::Text(_) if state.ctrl || state.command || state.mac_cmd => {
@@ -521,12 +724,183 @@ fn apply_android_modifiers(state: &mut egui::Modifiers, raw: &mut egui::RawInput
     }
 }
 
+/// Read the Android system clipboard's text (empty when there is none).
+fn android_clipboard_get(app: &AndroidApp) -> String {
+    let app = app.clone();
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) };
+    let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+        let service = JObject::from(env.new_string("clipboard")?);
+        let manager = env
+            .call_method(
+                &*activity,
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                &[JValue::Object(&service)],
+            )?
+            .l()?;
+        if manager.is_null() {
+            return Ok(String::new());
+        }
+        let clip = env
+            .call_method(
+                &manager,
+                jni_str!("getPrimaryClip"),
+                jni_sig!("()Landroid/content/ClipData;"),
+                &[],
+            )?
+            .l()?;
+        if clip.is_null() {
+            return Ok(String::new());
+        }
+        let count = env
+            .call_method(&clip, jni_str!("getItemCount"), jni_sig!("()I"), &[])?
+            .i()?;
+        if count <= 0 {
+            return Ok(String::new());
+        }
+        let item = env
+            .call_method(
+                &clip,
+                jni_str!("getItemAt"),
+                jni_sig!("(I)Landroid/content/ClipData$Item;"),
+                &[JValue::Int(0)],
+            )?
+            .l()?;
+        if item.is_null() {
+            return Ok(String::new());
+        }
+        let text = env
+            .call_method(
+                &item,
+                jni_str!("getText"),
+                jni_sig!("()Ljava/lang/CharSequence;"),
+                &[],
+            )?
+            .l()?;
+        let text = if !text.is_null() {
+            text
+        } else {
+            env.call_method(
+                &item,
+                jni_str!("coerceToText"),
+                jni_sig!("(Landroid/content/Context;)Ljava/lang/CharSequence;"),
+                &[JValue::Object(&*activity)],
+            )?
+            .l()?
+        };
+        if text.is_null() {
+            return Ok(String::new());
+        }
+        let text = env
+            .call_method(
+                &text,
+                jni_str!("toString"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        if text.is_null() {
+            return Ok(String::new());
+        }
+        let text = JString::cast_local(env, text)?;
+        Ok(text.try_to_string(env)?)
+    });
+    result.unwrap_or_else(|error| {
+        log::error!("Could not read the Android clipboard: {error}");
+        String::new()
+    })
+}
+
+/// Write text to the Android system clipboard (`ClipboardManager`).
+fn android_clipboard_set(app: &AndroidApp, text: &str) {
+    let app = app.clone();
+    let text = text.to_owned();
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) };
+    let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+        let service = JObject::from(env.new_string("clipboard")?);
+        let manager = env
+            .call_method(
+                &*activity,
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                &[JValue::Object(&service)],
+            )?
+            .l()?;
+        if manager.is_null() {
+            return Ok(());
+        }
+        let text_obj = JObject::from(env.new_string(&text)?);
+        let label = JObject::from(env.new_string("egui")?);
+        let clip = env
+            .call_static_method(
+                jni_str!("android/content/ClipData"),
+                jni_str!("newPlainText"),
+                jni_sig!("(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"),
+                &[JValue::Object(&label), JValue::Object(&text_obj)],
+            )?
+            .l()?;
+        if clip.is_null() {
+            return Ok(());
+        }
+        env.call_method(
+            &manager,
+            jni_str!("setPrimaryClip"),
+            jni_sig!("(Landroid/content/ClipData;)V"),
+            &[JValue::Object(&clip)],
+        )?;
+        Ok(())
+    });
+    if let Err(error) = result {
+        log::error!("Could not write the Android clipboard: {error}");
+    }
+}
+
+
+#[allow(dead_code)]
+/// Diff keyboard text into the edit egui understands.
+fn ime_diff(prev: &str, now: &str) -> (usize, String, bool) {
+    let common = prev.chars().zip(now.chars()).take_while(|(a, b)| a == b).count();
+    let backspaces = prev.chars().count() - common;
+    let added: String = now.chars().skip(common).collect();
+    let enter = added.contains('\n');
+    let insert: String = added.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+    (backspaces, insert, enter)
+}
+
+#[allow(dead_code)]
+fn ime_events(edit: &(usize, String, bool)) -> Vec<egui::Event> {
+    let (backspaces, insert, enter) = edit.clone();
+    let key = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut out: Vec<egui::Event> = Vec::with_capacity(backspaces + 2);
+    for _ in 0..backspaces {
+        out.push(key(egui::Key::Backspace));
+    }
+    if !insert.is_empty() {
+        out.push(egui::Event::Text(insert));
+    }
+    if enter {
+        out.push(key(egui::Key::Enter));
+    }
+    out
+}
 
 struct PhotoCraftAndroidApp {
     inner: PhotocraftApp,
     bridge: AndroidFileBridge,
     picker: Arc<PickerState>,
-    ime: ime_bridge::ime::ImeBridge,
+    ime_text: String,
+    ime_stale: Option<String>,
+    editing: bool,
     modifiers: egui::Modifiers,
     // Files the system asked us to open are staged by the Activity; this is the shared queue the
     // app's own inbox drains. `intent_warmup` skips the first couple of frames so the app has
@@ -537,11 +911,44 @@ struct PhotoCraftAndroidApp {
     // when the one-time orphan sweep of the directory is due.
     staged_seen: Vec<String>,
     staged_sweep_at: Option<std::time::Instant>,
+    persist_last: Option<std::time::Instant>,
+    focus_lost_flush: bool,
+    _mcp: Option<mcp_http::Endpoint>,
 }
 
 /// Read the files the system asked this app to open (an `ACTION_VIEW`/`ACTION_SEND` it is registered
 /// for) into the app's import inbox, exactly like a document chosen in the picker. Each staged path
 /// is read once; a launcher without the intent host stops the poll after one error.
+/// Watch for files the system (or another app's drop) handed the app while it was idle.
+///
+/// egui runs a frame only when something asks it to, so a file that arrives while the app sits
+/// untouched would wait in the Activity's queue until the user happened to touch the screen. The
+/// watcher asks the Activity how many files are waiting (without taking any of them) and asks
+/// egui for a repaint when there is one, so the file opens on its own. The file itself is still
+/// opened on the frame thread, in `drain_incoming`.
+fn watch_incoming(bridge: &AndroidFileBridge, ctx: &egui::Context) {
+    static WATCHER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if WATCHER.set(()).is_err() {
+        return;
+    }
+    let bridge = bridge.clone_for_services();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if !ALIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        match bridge.intent_pending() {
+            Ok(pending) if pending > 0 => ctx.request_repaint(),
+            Ok(_) => {}
+            Err(error) => {
+                log::info!("Launcher does not report incoming files: {error}");
+                break;
+            }
+        }
+    });
+}
+
 fn drain_incoming(bridge: &AndroidFileBridge, inbox: &Inbox, warmup: &mut i64) {
     if *warmup > 0 {
         *warmup -= 1;
@@ -652,34 +1059,227 @@ impl PhotoCraftAndroidApp {
         }
         self.staged_seen = current;
     }
+
+    fn persist_tick(&mut self) {
+        let now = std::time::Instant::now();
+        if self.persist_last.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        self.persist_last = Some(now);
+        self.inner.session.sync_preset_store();
+        if let Some(flush) = self.inner.services.flush_autosaves.as_mut() {
+            let _ = flush();
+        }
+    }
+
+    fn persist_now(&mut self) {
+        self.inner.flush_persistence();
+        if let Some(flush) = self.inner.services.flush_autosaves.as_mut() {
+            let _ = flush();
+        }
+    }
+
+    /// Poll android-activity's IME text and turn changes into egui events.
+    ///
+    /// winit opens the soft keyboard for a focused text field but drops GameActivity's text
+    /// events, so the shell drains the keyboard's own text state. While a field has focus the
+    /// buffer is polled every frame and a change becomes Backspace/Text/Enter events, the same
+    /// mechanism the upstream PhotoCraft Android port uses.
+    #[allow(dead_code)]
+    fn poll_ime(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // A focused egui field, or text the app edits on its canvas: the canvas asks for the
+        // keyboard through egui's IME output instead of focusing a field.
+        let editing = ctx.egui_wants_keyboard_input() || ctx.output(|o| o.ime.is_some());
+        if editing != self.editing && !(!editing && !ctx.input(|i| i.focused)) {
+            self.editing = editing;
+            if editing {
+                self.bridge.app.set_ime_editor_info(
+                    android_activity::input::InputType::TYPE_CLASS_TEXT
+                        | android_activity::input::InputType::TYPE_TEXT_FLAG_MULTI_LINE,
+                    android_activity::input::TextInputAction::None,
+                    android_activity::input::ImeOptions::IME_FLAG_NO_FULLSCREEN,
+                );
+                self.bridge.app.set_text_input_state(
+                    android_activity::input::TextInputState {
+                        text: String::new(),
+                        selection: android_activity::input::TextSpan {
+                            start: 0,
+                            end: 0,
+                        },
+                        compose_region: None,
+                    },
+                );
+                let old = std::mem::take(&mut self.ime_text);
+                self.ime_stale = if old.is_empty() { None } else { Some(old) };
+                self.bridge.app.show_soft_input(false);
+            } else {
+                self.bridge.app.hide_soft_input(false);
+            }
+        }
+        if self.editing {
+            // The user tapped in the text again or pressed a key: if Android's back key had
+            // dismissed the keyboard, bring it back. Escape is the back key itself.
+            let interacted = raw.events.iter().any(|event| match event {
+                egui::Event::PointerButton { pressed: true, .. } => true,
+                egui::Event::Key { key, pressed: true, .. } => *key != egui::Key::Escape,
+                _ => false,
+            });
+            if interacted {
+                self.bridge.app.show_soft_input(false);
+            }
+            let now = self.bridge.app.text_input_state().text;
+            if self.ime_stale.as_ref().is_some_and(|old| *old != now) {
+                self.ime_stale = None;
+            }
+            if now != self.ime_text && self.ime_stale.is_none() {
+                let prev = self.ime_text.clone();
+                self.ime_text = now.clone();
+                for event in ime_events(&ime_diff(&prev, &now)) {
+                    raw.events.push(event);
+                }
+            }
+            // GameActivity's text events don't wake the UI: keep a frame coming while typing.
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
+    }
+}
+
+impl Drop for PhotoCraftAndroidApp {
+    fn drop(&mut self) {
+        // The Activity is about to go: stop the watcher before the native thread returns.
+        ALIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl eframe::App for PhotoCraftAndroidApp {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.picker.poll(&self.bridge, ctx);
-        // Deliver any file the system asked us to open through the app's own inbox.
+        // Wake the app when a file the system handed us is waiting, then deliver it through the
+        // app's own inbox.
+        watch_incoming(&self.bridge, ctx);
         drain_incoming(&self.bridge, &self.intent_inbox, &mut self.intent_warmup);
         self.staged_prune_tick();
+        self.persist_tick();
+        // Sync appearance when system theme changes if set to Auto
+        if self.inner.session.prefs().interface.appearance_mode == photocraft_engine::prefs::AppearanceMode::Auto {
+            let is_light = egui_winit::system_theme::system_theme() == Some(egui::Theme::Light);
+            let target_kind = if is_light {
+                photocraft_ui_egui::theme::ThemeKind::ProLight
+            } else {
+                photocraft_ui_egui::theme::ThemeKind::Pro
+            };
+            if self.inner.ui.theme.is_dark() == is_light {
+                self.inner.set_theme(ctx, target_kind);
+            }
+        }
+        let is_phone = ctx.content_rect().width() < 600.0;
+        self.inner.compact_layout = is_phone;
         self.inner.logic(ctx, frame);
+        if self.focus_lost_flush {
+            self.focus_lost_flush = false;
+            self.persist_now();
+        }
+        if self.inner.session.has_jobs() || !self.inner.jobs.opens.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        gpu_fallback::mark_ok();
         system_fonts::install_system_fonts(ui.ctx());
         self.inner.ui(ui, _frame);
+        mobile_text_bar::show_text_bar(ui.ctx());
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        self.ime.poll(raw);
+        mobile_text_bar::process_raw_input(ctx, raw);
+        touch_gestures::process_raw_input(ctx, raw);
         apply_android_modifiers(&mut self.modifiers, raw);
+        photocraft_ui_egui::topbar_modifiers::apply_to_raw_input(&self.modifiers, raw);
+        // The Shift/Ctrl/Alt buttons stand in for the soft keyboard: with a hardware
+        // keyboard attached they are in the way.
+        photocraft_ui_egui::topbar_modifiers::set_hardware_keyboard_connected(
+            android_activity::hardware_keyboard_connected(),
+        );
+        if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
+            photocraft_ui_egui::prefs_ui::autosave_now(&mut self.inner);
+            self.focus_lost_flush = true;
+            self.persist_now();
+        }
         self.inner.raw_input_hook(ctx, raw);
     }
+
+    fn on_exit(&mut self) {
+        self.persist_now();
+        self.inner.on_exit();
+    }
+}
+
+/// Screen below 600 dpi (phones) applies the scale; denser screens stay at Auto.
+#[cfg(target_os = "android")]
+fn device_is_high_density(app: &AndroidApp) -> Option<bool> {
+    // SAFETY: AndroidApp owns the live VM pointer for the lifetime of the activity.
+    let jvm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) };
+    let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+    let result = jvm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+        Ok(env
+            .call_method(&*activity, jni_str!("isHighDensityDevice"), jni_sig!("()Z"), &[])?
+            .z()?)
+    });
+    match result {
+        Ok(is_dense) => Some(is_dense),
+        Err(error) => {
+            log::warn!("Could not determine the screen density: {error}");
+            None
+        }
+    }
+}
+
+/// Whether the high-density UI scale should be applied to this launch, and the sidecar that
+/// remembers that it was.
+///
+/// The scale belongs to the *device*, but `preferences.json` belongs to the *user*: it is written on
+/// the first launch and never revisited, so a screen that later stops being high-density (a
+/// foldable, an external display, a display-size change) kept the old scale. The choice is
+/// remembered in its own sidecar (`device_class`), so "first launch" means "the scale has not been
+/// set for this device yet" and a user who changes the scale by hand keeps it: the sidecar already
+/// says it was applied, so nothing is re-applied.
+#[cfg(target_os = "android")]
+fn device_scale_first_time(dir: &Path) -> bool {
+    let marker = dir.join("device_class");
+    if fs::read_to_string(&marker).ok().is_some_and(|saved| saved.trim() == "scaled") {
+        return false;
+    }
+    let path = dir.join("device_class");
+    let temporary = path.with_extension("tmp");
+    if let Err(error) = fs::create_dir_all(dir).and_then(|()| fs::write(&temporary, b"scaled")).and_then(|()| fs::rename(&temporary, &path)) {
+        log::warn!("settings: {}: {error}", path.display());
+    }
+    true
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(android_app: AndroidApp) {
-    log::info!("{ANDROID_SHELL_MARKER} ready; {}", ime_bridge::ime::IME_MARKER);
-    system_fonts::install_font_env(&android_app);
+    #[allow(unused_unsafe)]
+    unsafe {
+        std::env::set_var("RUST_BACKTRACE", "1");
+        if let Some(path) = android_app.internal_data_path().or_else(|| android_app.external_data_path()) {
+            let tmp = path.join("tmp");
+            let _ = std::fs::create_dir_all(&tmp);
+            std::env::set_var("TMPDIR", &tmp);
+        }
+    }
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("com.artcraft.photocraft"),
+    );
+    log::info!("{ANDROID_SHELL_MARKER} ready; ARTCRAFT_ANDROID_NATIVE_IME_V1");
+    egui_winit::android_activity::set_activity(android_app.activity_as_ptr());
+    egui_winit::android_activity::set_vm(android_app.vm_as_ptr());
+    let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let bridge = match AndroidFileBridge::new(android_app.clone()) {
         Ok(bridge) => bridge,
         Err(error) => {
@@ -694,6 +1294,18 @@ fn android_main(android_app: AndroidApp) {
             return;
         }
     };
+    let config = files_dir.join("config");
+    let cache = files_dir.join("cache");
+    let _ = fs::create_dir_all(&config);
+    let _ = fs::create_dir_all(&cache);
+    unsafe {
+        std::env::set_var("XDG_DATA_HOME", &files_dir);
+        std::env::set_var("XDG_CONFIG_HOME", &config);
+        std::env::set_var("XDG_CACHE_HOME", &cache);
+    }
+    // Runs after `files_dir` env setup so `HOME` and `XDG_DATA_HOME` stay pointed at internal
+    // storage (which supports symlinks into `/system/fonts` and `/storage/emulated/0/Fonts`).
+    system_fonts::install_font_env(&android_app);
     let prefs_path = files_dir.join("PhotoCraft").join("preferences.json");
     if let Some(parent) = prefs_path.parent() {
         if let Err(error) = fs::create_dir_all(parent) {
@@ -702,16 +1314,43 @@ fn android_main(android_app: AndroidApp) {
     }
     let picker = Arc::new(PickerState::default());
     let intent_inbox: Inbox = Arc::new(Mutex::new(Vec::new()));
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("PhotoCraft")
             .with_drag_and_drop(true),
-        // Match PhotoCraft's GPU rendering path rather than relying on the
-        // window renderer default selected by the Android shell.
         renderer: eframe::Renderer::Wgpu,
         android_app: Some(android_app),
+        persistence_path: prefs_path.parent().map(|dir| dir.join("ui.ron")),
         ..Default::default()
     };
+    // The adapter's real texture and buffer limits, so large documents stay on the GPU canvas;
+    // Vulkan first, GLES on devices without a usable Vulkan driver — the same setup the desktop
+    // app and the generated launchers use.
+    options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
+    photocraft_ui_egui::gpu_canvas::use_adapter_limits(&mut options.wgpu_options.wgpu_setup);
+    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
+        create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
+        create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
+        create.device_descriptor = std::sync::Arc::new(|adapter: &eframe::wgpu::Adapter| {
+            let supported = adapter.limits();
+            let base = if adapter.get_info().backend == eframe::wgpu::Backend::Gl {
+                eframe::wgpu::Limits::downlevel_webgl2_defaults()
+            } else {
+                eframe::wgpu::Limits::default()
+            };
+            let base = base.or_worse_values_from(&supported);
+            eframe::wgpu::DeviceDescriptor {
+                label: Some("wgpu device"),
+                required_limits: eframe::wgpu::Limits {
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_buffer_size: supported.max_buffer_size,
+                    ..base
+                },
+                ..Default::default()
+            }
+        });
+    }
     let app_bridge = bridge.clone_for_services();
     let app_picker = picker.clone();
     let app_intent_inbox = intent_inbox.clone();
@@ -719,7 +1358,12 @@ fn android_main(android_app: AndroidApp) {
         "PhotoCraft",
         options,
         Box::new(move |cc| {
-            PhotocraftApp::setup_context(&cc.egui_ctx, photocraft_ui_egui::theme::ThemeKind::Pro);
+            let initial_theme = if egui_winit::system_theme::system_theme() == Some(egui::Theme::Light) {
+                photocraft_ui_egui::theme::ThemeKind::ProLight
+            } else {
+                photocraft_ui_egui::theme::ThemeKind::Pro
+            };
+            PhotocraftApp::setup_context(&cc.egui_ctx, initial_theme);
             let mut app = PhotocraftApp::new(
                 Session::new(),
                 services(
@@ -729,61 +1373,104 @@ fn android_main(android_app: AndroidApp) {
                     app_intent_inbox.clone(),
                 ),
             );
-
-            // eframe drawing a window through wgpu does not automatically enable
-            // PhotoCraft's own GPU image compositor. Pass the *same* render state
-            // to PhotoCraft and publish its adapter details for Help > System Info.
-            // Keep intentional CPU rendering preferences and a CPU-only adapter
-            // as CPU, rather than forcing GPU work onto a software rasterizer.
-            if let Some(rs) = cc.wgpu_render_state.clone() {
-                let adapter = rs.adapter.get_info();
-                log::info!(
-                    "PhotoCraft Android GPU adapter: {} | backend: {:?} | device: {:?} | driver: {}",
-                    adapter.name,
-                    adapter.backend,
-                    adapter.device_type,
-                    adapter.driver,
-                );
-                app.perf.gpu_info.set_adapter(&adapter);
-
-                if adapter.device_type == eframe::wgpu::DeviceType::Cpu {
-                    log::warn!("PhotoCraft Android selected a software graphics adapter; keeping CPU canvas");
-                    app.perf.gpu_info.fallback = Some(
-                        "No compatible hardware graphics adapter; using CPU compositing.".into(),
-                    );
-                } else if std::env::var_os("PHOTOCRAFT_CPU_CANVAS").is_some()
-                    || app.session.prefs().performance.effective_rendering_mode()
-                        == photocraft_engine::prefs::RenderingMode::Cpu
-                {
-                    log::info!("PhotoCraft Android CPU canvas is selected in preferences/environment");
-                } else {
-                    app.set_wgpu(rs);
-                    log::info!(
-                        "PhotoCraft Android image compositor after GPU setup: {}",
-                        app.perf.gpu_info.canvas
-                    );
+            app.background_jobs = true;
+            let control_rx = match std::net::TcpListener::bind("127.0.0.1:0") {
+                Ok(listener) => {
+                    let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_else(|_| "127.0.0.1:0".to_string());
+                    let token = generate_control_token();
+                    let rx = control_server::start(listener, token.clone(), cc.egui_ctx.clone());
+                    let _ = CONTROL_INFO.set((addr, token));
+                    Some(rx)
                 }
-            } else {
-                log::warn!("PhotoCraft Android has no wgpu render state; keeping CPU canvas");
-                app.perf.gpu_info.fallback = Some(
-                    "The Android window did not provide a wgpu graphics device.".into(),
-                );
+                Err(e) => {
+                    log::warn!("Could not bind PhotoCraft control server: {e}");
+                    None
+                }
+            };
+            if let Some(rx) = control_rx {
+                app = app.with_control(rx);
             }
-
+            // A high-density screen gets the app's 150 % UI scale; every other screen keeps its own
+            // default, Auto. Applied once (`device_scale_first_time`), which covers a first launch
+            // and an upgrade from a build without this bootstrap; a user who sets the scale by hand
+            // keeps it, since the sidecar already says it was applied. The app saves it through
+            // `save_prefs` on its normal schedule.
+            let class_dir = prefs_path.parent().unwrap_or_else(|| Path::new("."));
+            if device_is_high_density(&app_bridge.app) == Some(true) && device_scale_first_time(class_dir) {
+                let _ = app.session.execute("prefs.set", serde_json::json!({"values": {"interface.uiScale": "150"}}));
+            }
+            // Hand the canvas the live render state when the device is a real GPU, and record the
+            // adapter for Help › System Info either way — without this the canvas stays on the CPU
+            // compositor and System Info reports no adapter ("unknown").
+            if let Some(rs) = cc.wgpu_render_state.clone() {
+                let info = rs.adapter.get_info();
+                log::info!("wgpu adapter: {} ({:?})", info.name, info.backend);
+                app.perf.gpu_info.set_adapter(&info);
+                if info.device_type != eframe::wgpu::DeviceType::Cpu {
+                    app.set_wgpu(rs);
+                }
+            }
+            let _mcp = mcp_http::start_mcp_service(
+                "PhotoCraft".to_string(),
+                "0.21.0".to_string(),
+                Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+            );
+            let app_clip = app_bridge.app.clone();
+            mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));
+            let app_clip_set = app_bridge.app.clone();
+            mobile_text_bar::set_clipboard_setter(move |text| android_clipboard_set(&app_clip_set, text));
             Ok(Box::new(PhotoCraftAndroidApp {
                 inner: app,
                 bridge: app_bridge.clone_for_services(),
                 picker: app_picker.clone(),
-                ime: ime_bridge::ime::ImeBridge::new(&app_bridge.app),
+                ime_text: String::new(),
+                ime_stale: None,
+                editing: false,
                 modifiers: egui::Modifiers::default(),
                 intent_inbox: app_intent_inbox.clone(),
                 intent_warmup: 2,
                 staged_seen: Vec::new(),
                 staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+                persist_last: None,
+                focus_lost_flush: false,
+                _mcp,
             }))
         }),
     );
     if let Err(error) = result {
         log::error!("PhotoCraft Android exited with an error: {error}");
+        gpu_guard.record_error();
     }
 }
+
+/// Generate a fresh 256-bit random hex token for authenticating local control server IPC.
+fn generate_control_token() -> String {
+    let mut bytes = [0u8; 32];
+    let mut filled = false;
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        use std::io::Read;
+        if f.read_exact(&mut bytes).is_ok() {
+            filled = true;
+        }
+    }
+    if !filled {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(12345);
+        let pid = std::process::id() as u128;
+        let mut seed = now ^ (pid << 64);
+        for byte in &mut bytes {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            *byte = (seed >> 56) as u8;
+        }
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for &b in &bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+

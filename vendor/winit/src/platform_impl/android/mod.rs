@@ -7,19 +7,21 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use android_activity::input::{
-    Axis, Button, InputEvent, KeyAction, Keycode, MotionAction, Source, ToolType,
+    Axis, Classification, ImeOptions, InputEvent, InputType, KeyAction, Keycode, MetaState,
+    MotionAction, TextInputAction, ToolType,
 };
 use android_activity::{
     AndroidApp, AndroidAppWaker, ConfigurationRef, InputStatus, MainEvent, Rect,
 };
-use tracing::{debug, trace, warn};
+use tracing::{debug, info, trace, warn};
 
 use crate::cursor::Cursor;
 use crate::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
 use crate::error;
 use crate::error::EventLoopError;
-use crate::event::{self, Force, InnerSizeWriter, StartCause};
+use crate::event::{self, Force, Ime, InnerSizeWriter, StartCause};
 use crate::event_loop::{self, ActiveEventLoop as RootAEL, ControlFlow, DeviceEvents};
+use crate::keyboard::{self, ModifiersState};
 use crate::platform::pump_events::PumpStatus;
 use crate::platform_impl::Fullscreen;
 use crate::window::{
@@ -27,6 +29,7 @@ use crate::window::{
     WindowButtons, WindowLevel,
 };
 
+mod device_kind;
 mod keycodes;
 
 pub(crate) use crate::cursor::{
@@ -40,21 +43,90 @@ static HAS_FOCUS: AtomicBool = AtomicBool::new(true);
 /// equates to an infinite timeout, not a zero timeout (so can't just use
 /// `Option::min`)
 fn min_timeout(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
-    a.map_or(b, |a_timeout| b.map_or(Some(a_timeout), |b_timeout| Some(a_timeout.min(b_timeout))))
+    a.map_or(b, |a_timeout| {
+        b.map_or(Some(a_timeout), |b_timeout| Some(a_timeout.min(b_timeout)))
+    })
 }
 
-/// Above this a scroll axis value is a point-like (smooth trackpad) amount rather than a number of
-/// wheel notches. egui multiplies `LineDelta` by `line_scroll_speed` (40 points per line), which is
-/// right for a mouse's ±1-per-notch report and far too fast for a trackpad's larger amounts.
-const MAX_LINE_SCROLL: f32 = 3.0;
+/// Points a smooth scroll amount is worth per axis unit. egui's line scroll speed is 40 points per
+/// line and a mouse notch is worth a line, so an amount that is counted in notches is converted
+/// with the same number.
+///
+/// A hardware touchpad does not need it: Android reports its gesture in pixels, and those are
+/// the pixels the content moves by.
+const POINTS_PER_AXIS: f64 = 40.0;
 
-/// egui's line scroll speed in points: pixel-style scroll deltas (from smooth/trackpad amounts
-/// reported by `MotionAction::Scroll`) are converted with this so they feel the same as the
-/// `LineDelta` path.
-const POINTS_PER_LINE: f32 = 40.0;
+/// How far the two fingers' midpoint must move (physical pixels) before a two-finger gesture
+/// counts as a pan (a scroll) rather than staying undecided.
+const PAN_DEADZONE_PX: f64 = 36.0;
+
+/// How far the two fingers' spread must change (physical pixels) before a two-finger gesture can
+/// be a pinch (a zoom) rather than a pan.
+const PINCH_DEADZONE_PX: f64 = 80.0;
+
+/// How much more the two fingers' spread must change than their midpoint moves for a pinch to win
+/// the gesture. A pan holds the fingers a fixed distance apart while the pair slides; a pinch
+/// mostly changes the distance. Well above 1, so a slightly uneven drag still scrolls.
+const PINCH_SPREAD_RATIO: f64 = 1.5;
+
+/// How much faster a two-finger pan scrolls than the fingers move.
+const PAN_SPEED: f64 = 1.5;
+
+/// How far the two fingers' rotation angle must change (radians, ~5 degrees) before a two-finger gesture can
+/// be a rotation rather than a pan.
+const ROTATION_DEADZONE_RAD: f64 = 0.087;
+
+fn wrap_angle(a: f64) -> f64 {
+    let mut x = a % (2.0 * std::f64::consts::PI);
+    if x > std::f64::consts::PI {
+        x -= 2.0 * std::f64::consts::PI;
+    } else if x <= -std::f64::consts::PI {
+        x += 2.0 * std::f64::consts::PI;
+    }
+    x
+}
 
 fn pointer_position(pointer: &android_activity::input::Pointer<'_>) -> PhysicalPosition<f64> {
-    PhysicalPosition { x: pointer.x() as f64, y: pointer.y() as f64 }
+    PhysicalPosition {
+        x: pointer.x() as f64,
+        y: pointer.y() as f64,
+    }
+}
+
+/// The distance between the first two pointers of a motion event, if it has two.
+fn pointer_spread(motion_event: &android_activity::input::MotionEvent<'_>) -> Option<f64> {
+    let mut pointers = motion_event.pointers().map(|pointer| pointer_position(&pointer));
+    let first = pointers.next()?;
+    let second = pointers.next()?;
+    Some(((first.x - second.x).powi(2) + (first.y - second.y).powi(2)).sqrt())
+}
+
+/// Every finger currently reported by `motion_event`, as (id, position).
+fn collect_touch_points(
+    motion_event: &android_activity::input::MotionEvent<'_>,
+) -> Vec<(i32, PhysicalPosition<f64>)> {
+    motion_event
+        .pointers()
+        .map(|pointer| (pointer.pointer_id(), pointer_position(&pointer)))
+        .collect()
+}
+
+/// The fingers still on the glass after `motion_event`: an `Up` event carries the finger that is
+/// leaving as well, and that one is gone.
+fn remaining_touch_points(
+    motion_event: &android_activity::input::MotionEvent<'_>,
+) -> Vec<(i32, PhysicalPosition<f64>)> {
+    let mut points = collect_touch_points(motion_event);
+    if matches!(
+        motion_event.action(),
+        MotionAction::Up | MotionAction::PointerUp
+    ) {
+        let leaving = motion_event
+            .pointer_at_index(motion_event.pointer_index())
+            .pointer_id();
+        points.retain(|(id, _)| *id != leaving);
+    }
+    points
 }
 
 fn android_mouse_button(button: android_activity::input::Button) -> event::MouseButton {
@@ -63,7 +135,7 @@ fn android_mouse_button(button: android_activity::input::Button) -> event::Mouse
         Button::Primary => event::MouseButton::Left,
         Button::Secondary => event::MouseButton::Right,
         Button::Tertiary => event::MouseButton::Middle,
-        Button::Back => event::MouseButton::Back,
+        Button::Back => event::MouseButton::Right,
         Button::Forward => event::MouseButton::Forward,
         // Not mappable to a named button; egui ignores `Other` buttons anyway.
         _ => event::MouseButton::Other(0),
@@ -88,12 +160,12 @@ impl<T> PeekableReceiver<T> {
             Ok(v) => {
                 self.first = Some(v);
                 true
-            },
+            }
             Err(mpsc::TryRecvError::Empty) => false,
             Err(mpsc::TryRecvError::Disconnected) => {
                 warn!("Channel was disconnected when checking incoming");
                 false
-            },
+            }
         }
     }
 
@@ -111,7 +183,9 @@ struct SharedFlagSetter {
 }
 impl SharedFlagSetter {
     pub fn set(&self) -> bool {
-        self.flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok()
+        self.flag
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
     }
 }
 
@@ -125,11 +199,15 @@ struct SharedFlag {
 // was queued and be able to read and clear the state atomically)
 impl SharedFlag {
     pub fn new() -> Self {
-        Self { flag: Arc::new(AtomicBool::new(false)) }
+        Self {
+            flag: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     pub fn setter(&self) -> SharedFlagSetter {
-        SharedFlagSetter { flag: self.flag.clone() }
+        SharedFlagSetter {
+            flag: self.flag.clone(),
+        }
     }
 
     pub fn get_and_reset(&self) -> bool {
@@ -145,7 +223,10 @@ pub struct RedrawRequester {
 
 impl RedrawRequester {
     fn new(flag: &SharedFlag, waker: AndroidAppWaker) -> Self {
-        RedrawRequester { flag: flag.setter(), waker }
+        RedrawRequester {
+            flag: flag.setter(),
+            waker,
+        }
     }
 
     pub fn request_redraw(&self) {
@@ -172,6 +253,91 @@ pub struct EventLoop<T: 'static> {
     cause: StartCause,
     ignore_volume_keys: bool,
     combining_accent: Option<char>,
+    /// Active touch points (finger id -> position in physical pixels), for the two-finger
+    /// gesture recognition below. Empty when no fingers are down.
+    touch_points: Vec<(i32, PhysicalPosition<f64>)>,
+    /// What the current multi-finger gesture has been recognised as.
+    gesture: Gesture,
+    /// The fingers' spread, midpoint, and angle where the gesture started: the deadzone is measured
+    /// against them.
+    gesture_origin: Option<(f64, PhysicalPosition<f64>, f64)>,
+    /// The spread at the last reported pinch step, so each zoom is relative to the last one.
+    gesture_spread: Option<f64>,
+    /// The angle at the last reported rotate step, so each rotation is relative to the last one.
+    gesture_angle: Option<f64>,
+    /// The finger that was already on the glass when a second one joined it: the one whose
+    /// touch has to be cancelled when the gesture takes over.
+    gesture_pointer: Option<(i32, PhysicalPosition<f64>)>,
+    /// Where a hardware touchpad's gesture was when its last event came: the gesture is
+    /// reported as a pointer that walks across the screen, and the distance it walked is
+    /// the scroll.
+    pad_position: Option<PhysicalPosition<f64>>,
+    /// How far apart a hardware touchpad's pinch fingers were when its last event came:
+    /// the pinch is reported as two pointers that move apart or together.
+    pad_spread: Option<f64>,
+    primary_pointer_down: bool,
+    secondary_pointer_down: bool,
+    tertiary_pointer_down: bool,
+    modifiers_state: ModifiersState,
+    touch_seq: Option<TouchSequence>,
+    last_stylus_seen: Option<std::time::Instant>,
+    stylus_down: bool,
+}
+
+#[derive(Clone, Debug)]
+struct TouchSequence {
+    start_time: std::time::Instant,
+    max_pointers: usize,
+    moved: bool,
+    gestured: bool,
+    start_positions: Vec<(i32, PhysicalPosition<f64>)>,
+}
+
+const TAP_SLOP_PX: f64 = 40.0;
+const TAP_MAX_DURATION: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// What a multi-finger gesture has been recognised as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Gesture {
+    /// Not decided yet: the fingers are still inside the deadzone.
+    Undecided,
+    /// A two-finger pan: reported as scrolling.
+    Pan,
+    /// A pinch: reported as a zoom.
+    Pinch,
+    /// A two-finger rotation: reported as camera rotation.
+    Rotate,
+}
+
+/// What a hardware touchpad is doing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PadGesture {
+    /// Not a gesture: the events are ordinary pointer events.
+    None,
+    /// A two-finger slide: reported as scrolling.
+    Scroll,
+    /// A two-finger pinch: reported as a zoom.
+    Pinch,
+}
+
+/// What the backend made of a multi-finger gesture.
+enum GestureStep {
+    /// Not a two-finger gesture, or still inside the deadzone: the fingers are reported as
+    /// touches.
+    None,
+    /// A pan: the two fingers' midpoint moved by this much (physical pixels).
+    Pan(PhysicalPosition<f64>),
+    /// A pinch: the fingers spread (or closed) by this factor since the last step.
+    Pinch(f64),
+    /// A rotation: the fingers turned by this delta in degrees (counterclockwise positive).
+    Rotate(f32),
+    /// Both pinch and rotation in the same frame.
+    PinchAndRotate {
+        factor: f64,
+        rotation: f32,
+    },
+    /// A quick tap with 2 or 3 fingers: 2 fingers = Undo (Ctrl+Z), 3 fingers = Redo (Ctrl+Shift+Z).
+    Tap(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -182,7 +348,10 @@ pub(crate) struct PlatformSpecificEventLoopAttributes {
 
 impl Default for PlatformSpecificEventLoopAttributes {
     fn default() -> Self {
-        Self { android_app: Default::default(), ignore_volume_keys: true }
+        Self {
+            android_app: Default::default(),
+            ignore_volume_keys: true,
+        }
     }
 }
 
@@ -196,6 +365,11 @@ impl<T: 'static> EventLoop<T> {
             "An `AndroidApp` as passed to android_main() is required to create an `EventLoop` on \
              Android",
         );
+        // Enable the scroll axes for the GameActivity backend: unlike the
+        // NativeActivity InputQueue, GameActivity only fills `axisValues` for
+        // axes enabled here (X and Y by default), so the mouse wheel reads 0.
+        android_app.enable_motion_axis(Axis::Vscroll);
+        android_app.enable_motion_axis(Axis::Hscroll);
         let redraw_flag = SharedFlag::new();
 
         Ok(Self {
@@ -221,6 +395,21 @@ impl<T: 'static> EventLoop<T> {
             cause: StartCause::Init,
             ignore_volume_keys: attributes.ignore_volume_keys,
             combining_accent: None,
+            touch_points: Vec::new(),
+            gesture: Gesture::Undecided,
+            gesture_origin: None,
+            gesture_spread: None,
+            gesture_angle: None,
+            gesture_pointer: None,
+            pad_position: None,
+            pad_spread: None,
+            primary_pointer_down: false,
+            secondary_pointer_down: false,
+            tertiary_pointer_down: false,
+            modifiers_state: ModifiersState::empty(),
+            touch_seq: None,
+            last_stylus_seen: None,
+            stylus_down: false,
         })
     }
 
@@ -231,7 +420,11 @@ impl<T: 'static> EventLoop<T> {
         trace!("Mainloop iteration");
 
         let cause = self.cause;
-        let mut pending_redraw = self.pending_redraw;
+        let mut pending_redraw = self.pending_redraw
+            || matches!(
+                cause,
+                StartCause::Init | StartCause::Poll | StartCause::ResumeTimeReached { .. }
+            );
         let mut resized = false;
 
         callback(event::Event::NewEvents(cause), self.window_target());
@@ -242,15 +435,15 @@ impl<T: 'static> EventLoop<T> {
             match event {
                 MainEvent::InitWindow { .. } => {
                     callback(event::Event::Resumed, self.window_target());
-                },
+                }
                 MainEvent::TerminateWindow { .. } => {
                     callback(event::Event::Suspended, self.window_target());
-                },
+                }
                 MainEvent::WindowResized { .. } => resized = true,
                 MainEvent::RedrawNeeded { .. } => pending_redraw = true,
                 MainEvent::ContentRectChanged { .. } => {
                     warn!("TODO: find a way to notify application of content rect change");
-                },
+                }
                 MainEvent::GainedFocus => {
                     HAS_FOCUS.store(true, Ordering::Relaxed);
                     callback(
@@ -260,7 +453,7 @@ impl<T: 'static> EventLoop<T> {
                         },
                         self.window_target(),
                     );
-                },
+                }
                 MainEvent::LostFocus => {
                     HAS_FOCUS.store(false, Ordering::Relaxed);
                     callback(
@@ -270,7 +463,19 @@ impl<T: 'static> EventLoop<T> {
                         },
                         self.window_target(),
                     );
-                },
+                    if !self.modifiers_state.is_empty() {
+                        self.modifiers_state = ModifiersState::empty();
+                        callback(
+                            event::Event::WindowEvent {
+                                window_id: window::WindowId(WindowId),
+                                event: event::WindowEvent::ModifiersChanged(
+                                    self.modifiers_state.into(),
+                                ),
+                            },
+                            self.window_target(),
+                        );
+                    }
+                }
                 MainEvent::ConfigChanged { .. } => {
                     let monitor = MonitorHandle::new(self.android_app.clone());
                     let old_scale_factor = monitor.scale_factor();
@@ -290,43 +495,43 @@ impl<T: 'static> EventLoop<T> {
                         };
                         callback(event, self.window_target());
                     }
-                },
+                }
                 MainEvent::LowMemory => {
                     callback(event::Event::MemoryWarning, self.window_target());
-                },
+                }
                 MainEvent::Start => {
                     // XXX: how to forward this state to applications?
                     warn!("TODO: forward onStart notification to application");
-                },
+                }
                 MainEvent::Resume { .. } => {
                     debug!("App Resumed - is running");
                     self.running = true;
-                },
+                }
                 MainEvent::SaveState { .. } => {
                     // XXX: how to forward this state to applications?
                     // XXX: also how do we expose state restoration to apps?
                     warn!("TODO: forward saveState notification to application");
-                },
+                }
                 MainEvent::Pause => {
                     debug!("App Paused - stopped running");
                     self.running = false;
-                },
+                }
                 MainEvent::Stop => {
                     // XXX: how to forward this state to applications?
                     warn!("TODO: forward onStop notification to application");
-                },
+                }
                 MainEvent::Destroy => {
                     // XXX: maybe exit mainloop to drop things before being
                     // killed by the OS?
                     warn!("TODO: forward onDestroy notification to application");
-                },
+                }
                 MainEvent::InsetsChanged { .. } => {
                     // XXX: how to forward this state to applications?
                     warn!("TODO: handle Android InsetsChanged notification");
-                },
+                }
                 unknown => {
                     trace!("Unknown MainEvent {unknown:?} (ignored)");
-                },
+                }
             }
         } else {
             trace!("No main event to handle");
@@ -348,7 +553,7 @@ impl<T: 'static> EventLoop<T> {
             },
             Err(err) => {
                 tracing::warn!("Failed to get input events iterator: {err:?}");
-            },
+            }
         }
 
         // Empty the user event buffer
@@ -391,6 +596,362 @@ impl<T: 'static> EventLoop<T> {
         self.pending_redraw = pending_redraw;
     }
 
+    /// Recognise a multi-finger gesture and report it the way a trackpad does.
+    ///
+    /// A phone or tablet has no wheel, so a two-finger drag is the platform's scroll gesture (as
+    /// on a trackpad). Upstream winit forwards each finger as a separate `Touch` event and
+    /// nothing turns the gesture into scrolling, so a two-finger drag did nothing.
+    ///
+    /// Chromium makes the same decision for a trackpad, and the WebView build of WordCraft
+    /// inherits it: a two-finger slide is a scroll (a `DOM_DELTA_PIXEL` wheel event, applied 1:1)
+    /// and a two-finger pinch is a zoom (a ctrl-wheel event, which `eframe` turns into
+    /// `egui::Event::Zoom`). Android hands us the raw finger positions instead, so the backend
+    /// has to make that call — and it has to make it *once*: a gesture that flips from scroll to
+    /// zoom halfway through leaves the document half zoomed, and a gesture egui reads as a pinch
+    /// (it computes a zoom from the distance between two fingers) turns every scroll into a slow
+    /// zoom.
+    ///
+    /// So the gesture is decided once, inside a deadzone, and then sticks until the fingers lift:
+    /// a pan that moves the fingers' midpoint further than [`PAN_DEADZONE_PX`] scrolls, a gesture
+    /// that changes their spread further than [`PINCH_DEADZONE_PX`] (and much further than it
+    /// moves the midpoint) zooms, and anything in between does nothing at all.
+    fn recognise_touch_gesture(
+        &mut self,
+        motion_event: &android_activity::input::MotionEvent<'_>,
+    ) -> GestureStep {
+        match motion_event.action() {
+            MotionAction::Down => {
+                let id = motion_event.pointer_at_index(0).pointer_id();
+                let pos = PhysicalPosition {
+                    x: motion_event.pointer_at_index(0).x() as f64,
+                    y: motion_event.pointer_at_index(0).y() as f64,
+                };
+                self.touch_seq = Some(TouchSequence {
+                    start_time: Instant::now(),
+                    max_pointers: 1,
+                    moved: false,
+                    gestured: false,
+                    start_positions: vec![(id, pos)],
+                });
+                let previous = std::mem::replace(
+                    &mut self.touch_points,
+                    remaining_touch_points(motion_event),
+                );
+                self.gesture = Gesture::Undecided;
+                self.gesture_origin = None;
+                self.gesture_spread = None;
+                self.gesture_angle = None;
+                self.gesture_pointer = previous.first().copied();
+                GestureStep::None
+            }
+            MotionAction::PointerDown => {
+                let count = motion_event.pointer_count();
+                if let Some(seq) = &mut self.touch_seq {
+                    let idx = motion_event.pointer_index();
+                    let p = motion_event.pointer_at_index(idx);
+                    seq.start_positions.push((
+                        p.pointer_id(),
+                        PhysicalPosition {
+                            x: p.x() as f64,
+                            y: p.y() as f64,
+                        },
+                    ));
+                    seq.max_pointers = seq.max_pointers.max(count);
+                }
+                let previous = std::mem::replace(
+                    &mut self.touch_points,
+                    remaining_touch_points(motion_event),
+                );
+                self.gesture = Gesture::Undecided;
+                self.gesture_origin = None;
+                self.gesture_spread = None;
+                self.gesture_angle = None;
+                self.gesture_pointer = previous.first().copied();
+                GestureStep::None
+            }
+            MotionAction::Up | MotionAction::PointerUp => {
+                let remaining = remaining_touch_points(motion_event);
+                let tap_step = if remaining.is_empty() {
+                    if let Some(seq) = self.touch_seq.take() {
+                        let elapsed = seq.start_time.elapsed();
+                        if !seq.moved && !seq.gestured && elapsed <= TAP_MAX_DURATION {
+                            if seq.max_pointers == 2 || seq.max_pointers == 3 {
+                                info!("Tap gesture detected: {} fingers (elapsed {:?})", seq.max_pointers, elapsed);
+                                Some(GestureStep::Tap(seq.max_pointers))
+                            } else {
+                                None
+                            }
+                        } else {
+                            debug!("Tap discarded: moved={}, gestured={}, elapsed={:?}, pointers={}", seq.moved, seq.gestured, elapsed, seq.max_pointers);
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let previous = std::mem::replace(
+                    &mut self.touch_points,
+                    remaining,
+                );
+                self.gesture = Gesture::Undecided;
+                self.gesture_origin = None;
+                self.gesture_spread = None;
+                self.gesture_angle = None;
+                self.gesture_pointer = previous.first().copied();
+                tap_step.unwrap_or(GestureStep::None)
+            }
+            MotionAction::Cancel => {
+                self.touch_seq = None;
+                let previous = std::mem::replace(
+                    &mut self.touch_points,
+                    remaining_touch_points(motion_event),
+                );
+                self.gesture = Gesture::Undecided;
+                self.gesture_origin = None;
+                self.gesture_spread = None;
+                self.gesture_angle = None;
+                self.gesture_pointer = previous.first().copied();
+                GestureStep::None
+            }
+            MotionAction::Move => {
+                if let Some(seq) = &mut self.touch_seq {
+                    for pointer in motion_event.pointers() {
+                        if let Some((_, start)) = seq.start_positions.iter().find(|(id, _)| *id == pointer.pointer_id()) {
+                            let dx = pointer.x() as f64 - start.x;
+                            let dy = pointer.y() as f64 - start.y;
+                            if (dx * dx + dy * dy).sqrt() > TAP_SLOP_PX {
+                                seq.moved = true;
+                            }
+                        }
+                    }
+                }
+                // The number of fingers this event carries, and the number we were tracking. A
+                // change in either (a third finger landing, one of two lifting) ends the gesture.
+                if self.touch_points.len() != 2 || motion_event.pointer_count() != 2 {
+                    // Keep the tracked positions current even for 1 or 3+ fingers (we just don't
+                    // scroll for those), so a later two-finger move has a correct previous point.
+                    self.sync_touch_points(motion_event);
+                    self.gesture = Gesture::Undecided;
+                    self.gesture_origin = None;
+                    self.gesture_spread = None;
+                    self.gesture_angle = None;
+                    return GestureStep::None;
+                }
+                let Some(midpoint) = self.touch_midpoint() else {
+                    return GestureStep::None;
+                };
+                let Some(spread) = self.touch_spread() else {
+                    return GestureStep::None;
+                };
+                let Some(angle) = self.touch_angle() else {
+                    return GestureStep::None;
+                };
+                // Update the tracked positions first, so the next event measures against these.
+                self.sync_touch_points(motion_event);
+                let Some(new_midpoint) = self.touch_midpoint() else {
+                    return GestureStep::None;
+                };
+                let Some(new_spread) = self.touch_spread() else {
+                    return GestureStep::None;
+                };
+                let Some(new_angle) = self.touch_angle() else {
+                    return GestureStep::None;
+                };
+
+                // The deadzone is measured from where the gesture started.
+                let (origin_spread, origin_midpoint, origin_angle) =
+                    *self.gesture_origin.get_or_insert((spread, midpoint, angle));
+                let spread_change = (new_spread - origin_spread).abs();
+                let angle_change = wrap_angle(new_angle - origin_angle).abs();
+                let moved = ((new_midpoint.x - origin_midpoint.x).powi(2)
+                    + (new_midpoint.y - origin_midpoint.y).powi(2))
+                .sqrt();
+
+                match self.gesture {
+                    Gesture::Undecided => {
+                        // A pinch changes the spread much more than the midpoint moves; that is a
+                        // zoom, not a scroll. Until one of the gestures is clearly bigger, the
+                        // gesture stays undecided and nothing is reported: that is the
+                        // deadzone between scrolling, zooming, and rotating.
+                        if spread_change > PINCH_DEADZONE_PX
+                            && spread_change > PINCH_SPREAD_RATIO * moved
+                        {
+                            self.gesture = Gesture::Pinch;
+                        } else if angle_change > ROTATION_DEADZONE_RAD {
+                            self.gesture = Gesture::Rotate;
+                        } else if moved > PAN_DEADZONE_PX {
+                            self.gesture = Gesture::Pan;
+                        } else {
+                            return GestureStep::None;
+                        }
+                    }
+                    Gesture::Pan => {
+                        // A pan that turns into a clear pinch or rotation hands over, but only
+                        // once the change is twice as much as the deadzone: a gesture
+                        // that has already started scrolling does not flip on a twitch.
+                        if spread_change > 2.0 * PINCH_DEADZONE_PX {
+                            self.gesture = Gesture::Pinch;
+                        } else if angle_change > 2.0 * ROTATION_DEADZONE_RAD {
+                            self.gesture = Gesture::Rotate;
+                        }
+                    }
+                    Gesture::Rotate => {
+                        if spread_change > 2.0 * PINCH_DEADZONE_PX {
+                            self.gesture = Gesture::Pinch;
+                        }
+                    }
+                    Gesture::Pinch => {
+                        if angle_change > 2.0 * ROTATION_DEADZONE_RAD {
+                            self.gesture = Gesture::Rotate;
+                        }
+                    }
+                }
+
+                match self.gesture {
+                    Gesture::Pinch => {
+                        if let Some(seq) = &mut self.touch_seq {
+                            seq.gestured = true;
+                        }
+                        // The zoom is relative to the last step, so a pinch that starts at the
+                        // deadzone's edge does not jump: the spread change that got us here is
+                        // the deadzone's, and the zoom starts from where the fingers are now.
+                        let last = self.gesture_spread.replace(new_spread).unwrap_or(origin_spread);
+                        let factor = if last > 0.0 { new_spread / last } else { 1.0 };
+                        if angle_change > ROTATION_DEADZONE_RAD {
+                            let last_angle = self.gesture_angle.replace(new_angle).unwrap_or(origin_angle);
+                            let rot_delta = wrap_angle(new_angle - last_angle);
+                            let rot_deg = -rot_delta.to_degrees() as f32;
+                            GestureStep::PinchAndRotate {
+                                factor,
+                                rotation: rot_deg,
+                            }
+                        } else {
+                            GestureStep::Pinch(factor)
+                        }
+                    }
+                    Gesture::Rotate => {
+                        if let Some(seq) = &mut self.touch_seq {
+                            seq.gestured = true;
+                        }
+                        let last_angle = self.gesture_angle.replace(new_angle).unwrap_or(origin_angle);
+                        let rot_delta = wrap_angle(new_angle - last_angle);
+                        let rot_deg = -rot_delta.to_degrees() as f32;
+                        if spread_change > PINCH_DEADZONE_PX {
+                            let last = self.gesture_spread.replace(new_spread).unwrap_or(origin_spread);
+                            let factor = if last > 0.0 { new_spread / last } else { 1.0 };
+                            GestureStep::PinchAndRotate {
+                                factor,
+                                rotation: rot_deg,
+                            }
+                        } else {
+                            GestureStep::Rotate(rot_deg)
+                        }
+                    }
+                    Gesture::Pan => {
+                        if let Some(seq) = &mut self.touch_seq {
+                            seq.gestured = true;
+                        }
+                        // The fingers' midpoint moved: that is the scroll. The delta is signed
+                        // the way a wheel event is (positive = the content moves down/right) and
+                        // the content follows the fingers, so it is their own motion.
+                        GestureStep::Pan(PhysicalPosition {
+                            x: (new_midpoint.x - midpoint.x) * PAN_SPEED,
+                            y: (new_midpoint.y - midpoint.y) * PAN_SPEED,
+                        })
+                    }
+                    Gesture::Undecided => GestureStep::None,
+                }
+            }
+            _ => GestureStep::None,
+        }
+    }
+
+    /// Update the tracked positions of the fingers in `motion_event`, keeping the set in step with
+    /// the glass (adding fingers that appeared, dropping the ones that left).
+    fn sync_touch_points(&mut self, motion_event: &android_activity::input::MotionEvent<'_>) {
+        let seen: Vec<(i32, PhysicalPosition<f64>)> = motion_event
+            .pointers()
+            .map(|pointer| {
+                (
+                    pointer.pointer_id(),
+                    PhysicalPosition {
+                        x: pointer.x() as f64,
+                        y: pointer.y() as f64,
+                    },
+                )
+            })
+            .collect();
+        if seen.len() == self.touch_points.len() {
+            // Same fingers: just refresh their positions.
+            self.touch_points = seen;
+            return;
+        }
+        // The finger count changed mid-gesture (e.g. a third finger landed): keep the ones we know
+        // and adopt the new ones, so the midpoint stays meaningful for the fingers we do track.
+        for (id, position) in seen {
+            match self.touch_points.iter_mut().find(|(known, _)| *known == id) {
+                Some((_, known_position)) => *known_position = position,
+                None => self.touch_points.push((id, position)),
+            }
+        }
+    }
+
+    /// The midpoint of exactly two tracked fingers, if both are known.
+    fn touch_midpoint(&self) -> Option<PhysicalPosition<f64>> {
+        let [(_, a), (_, b)] = self.touch_points.as_slice() else {
+            return None;
+        };
+        Some(PhysicalPosition {
+            x: (a.x + b.x) / 2.0,
+            y: (a.y + b.y) / 2.0,
+        })
+    }
+
+    /// The distance between exactly two tracked fingers, if both are known.
+    fn touch_spread(&self) -> Option<f64> {
+        let [(_, a), (_, b)] = self.touch_points.as_slice() else {
+            return None;
+        };
+        Some(((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt())
+    }
+
+    /// The angle of the vector between exactly two tracked fingers, if both are known.
+    /// Uses the vector from the lower pointer_id to higher pointer_id for stable direction.
+    fn touch_angle(&self) -> Option<f64> {
+        let [a, b] = self.touch_points.as_slice() else {
+            return None;
+        };
+        let (first, second) = if a.0 < b.0 { (&a.1, &b.1) } else { (&b.1, &a.1) };
+        Some((second.y - first.y).atan2(second.x - first.x))
+    }
+
+    fn update_modifiers<F>(
+        &mut self,
+        meta_state: MetaState,
+        callback: &mut F,
+    ) where
+        F: FnMut(event::Event<T>, &RootAEL),
+    {
+        let mut mods = ModifiersState::empty();
+        mods.set(ModifiersState::SHIFT, meta_state.shift_on());
+        mods.set(ModifiersState::CONTROL, meta_state.ctrl_on());
+        mods.set(ModifiersState::ALT, meta_state.alt_on());
+        mods.set(ModifiersState::SUPER, meta_state.meta_on());
+
+        if mods != self.modifiers_state {
+            self.modifiers_state = mods;
+            callback(
+                event::Event::WindowEvent {
+                    window_id: window::WindowId(WindowId),
+                    event: event::WindowEvent::ModifiersChanged(self.modifiers_state.into()),
+                },
+                self.window_target(),
+            );
+        }
+    }
+
     fn handle_input_event<F>(
         &mut self,
         android_app: &AndroidApp,
@@ -403,6 +964,7 @@ impl<T: 'static> EventLoop<T> {
         let mut input_status = InputStatus::Handled;
         match event {
             InputEvent::MotionEvent(motion_event) => {
+                self.update_modifiers(motion_event.meta_state(), callback);
                 let window_id = window::WindowId(WindowId);
                 let device_id = event::DeviceId(DeviceId(motion_event.device_id()));
 
@@ -413,24 +975,269 @@ impl<T: 'static> EventLoop<T> {
                 // moved. Events from pointer-class devices (mouse/trackball/touchpad by
                 // source, or anything whose tool is a mouse) are translated to real winit
                 // pointer events here; fingers and styluses keep the upstream touch path.
+                //
+                // What the device is comes from its source *and* from the tool it was used
+                // with: Android describes a device by a bitmask of source flags, and a
+                // touchpad's is a combination of two of them (`SOURCE_MOUSE |
+                // SOURCE_TOUCHPAD`), so matching the whole value against one constant
+                // matches nothing at all — and a device that matches nothing is taken for a
+                // finger on the glass, which is how a trackpad's scroll ended up dragging
+                // the document around instead of scrolling it.
                 let tool_type = if motion_event.pointer_count() > 0 {
                     motion_event.pointer_at_index(0).tool_type()
                 } else {
                     ToolType::Unknown
                 };
-                let pointer_class = matches!(
-                    motion_event.source(),
-                    Source::Mouse | Source::MouseRelative | Source::Touchpad | Source::Trackball
-                ) || tool_type == ToolType::Mouse;
+                let device = device_kind::classify(
+                    u32::from(motion_event.source()),
+                    match tool_type {
+                        ToolType::Unknown => device_kind::Tool::Unknown,
+                        ToolType::Finger => device_kind::Tool::Finger,
+                        ToolType::Stylus => device_kind::Tool::Stylus,
+                        ToolType::Mouse => device_kind::Tool::Mouse,
+                        _ => device_kind::Tool::Other,
+                    },
+                );
+                let pointer_class = device.pointer;
+                // A touchpad is a pointing device whose tool is a finger: its scroll is
+                // smooth and continuous, where a mouse's is a number of notches.
+                let touchpad = device.touchpad;
+
+                // A hardware touchpad's gesture: a two-finger slide or a pinch.
+                let pad_gesture = match motion_event.classification() {
+                    Classification::TwoFingerSwipe | Classification::MultiFingerSwipe => PadGesture::Scroll,
+                    Classification::Pinch => PadGesture::Pinch,
+                    _ => PadGesture::None,
+                };
+                if pad_gesture != PadGesture::None {
+                    if self.secondary_pointer_down {
+                        self.secondary_pointer_down = false;
+                        callback(
+                            event::Event::WindowEvent {
+                                window_id,
+                                event: event::WindowEvent::MouseInput {
+                                    device_id,
+                                    state: event::ElementState::Released,
+                                    button: event::MouseButton::Right,
+                                },
+                            },
+                            self.window_target(),
+                        );
+                    }
+                    if self.tertiary_pointer_down {
+                        self.tertiary_pointer_down = false;
+                        callback(
+                            event::Event::WindowEvent {
+                                window_id,
+                                event: event::WindowEvent::MouseInput {
+                                    device_id,
+                                    state: event::ElementState::Released,
+                                    button: event::MouseButton::Middle,
+                                },
+                            },
+                            self.window_target(),
+                        );
+                    }
+                    if device_kind::button_on_release_event(&mut self.primary_pointer_down) {
+                        callback(
+                            event::Event::WindowEvent {
+                                window_id,
+                                event: event::WindowEvent::MouseInput {
+                                    device_id,
+                                    state: event::ElementState::Released,
+                                    button: event::MouseButton::Left,
+                                },
+                            },
+                            self.window_target(),
+                        );
+                    }
+                    let position = motion_event
+                        .pointers()
+                        .next()
+                        .map(|pointer| pointer_position(&pointer));
+                    match motion_event.action() {
+                        MotionAction::Down | MotionAction::PointerDown => {
+                            // The gesture starts here: the pointer is where the cursor is.
+                            self.pad_position = position;
+                            self.pad_spread = None;
+                            if let Some(position) = position {
+                                callback(
+                                    event::Event::WindowEvent {
+                                        window_id,
+                                        event: event::WindowEvent::CursorMoved {
+                                            device_id,
+                                            position,
+                                        },
+                                    },
+                                    self.window_target(),
+                                );
+                            }
+                            match pad_gesture {
+                                PadGesture::Scroll => {
+                                    callback(
+                                        event::Event::WindowEvent {
+                                            window_id,
+                                            event: event::WindowEvent::MouseWheel {
+                                                device_id,
+                                                delta: event::MouseScrollDelta::PixelDelta(
+                                                    PhysicalPosition { x: 0.0, y: 0.0 },
+                                                ),
+                                                phase: event::TouchPhase::Started,
+                                            },
+                                        },
+                                        self.window_target(),
+                                    );
+                                }
+                                PadGesture::Pinch => {
+                                    callback(
+                                        event::Event::WindowEvent {
+                                            window_id,
+                                            event: event::WindowEvent::PinchGesture {
+                                                device_id,
+                                                delta: 0.0,
+                                                phase: event::TouchPhase::Started,
+                                            },
+                                        },
+                                        self.window_target(),
+                                    );
+                                }
+                                PadGesture::None => {}
+                            }
+                        }
+                        MotionAction::Up | MotionAction::PointerUp | MotionAction::Cancel => {
+                            self.pad_position = None;
+                            self.pad_spread = None;
+                            let phase = if motion_event.action() == MotionAction::Cancel {
+                                event::TouchPhase::Cancelled
+                            } else {
+                                event::TouchPhase::Ended
+                            };
+                            match pad_gesture {
+                                PadGesture::Scroll => {
+                                    callback(
+                                        event::Event::WindowEvent {
+                                            window_id,
+                                            event: event::WindowEvent::MouseWheel {
+                                                device_id,
+                                                delta: event::MouseScrollDelta::PixelDelta(
+                                                    PhysicalPosition { x: 0.0, y: 0.0 },
+                                                ),
+                                                phase,
+                                            },
+                                        },
+                                        self.window_target(),
+                                    );
+                                }
+                                PadGesture::Pinch => {
+                                    callback(
+                                        event::Event::WindowEvent {
+                                            window_id,
+                                            event: event::WindowEvent::PinchGesture {
+                                                device_id,
+                                                delta: 0.0,
+                                                phase,
+                                            },
+                                        },
+                                        self.window_target(),
+                                    );
+                                }
+                                PadGesture::None => {}
+                            }
+                        }
+                        MotionAction::Move => match pad_gesture {
+                            PadGesture::Scroll => {
+                                // The pointer walks with the scroll, so the distance it
+                                // walked is the scroll — the same pixels, in the same
+                                // direction, as a two-finger drag on the glass.
+                                if let Some(current) = position {
+                                    if self.pad_position.is_none() {
+                                        callback(
+                                            event::Event::WindowEvent {
+                                                window_id,
+                                                event: event::WindowEvent::CursorMoved {
+                                                    device_id,
+                                                    position: current,
+                                                },
+                                            },
+                                            self.window_target(),
+                                        );
+                                    }
+                                    let delta = self.pad_position.map_or(
+                                        PhysicalPosition { x: 0.0, y: 0.0 },
+                                        |previous| PhysicalPosition {
+                                            x: current.x - previous.x,
+                                            y: current.y - previous.y,
+                                        },
+                                    );
+                                    self.pad_position = Some(current);
+                                    if delta.x != 0.0 || delta.y != 0.0 {
+                                        trace!("Trackpad scroll {device_id:?} {delta:?}");
+                                        callback(
+                                            event::Event::WindowEvent {
+                                                window_id,
+                                                event: event::WindowEvent::MouseWheel {
+                                                    device_id,
+                                                    delta: event::MouseScrollDelta::PixelDelta(
+                                                        delta,
+                                                    ),
+                                                    phase: event::TouchPhase::Moved,
+                                                },
+                                            },
+                                            self.window_target(),
+                                        );
+                                    }
+                                }
+                            }
+                            PadGesture::Pinch => {
+                                // The two pointers move apart or together: how much they
+                                // changed is the zoom, relative to the last step.
+                                let spread = pointer_spread(&motion_event);
+                                if let Some(current) = spread {
+                                    let factor = self.pad_spread.map_or(1.0, |previous| {
+                                        if previous > 0.0 {
+                                            current / previous
+                                        } else {
+                                            1.0
+                                        }
+                                    });
+                                    self.pad_spread = Some(current);
+                                    if factor != 1.0 {
+                                        trace!("Trackpad pinch {device_id:?} {factor:?}");
+                                        callback(
+                                            event::Event::WindowEvent {
+                                                window_id,
+                                                event: event::WindowEvent::PinchGesture {
+                                                    device_id,
+                                                    // The log of the factor: `egui` turns it
+                                                    // back into the factor itself.
+                                                    delta: factor.ln(),
+                                                    phase: event::TouchPhase::Moved,
+                                                },
+                                            },
+                                            self.window_target(),
+                                        );
+                                    }
+                                }
+                            }
+                            PadGesture::None => {}
+                        },
+                        _ => {}
+                    }
+                    return input_status;
+                }
 
                 match motion_event.action() {
                     // Hover: the cursor moves without any button held. Ordered before the
                     // button/move arms so a hovering mouse never lands in the touch path.
                     MotionAction::HoverMove
                     | MotionAction::HoverEnter
-                    | MotionAction::HoverExit
-                        if pointer_class =>
+                    | MotionAction::HoverExit =>
                     {
+                        if let Some(p) = motion_event.pointers().next() {
+                            if matches!(p.tool_type(), ToolType::Stylus | ToolType::Eraser) {
+                                self.last_stylus_seen = Some(Instant::now());
+                            }
+                        }
                         let position = motion_event
                             .pointers()
                             .next()
@@ -449,11 +1256,14 @@ impl<T: 'static> EventLoop<T> {
                             callback(
                                 event::Event::WindowEvent {
                                     window_id,
-                                    event: event::WindowEvent::CursorMoved { device_id, position },
+                                    event: event::WindowEvent::CursorMoved {
+                                        device_id,
+                                        position,
+                                    },
                                 },
                                 self.window_target(),
                             );
-                            if motion_event.action() == MotionAction::HoverExit {
+                            if motion_event.action() == MotionAction::HoverExit && !pointer_class {
                                 callback(
                                     event::Event::WindowEvent {
                                         window_id,
@@ -463,52 +1273,85 @@ impl<T: 'static> EventLoop<T> {
                                 );
                             }
                         }
-                    },
-                    // Wheel/trackpad scrolling: the scroll axes hold ±1 per wheel notch (so
-                    // they become line deltas) and larger smooth amounts (trackpad) become
-                    // pixel deltas at egui's 40-points-per-line speed.
-                    MotionAction::Scroll if pointer_class => {
-                        let (vertical, horizontal) = motion_event
-                            .pointers()
-                            .next()
-                            .map(|pointer| {
-                                (
-                                    pointer.axis_value(Axis::Vscroll),
-                                    pointer.axis_value(Axis::Hscroll),
-                                )
-                            })
-                            .unwrap_or((0.0, 0.0));
-                        if vertical != 0.0 || horizontal != 0.0 {
-                            let delta = if vertical.abs() <= MAX_LINE_SCROLL
-                                && horizontal.abs() <= MAX_LINE_SCROLL
-                            {
-                                event::MouseScrollDelta::LineDelta(horizontal, vertical)
-                            } else {
-                                event::MouseScrollDelta::PixelDelta(PhysicalPosition {
-                                    x: f64::from(horizontal) * f64::from(POINTS_PER_LINE),
-                                    y: f64::from(vertical) * f64::from(POINTS_PER_LINE),
-                                })
-                            };
-                            trace!("Scroll {device_id:?} {delta:?}");
+                        // Let the view hierarchy see the hover too. `ViewRootImpl` owns the
+                        // Android pointer icon: it resolves the icon from the hovered view and
+                        // hands the type to the input manager. A native activity consumes every
+                        // input event in `android-activity`, so without this the hover never
+                        // reaches `ViewRootImpl`, its pointer-icon cache stays empty, and
+                        // `View.setPointerIcon` has nothing to refresh — which is why the
+                        // cursor never changed no matter what the app set. Passing the hover
+                        // through costs nothing: no view handles it, and the app has already
+                        // seen the same event here.
+                        input_status = InputStatus::Unhandled;
+                    }
+                    // Wheel scrolling.
+                    //
+                    // Chromium draws the same line in the WebView build: a mouse wheel reports
+                    // notches (`DOM_DELTA_LINE`) and a trackpad reports smooth, continuous
+                    // amounts in pixels (`DOM_DELTA_PIXEL`). Android normalises a mouse's
+                    // wheel to ±1 per notch on the scroll axes; a touchpad reports the same
+                    // axes, but continuously — and the two are told apart by the *device*, not
+                    // by the size of the number: a touchpad's source is `SOURCE_TOUCHPAD`, or
+                    // a mouse source whose tool is a finger.
+                    //
+                    // A hardware touchpad's own two-finger gesture does not come through here
+                    // at all: Android reports it as a classified motion event (a pointer that
+                    // walks across the screen), which is handled above.
+                    //
+                    // Deciding by the size of the amount instead (a threshold above which the
+                    // amount was treated as pixels) made the scroll jump by a different factor
+                    // as soon as a touchpad's amount grew past it, and sent a mouse's notches
+                    // down the smooth path, where they fed the momentum and the page coasted
+                    // on after the wheel had stopped — a scroll that felt like it happened
+                    // twice.
+                    MotionAction::Scroll => {
+                        let pointer_info = motion_event.pointers().next().map(|pointer| {
+                            (
+                                pointer_position(&pointer),
+                                pointer.axis_value(Axis::Vscroll),
+                                pointer.axis_value(Axis::Hscroll),
+                            )
+                        });
+                        if let Some((position, vertical, horizontal)) = pointer_info {
                             callback(
                                 event::Event::WindowEvent {
                                     window_id,
-                                    event: event::WindowEvent::MouseWheel {
+                                    event: event::WindowEvent::CursorMoved {
                                         device_id,
-                                        delta,
-                                        phase: event::TouchPhase::Moved,
+                                        position,
                                     },
                                 },
                                 self.window_target(),
                             );
+                            if vertical != 0.0 || horizontal != 0.0 {
+                                let scale = MonitorHandle::new(self.android_app.clone()).scale_factor();
+                                let delta = if touchpad {
+                                    event::MouseScrollDelta::PixelDelta(PhysicalPosition {
+                                        x: f64::from(horizontal) * POINTS_PER_AXIS * scale,
+                                        y: f64::from(vertical) * POINTS_PER_AXIS * scale,
+                                    })
+                                } else {
+                                    event::MouseScrollDelta::LineDelta(horizontal, vertical)
+                                };
+                                trace!("Scroll {device_id:?} {delta:?}");
+                                callback(
+                                    event::Event::WindowEvent {
+                                        window_id,
+                                        event: event::WindowEvent::MouseWheel {
+                                            device_id,
+                                            delta,
+                                            phase: event::TouchPhase::Moved,
+                                        },
+                                    },
+                                    self.window_target(),
+                                );
+                            }
                         }
-                    },
+                    }
                     // Secondary/middle/back/forward buttons (the primary one arrives as
                     // plain Down/Up). The cursor position is reported first so egui has a
                     // valid pointer position to interpret the button change against.
-                    MotionAction::ButtonPress | MotionAction::ButtonRelease
-                        if pointer_class =>
-                    {
+                    MotionAction::ButtonPress | MotionAction::ButtonRelease if pointer_class => {
                         let state = if motion_event.action() == MotionAction::ButtonPress {
                             event::ElementState::Pressed
                         } else {
@@ -522,21 +1365,86 @@ impl<T: 'static> EventLoop<T> {
                             callback(
                                 event::Event::WindowEvent {
                                     window_id,
-                                    event: event::WindowEvent::CursorMoved { device_id, position },
+                                    event: event::WindowEvent::CursorMoved {
+                                        device_id,
+                                        position,
+                                    },
                                 },
                                 self.window_target(),
                             );
                         }
-                        let button = android_mouse_button(motion_event.action_button());
-                        trace!("Button {device_id:?} {state:?} {button:?}");
-                        callback(
-                            event::Event::WindowEvent {
-                                window_id,
-                                event: event::WindowEvent::MouseInput { device_id, state, button },
-                            },
-                            self.window_target(),
-                        );
-                    },
+                        let button_state = motion_event.button_state().0;
+                        let mut button = android_mouse_button(motion_event.action_button());
+                        if matches!(button, event::MouseButton::Other(0)) {
+                            // Pre-API-33 or drivers leaving action_button unset: infer from button_state / tracked state.
+                            if state == event::ElementState::Pressed {
+                                if (button_state & (device_kind::BUTTON_SECONDARY | device_kind::BUTTON_BACK) != 0)
+                                    && !self.secondary_pointer_down
+                                {
+                                    button = event::MouseButton::Right;
+                                } else if (button_state & device_kind::BUTTON_TERTIARY != 0)
+                                    && !self.tertiary_pointer_down
+                                {
+                                    button = event::MouseButton::Middle;
+                                } else if (button_state & device_kind::BUTTON_PRIMARY != 0)
+                                    && !self.primary_pointer_down
+                                {
+                                    button = event::MouseButton::Left;
+                                }
+                            } else if self.secondary_pointer_down
+                                && (button_state & (device_kind::BUTTON_SECONDARY | device_kind::BUTTON_BACK) == 0)
+                            {
+                                button = event::MouseButton::Right;
+                            } else if self.tertiary_pointer_down
+                                && (button_state & device_kind::BUTTON_TERTIARY == 0)
+                            {
+                                button = event::MouseButton::Middle;
+                            } else if self.primary_pointer_down
+                                && (button_state & device_kind::BUTTON_PRIMARY == 0)
+                            {
+                                button = event::MouseButton::Left;
+                            }
+                        }
+                        let pressed = state == event::ElementState::Pressed;
+                        let should_send = match button {
+                            event::MouseButton::Left => {
+                                if pressed {
+                                    device_kind::button_on_press_event(&mut self.primary_pointer_down)
+                                } else {
+                                    device_kind::button_on_release_event(&mut self.primary_pointer_down)
+                                }
+                            }
+                            event::MouseButton::Right => {
+                                if pressed {
+                                    device_kind::button_on_press_event(&mut self.secondary_pointer_down)
+                                } else {
+                                    device_kind::button_on_release_event(&mut self.secondary_pointer_down)
+                                }
+                            }
+                            event::MouseButton::Middle => {
+                                if pressed {
+                                    device_kind::button_on_press_event(&mut self.tertiary_pointer_down)
+                                } else {
+                                    device_kind::button_on_release_event(&mut self.tertiary_pointer_down)
+                                }
+                            }
+                            _ => true,
+                        };
+                        if should_send {
+                            trace!("Button {device_id:?} {state:?} {button:?}");
+                            callback(
+                                event::Event::WindowEvent {
+                                    window_id,
+                                    event: event::WindowEvent::MouseInput {
+                                        device_id,
+                                        state,
+                                        button,
+                                    },
+                                },
+                                self.window_target(),
+                            );
+                        }
+                    }
                     // Mouse-class down/up/move/cancel: pointer events, never `Touch` (a
                     // single `Event::Touch` would make egui treat every later mouse move as
                     // a finger drag on a touch screen).
@@ -555,81 +1463,411 @@ impl<T: 'static> EventLoop<T> {
                                 | MotionAction::Up
                                 | MotionAction::PointerUp
                         );
-                        let state = match motion_event.action() {
+                        let button_state = motion_event.button_state().0;
+                        let is_secondary = (button_state
+                            & (device_kind::BUTTON_SECONDARY | device_kind::BUTTON_BACK))
+                            != 0;
+                        let is_tertiary = (button_state & device_kind::BUTTON_TERTIARY) != 0;
+                        let mut button_events = [None, None, None];
+                        match motion_event.action() {
                             MotionAction::Down | MotionAction::PointerDown => {
-                                Some(event::ElementState::Pressed)
-                            },
-                            MotionAction::Up | MotionAction::PointerUp => {
-                                Some(event::ElementState::Released)
-                            },
-                            // A cancelled gesture must not leave a button logically held.
-                            MotionAction::Cancel => Some(event::ElementState::Released),
-                            _ => None,
+                                if is_secondary
+                                    && device_kind::button_on_press_event(
+                                        &mut self.secondary_pointer_down,
+                                    )
+                                {
+                                    button_events[0] = Some((
+                                        event::MouseButton::Right,
+                                        event::ElementState::Pressed,
+                                    ));
+                                }
+                                if is_tertiary
+                                    && device_kind::button_on_press_event(
+                                        &mut self.tertiary_pointer_down,
+                                    )
+                                {
+                                    button_events[1] = Some((
+                                        event::MouseButton::Middle,
+                                        event::ElementState::Pressed,
+                                    ));
+                                }
+                                // Only fall back to button_state == 0 (tap) on touchpads so a
+                                // physical mouse right-click starting with button_state == 0 on
+                                // One UI 8.0 never emits a spurious Left click.
+                                if device_kind::primary_button_on_down(
+                                    &mut self.primary_pointer_down,
+                                    button_state,
+                                    touchpad,
+                                ) {
+                                    button_events[2] = Some((
+                                        event::MouseButton::Left,
+                                        event::ElementState::Pressed,
+                                    ));
+                                }
+                            }
+                            MotionAction::Move => {
+                                // Sync any button pressed mid-move without an earlier Down/ButtonPress
+                                // (e.g. a drag whose initial Down arrived with button_state == 0).
+                                if is_secondary
+                                    && device_kind::button_on_press_event(
+                                        &mut self.secondary_pointer_down,
+                                    )
+                                {
+                                    button_events[0] = Some((
+                                        event::MouseButton::Right,
+                                        event::ElementState::Pressed,
+                                    ));
+                                }
+                                if is_tertiary
+                                    && device_kind::button_on_press_event(
+                                        &mut self.tertiary_pointer_down,
+                                    )
+                                {
+                                    button_events[1] = Some((
+                                        event::MouseButton::Middle,
+                                        event::ElementState::Pressed,
+                                    ));
+                                }
+                                if (button_state & device_kind::BUTTON_PRIMARY != 0)
+                                    && device_kind::button_on_press_event(
+                                        &mut self.primary_pointer_down,
+                                    )
+                                {
+                                    button_events[2] = Some((
+                                        event::MouseButton::Left,
+                                        event::ElementState::Pressed,
+                                    ));
+                                }
+                            }
+                            MotionAction::Up | MotionAction::PointerUp | MotionAction::Cancel => {
+                                if device_kind::button_on_release_event(
+                                    &mut self.secondary_pointer_down,
+                                ) {
+                                    button_events[0] = Some((
+                                        event::MouseButton::Right,
+                                        event::ElementState::Released,
+                                    ));
+                                }
+                                if device_kind::button_on_release_event(
+                                    &mut self.tertiary_pointer_down,
+                                ) {
+                                    button_events[1] = Some((
+                                        event::MouseButton::Middle,
+                                        event::ElementState::Released,
+                                    ));
+                                }
+                                if device_kind::button_on_release_event(
+                                    &mut self.primary_pointer_down,
+                                ) {
+                                    button_events[2] = Some((
+                                        event::MouseButton::Left,
+                                        event::ElementState::Released,
+                                    ));
+                                }
+                            }
+                            _ => {}
+                        }
+                        let pointers: Box<
+                            dyn Iterator<Item = android_activity::input::Pointer<'_>>,
+                        > = if single_pointer {
+                            Box::new(std::iter::once(
+                                motion_event.pointer_at_index(motion_event.pointer_index()),
+                            ))
+                        } else {
+                            Box::new(motion_event.pointers())
                         };
-                        let pointers: Box<dyn Iterator<Item = android_activity::input::Pointer<'_>>> =
-                            if single_pointer {
-                                Box::new(std::iter::once(
-                                    motion_event.pointer_at_index(motion_event.pointer_index()),
-                                ))
-                            } else {
-                                Box::new(motion_event.pointers())
-                            };
 
                         let mut button_sent = false;
                         for pointer in pointers {
                             let position = pointer_position(&pointer);
-                            trace!(
-                                "Pointer {device_id:?} loc={position:?}, pointer={pointer:?}"
-                            );
+                            trace!("Pointer {device_id:?} loc={position:?}, pointer={pointer:?}");
                             callback(
                                 event::Event::WindowEvent {
                                     window_id,
-                                    event: event::WindowEvent::CursorMoved { device_id, position },
+                                    event: event::WindowEvent::CursorMoved {
+                                        device_id,
+                                        position,
+                                    },
                                 },
                                 self.window_target(),
                             );
                             if !button_sent {
-                                if let Some(state) = state {
-                                    // Android reports the primary button as plain down/up;
-                                    // anything else arrives via ButtonPress/ButtonRelease above.
-                                    // A PointerDown/Up can also carry a non-primary button
-                                    // (right/middle click); only treat it as Left when the
-                                    // primary button is actually the one pressed.
-                                    if motion_event.action_button() != Button::Primary {
-                                        button_sent = true;
-                                    } else {
-                                        button_sent = true;
-                                        callback(
-                                            event::Event::WindowEvent {
-                                                window_id,
-                                                event: event::WindowEvent::MouseInput {
-                                                    device_id,
-                                                    state,
-                                                    button: event::MouseButton::Left,
-                                                },
+                                button_sent = true;
+                                for (button, state) in button_events.into_iter().flatten() {
+                                    callback(
+                                        event::Event::WindowEvent {
+                                            window_id,
+                                            event: event::WindowEvent::MouseInput {
+                                                device_id,
+                                                state,
+                                                button,
                                             },
-                                            self.window_target(),
-                                        );
-                                    }
+                                        },
+                                        self.window_target(),
+                                    );
                                 }
                             }
                         }
-                    },
+                    }
                     // Fingers and styluses (and any device we don't classify as a pointer):
-                    // the upstream touch path, unchanged.
+                    // the upstream touch path, plus the two-finger gesture recognition
+                    // (`recognise_touch_gesture`). A two-finger pan emits `MouseWheel` and a
+                    // pinch emits `PinchGesture`, the same two things a trackpad's wheel and
+                    // pinch turn into in a browser; every other gesture falls through to the
+                    // touch path unchanged, so single-finger taps and drags keep working
+                    // exactly as before.
                     MotionAction::Down
                     | MotionAction::PointerDown
                     | MotionAction::Up
                     | MotionAction::PointerUp
                     | MotionAction::Move
                     | MotionAction::Cancel => {
+                        let any_stylus = motion_event.pointers().any(|p| matches!(p.tool_type(), ToolType::Stylus | ToolType::Eraser));
+                        if any_stylus {
+                            self.last_stylus_seen = Some(Instant::now());
+                            match motion_event.action() {
+                                MotionAction::Down | MotionAction::PointerDown | MotionAction::Move => self.stylus_down = true,
+                                MotionAction::Up | MotionAction::PointerUp | MotionAction::Cancel => self.stylus_down = false,
+                                _ => {}
+                            }
+                        } else if self.stylus_down || self.last_stylus_seen.as_ref().map_or(false, |t| t.elapsed() < Duration::from_millis(500)) {
+                            trace!("Palm rejection: dropping finger touch while stylus is active/near");
+                            return input_status;
+                        }
+
+                        if !any_stylus {
+                            match self.recognise_touch_gesture(motion_event) {
+                                GestureStep::Pan(delta) => {
+                                    trace!("Two-finger scroll {device_id:?} {delta:?}");
+                                    if let Some(midpoint) = self.touch_midpoint() {
+                                        callback(
+                                            event::Event::WindowEvent {
+                                                window_id,
+                                                event: event::WindowEvent::CursorMoved {
+                                                    device_id,
+                                                    position: midpoint,
+                                                },
+                                            },
+                                            self.window_target(),
+                                        );
+                                    }
+                                    callback(
+                                        event::Event::WindowEvent {
+                                            window_id,
+                                            event: event::WindowEvent::MouseWheel {
+                                                device_id,
+                                                delta: event::MouseScrollDelta::PixelDelta(delta),
+                                                phase: event::TouchPhase::Moved,
+                                            },
+                                        },
+                                        self.window_target(),
+                                    );
+                                    return input_status;
+                                }
+                                GestureStep::Pinch(factor) => {
+                                    trace!("Two-finger pinch {device_id:?} {factor:?}");
+                                    if let Some(midpoint) = self.touch_midpoint() {
+                                        callback(
+                                            event::Event::WindowEvent {
+                                                window_id,
+                                                event: event::WindowEvent::CursorMoved {
+                                                    device_id,
+                                                    position: midpoint,
+                                                },
+                                            },
+                                            self.window_target(),
+                                        );
+                                    }
+                                    callback(
+                                        event::Event::WindowEvent {
+                                            window_id,
+                                            event: event::WindowEvent::PinchGesture {
+                                                device_id,
+                                                // The log of the factor: `egui` turns it back into
+                                                // the factor itself.
+                                                delta: factor.ln(),
+                                                phase: event::TouchPhase::Moved,
+                                            },
+                                        },
+                                        self.window_target(),
+                                    );
+                                    return input_status;
+                                }
+                                GestureStep::Rotate(delta) => {
+                                    trace!("Two-finger rotate {device_id:?} {delta:?}");
+                                    if let Some(midpoint) = self.touch_midpoint() {
+                                        callback(
+                                            event::Event::WindowEvent {
+                                                window_id,
+                                                event: event::WindowEvent::CursorMoved {
+                                                    device_id,
+                                                    position: midpoint,
+                                                },
+                                            },
+                                            self.window_target(),
+                                        );
+                                    }
+                                    callback(
+                                        event::Event::WindowEvent {
+                                            window_id,
+                                            event: event::WindowEvent::RotationGesture {
+                                                device_id,
+                                                delta,
+                                                phase: event::TouchPhase::Moved,
+                                            },
+                                        },
+                                        self.window_target(),
+                                    );
+                                    return input_status;
+                                }
+                                GestureStep::PinchAndRotate { factor, rotation } => {
+                                    trace!("Two-finger pinch & rotate {device_id:?} {factor:?} {rotation:?}");
+                                    if let Some(midpoint) = self.touch_midpoint() {
+                                        callback(
+                                            event::Event::WindowEvent {
+                                                window_id,
+                                                event: event::WindowEvent::CursorMoved {
+                                                    device_id,
+                                                    position: midpoint,
+                                                },
+                                            },
+                                            self.window_target(),
+                                        );
+                                    }
+                                    callback(
+                                        event::Event::WindowEvent {
+                                            window_id,
+                                            event: event::WindowEvent::PinchGesture {
+                                                device_id,
+                                                delta: factor.ln(),
+                                                phase: event::TouchPhase::Moved,
+                                            },
+                                        },
+                                        self.window_target(),
+                                    );
+                                    callback(
+                                        event::Event::WindowEvent {
+                                            window_id,
+                                            event: event::WindowEvent::RotationGesture {
+                                                device_id,
+                                                delta: rotation,
+                                                phase: event::TouchPhase::Moved,
+                                            },
+                                        },
+                                        self.window_target(),
+                                    );
+                                    return input_status;
+                                }
+                                GestureStep::Tap(count) => {
+                                    info!("Multi-finger tap gesture: {count} fingers (emitting {})", if count == 2 { "Undo (Ctrl+Z)" } else { "Redo (Ctrl+Shift+Z)" });
+                                    let (ctrl, shift) = match count {
+                                        2 => (true, false), // 2 fingers = Undo (Ctrl+Z)
+                                        3 => (true, true),  // 3 fingers = Redo (Ctrl+Shift+Z)
+                                        _ => (false, false),
+                                    };
+                                    if ctrl {
+                                        let emit_key = |cb: &mut F, code: keyboard::KeyCode, key: keyboard::Key, st: event::ElementState| {
+                                            cb(
+                                                event::Event::WindowEvent {
+                                                    window_id,
+                                                    event: event::WindowEvent::KeyboardInput {
+                                                        device_id,
+                                                        event: event::KeyEvent {
+                                                            state: st,
+                                                            physical_key: keyboard::PhysicalKey::Code(code),
+                                                            logical_key: key,
+                                                            location: keyboard::KeyLocation::Standard,
+                                                            repeat: false,
+                                                            text: None,
+                                                            platform_specific: KeyEventExtra {},
+                                                        },
+                                                        is_synthetic: false,
+                                                    },
+                                                },
+                                                self.window_target(),
+                                            );
+                                        };
+
+                                        let mut tap_mods = ModifiersState::CONTROL;
+                                        if shift {
+                                            tap_mods |= ModifiersState::SHIFT;
+                                        }
+                                        callback(
+                                            event::Event::WindowEvent {
+                                                window_id,
+                                                event: event::WindowEvent::ModifiersChanged(tap_mods.into()),
+                                            },
+                                            self.window_target(),
+                                        );
+
+                                        // 1. ControlLeft down
+                                        emit_key(callback, keyboard::KeyCode::ControlLeft, keyboard::Key::Named(keyboard::NamedKey::Control), event::ElementState::Pressed);
+                                        if shift {
+                                            // 2. ShiftLeft down
+                                            emit_key(callback, keyboard::KeyCode::ShiftLeft, keyboard::Key::Named(keyboard::NamedKey::Shift), event::ElementState::Pressed);
+                                        }
+
+                                        // 3. KeyZ down and up
+                                        let z_key = keyboard::Key::Character(smol_str::SmolStr::new(if shift { "Z" } else { "z" }));
+                                        emit_key(callback, keyboard::KeyCode::KeyZ, z_key.clone(), event::ElementState::Pressed);
+                                        emit_key(callback, keyboard::KeyCode::KeyZ, z_key, event::ElementState::Released);
+
+                                        if shift {
+                                            // 4. ShiftLeft up
+                                            emit_key(callback, keyboard::KeyCode::ShiftLeft, keyboard::Key::Named(keyboard::NamedKey::Shift), event::ElementState::Released);
+                                        }
+                                        // 5. ControlLeft up
+                                        emit_key(callback, keyboard::KeyCode::ControlLeft, keyboard::Key::Named(keyboard::NamedKey::Control), event::ElementState::Released);
+
+                                        callback(
+                                            event::Event::WindowEvent {
+                                                window_id,
+                                                event: event::WindowEvent::ModifiersChanged(self.modifiers_state.into()),
+                                            },
+                                            self.window_target(),
+                                        );
+                                    }
+                                    return input_status;
+                                }
+                                GestureStep::None => {}
+                            }
+
+                            // Two or more fingers on the glass: the gesture belongs to the backend
+                            // (a scroll or a zoom), so the fingers are not reported as touches —
+                            // egui would read them as a drag, or as a pinch of its own.
+                            if self.touch_points.len() >= 2 {
+                                // A second finger just landed: the first finger's touch, which egui
+                                // took for a pointer press, is cancelled, so the gesture does not
+                                // start a text selection. The finger is still on the glass, so the
+                                // pointer keeps its place: the canvas only takes the scroll while
+                                // the pointer is over it.
+                                if motion_event.action() == MotionAction::PointerDown {
+                                    if let Some((id, location)) = self.gesture_pointer.take() {
+                                        callback(
+                                            event::Event::WindowEvent {
+                                                window_id,
+                                                event: event::WindowEvent::Touch(event::Touch {
+                                                    device_id,
+                                                    phase: event::TouchPhase::Cancelled,
+                                                    location,
+                                                    id: id as u64,
+                                                    force: None,
+                                                }),
+                                            },
+                                            self.window_target(),
+                                        );
+                                    }
+                                }
+                                return input_status;
+                            }
+                        }
                         let phase = match motion_event.action() {
                             MotionAction::Down | MotionAction::PointerDown => {
                                 Some(event::TouchPhase::Started)
-                            },
+                            }
                             MotionAction::Up | MotionAction::PointerUp => {
                                 Some(event::TouchPhase::Ended)
-                            },
+                            }
                             MotionAction::Move => Some(event::TouchPhase::Moved),
                             MotionAction::Cancel => Some(event::TouchPhase::Cancelled),
                             _ => None,
@@ -642,39 +1880,62 @@ impl<T: 'static> EventLoop<T> {
                                     Box::new(std::iter::once(
                                         motion_event.pointer_at_index(motion_event.pointer_index()),
                                     ))
-                                },
+                                }
                                 event::TouchPhase::Moved | event::TouchPhase::Cancelled => {
                                     Box::new(motion_event.pointers())
-                                },
+                                }
                             };
 
                             for pointer in pointers {
-                                let location =
-                                    PhysicalPosition { x: pointer.x() as _, y: pointer.y() as _ };
+                                let location = PhysicalPosition {
+                                    x: pointer.x() as _,
+                                    y: pointer.y() as _,
+                                };
                                 trace!(
                                     "Input event {device_id:?}, {phase:?}, loc={location:?}, \
                                      pointer={pointer:?}"
                                 );
+                                let is_stylus_pointer = matches!(pointer.tool_type(), ToolType::Stylus | ToolType::Eraser);
+                                let touch_id = if is_stylus_pointer {
+                                    (pointer.pointer_id() as u64) | (1u64 << 32)
+                                } else {
+                                    pointer.pointer_id() as u64
+                                };
                                 let event = event::Event::WindowEvent {
                                     window_id,
                                     event: event::WindowEvent::Touch(event::Touch {
                                         device_id,
                                         phase,
                                         location,
-                                        id: pointer.pointer_id() as u64,
+                                        id: touch_id,
                                         force: Some(Force::Normalized(pointer.pressure() as f64)),
                                     }),
                                 };
                                 callback(event, self.window_target());
+                                if is_stylus_pointer && (motion_event.button_state().stylus_primary() || motion_event.button_state().secondary()) {
+                                    let button_event = event::Event::WindowEvent {
+                                        window_id,
+                                        event: event::WindowEvent::MouseInput {
+                                            device_id,
+                                            state: match phase {
+                                                event::TouchPhase::Started | event::TouchPhase::Moved => event::ElementState::Pressed,
+                                                event::TouchPhase::Ended | event::TouchPhase::Cancelled => event::ElementState::Released,
+                                            },
+                                            button: event::MouseButton::Right,
+                                        },
+                                    };
+                                    callback(button_event, self.window_target());
+                                }
                             }
                         }
-                    },
+                    }
                     // Anything else (hover/scroll/buttons on touch-only devices, actions
                     // newer than this winit, …): nothing to translate.
-                    _ => {},
+                    _ => {}
                 }
-            },
+            }
             InputEvent::KeyEvent(key) => {
+                self.update_modifiers(key.meta_state(), callback);
                 match key.key_code() {
                     // Flag keys related to volume as unhandled. While winit does not have a way for
                     // applications to configure what keys to flag as handled,
@@ -684,7 +1945,7 @@ impl<T: 'static> EventLoop<T> {
                         if self.ignore_volume_keys =>
                     {
                         input_status = InputStatus::Unhandled
-                    },
+                    }
                     keycode => {
                         let state = match key.action() {
                             KeyAction::Down => event::ElementState::Pressed,
@@ -722,12 +1983,67 @@ impl<T: 'static> EventLoop<T> {
                             },
                         };
                         callback(event, self.window_target());
-                    },
+                    }
                 }
-            },
+            }
+            InputEvent::TextEvent(state) => {
+                // The IME delivered composing/committed text. Deliver it to egui-winit as
+                // `WindowEvent::Ime` so the Rust shell can update its text fields.
+                let window_id = window::WindowId(WindowId);
+                // If there is a composing region, report it as preedit; otherwise the whole
+                // text is committed.
+                if let Some(region) = state.compose_region {
+                    let start = region.start.min(state.text.len());
+                    let end = region.end.min(state.text.len());
+                    if start != end || !state.text.is_empty() {
+                        callback(
+                            event::Event::WindowEvent {
+                                window_id,
+                                event: event::WindowEvent::Ime(Ime::Preedit(
+                                    state.text.clone(),
+                                    Some((start, end)),
+                                )),
+                            },
+                            self.window_target(),
+                        );
+                    }
+                } else if !state.text.is_empty() {
+                    // No composing region: the whole text is committed (IME finished composing).
+                    callback(
+                        event::Event::WindowEvent {
+                            window_id,
+                            event: event::WindowEvent::Ime(Ime::Preedit(
+                                state.text.clone(),
+                                None,
+                            )),
+                        },
+                        self.window_target(),
+                    );
+                    callback(
+                        event::Event::WindowEvent {
+                            window_id,
+                            event: event::WindowEvent::Ime(Ime::Commit(state.text.clone())),
+                        },
+                        self.window_target(),
+                    );
+                }
+            }
+            InputEvent::TextAction(_action) => {
+                // The IME action button (e.g. "Done", "Go", "Send") was pressed. Report it as a
+                // preedit clear so egui-winit knows the IME is still active but no composing text
+                // is pending.
+                let window_id = window::WindowId(WindowId);
+                callback(
+                    event::Event::WindowEvent {
+                        window_id,
+                        event: event::WindowEvent::Ime(Ime::Preedit("".into(), None)),
+                    },
+                    self.window_target(),
+                );
+            }
             _ => {
                 warn!("Unknown android_activity input event {event:?}")
-            },
+            }
         }
 
         input_status
@@ -748,13 +2064,13 @@ impl<T: 'static> EventLoop<T> {
             match self.pump_events(None, &mut event_handler) {
                 PumpStatus::Exit(0) => {
                     break Ok(());
-                },
+                }
                 PumpStatus::Exit(code) => {
                     break Err(EventLoopError::ExitFailure(code));
-                },
+                }
                 _ => {
                     continue;
-                },
+                }
             }
         }
     }
@@ -810,7 +2126,7 @@ impl<T: 'static> EventLoop<T> {
                     ControlFlow::Poll => Some(Duration::ZERO),
                     ControlFlow::WaitUntil(wait_deadline) => {
                         Some(wait_deadline.saturating_duration_since(start))
-                    },
+                    }
                 };
 
                 min_timeout(control_flow_timeout, timeout)
@@ -822,40 +2138,40 @@ impl<T: 'static> EventLoop<T> {
 
             match poll_event {
                 android_activity::PollEvent::Wake => {
-                    // In the X11 backend it's noted that too many false-positive wake ups
-                    // would cause the event loop to run continuously. They handle this by
-                    // re-checking for pending events (assuming they cover all
-                    // valid reasons for a wake up).
-                    //
-                    // For now, user_events and redraw_requests are the only reasons to expect
-                    // a wake up here so we can ignore the wake up if there are no events/requests.
-                    // We also ignore wake ups while suspended.
-                    self.pending_redraw |= self.redraw_flag.get_and_reset();
-                    if !self.running
-                        || (!self.pending_redraw && !self.user_events_receiver.has_incoming())
-                    {
+                    self.pending_redraw = true;
+                    let _ = self.redraw_flag.get_and_reset();
+                    if !self.running {
                         return;
                     }
-                },
-                android_activity::PollEvent::Timeout => {},
+                }
+                android_activity::PollEvent::Timeout => {}
                 android_activity::PollEvent::Main(event) => {
                     main_event = Some(event);
-                },
+                }
                 unknown_event => {
                     warn!("Unknown poll event {unknown_event:?} (ignored)");
-                },
+                }
             }
 
             self.cause = match self.control_flow() {
                 ControlFlow::Poll => StartCause::Poll,
-                ControlFlow::Wait => StartCause::WaitCancelled { start, requested_resume: None },
+                ControlFlow::Wait => StartCause::WaitCancelled {
+                    start,
+                    requested_resume: None,
+                },
                 ControlFlow::WaitUntil(deadline) => {
                     if Instant::now() < deadline {
-                        StartCause::WaitCancelled { start, requested_resume: Some(deadline) }
+                        StartCause::WaitCancelled {
+                            start,
+                            requested_resume: Some(deadline),
+                        }
                     } else {
-                        StartCause::ResumeTimeReached { start, requested_resume: deadline }
+                        StartCause::ResumeTimeReached {
+                            start,
+                            requested_resume: deadline,
+                        }
                     }
-                },
+                }
             };
 
             self.single_iteration(main_event, &mut callback);
@@ -898,7 +2214,9 @@ impl<T: 'static> Clone for EventLoopProxy<T> {
 
 impl<T> EventLoopProxy<T> {
     pub fn send_event(&self, event: T) -> Result<(), event_loop::EventLoopClosed<T>> {
-        self.user_events_sender.send(event).map_err(|err| event_loop::EventLoopClosed(err.0))?;
+        self.user_events_sender
+            .send(event)
+            .map_err(|err| event_loop::EventLoopClosed(err.0))?;
         self.waker.wake();
         Ok(())
     }
@@ -918,7 +2236,9 @@ impl ActiveEventLoop {
 
     pub fn create_custom_cursor(&self, source: CustomCursorSource) -> CustomCursor {
         let _ = source.inner;
-        CustomCursor { inner: PlatformCustomCursor }
+        CustomCursor {
+            inner: PlatformCustomCursor,
+        }
     }
 
     pub fn available_monitors(&self) -> VecDeque<MonitorHandle> {
@@ -946,7 +2266,9 @@ impl ActiveEventLoop {
     pub fn raw_display_handle_rwh_06(
         &self,
     ) -> Result<rwh_06::RawDisplayHandle, rwh_06::HandleError> {
-        Ok(rwh_06::RawDisplayHandle::Android(rwh_06::AndroidDisplayHandle::new()))
+        Ok(rwh_06::RawDisplayHandle::Android(
+            rwh_06::AndroidDisplayHandle::new(),
+        ))
     }
 
     pub(crate) fn set_control_flow(&self, control_flow: ControlFlow) {
@@ -1038,7 +2360,10 @@ impl Window {
     ) -> Result<Self, error::OsError> {
         // FIXME this ignores requested window attributes
 
-        Ok(Self { app: el.app.clone(), redraw_requester: el.redraw_requester.clone() })
+        Ok(Self {
+            app: el.app.clone(),
+            redraw_requester: el.redraw_requester.clone(),
+        })
     }
 
     pub(crate) fn maybe_queue_on_main(&self, f: impl FnOnce(&Self) + Send + 'static) {
@@ -1165,17 +2490,53 @@ impl Window {
 
     pub fn set_window_icon(&self, _window_icon: Option<crate::icon::Icon>) {}
 
-    pub fn set_ime_cursor_area(&self, _position: Position, _size: Size) {}
+    pub fn set_ime_cursor_area(&self, _position: Position, _size: Size) {
+        // NativeActivity positions the IME candidate window automatically; no explicit area
+        // needs to be set. This is a no-op on Android.
+    }
 
     pub fn set_ime_allowed(&self, allowed: bool) {
         if allowed {
-            self.app.show_soft_input(true);
+            // SHOW_IMPLICIT: let the IME decide whether to show (respects user's "show keyboard"
+            // preference and does not force the keyboard on).
+            self.app.show_soft_input(false);
         } else {
-            self.app.hide_soft_input(true);
+            // HIDE_NOT_ALWAYS: hide the keyboard even if it was shown explicitly.
+            self.app.hide_soft_input(false);
         }
     }
 
-    pub fn set_ime_purpose(&self, _purpose: ImePurpose) {}
+    pub fn set_ime_purpose(&self, purpose: ImePurpose) {
+        // Map egui's ImePurpose to Android's InputType + IME action so the soft keyboard
+        // shows the right layout and action button for the field.
+        let (input_type, action) = match purpose {
+            ImePurpose::Normal => (
+                InputType::TYPE_CLASS_TEXT,
+                TextInputAction::Unspecified,
+            ),
+            ImePurpose::Password => (
+                InputType::TYPE_CLASS_TEXT | InputType::TYPE_TEXT_VARIATION_PASSWORD,
+                TextInputAction::Done,
+            ),
+            ImePurpose::Terminal => (
+                InputType::TYPE_CLASS_TEXT,
+                TextInputAction::Unspecified,
+            ),
+        };
+        self.app
+            .set_ime_editor_info(input_type, action, ImeOptions::empty());
+    }
+
+    pub fn reset_ime_with_request(&self, _request_id: u64) {
+        // On NativeActivity the IME is driven by the system input method framework; asking the
+        // IME to reset its state is done by toggling `set_ime_allowed` off and on again.
+        self.set_ime_allowed(false);
+        self.set_ime_allowed(true);
+    }
+
+    pub fn reset_ime(&self) {
+        self.reset_ime_with_request(0);
+    }
 
     pub fn focus_window(&self) {}
 
@@ -1184,31 +2545,41 @@ impl Window {
     pub fn set_cursor(&self, _: Cursor) {}
 
     pub fn set_cursor_position(&self, _: Position) -> Result<(), error::ExternalError> {
-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+        Err(error::ExternalError::NotSupported(
+            error::NotSupportedError::new(),
+        ))
     }
 
     pub fn set_cursor_grab(&self, _: CursorGrabMode) -> Result<(), error::ExternalError> {
-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+        Err(error::ExternalError::NotSupported(
+            error::NotSupportedError::new(),
+        ))
     }
 
     pub fn set_cursor_visible(&self, _: bool) {}
 
     pub fn drag_window(&self) -> Result<(), error::ExternalError> {
-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+        Err(error::ExternalError::NotSupported(
+            error::NotSupportedError::new(),
+        ))
     }
 
     pub fn drag_resize_window(
         &self,
         _direction: ResizeDirection,
     ) -> Result<(), error::ExternalError> {
-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+        Err(error::ExternalError::NotSupported(
+            error::NotSupportedError::new(),
+        ))
     }
 
     #[inline]
     pub fn show_window_menu(&self, _position: Position) {}
 
     pub fn set_cursor_hittest(&self, _hittest: bool) -> Result<(), error::ExternalError> {
-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+        Err(error::ExternalError::NotSupported(
+            error::NotSupportedError::new(),
+        ))
     }
 
     #[cfg(feature = "rwh_04")]
@@ -1268,7 +2639,9 @@ impl Window {
     pub fn raw_display_handle_rwh_06(
         &self,
     ) -> Result<rwh_06::RawDisplayHandle, rwh_06::HandleError> {
-        Ok(rwh_06::RawDisplayHandle::Android(rwh_06::AndroidDisplayHandle::new()))
+        Ok(rwh_06::RawDisplayHandle::Android(
+            rwh_06::AndroidDisplayHandle::new(),
+        ))
     }
 
     pub fn config(&self) -> ConfigurationRef {
@@ -1345,7 +2718,11 @@ impl MonitorHandle {
     }
 
     pub fn scale_factor(&self) -> f64 {
-        self.app.config().density().map(|dpi| dpi as f64 / 160.0).unwrap_or(1.0)
+        self.app
+            .config()
+            .density()
+            .map(|dpi| dpi as f64 / 160.0)
+            .unwrap_or(1.0)
     }
 
     pub fn refresh_rate_millihertz(&self) -> Option<u32> {

@@ -1,156 +1,295 @@
-# ArtCraft Android Builder
-## Go to [Releases](https://github.com/MostafaXS1/artcraft-android/releases/) to download the apps.
+# UNOFFICIAL ArtCraft Android
 
-Build locally signed, 64-bit ARM (arm64) Android APKs from the official Storytold repositories for the ArtCraft apps.
+### Join the unofficial [Artcraft Android discord](https://discord.gg/J8GhXx8tCD) server for updates. All android project maintainers are welcomed to join and apply for their own channel.
 
-The builder provides a repeatable path from an existing app repository to an installable Android package. It includes release and debug builds, optional app metadata overrides, a shared file-association registry, and persistent app-specific adapters for projects that need more than the generic launcher.
+> [!NOTE]
+> **About this project:** We are an independent group of people who love ArtCraft very much and want to make these apps available on Android. We are not affiliated with, related to, or endorsed by ArtCraft / Storytold, and all our ports are completely unofficial.
 
-Project links: [ArtCraft](https://getartcraft.com/) · [The Crafting Apps](https://getartcraft.com/apps)
+**The full ArtCraft PC experience, now on Android.**
 
-## Quick start
+[**Download the apps**](https://github.com/MostafaXS1/artcraft-android/releases/) · [ArtCraft website](https://getartcraft.com/) · [Explore the apps](https://getartcraft.com/apps)
+
+![ArtCraft Android](artcraft-android-1.png)
+
+ArtCraft Android brings the complete functionality of the ArtCraft PC applications to Android devices. The apps retain their PC capabilities while gaining native Android integrations for file access, touch input, keyboards, mice, trackpads, and other system features.
+
+Whether you're using a phone, tablet, or an Android device with a keyboard and mouse, ArtCraft gives you the same powerful creative tools available on PC, adapted to work naturally with Android.
+
+## The Full PC Experience on Android
+
+ArtCraft Android is not a stripped-down mobile edition. The applications are built with the exact source code used in their PC counterparts, with Android-specific adaptations that connect them to the platform's input, storage, and system APIs.
+
+### Native Android File Integration
+
+- **Storage Access Framework (SAF):** Open files and choose save destinations using Android's system document picker.
+- **Direct document access:** Work with files selected from Android document providers, including supported cloud storage providers and external storage locations.
+- **Save changes back:** SAF integration handles document staging and writes updated content back to the selected document.
+- **Open with:** Open supported files directly from compatible file managers and other Android applications.
+- **File sharing:** Receive files through Android's sharing and intent mechanisms where applicable.
+- **Drag and drop:** Open files by dragging them from compatible applications, including file managers and browsers.
+- **File associations:** A shared registry connects supported file types with the appropriate ArtCraft application.
+
+Your existing creative workflow stays available, with Android providing the system-level file access needed to make it work.
+
+### Touch, Mouse, Trackpad, and Keyboard
+
+ArtCraft Android adapts the applications' input handling to Android while preserving their PC functionality.
+
+- **Touch gestures:** Two-finger scrolling and momentum scrolling for navigating large documents and canvases.
+- **Mouse support:** Pointer movement, hover events, mouse buttons, and wheel scrolling.
+- **Trackpad support:** Desktop-style navigation and scrolling on compatible devices.
+- **Physical keyboards:** Keyboard shortcuts and modifier keys, including Ctrl, Alt, and Shift.
+- **Android soft keyboard:** Input Method Editor (IME) integration for text entry, composition, deletion, and editor actions.
+- **International text input:** Support for composed text and non-English input through Android's input system.
+- **System clipboard:** Copy, cut, and paste through Android's clipboard, including keyboard shortcuts.
+- **Back-button integration:** Android Back is mapped to the appropriate application behavior where supported by the runtime.
+
+Connect a keyboard and mouse, use a trackpad, or work directly on a touchscreen. The applications remain fully featured regardless of the input method.
+
+### Android System Integration
+
+- **System fonts:** Android system fonts are exposed to the application renderer. User font discovery is also supported where configured.
+- **Android printing:** Printing integrates with Android's print framework in supported workflows, including WordCraft and GridCraft.
+- **Persistent preferences:** Application settings and configuration can persist between launches.
+- **Display adaptation:** Full-screen presentation and appropriate UI scaling help the applications fit Android displays.
+- **System appearance:** Light and dark appearance support integrates with the Android environment where applicable.
+- **Release notifications:** The application can check for newer ArtCraft Android releases and notify you when updates are available.
+
+These capabilities are implemented through shared Android runtime components, platform compatibility patches, and app-specific adapters.
+
+### Hardware-Accelerated Video Rendering & Playback Engine
+
+Video editing and timeline applications on mobile require extreme throughput that traditional CPU software decoding cannot sustain. ArtCraft Android features a dedicated, hardware-accelerated video rendering and playback engine engineered for native mobile hardware:
+- **MediaCodec NDK Acceleration:** Hardware-accelerated decoding via Android's NDK `AMediaCodec` framework (`h264_mediacodec`, `hevc_mediacodec`, `vp9_mediacodec`, `av1_mediacodec`).
+- **Direct System Memory Buffering:** AMediaCodec automatically unpacks hardware stride alignment and cropping directly into standard RGBA/NV12/YUV memory buffers, allowing instantaneous texture uploads to egui (`TextureHandle`) without expensive CPU colorspace conversion or extra staging copies.
+- **Custom Android FFmpeg Engine:** Custom cross-compiled FFmpeg and FFprobe binaries built with `--enable-jni --enable-mediacodec`, `--enable-libx264`, `--enable-libvpx`, and `--enable-libopus` are embedded directly in the APK (`extra-jniLibs/arm64-v8a/`) and dynamically resolved at runtime.
+- **Adaptive Fallback:** Intelligent fallback to multi-threaded CPU software decoding if hardware decoders encounter unsupported profiles or codec constraints.
+- **Suite-Wide Integration:** Active across all video timeline and editing applications: **PicassoSuite** and **FilmCraft**.
+
+
+[**Download the latest APKs**](https://github.com/MostafaXS1/artcraft-android/releases/)
+
+## Built for Android Without Removing PC Functionality
+
+The ArtCraft applications originate from the official Storytold repositories and community creative suites. ArtCraft Android adds the Android launch environment, shared platform integrations, and app-specific adapters required to run them natively on Android.
+
+The ecosystem currently supports **46 applications**:
+- **16 Official Storytold Suite applications** (PhotoCraft, VectorCraft, FilmCraft, WordCraft, etc.)
+- **22 Community applications** with in-tree adapters and direct CI build targets (SubCraft, SolidCraft, Coiman IDE, Transit, ClothCraft, etc.)
+- **7 External community applications** indexed and tracked via the launcher catalog
+- **ArtCraft Launcher:** A dedicated Android dashboard for installing, launching, and updating the suite
+
+The Android build process uses templates, adapters, vendored changes, and compatibility patches as needed. This keeps the Android integration organized and makes it easier to maintain across the app suite.
+
+## Community Apps in the Android Launcher
+
+The ArtCraft Launcher (originally created by ArtCraft / Storytold, and adapted by us for Android) includes support for community applications alongside the official suite. If you maintain or develop an open-source creative tool, utility, or desktop app (especially those built with Rust, egui, or similar frameworks) and would like it available on Android:
+
+- **Get Listed in the Launcher:** Community apps can be included in our Android launcher's catalog (`launcher/apps/artcraft-launcher-android/app-catalog.json`), allowing Android users to discover, install, and receive release updates for your APK directly.
+- **Porting Assistance:** You can take advantage of our shared Android integration components, Storage Access Framework (SAF) bridges, soft-keyboard IME handling, and touch/trackpad patches to adapt your desktop app for Android.
+- **How to Apply:** If you would like your app featured in our Android build of the launcher or want help porting it, **you must contact us on the unofficial [Artcraft Android Discord](https://discord.gg/J8GhXx8tCD)**. Project maintainers are also welcome to join and apply for their own dedicated channel. (For technical porting details, see the [CI & porting guide](docs/ci-workflow.md#9-adding-new-android-ports-to-the-build-system--ci)). Heads up, we will do a security audit to check for vulnerabilities before we add any app.
+
+## Links
+
+- **Downloads:** [GitHub Releases](https://github.com/MostafaXS1/artcraft-android/releases/)
+- **ArtCraft website:** [getartcraft.com](https://getartcraft.com/)
+- **Explore the apps:** [getartcraft.com/apps](https://getartcraft.com/apps)
+- **Source code:** [ArtCraft Android repository](https://github.com/MostafaXS1/artcraft-android)
+- **Ported Applications:** [`docs/ported-apps.md`](docs/ported-apps.md)
+- **Porting Guide & Processes:** [`docs/porting-guide.md`](docs/porting-guide.md)
+- **Framework Proposal (Future Architecture):** [`docs/framework-proposal.md`](docs/framework-proposal.md)
+- **Android Fundamentals & Learning Guide:** [`docs/android-fundamentals.md`](docs/android-fundamentals.md)
+- **CI/CD Workflow:** [`docs/ci-workflow.md`](docs/ci-workflow.md)
+- **Tooling & Testing Guide:** [`docs/tooling-and-testing.md`](docs/tooling-and-testing.md)
+- **Adapter documentation:** [`adapters/README.md`](adapters/README.md)
+- **Architecture documentation:** [`architecture.md`](architecture.md)
+- **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
+- **Security Policy:** [`SECURITY.md`](SECURITY.md)
+
+---
+
+## Build from Source
+
+Build locally signed, 64-bit ARM Android APKs from the official Storytold repositories and supported community projects.
+
+### Requirements
+
+- Git
+- Rust and Cargo
+- Python 3
+- A Java Development Kit (JDK)
+- Android SDK and NDK build components
+
+The build scripts can discover or bootstrap supported Android build components when they are not already available.
+
+### Quick Start
 
 Run the scripts from any directory. Each script resolves its own location and switches to the project directory before building.
 
 ```sh
-bash build.sh -pdfcraft          # Optimized release APK
-bash build-debug.sh -pdfcraft    # Debug APK; larger and slower
+# Optimized release APK for any supported application
+bash build.sh -pdfcraft
+
+# Debug APK for testing
+bash build-debug.sh -pdfcraft
+
+# Build the ArtCraft Launcher APK
+bash build-launcher.sh
 ```
 
-Replace `-pdfcraft` with any supported app name.
+Replace `-pdfcraft` with any supported application name.
 
-## Supported apps
+### Supported Build Targets
 
-```text
-photocraft vectorcraft filmcraft lightcraft pdfcraft effectcraft
-designcraft figcraft wordcraft soundcraft deckcraft cadcraft gridcraft
-```
+App names are passed as command-line flags, such as `-photocraft` or `-vectorcraft`. Below is the complete catalog of all 40 directly buildable applications:
 
-App names are passed as command-line flags, such as `-photocraft` or `-vectorcraft`.
+#### Official Storytold Suite (16 apps)
+- **PhotoCraft** (`-photocraft`): Professional image editing and retouching
+- **VectorCraft** (`-vectorcraft`): Vector illustration and path design
+- **FilmCraft** (`-filmcraft`): Non-linear video editing, color grading & audio (MediaCodec accelerated)
+- **LightCraft** (`-lightcraft`): Photo library management and RAW photo development
+- **PdfCraft** (`-pdfcraft`): PDF reading, organizing, annotations & security
+- **EffectCraft** (`-effectcraft`): Visual effects, image filters and motion graphics
+- **DesignCraft** (`-designcraft`): Desktop publishing, page layout and editorial design
+- **FigCraft** (`-figcraft`): Diagramming, whiteboarding and UI prototyping
+- **WordCraft** (`-wordcraft`): Document design, typography and word processing
+- **SoundCraft** (`-soundcraft`): Multi-track audio recording, editing and mixing
+- **DeckCraft** (`-deckcraft`): Presentations, slide decks and speaker notes
+- **CadCraft** (`-cadcraft`): 2D and 3D computer-aided design (CAD)
+- **GridCraft** (`-gridcraft`): Spreadsheets, table formulas and data analysis
+- **MaterialCraft** (`-materialcraft`): Procedural 3D material design and PBR textures
+- **TextureCraft** (`-texturecraft`): 3D model texture painting and surface sculpting
+- **AniCraft** (`-anicraft`): Frame-by-frame 2D animation and onion skinning
 
-## Options
+#### Community Applications with In-Tree Adapters & CI Targets (24 apps)
+- **SubCraft** (`-subcraft`): 3D texture painting directly on 3D models
+- **SolidCraft** (`-solidcraft`): Parametric 3D CAD modeling
+- **BIMCraft** (`-bimcraft`): Building Information Modeling (BIM) & architectural design
+- **CapsuleCraft** (`-capsulecraft`): Note-taking and email message archives using `.eml` files
+- **DiagramCraft** (`-diagramcraft`): Visio-style technical diagrams, flowcharts and stencils
+- **EarthCraft** (`-earthcraft`): Interactive 3D globe explorer and geographic visualization
+- **HumanMotionCraft** (`-humanmotioncraft`): Humanoid character posing, skeletal kinematics & animation
+- **MapCraft** (`-mapcraft`): Brush-based 3D level editor and geometric environment design
+- **NoteCraft** (`-notecraft`): Local-first markdown notebooks and knowledge management
+- **PaintCraft** (`-paintcraft`): Painting, raster sketching and digital canvas illustration
+- **PicassoSuite** (`-picassosuite`): DaVinci Resolve-style video editing suite (MediaCodec accelerated)
+- **ProWave** (`-prowave`): Digital audio workstation (DAW), synthesizer & music production
+- **RustGIS** (`-rustgis`): Geospatial information systems (GIS) and map analysis
+- **TraceDraw** (`-tracedraw`): Vector illustration, bezier tracing and print design
+- **Transit** (`-transit`): Digital audio workstation for sequencing and arrangement
+- **Coiman IDE** (`-coimanide`): Code editor with language servers (LSP), Git and Termux bridge
+- **PCBCraft** (`-pcbcraft`): Printed circuit board design and layout
+- **FieldCraft** (`-fieldcraft`): Finite element analysis and physics simulation
+- **PaperCraft** (`-papercraft`): Local design canvas built in Rust and egui
+- **Ferrite** (`-ferrite`): Fast, lightweight text editor for Markdown and JSON
+- **PixelCraft** (`-pixelcraft`): Fast, native pixel art editor and animator
+- **ClothCraft** (`-clothcraft`): Cloth simulation, garment patterning and 3D draping
+
+#### Suite Dashboard
+- **ArtCraft Launcher** (`bash build-launcher.sh`): Centralized Android dashboard for discovering, managing, launching, and updating ArtCraft apps
+
+For external community applications distributed through the launcher catalog, see [`docs/ported-apps.md`](docs/ported-apps.md).
+
+### Build Options
 
 | Option | Description |
 | --- | --- |
-| `-appname=<name>` | Override the Android display name. By default, the app's built-in title is used. |
-| `-packagename=<pkg>` | Override the Android package name. By default, the package is `com.artcraft.<app>`. |
-| `-appicon=<path>` | Use a custom launcher icon PNG. By default, the app's own icon is used. |
-| `-h`, `--help` | Show command help. |
+| `-stable` | Build against the latest stable upstream release tag. This is the default. |
+| `-main` or `-latest` | Build against the rolling upstream `main` branch. |
+| `-tag=<tag>` | Build against a specific Git tag, for example `-tag=v0.12.1`. |
+| `-branch=<branch>` | Build against a specific Git branch. |
+| `-appname=<name>` | Override the Android display name. |
+| `-packagename=<pkg>` | Override the Android package name. The default is `com.artcraft.<app>`. |
+| `-appicon=<path>` | Use a custom launcher icon PNG. |
+| `-h` or `--help` | Show command help. |
 
-## Examples
+### Build Examples
 
 ```sh
 # Build PhotoCraft
 bash build.sh -photocraft
 
-# Override the display name
-bash build.sh -photocraft -appname=notPhotoshop
+# Build a debug APK for testing
+bash build-debug.sh -photocraft
 
-# Override the Android package name
-bash build.sh -photocraft -packagename=com.adobe.photoshop
+# Build from a specific upstream branch
+bash build.sh -photocraft -branch=main
 
-# Use a custom launcher icon
-bash build.sh -photocraft -appicon=/path/to/icon.png
-
-# Set multiple options
-bash build.sh -photocraft \
-  -appname=MyApp \
-  -packagename=com.example.myapp \
-  -appicon=icon.png
+# Customize the Android application
+bash build.sh -vectorcraft \
+  -appname="My Vector App" \
+  -packagename=com.example.myvectorapp \
+  -appicon=/path/to/icon.png
 ```
 
-## Build outputs
+### Build Output
 
-| Path | Contents |
-| --- | --- |
-| `output/<app>-<version>.apk` | Optimized release APK, versioned from the app's own source manifest (e.g. `output/vectorcraft-0.12.0.apk`) |
-| `output/<app>-<version>-debug.apk` | Debug APK |
-| `source/<app>/` | Source checkout and generated NativeActivity crate |
-| `build/<app>/target/` | Isolated Cargo build output for the app |
-| `logs/` | Build logs for diagnosis |
-| `keys/artcraft-builder.jks` | Persistent local signing keystore |
+- **APK files:** `output/<app>-<version>.apk`
+- **Build logs:** `logs/`
+- **Checked-out source:** `source/<app>/`
+- **Build artifacts:** `build/<app>/target/`
 
-Build output is separated by app so that Cargo artifacts and source changes do not need to be shared between targets.
+Release APKs are optimized for installation and everyday use. Debug APKs are larger and slower, and are intended for testing and troubleshooting.
 
-## Source checkout behavior
+### Testing on a Device
 
-The builder is designed to preserve local work. It does not delete an existing source checkout, reset it, or pull over local changes. Subsequent builds reuse the existing checkout and any modifications made to the Android port.
+Install an APK and inspect its logs using Android Debug Bridge (ADB).
 
-Update app sources deliberately with Git after preserving your changes. Review the diff before switching versions or incorporating upstream changes.
+```sh
+# Install an APK
+adb install -r output/photocraft-*.apk
 
-## Porting model and adapter boundary
+# View application logs
+adb logcat -s com.artcraft.photocraft
 
-The generic launcher targets native Rust/egui applications that expose `Session`, `Services`, and a public `*App` type from `crates/engine` and `crates/ui-egui`.
+# Check requested permissions
+adb shell dumpsys package com.artcraft.photocraft | grep -A 15 "requested permissions"
+```
 
-Some applications need an app-specific adapter rather than the generic startup path. This can apply to apps with:
+### Signing and Source Checkouts
 
-- Specialized startup requirements, such as audio or media backends.
-- Services that are not available through the default launcher setup.
-- Dependencies that do not compile for Android without changes.
+Builds are signed with a local development keystore stored under `keys/`. Keep the keystore and its password safe if you want future builds to install as updates over earlier builds signed with the same key.
 
-A failed build is recorded under `logs/`. Use [`adapters/README.md`](adapters/README.md) to add a persistent adapter for an app. A successful APK build confirms that the Android launch shell compiled; it does not, by itself, establish that every app workflow is ready for mobile use. Verify file access, save and export behavior, audio, clipboard, lifecycle handling, and touch interaction on a device.
+Do not use the local development key for public distribution. Use a separately managed release-signing key for public releases.
 
-## Runtime integration
+Existing source checkouts are reused to preserve local Android port work. The build does not automatically reset or overwrite local source changes. Update existing checkouts deliberately with Git and review the diff before switching versions or incorporating upstream changes.
 
-### Preferences and recovery files
+---
 
-Each launcher persists the app's preferences under `config` in the app's private storage and restores them at startup. Platform path helpers such as `HOME` and `XDG_*` are pointed at the same location so that app-written autosave and recovery files are stored there as well.
+## Frequently Asked Questions (FAQ)
 
-That storage is the app-specific external directory, `/storage/emulated/0/Android/data/com.artcraft.<app>/files`, rather than the internal `/data/user/0/<pkg>/files`. External storage is reachable from a phone file manager and over USB/MTP, which makes settings, autosaves and exports findable; internal storage is invisible without root. The internal directory is used only as a fallback when external storage is unavailable. Android 11+ hides `Android/data` from the on-device document picker, so use USB/MTP or `adb` to browse it.
+### What does it mean to be unofficial?
+ArtCraft Android is a community-driven, independent open-source initiative. We love the ArtCraft creative suite and want to make these desktop tools accessible on Android devices, but **we are not affiliated with, sponsored by, or endorsed by Storytold or the official ArtCraft project**.
 
-A document opened through Storage Access Framework (SAF) is staged as `<files>/media/<document name>`, so the working copy the app edits is easy to find and the same document always maps to the same path. If that name is already taken by another document, a ` (2)`-style suffix is added rather than sharing the file (a name whose staged copy has since been deleted is free again — no suffix for a cleared document that comes back). When the app lets go of a document — the recent list is cleared, an entry is removed, or the capped list ages it out — and no open document shows it, its staged copy under `media/` is deleted; the original still lives at its SAF location, and the `uri:` mapping is kept so re-opening it reuses the same path. A one-time sweep, half a minute after start, also clears out staged copies that nothing refers to any more (leftovers from an older session or a crash).
+In practice, this means:
+- **Upstream Source Code:** The applications run the authentic desktop codebases pulled directly from upstream releases, coupled with our open-source Android runtime adapters (SAF document pickers, soft-keyboard IME, and touch/trackpad handling).
+- **Independent Maintenance:** Upstream maintainers do not develop, test, or provide support for Android. All mobile porting work, Android compatibility patches, release packaging, and device-specific fixes are managed independently by our community.
+- **Support & Issues:** For questions, bug reports, or feature requests regarding the Android ports, please use our [GitHub Issues](https://github.com/MostafaXS1/artcraft-android/issues) or join the [Artcraft Android Discord](https://discord.gg/J8GhXx8tCD) rather than contacting official ArtCraft / Storytold channels.
 
-PhotoCraft and VectorCraft save through their adapters, which use the same external location.
+### How can we build and port apps so fast?
+ArtCraft Android does not rewrite or maintain separate mobile forks of each application. Instead, our automated build harness pulls the exact upstream desktop Rust source code directly from official releases, applies modular Android runtime adapters (GameActivity, Storage Access Framework bridges, and native IME input), and vendors platform compatibility patches (for `winit`, `egui`, etc.). In CI, multi-tier caching (`sccache`, Cargo registry caching, and Gradle cache) allows parallel cross-compilation of all 36 applications in minutes rather than hours.
 
-### System fonts
+### Are these stripped-down mobile editions?
+No. Every application is the full, unabridged PC desktop application running natively on Android (`aarch64-linux-android`). All desktop tools, rendering pipelines, panels, and format support are preserved.
 
-The launcher uses Android's system fonts alongside each app's embedded fonts. It installs device font faces under `/system/fonts` and `/product/fonts` as lower-priority egui fallbacks, then links the font directory into the user font locations read by app-level scanners:
+### How does file storage work on Android?
+The ports integrate with Android's Storage Access Framework (SAF). Clicking **File ▸ Open** or **Save** opens Android's native system document picker, giving you direct access to internal storage, SD cards, and connected cloud providers (Google Drive, Nextcloud, OneDrive, etc.).
 
-- `$HOME/.fonts`
-- `$HOME/.local/share/fonts`
-- `$XDG_DATA_HOME/fonts`
+### Do touch gestures, stylus, mouse, and physical keyboards work?
+Yes. The runtime adapts input across form factors:
+- **Touch & Stylus:** Native two-finger scrolling, pinch zoom, and pen pressure where supported.
+- **Mouse & Trackpad:** Full cursor hover states, right-click context menus, smooth trackpad scrolling, and mouse wheel navigation.
+- **Keyboards:** Android soft keyboard (IME) with real-time text composition, as well as physical keyboard shortcut chords (`Ctrl`, `Alt`, `Shift`).
 
-A minimal `fonts.conf` provides the font configuration. This supports scripts including CJK, Arabic, Hebrew, Indic scripts, Thai, Khmer, and Myanmar when suitable fonts are present on the device. Existing app rendering is left unchanged where the app already has glyph coverage. Exact coverage depends on the fonts included by the device manufacturer.
+### How do I install and update the applications?
+The recommended way is through the **ArtCraft Launcher** APK, which lets you browse, install, and update all official and community applications in one place. Alternatively, individual standalone APKs can be downloaded directly from [GitHub Releases](https://github.com/MostafaXS1/artcraft-android/releases/).
 
-### Soft keyboard and text input
+### Can my open-source app be added to the launcher?
+Yes! If you develop an open-source Rust, egui, or desktop creative application, we can index your APK in the ArtCraft Launcher catalog. Please contact us on our [Discord](https://discord.gg/J8GhXx8tCD) to discuss inclusion.
 
-The Android soft keyboard is wired into every app. Each Activity installs an invisible, focusable `EditText`; its `InputConnection` controls keyboard visibility and forwards text commits, composition updates, deletions, and Enter to the Rust shell. The shell converts these into egui input-method events for the currently focused text field.
+---
 
-The keyboard overlays the fullscreen native surface rather than resizing it.
+## Security
+We take security very seriously across all our Android ports. For vulnerability reporting guidelines, please see our [Security Policy](SECURITY.md).
 
-### Open-with and share-sheet integration
-
-Every app is registered with Android's **Open with** and share sheets for the file types it handles. The current associations include:
-
-| File types | Apps |
-| --- | --- |
-| PDF | PdfCraft, DesignCraft, VectorCraft |
-| Word documents | WordCraft |
-| Spreadsheets | GridCraft |
-| Presentations | DeckCraft |
-| Images and camera raw | PhotoCraft, LightCraft |
-| Video and audio | FilmCraft, SoundCraft |
-| CAD drawings | CADCraft |
-| App-specific project formats | The corresponding app |
-
-File associations are centralized in [`lib/file_associations.py`](lib/file_associations.py) and applied to launcher and adapter manifests to keep them consistent. Extensions Android's MIME database knows are matched by the type it actually reports (for example `.psd` is `image/x-photoshop`, not `image/vnd.adobe.photoshop`), and every extension is also matched by file name so that a provider which stamps a generic `application/octet-stream` still offers the app. Those by-name elements pair the escaped-dot pattern with `android:host="*"` — Android only evaluates a `pathPattern` when the element also declares an authority, and without one a scheme-plus-path element matches every `file://`/`content://` URI — and the same pattern is repeated in a second, VIEW-only element declaring `mimeType="*/*"`, because a filter that declares a MIME type only matches intents that carry one. An app is therefore offered for its own extensions and types and for nothing else.
-
-When a file is opened, shared, or passed through a link, the launcher copies it into app-private storage off the UI thread and opens it through the same path used by the app's own file picker. This is supported while the app is already running as well as on initial launch.
-
-## Signing and distribution
-
-The keystore in `keys/` is intended for local builds only. A randomly generated local password is stored in `keys/.keystore-password`.
-
-Keep the keystore and password safe and stable if you need to install later APKs as updates over an earlier build from this builder. Do not use this key for a public release. Public distribution requires a separate release-signing process and appropriate key management.
-
-## Troubleshooting
-
-Start with the relevant file in `logs/`. If the generic launcher cannot initialize an app or one of its dependencies does not support Android, review the adapter guidance in [`adapters/README.md`](adapters/README.md).
-
-For device-level validation, test the workflows that matter for the target app, including opening files from other apps, saving and exporting, keyboard input, audio or media playback, lifecycle transitions, and touch interaction.
-
-## Related projects
-
-- [ArtCraft website](https://getartcraft.com/)
-- [The Crafting Apps](https://getartcraft.com/apps)
-- [Storytold repositories on GitHub](https://github.com/storytold)
 

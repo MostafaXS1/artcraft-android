@@ -1,0 +1,723 @@
+name: Build APKs
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '**'
+    paths-ignore:
+      - 'data/contributors/**'
+      - '.github/workflows/update-contributors.yml'
+      - 'scripts/fetch-contributors.py'
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: 'Apps to build (comma or space separated, e.g. "wordcraft, filmcraft"; or "all" to build everything)'
+        required: false
+        default: 'all'
+        type: string
+      build_launcher:
+        description: 'Build ArtCraft Launcher APK'
+        required: false
+        default: true
+        type: boolean
+      mode:
+        description: 'Build mode'
+        required: false
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - debug
+      source_version:
+        description: 'Upstream source version'
+        required: false
+        default: 'stable'
+        type: choice
+        options:
+          - stable
+          - main
+      release_build:
+        description: 'Android release build number (for repeat releases of same version)'
+        required: false
+        default: '0'
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Determine Build Targets
+    runs-on: ubuntu-latest
+    outputs:
+      apps: ${{ steps.set-matrix.outputs.apps }}
+      has_apps: ${{ steps.set-matrix.outputs.has_apps }}
+      build_launcher: ${{ steps.set-matrix.outputs.build_launcher }}
+      apps_count: ${{ steps.set-matrix.outputs.apps_count }}
+      is_release: ${{ steps.set-matrix.outputs.is_release }}
+    steps:
+      - name: Compute target apps
+        id: set-matrix
+        env:
+          INPUT_APPS: ${{ github.event.inputs.apps }}
+          INPUT_LAUNCHER: ${{ github.event.inputs.build_launcher }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+
+          ALL_APPS = [
+              "subcraft", "photocraft", "vectorcraft", "filmcraft", "lightcraft",
+              "pdfcraft", "effectcraft", "designcraft", "figcraft", "wordcraft",
+              "soundcraft", "deckcraft", "cadcraft", "gridcraft", "solidcraft",
+              "materialcraft", "texturecraft", "notecraft", "diagramcraft",
+              "paintcraft", "bimcraft", "tracedraw", "picassosuite", "capsulecraft",
+              "humanmotioncraft", "rustgis", "earthcraft", "mapcraft", "prowave",
+              "transit", "anicraft", "coimanide", "pcbcraft", "fieldcraft",
+              "papercraft", "ferrite", "pixelcraft", "clothcraft"
+          ]
+
+          event = os.environ.get("EVENT_NAME", "")
+          ref = os.environ.get("GITHUB_REF", "")
+          raw_apps = (os.environ.get("INPUT_APPS") or "").strip()
+          raw_launcher = (os.environ.get("INPUT_LAUNCHER") or "").strip().lower()
+          commit_msg = (os.environ.get("COMMIT_MSG") or "").strip()
+          is_release = ref.startswith("refs/tags/")
+
+          # 1. Tag pushes (release tags) always build all 32 apps + launcher
+          if ref.startswith("refs/tags/"):
+              selected_apps = ALL_APPS
+              has_apps = True
+              build_launcher = True
+
+          # 2. Manual workflow_dispatch
+          elif event == "workflow_dispatch":
+              tokens = re.split(r"[\s,;]+", raw_apps.strip()) if raw_apps else []
+              clean_tokens = [t.strip().lower().lstrip("-") for t in tokens if t.strip()]
+
+              is_all = not clean_tokens or "all" in clean_tokens
+
+              if is_all:
+                  selected_apps = ALL_APPS
+                  has_apps = True
+                  build_launcher = (raw_launcher != "false")
+              else:
+                  selected = [app for app in ALL_APPS if app in clean_tokens]
+                  launcher_in_tokens = any(k in clean_tokens for k in ("launcher", "artcraft-launcher", "artcraft_launcher"))
+
+                  if not selected and not launcher_in_tokens:
+                      selected_apps = ALL_APPS
+                      has_apps = True
+                      build_launcher = (raw_launcher != "false")
+                  elif not selected and launcher_in_tokens:
+                      selected_apps = ["none"]
+                      has_apps = False
+                      build_launcher = True
+                  else:
+                      selected_apps = selected
+                      has_apps = True
+                      build_launcher = launcher_in_tokens or (raw_launcher == "true")
+
+          # 3. Push events (inspect commit message)
+          else:
+              skip_markers = ("[skip ci]", "[ci skip]", "[build: none]", "[ci: none]", "[build: skip]", "[ci: skip]")
+              if any(marker in commit_msg.lower() for marker in skip_markers):
+                  selected_apps = ["none"]
+                  has_apps = False
+                  build_launcher = False
+              else:
+                  match = re.search(r'\[(?:build|ci):\s*([^\]]+)\]', commit_msg, re.IGNORECASE)
+                  if match:
+                      tokens = re.split(r"[\s,;]+", match.group(1).strip())
+                      clean_tokens = [t.strip().lower().lstrip("-") for t in tokens if t.strip()]
+
+                      if not clean_tokens or "all" in clean_tokens:
+                          selected_apps = ALL_APPS
+                          has_apps = True
+                          build_launcher = True
+                      else:
+                          selected = [app for app in ALL_APPS if app in clean_tokens]
+                          launcher_in_tokens = any(k in clean_tokens for k in ("launcher", "artcraft-launcher", "artcraft_launcher"))
+
+                          if not selected and not launcher_in_tokens:
+                              selected_apps = ALL_APPS
+                              has_apps = True
+                              build_launcher = True
+                          elif not selected and launcher_in_tokens:
+                              selected_apps = ["none"]
+                              has_apps = False
+                              build_launcher = True
+                          else:
+                              selected_apps = selected
+                              has_apps = True
+                              build_launcher = launcher_in_tokens
+                  else:
+                      # Default push behavior without commit directive: build all
+                      selected_apps = ALL_APPS
+                      has_apps = True
+                      build_launcher = True
+
+          out_file = os.environ.get("GITHUB_OUTPUT", "")
+          if out_file:
+              with open(out_file, "a", encoding="utf-8") as f:
+                  f.write(f"apps={json.dumps(selected_apps)}\n")
+                  f.write(f"has_apps={'true' if has_apps else 'false'}\n")
+                  f.write(f"build_launcher={'true' if build_launcher else 'false'}\n")
+                  f.write(f"apps_count={len(selected_apps) if has_apps else 0}\n")
+                  f.write(f"is_release={'true' if is_release else 'false'}\n")
+
+          print(f"Target apps ({len(selected_apps) if has_apps else 0}): {selected_apps if has_apps else []}")
+          print(f"Has apps: {has_apps}")
+          print(f"Build launcher: {build_launcher}")
+          print(f"Is release: {is_release}")
+          PY
+
+  build:
+    name: Build ${{ matrix.app }}
+    needs: [prepare]
+    if: needs.prepare.outputs.has_apps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RUSTC_WRAPPER: "sccache"
+      SCCACHE_DIR: "/home/runner/.cache/sccache"
+      SCCACHE_CACHE_SIZE: "2G"
+      SCCACHE_IDLE_TIMEOUT: "0"
+      GIT_LFS_SKIP_SMUDGE: "1"
+    strategy:
+      fail-fast: ${{ needs.prepare.outputs.is_release == 'true' }}
+      matrix:
+        app: ${{ fromJson(needs.prepare.outputs.apps) }}
+
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android/sdk/ndk/25.*
+          sudo rm -rf /usr/local/lib/android/sdk/ndk/26.*
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/local/share/boost
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Restore Signing Keystore
+        env:
+          ARTCRAFT_KEYSTORE_BASE64: ${{ secrets.ARTCRAFT_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
+          ARTCRAFT_KEYSTORE_PASSWORD: ${{ secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
+          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$ARTCRAFT_KEYSTORE_BASE64" ]; then
+            mkdir -p keys
+            echo "$ARTCRAFT_KEYSTORE_BASE64" | base64 -d > keys/artcraft-builder.jks
+            # Keep the password shipped with the checked-in keystore when no secret password is
+            # configured; overwriting it with "android" would make every release unsigned.
+            if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
+              echo "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
+            fi
+            chmod 700 keys
+            chmod 600 keys/artcraft-builder.jks keys/.keystore-password
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        timeout-minutes: 3
+        run: |
+          pip install --upgrade pillow
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: "v0.9.0"
+
+      - name: Cache sccache compiler artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sccache
+          key: sccache-${{ runner.os }}-${{ matrix.app }}-${{ github.sha }}
+          restore-keys: |
+            sccache-${{ runner.os }}-${{ matrix.app }}-
+            sccache-${{ runner.os }}-
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Configure JDK for build script
+        run: |
+          sudo mkdir -p /opt/jdk
+          sudo ln -s "$JAVA_HOME" /opt/jdk/temurin-21
+
+      - name: Cache Gradle wrapper & dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ matrix.app }}-${{ hashFiles('lib/build-common.sh') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-${{ matrix.app }}-
+            gradle-${{ runner.os }}-
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo registry & Git dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: cargo-registry-${{ runner.os }}-${{ matrix.app }}-${{ hashFiles('lib/build-common.sh') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-${{ matrix.app }}-
+            cargo-registry-${{ runner.os }}-
+
+      - name: Install cargo-ndk
+        run: |
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            mkdir -p "$HOME/.cargo/bin"
+            curl -fsSL https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-unknown-linux-musl-v4.1.2.tgz | tar -xz --strip-components=1 -C "$HOME/.cargo/bin"
+            chmod +x "$HOME/.cargo/bin/cargo-ndk"*
+          fi
+          cargo ndk -V
+
+      - name: Configure Android SDK and NDK
+        run: |
+          # Use pre-installed Android SDK and NDK on the runner (prefer NDK 27.x over NDK 30 preview)
+          NDK_27=$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 -name "27.*" -type d 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$NDK_27" ]; then
+            echo "ANDROID_NDK_HOME=$NDK_27" >> $GITHUB_ENV
+            echo "NDK_HOME=$NDK_27" >> $GITHUB_ENV
+          elif [ -d "$ANDROID_HOME/ndk" ]; then
+            LATEST_NDK=$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 -type d | grep -v "/30\." | sort -V | tail -n 1)
+            if [ -n "$LATEST_NDK" ]; then
+              echo "ANDROID_NDK_HOME=$LATEST_NDK" >> $GITHUB_ENV
+              echo "NDK_HOME=$LATEST_NDK" >> $GITHUB_ENV
+            fi
+          fi
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--target=aarch64-linux-android28" >> $GITHUB_ENV
+          echo "ARTCRAFT_BUILD_TOOLS_VERSION=35.0.0" >> $GITHUB_ENV
+
+      - name: Build ${{ matrix.app }} APK
+        timeout-minutes: 55
+        env:
+          BUILD_MODE: ${{ inputs.mode || 'release' }}
+          BUILD_SOURCE: ${{ inputs.source_version || 'stable' }}
+          RUSTC_WRAPPER: sccache
+          SCCACHE_IDLE_TIMEOUT: "0"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
+          ARTCRAFT_KEYSTORE: ${{ hashFiles('keys/artcraft-builder.jks') != '' && format('{0}/keys/artcraft-builder.jks', github.workspace) || '' }}
+          ARTCRAFT_KEYSTORE_PASSWORD: ${{ secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
+          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p logs output
+          rm -f output/*.apk output/*.tmp
+          set -o pipefail
+          BUILD_LOG="logs/${{ matrix.app }}-build.log"
+          if [ "$BUILD_MODE" = "debug" ]; then
+            bash build-debug.sh -${{ matrix.app }} 2>&1 | tee "$BUILD_LOG"
+          else
+            bash build.sh -${{ matrix.app }} 2>&1 | tee "$BUILD_LOG"
+          fi
+          sccache --show-stats || true
+
+      - name: Verify built APK integrity
+        run: |
+          count=0
+          for apk in output/*.apk; do
+            [ -f "$apk" ] || continue
+            count=$((count + 1))
+            size=$(stat -c%s "$apk" 2>/dev/null || echo 0)
+            if [ "$size" -lt 1000000 ]; then
+              echo "::error::APK $apk is empty or too small ($size bytes)" | tee -a "logs/${{ matrix.app }}-build.log" >&2
+              exit 1
+            fi
+            if ! unzip -tq "$apk" >/dev/null 2>&1; then
+              echo "::error::APK $apk is corrupted (failed zip integrity test)" | tee -a "logs/${{ matrix.app }}-build.log" >&2
+              exit 1
+            fi
+            echo "Verified valid APK: $apk ($(( size / 1048576 )) MB)"
+          done
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No APK found in output/" | tee -a "logs/${{ matrix.app }}-build.log" >&2
+            exit 1
+          fi
+
+      - name: Upload ${{ matrix.app }} APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app }}-apk
+          path: output/*.apk
+          if-no-files-found: error
+
+      - name: Prepare build logs on failure
+        if: failure()
+        run: |
+          mkdir -p logs
+          if [ -z "$(find logs -maxdepth 1 -type f -name '*.log' 2>/dev/null)" ]; then
+            echo "Build failed for ${{ matrix.app }} before log output could be written." > "logs/${{ matrix.app }}-build.log"
+          fi
+          log_count=$(find logs -maxdepth 1 -type f -name '*.log' | wc -l)
+          if [ "$log_count" -gt 1 ]; then
+            echo "Multiple logs ($log_count) found for ${{ matrix.app }}. Zipping into ${{ matrix.app }}-logs.zip..."
+            (cd logs && zip -q "${{ matrix.app }}-logs.zip" *.log)
+          fi
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app }}-build-log
+          path: |
+            logs/*.log
+            logs/*.zip
+          if-no-files-found: ignore
+
+      # The job log needs authentication to read; the run summary is public, so mirror the tail
+      # of the build log there. It is the fastest way to see a compile error from the run page.
+      - name: Report build log on failure
+        if: failure()
+        run: |
+          {
+            echo "### Build log (tail) — ${{ matrix.app }}"
+            echo '```text'
+            tail -n 150 logs/*.log 2>/dev/null || echo "no build log was written"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-launcher:
+    name: Build ArtCraft Launcher
+    needs: [prepare]
+    if: needs.prepare.outputs.build_launcher == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Restore Signing Keystore
+        env:
+          ARTCRAFT_KEYSTORE_BASE64: ${{ secrets.ARTCRAFT_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
+          ARTCRAFT_KEYSTORE_PASSWORD: ${{ secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
+          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$ARTCRAFT_KEYSTORE_BASE64" ]; then
+            mkdir -p keys
+            echo "$ARTCRAFT_KEYSTORE_BASE64" | base64 -d > keys/artcraft-builder.jks
+            # Keep the password shipped with the checked-in keystore when no secret password is
+            # configured; overwriting it with "android" would make every release unsigned.
+            if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
+              echo "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
+            fi
+            chmod 700 keys
+            chmod 600 keys/artcraft-builder.jks keys/.keystore-password
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Cache cargo target
+        uses: actions/cache@v4
+        with:
+          path: target
+          key: ${{ runner.os }}-cargo-target-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Configure Android SDK and NDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK_27=$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -name "27.*" -type d 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$NDK_27" ]; then
+            echo "ANDROID_NDK_HOME=$NDK_27" >> $GITHUB_ENV
+          else
+            LATEST_NDK=$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1)
+            if [ -z "$LATEST_NDK" ]; then
+              echo "No Android NDK found under $SDK_ROOT/ndk" >&2
+              exit 1
+            fi
+            echo "ANDROID_NDK_HOME=$LATEST_NDK" >> $GITHUB_ENV
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--target=aarch64-linux-android28" >> $GITHUB_ENV
+          echo "ARTCRAFT_BUILD_TOOLS_VERSION=35.0.0" >> $GITHUB_ENV
+
+      - name: Build Android Launcher
+        working-directory: ./launcher/apps/artcraft-launcher-android
+        env:
+          PROFILE: ${{ github.event.inputs.mode || 'release' }}
+          RELEASE_BUILD: ${{ github.event.inputs.release_build || '0' }}
+          ARTCRAFT_KEYSTORE: ${{ hashFiles('keys/artcraft-builder.jks') != '' && format('{0}/keys/artcraft-builder.jks', github.workspace) || '' }}
+          ARTCRAFT_KEYSTORE_PASSWORD: ${{ secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
+          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+        run: |
+          ./build.sh
+
+      - name: Copy APK to output folder
+        run: |
+          VERSION=$(grep '^version' ./launcher/Cargo.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          RELEASE_BUILD="${{ github.event.inputs.release_build || '0' }}"
+          if [[ "$RELEASE_BUILD" -gt 0 ]]; then
+            APK_VERSION="${VERSION}-${RELEASE_BUILD}"
+          else
+            APK_VERSION="${VERSION}"
+          fi
+          BUILT_APK="./launcher/target/android/artcraft-launcher-${APK_VERSION}-arm64-v8a.apk"
+          mkdir -p ./output
+          cp "$BUILT_APK" ./output/Artcraft-launcher.apk
+          echo "APK_VERSION=${APK_VERSION}" >> $GITHUB_ENV
+
+      - name: Upload Launcher APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artcraft-launcher-apk
+          path: ./output/Artcraft-launcher.apk
+          retention-days: 30
+
+  bundle:
+    name: Bundle APKs
+    needs: [prepare, build, build-launcher]
+    runs-on: ubuntu-latest
+    if: always() && !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.has_apps == 'true' || needs.prepare.outputs.build_launcher == 'true')
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Verify Upstream Release & Tag Sync
+        run: |
+          python3 test/check_releases.py --verbose
+
+      - name: Download all APK artifacts
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: all-apks
+          pattern: '*-apk'
+          merge-multiple: true
+
+      - name: Validate and prune APKs
+        id: check_apks
+        run: |
+          mkdir -p all-apks
+          valid_count=0
+          for apk in all-apks/*.apk; do
+            [ -f "$apk" ] || continue
+            size=$(stat -c%s "$apk" 2>/dev/null || echo 0)
+            if [ "$size" -lt 1000000 ] || ! unzip -tq "$apk" >/dev/null 2>&1; then
+              echo "WARNING: Removing corrupted or incomplete APK: $apk ($size bytes)"
+              rm -f "$apk"
+            else
+              valid_count=$((valid_count + 1))
+              echo "Valid APK: $apk ($(( size / 1048576 )) MB)"
+            fi
+          done
+
+          if [ "$valid_count" -gt 0 ]; then
+            echo "Found $valid_count valid APKs to bundle."
+            echo "has_apks=true" >> "$GITHUB_OUTPUT"
+            echo "valid_count=$valid_count" >> "$GITHUB_OUTPUT"
+          else
+            echo "No valid APKs found to bundle."
+            echo "has_apks=false" >> "$GITHUB_OUTPUT"
+            echo "valid_count=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enforce Zero-Failure Policy for Release Run
+        if: needs.prepare.outputs.is_release == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v'))
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          LAUNCHER_RESULT: ${{ needs.build-launcher.result }}
+          HAS_APPS: ${{ needs.prepare.outputs.has_apps }}
+          BUILD_LAUNCHER: ${{ needs.prepare.outputs.build_launcher }}
+          VALID_COUNT: ${{ steps.check_apks.outputs.valid_count }}
+          APPS_COUNT: ${{ needs.prepare.outputs.apps_count }}
+        run: |
+          echo "=== Release Zero-Failure Verification ==="
+          FAILED=0
+          if [ "$HAS_APPS" = "true" ] && [ "$BUILD_RESULT" != "success" ]; then
+            echo "::error::Release build failed: Matrix application build result was '$BUILD_RESULT' (expected 'success')."
+            FAILED=1
+          fi
+          if [ "$BUILD_LAUNCHER" = "true" ] && [ "$LAUNCHER_RESULT" != "success" ]; then
+            echo "::error::Release build failed: Launcher build result was '$LAUNCHER_RESULT' (expected 'success')."
+            FAILED=1
+          fi
+
+          EXPECTED_TOTAL=$APPS_COUNT
+          if [ "$BUILD_LAUNCHER" = "true" ]; then
+            EXPECTED_TOTAL=$((EXPECTED_TOTAL + 1))
+          fi
+
+          if [ "${VALID_COUNT:-0}" -lt "$EXPECTED_TOTAL" ]; then
+            echo "::error::Release build failed: Missing APKs! Expected $EXPECTED_TOTAL valid APKs, but only found ${VALID_COUNT:-0}."
+            FAILED=1
+          fi
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "::error::Aborting release! Build failures detected during release run. Partial releases are strictly disallowed."
+            exit 1
+          fi
+          echo "All $VALID_COUNT expected APKs built and validated successfully. Proceeding with release."
+
+      - name: Upload all APKs combined artifact
+        if: steps.check_apks.outputs.has_apks == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: artcraft-all-apks
+          path: all-apks/*.apk
+
+      - name: Create Release on Tag Push (v* tags)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.check_apks.outputs.has_apks == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: all-apks/*.apk
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+
+      - name: Create Release on Tag Push (android-v* tags)
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: all-apks/Artcraft-launcher.apk
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+
+      - name: Create Release on Release Commit to main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v') && steps.check_apks.outputs.has_apks == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          subject=$(git log -1 --format=%s)
+          TAG="${subject#Release }"
+          TAG="${TAG%% *}"
+          python3 - <<'PY'
+          import pathlib, subprocess
+          body = subprocess.check_output(["git", "log", "-1", "--format=%b"], text=True).strip()
+          pathlib.Path("release-notes.md").write_text(body + "\n", encoding="utf-8")
+          PY
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md --draft=false --prerelease=false
+            gh release upload "$TAG" all-apks/*.apk --clobber
+          elif [ "$TAG" = "v0.7.2" ] && gh release view v0.7.1 >/dev/null 2>&1; then
+            while IFS= read -r asset; do
+              [ -n "$asset" ] && gh release delete-asset v0.7.1 "$asset" --yes || true
+            done < <(gh release view v0.7.1 --json assets --jq '.assets[].name')
+            gh release edit v0.7.1 --tag "$TAG" --title "$TAG" --target "$GITHUB_SHA" --notes-file release-notes.md --draft=false --prerelease=false --latest
+            gh release upload "$TAG" all-apks/*.apk --clobber
+            gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/v0.7.1" || true
+          else
+            gh release create "$TAG" all-apks/*.apk \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes-file release-notes.md
+          fi
+
+      - name: Download all failed build logs
+        if: always()
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: all-build-logs
+          pattern: '*-build-log'
+          merge-multiple: true
+
+      - name: Package failed build logs
+        if: always()
+        id: package_logs
+        run: |
+          mkdir -p all-build-logs
+          find all-build-logs -type f -name "*.zip" -exec unzip -q -o -d all-build-logs {} \; -exec rm -f {} \;
+          log_count=$(find all-build-logs -type f -name "*.log" | wc -l)
+          echo "Total failed build log files collected: $log_count"
+
+          if [ "$log_count" -gt 0 ]; then
+            echo "has_logs=true" >> "$GITHUB_OUTPUT"
+            if [ "$log_count" -gt 1 ]; then
+              echo "More than one build log found ($log_count). Zipping into failed-build-logs.zip..."
+              (cd all-build-logs && zip -q -r ../failed-build-logs.zip .)
+              echo "zip_created=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Single build log found ($log_count). No zip required."
+              echo "zip_created=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "No build logs found (all builds succeeded)."
+            echo "has_logs=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload failed build logs zip
+        if: always() && steps.package_logs.outputs.has_logs == 'true' && steps.package_logs.outputs.zip_created == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-build-logs
+          path: failed-build-logs.zip
+
+      - name: Upload single failed build log
+        if: always() && steps.package_logs.outputs.has_logs == 'true' && steps.package_logs.outputs.zip_created != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-build-log
+          path: all-build-logs/*.log

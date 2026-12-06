@@ -1,30 +1,53 @@
 package com.artcraft.photocraft;
 
-import android.app.NativeActivity;
+import android.Manifest;
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.os.SystemClock;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
-import android.text.InputType;
+import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.util.Log;
-import android.view.Gravity;
-import android.view.KeyEvent;
+import android.view.ActionMode;
+import android.view.DragEvent;
+import android.view.DragAndDropPermissions;
+import android.view.Display;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.WindowManager;
+
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
+import android.app.NativeActivity;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.Selection;
+import android.text.SpannableStringBuilder;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
-import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.EditText;
-import android.widget.FrameLayout;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -34,41 +57,441 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** NativeActivity subclass that supplies Android SAF open/save results to the Rust UI shell. */
 public final class PhotoCraftActivity extends NativeActivity {
     private static final String TAG = "PhotoCraftSAF";
     private static final int REQ_OPEN = 0x5043;
     private static final int REQ_SAVE = 0x5044;
+    private static final int REQ_PERMISSIONS = 0x5045;
+    private static final int REQ_FOLDER = 0x5046;
     private static final String PREFS = "photocraft_saf_uri_map";
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
+    /** Font import results (File > Add Font File… / Add Font Folder…), kept apart from document picks. */
+    private final ConcurrentLinkedQueue<String> fontResults = new ConcurrentLinkedQueue<>();
+    private static final int REQ_FONT_FILES = 0x5146;
+    private static final int REQ_FONT_FOLDER = 0x5145;
+    private static final long FONT_MAX_ONE = 32L * 1024 * 1024;
+    private static final long FONT_MAX_BYTES = 4L * 1024 * 1024 * 1024;
+    private static final int FONT_MAX_FILES = 5000;
+    private static final int FONT_MAX_FOLDERS = 1000;
+
     private final Map<Integer, Long> requestIds = new HashMap<>();
     private final Map<Long, String> suggestedNames = new HashMap<>();
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private int captionBarPadding = 0;
+    private boolean lightTheme = false;
+    private View.OnApplyWindowInsetsListener chainedInsetsListener;
 
-    // Soft-keyboard host. A bare NativeActivity has no editable view, so the system IME opens
-    // unreliably and delivers no text. This tiny, invisible but focusable EditText has a real
-    // InputConnection, so the keyboard shows/dismisses on request and every commit/composition
-    // arrives here where imePoll() hands it to the Rust shell as egui IME events.
-    private final ConcurrentLinkedQueue<String> imeEvents = new ConcurrentLinkedQueue<>();
-    private EditText imeView;
-    // True between imeShow() and imeHide(); suppresses a deferred show that a quick hide overtook.
-    private volatile boolean imeWanted = false;
+    private final ConcurrentLinkedQueue<String> imeQueue = new ConcurrentLinkedQueue<>();
+    private ArtCraftInputView inputView;
+
+    private void wakeNativeLoop() {
+        try {
+            com.artcraft.ime.ArtCraftIme.wake();
+        } catch (Throwable ignored) {}
+        Runnable r = () -> {
+            try {
+                dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_UNKNOWN));
+                dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_UNKNOWN));
+            } catch (Throwable ignored) {}
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            r.run();
+        } else {
+            runOnUiThread(r);
+        }
+    }
+
+    private static boolean isFromSoftKeyboard(KeyEvent event) {
+        if (event == null) return true;
+        if ((event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0) return true;
+        if (event.getDeviceId() <= 0) return true;
+        InputDevice device = event.getDevice();
+        if (device == null || device.isVirtual()) return true;
+        return (event.getSource() & InputDevice.SOURCE_KEYBOARD) != InputDevice.SOURCE_KEYBOARD;
+    }
+
+    public void onImeCommit(String text) {
+        if (text == null || text.isEmpty()) return;
+        imeQueue.add(text);
+        wakeNativeLoop();
+    }
+
+    public void onImeDelete() {
+        imeQueue.add("\b");
+        wakeNativeLoop();
+    }
+
+    public void onImeEnter() {
+        imeQueue.add("\n");
+        wakeNativeLoop();
+    }
+
+    public String pollIme() {
+        return imeQueue.poll();
+    }
+
+    private volatile boolean imeShowImplicitFlag = false;
+
+    public void imeShow() {
+        imeShowWithFlags(false);
+    }
+
+    public void imeShowImplicit() {
+        imeShowWithFlags(true);
+    }
+
+    private void imeShowWithFlags(boolean implicit) {
+        imeShowImplicitFlag = implicit;
+        runOnUiThread(() -> {
+            try {
+                if (inputView != null) {
+                    inputView.setVisibility(View.VISIBLE);
+                    inputView.setFocusable(true);
+                    inputView.setFocusableInTouchMode(true);
+                    boolean wasVisible = inputView.getVisibility() == View.VISIBLE && inputView.isFocused();
+                    if (!wasVisible) {
+                        inputView.setVisibility(View.VISIBLE);
+                        inputView.setFocusable(true);
+                        inputView.setFocusableInTouchMode(true);
+                        inputView.requestFocus();
+                    }
+                    InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(inputView, implicit ? InputMethodManager.SHOW_IMPLICIT : 0);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public void imeHide() {
+        runOnUiThread(() -> {
+            try {
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    View decor = getWindow() != null ? getWindow().getDecorView() : null;
+                    if (decor != null) {
+                        imm.hideSoftInputFromWindow(decor.getWindowToken(), 0);
+                    }
+                }
+                if (inputView != null) {
+                    inputView.clearEditable();
+                    inputView.clearFocus();
+                    inputView.setFocusable(false);
+                    inputView.setFocusableInTouchMode(false);
+                    inputView.setVisibility(View.GONE);
+                }
+                Window window = getWindow();
+                if (window != null) {
+                    View content = window.getDecorView().findViewById(android.R.id.content);
+                    if (content instanceof ViewGroup) {
+                        ViewGroup vg = (ViewGroup) content;
+                        for (int i = 0; i < vg.getChildCount(); i++) {
+                            View child = vg.getChildAt(i);
+                            if (child != inputView) {
+                                child.setFocusable(true);
+                                child.setFocusableInTouchMode(true);
+                                child.requestFocus();
+                                break;
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private void installInputView() {
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+            View decor = window.getDecorView();
+            ViewGroup content = decor.findViewById(android.R.id.content);
+            if (content != null && inputView == null) {
+                inputView = new ArtCraftInputView(this);
+                content.addView(inputView, new ViewGroup.LayoutParams(1, 1));
+                inputView.setVisibility(View.GONE);
+                inputView.setFocusable(false);
+                inputView.setFocusableInTouchMode(false);
+            }
+        } catch (Throwable e) {
+            Log.e(TAG, "Failed to install input view", e);
+        }
+    }
+
+    private final class ObservableEditable extends SpannableStringBuilder {
+        @Override
+        public SpannableStringBuilder replace(int start, int end, CharSequence tb, int tbstart, int tbend) {
+            if (inputView != null && !inputView.suppressingWatcher) {
+                int deleteCount = end - start;
+                if (deleteCount > 0) {
+                    for (int i = 0; i < deleteCount; i++) {
+                        onImeDelete();
+                    }
+                }
+                int insertCount = tbend - tbstart;
+                if (insertCount > 0 && tb != null) {
+                    String inserted = tb.subSequence(tbstart, tbend).toString();
+                    if (!inserted.isEmpty()) {
+                        onImeCommit(inserted);
+                    }
+                }
+            }
+            SpannableStringBuilder result = super.replace(start, end, tb, tbstart, tbend);
+            if (inputView != null && !inputView.suppressingWatcher && length() > 2000) {
+                inputView.suppressingWatcher = true;
+                try {
+                    super.delete(0, length() - 500);
+                    Selection.setSelection(this, length());
+                } finally {
+                    inputView.suppressingWatcher = false;
+                }
+            }
+            return result;
+        }
+    }
+
+    private final class ArtCraftInputView extends View {
+        private final ObservableEditable editable = new ObservableEditable();
+        private boolean suppressingWatcher = false;
+
+        public ArtCraftInputView(Context context) {
+            super(context);
+            setFocusable(false);
+            setFocusableInTouchMode(false);
+            setVisibility(View.GONE);
+            setWillNotDraw(true);
+        }
+
+        public void clearEditable() {
+            suppressingWatcher = true;
+            try {
+                editable.clear();
+                Selection.setSelection(editable, 0);
+            } finally {
+                suppressingWatcher = false;
+            }
+        }
+
+        public void deleteLastFromEditable() {
+            if (editable.length() == 0) return;
+            suppressingWatcher = true;
+            try {
+                int len = editable.length();
+                editable.delete(len - 1, len);
+                Selection.setSelection(editable, editable.length());
+            } finally {
+                suppressingWatcher = false;
+            }
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return getVisibility() == View.VISIBLE;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            return false;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            outAttrs.inputType = InputType.TYPE_CLASS_TEXT;
+            outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+            outAttrs.contentMimeTypes = new String[] {
+                "image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/*"
+            };
+            return new BaseInputConnection(this, true) {
+                @Override
+                public Editable getEditable() {
+                    return editable;
+                }
+
+                @Override
+                public boolean commitContent(android.view.inputmethod.InputContentInfo inputContentInfo, int flags, Bundle opts) {
+                    if (Build.VERSION.SDK_INT >= 25) {
+                        if ((flags & InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0) {
+                            try {
+                                inputContentInfo.requestPermission();
+                            } catch (Exception e) {
+                                Log.e(TAG, "InputContentInfo requestPermission failed", e);
+                                return false;
+                            }
+                        }
+                        Uri uri = inputContentInfo.getContentUri();
+                        if (uri != null) {
+                            io.execute(() -> {
+                                try {
+                                    File stage = newStageFile(displayName(uri), uri);
+                                    copyUriToFile(uri, stage);
+                                    rememberUri(stage, uri);
+                                    intentPaths.offer(stage.getAbsolutePath());
+                                    try {
+                                        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                                        if (clipboard != null) {
+                                            ClipData clip = ClipData.newUri(getContentResolver(), "Image", uri);
+                                            clipboard.setPrimaryClip(clip);
+                                        }
+                                    } catch (Throwable ignored) {}
+                                } catch (Exception e) {
+                                    Log.e(TAG, "Could not stage committed content: " + uri, e);
+                                } finally {
+                                    try {
+                                        inputContentInfo.releasePermission();
+                                    } catch (Throwable ignored) {}
+                                }
+                            });
+                            return true;
+                        }
+                    }
+                    return super.commitContent(inputContentInfo, flags, opts);
+                }
+
+                @Override
+                public boolean sendKeyEvent(KeyEvent event) {
+                    if (event != null && !isFromSoftKeyboard(event)) {
+                        return super.sendKeyEvent(event);
+                    }
+                    if (event != null && isFromSoftKeyboard(event)) {
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                            if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+                                deleteLastFromEditable();
+                                onImeDelete();
+                                return true;
+                            } else if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+                                onImeEnter();
+                                return true;
+                            }
+                        } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                            if (event.getKeyCode() == KeyEvent.KEYCODE_DEL || event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+                                return true;
+                            }
+                        }
+                    }
+                    return super.sendKeyEvent(event);
+                }
+
+                @Override
+                public boolean performEditorAction(int actionCode) {
+                    onImeEnter();
+                    return true;
+                }
+            };
+        }
+    }
 
     // Documents the system asked this app to open (an ACTION_VIEW/ACTION_SEND it is registered for):
     // the private path of each staged copy, drained one per call by the Rust shell through
     // intentPoll() and opened exactly like a file chosen in the picker.
     private final ConcurrentLinkedQueue<String> intentPaths = new ConcurrentLinkedQueue<>();
 
+    // Desktop-style drag and drop: dragging a file out of the Files app (or a browser) onto this
+    // window in split-screen lands it in the same intentPaths queue as a shared file, so the Rust
+    // shell opens it through the unchanged intentPoll() path - one document per drop, pictures
+    // landing on the open page wherever the app's inbox inserts them.
+    private final View.OnDragListener dropListener = new View.OnDragListener() {
+        @Override
+        public boolean onDrag(View view, DragEvent event) {
+            try {
+                switch (event.getAction()) {
+                    case DragEvent.ACTION_DRAG_STARTED: {
+                        // Accept drags that declare file-related MIME types. Note that
+                        // event.getClipData() is null during ACTION_DRAG_STARTED on Android,
+                        // so we inspect ClipDescription here and validate URIs on ACTION_DROP.
+                        ClipDescription desc = event.getClipDescription();
+                        if (desc != null && hasFileMimeType(desc)) {
+                            return true;
+                        }
+                        return !collectDragUris(event.getClipData()).isEmpty();
+                    }
+                    case DragEvent.ACTION_DRAG_ENTERED:
+                    case DragEvent.ACTION_DRAG_LOCATION:
+                    case DragEvent.ACTION_DRAG_EXITED:
+                    case DragEvent.ACTION_DRAG_ENDED:
+                        // Take the enter as well: the framework keeps a drag with the view that
+                        // accepted the enter and hands the drop to that same view, so declining
+                        // the enter here would swallow the drop before it arrives.
+                        return true;
+                    case DragEvent.ACTION_DROP: {
+                        List<Uri> uris = collectDragUris(event.getClipData());
+                        if (uris.isEmpty()) return false;
+                        // Request temporary read access to content:// URIs carried by the drop;
+                        // without this, Android denies ContentResolver access with SecurityException.
+                        DragAndDropPermissions permissions = null;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            permissions = requestDragAndDropPermissions(event);
+                        }
+                        // Keep a persistable grant if the source offered one, then copy on the I/O
+                        // thread while the drop permission is held.
+                        for (Uri uri : uris) persistDroppedPermission(uri);
+                        stageDroppedFiles(uris, permissions);
+                        return true;
+                    }
+                    default:
+                        return false;
+                }
+            } catch (Throwable error) {
+                Log.e(TAG, "Could not handle a dragged file", error);
+                return false;
+            }
+        }
+
+        private boolean hasFileMimeType(ClipDescription desc) {
+            int count = desc.getMimeTypeCount();
+            for (int i = 0; i < count; i++) {
+                String mimeType = desc.getMimeType(i);
+                if (mimeType != null && (mimeType.startsWith("application/") ||
+                        mimeType.startsWith("image/") ||
+                        mimeType.startsWith("video/") ||
+                        mimeType.startsWith("audio/") ||
+                        mimeType.startsWith("text/") ||
+                        mimeType.startsWith("font/") ||
+                        mimeType.startsWith("model/") ||
+                        mimeType.startsWith("vnd.android.") ||
+                        "message/rfc822".equals(mimeType) ||
+                        "*/*".equals(mimeType))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    };
+
     public String pcFilesDir() { return appStorageDir().getAbsolutePath(); }
+
+    /**
+     * True when the screen is dense enough that the launch should give the app its own UI scale
+     * instead of the system's. Above 600 dpi the app's own points are drawn so small that its
+     * interface is hard to read, so it is scaled up; at or below that threshold — tablets in
+     * particular — the app is left at Auto, the display scale Android reports.
+     *
+     * The test is {@link DisplayMetrics#densityDpi}, the screen's density as Android reports it
+     * (160 dpi is the baseline where one dp is one pixel), including the user's Display Size
+     * setting, because that is the density the app is actually drawn at.
+     */
+    public boolean isHighDensityDevice() {
+        try {
+            return getResources().getConfiguration().smallestScreenWidthDp < 600;
+        } catch (Throwable error) {
+            Log.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
+            return false;
+        }
+    }
 
     /**
      * The app's private storage root: the app-specific external directory
@@ -76,14 +499,155 @@ public final class PhotoCraftActivity extends NativeActivity {
      * preferences, exports and the working copies of SAF documents stay reachable over USB/MTP, and
      * the internal directory otherwise.
      */
+    private void migrateLegacyStorage(File targetMediaDir) {
+        if (targetMediaDir == null) return;
+        try {
+            File legacyDataDir = getExternalFilesDir(null);
+            if (legacyDataDir != null && legacyDataDir.exists()) {
+                if (!legacyDataDir.getCanonicalPath().equals(targetMediaDir.getCanonicalPath())) {
+                    copyOrMoveDir(legacyDataDir, targetMediaDir);
+                }
+            }
+            if (legacyDataDir != null) {
+                File pkgDataDir = legacyDataDir.getParentFile();
+                if (pkgDataDir != null && pkgDataDir.exists()) {
+                    File[] sub = pkgDataDir.listFiles();
+                    if (sub != null) {
+                        for (File f : sub) {
+                            if (!"files".equals(f.getName())) {
+                                copyOrMoveDir(f, new File(targetMediaDir, f.getName()));
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("ArtcraftStorage", "Legacy migration error: " + t.getMessage());
+        }
+    }
+
+    private static void copyOrMoveDir(File src, File dst) {
+        if (!src.exists()) return;
+        if (src.isDirectory()) {
+            if (!dst.exists()) dst.mkdirs();
+            File[] list = src.listFiles();
+            if (list != null) {
+                for (File f : list) {
+                    copyOrMoveDir(f, new File(dst, f.getName()));
+                }
+            }
+            src.delete();
+        } else {
+            if (src.renameTo(dst)) return;
+            try (java.io.InputStream in = new java.io.FileInputStream(src);
+                 java.io.OutputStream out = new java.io.FileOutputStream(dst)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                out.flush();
+                src.delete();
+            } catch (Throwable ignored) {}
+        }
+    }
+
     private File appStorageDir() {
-        File external = getExternalFilesDir(null);
-        return external != null ? external : getFilesDir();
+        File target = null;
+        try {
+            File[] mediaDirs = getExternalMediaDirs();
+            if (mediaDirs != null && mediaDirs.length > 0 && mediaDirs[0] != null) {
+                if (mediaDirs[0].exists() || mediaDirs[0].mkdirs()) {
+                    target = mediaDirs[0];
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (target == null) {
+            File external = getExternalFilesDir(null);
+            if (external != null) {
+                String path = external.getAbsolutePath().replace("/Android/data/", "/Android/media/");
+                File mediaDir = new File(path);
+                if (mediaDir.exists() || mediaDir.mkdirs()) {
+                    target = mediaDir;
+                } else {
+                    target = external;
+                }
+            } else {
+                target = getFilesDir();
+            }
+        }
+        migrateLegacyStorage(target);
+        return target;
+    }
+
+    /**
+     * Ask once, on first launch, for broad file access so the app can read and write the device's
+     * own storage — the files the user opens or exports directly, and the font folders the builder
+     * links for the shell (the device's own faces and the user's {@code Fonts} folder). Android
+     * 11+ grants it through the "All files access" settings screen; older versions request it at
+     * runtime. The ask is remembered so a refusal never nags; the grant can be changed later in
+     * Settings.
+     */
+    /**
+     * Ask the user for broad device file access ("All files access"), so the app's own file
+     * browsers can read and write files beyond the ones picked through SAF, and the font
+     * folders the shell links are readable.
+     *
+     * The ask is repeated on every launch until the user grants it: the permission is what the
+     * app needs to work with the device's storage, and a dismissal is not an answer that lasts.
+     * Once it is granted, nothing is asked any more.
+     */
+    private void requestStoragePermission() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (Environment.isExternalStorageManager()) return;
+                Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return;
+                requestPermissions(
+                        new String[] {
+                            Manifest.permission.READ_EXTERNAL_STORAGE,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                        },
+                        REQ_PERMISSIONS);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Could not request file access", e);
+        }
+    }
+
+    public boolean isDesktopOrFreeform() {
+        try {
+            if (isInMultiWindowMode()) return true;
+            Configuration config = getResources().getConfiguration();
+            if ((config.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK) {
+                return true;
+            }
+            if (config.toString().contains("semDesktopModeEnabled=1") || config.toString().contains("desk-mode")) {
+                return true;
+            }
+            PackageManager pm = getPackageManager();
+            if (pm != null && (
+                    pm.hasSystemFeature("org.chromium.arc") ||
+                    pm.hasSystemFeature("org.chromium.arc.device_management") ||
+                    (Build.VERSION.SDK_INT >= 27 && pm.hasSystemFeature(PackageManager.FEATURE_PC))
+            )) {
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    public int getSafeInsetTop() {
+        return captionBarPadding;
     }
 
     private void applyImmersiveFullscreen() {
         Window window = getWindow();
         if (window == null) {
+            return;
+        }
+        if (isDesktopOrFreeform()) {
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -104,16 +668,215 @@ public final class PhotoCraftActivity extends NativeActivity {
         }
     }
 
+    private void applyEdgeToEdge() {
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        try {
+            window.setStatusBarColor(0x00000000);
+            window.setNavigationBarColor(0x00000000);
+        } catch (Throwable error) {
+            Log.i(TAG, "This device does not accept transparent system bars", error);
+        }
+    }
+
+    private void applyCaptionBarInsets(WindowInsets insets) {
+        try {
+            Window window = getWindow();
+            if (window == null) {
+                return;
+            }
+            View decor = window.getDecorView();
+            View content = decor.findViewById(android.R.id.content);
+            if (content == null) {
+                return;
+            }
+            int top = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsets rootInsets = insets != null ? insets : decor.getRootWindowInsets();
+                if (rootInsets != null) {
+                    top = rootInsets.getInsets(WindowInsets.Type.captionBar()).top;
+                    if (top == 0 && isDesktopOrFreeform()) {
+                        top = rootInsets.getInsetsIgnoringVisibility(
+                                WindowInsets.Type.captionBar() | WindowInsets.Type.statusBars()).top;
+                    }
+                }
+            } else if (insets != null) {
+                top = insets.getSystemWindowInsetTop();
+            }
+            if (top == captionBarPadding) {
+                return;
+            }
+            captionBarPadding = top;
+            content.setBackgroundColor(top > 0 ? (lightTheme ? 0xFFF5F5F5 : 0xFF1E1E1E) : 0x00000000);
+            content.setPadding(0, top, 0, 0);
+            if (content.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) content.getLayoutParams();
+                if (mlp.topMargin != top) {
+                    mlp.topMargin = top;
+                    content.setLayoutParams(mlp);
+                    content.requestLayout();
+                }
+            }
+        } catch (Throwable error) {
+            Log.i(TAG, "Could not inset the interface below the window's title bar", error);
+        }
+    }
+
+    private void installCaptionBarInsets() {
+        try {
+            Window window = getWindow();
+            if (window == null) {
+                return;
+            }
+            View decor = window.getDecorView();
+            decor.setOnApplyWindowInsetsListener((view, insets) -> {
+                applyCaptionBarInsets(insets);
+                View.OnApplyWindowInsetsListener next = chainedInsetsListener;
+                return next != null ? next.onApplyWindowInsets(view, insets) : insets;
+            });
+            decor.requestApplyInsets();
+        } catch (Throwable error) {
+            Log.i(TAG, "Could not watch the window's title-bar insets", error);
+        }
+    }
+
+    public void setBarIconAppearance(boolean lightTheme) {
+        runOnUiThread(() -> {
+            try {
+                this.lightTheme = lightTheme;
+                if (captionBarPadding > 0) {
+                    View content = getWindow() != null
+                            ? getWindow().getDecorView().findViewById(android.R.id.content) : null;
+                    if (content != null) {
+                        content.setBackgroundColor(lightTheme ? 0xFFF5F5F5 : 0xFF1E1E1E);
+                    }
+                }
+                Window window = getWindow();
+                if (window == null) {
+                    return;
+                }
+                WindowInsetsControllerCompat insetsController =
+                        WindowCompat.getInsetsController(window, window.getDecorView());
+                if (insetsController != null) {
+                    insetsController.setAppearanceLightStatusBars(lightTheme);
+                    insetsController.setAppearanceLightNavigationBars(lightTheme);
+                }
+            } catch (Throwable error) {
+                Log.e(TAG, "Could not style the system-bar icons", error);
+            }
+        });
+    }
+
+    private void suppressSelectionHandles() {
+        try {
+            View decor = getWindow() != null ? getWindow().getDecorView() : null;
+            if (decor != null) {
+                suppressLongClick(decor);
+                decor.post(() -> suppressLongClick(decor));
+            }
+        } catch (Throwable error) {
+            Log.i(TAG, "Could not suppress selection handles", error);
+        }
+    }
+
+    private void suppressLongClick(View view) {
+        if (view == null) return;
+        view.setLongClickable(false);
+        view.setOnLongClickListener(v -> true);
+        view.setOnHoverListener(null);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                suppressLongClick(group.getChildAt(i));
+            }
+        }
+    }
+
+    private static final int SAMSUNG_PEN_DOWN = 211;
+    private boolean sideButtonHeld = false;
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        if (e == null) return super.dispatchTouchEvent(e);
+        int samsung = e.getActionMasked() - SAMSUNG_PEN_DOWN;
+        sideButtonHeld = samsung >= 0 && samsung <= 3;
+        if (sideButtonHeld) {
+            int[] standard = {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_CANCEL};
+            e.setAction(standard[samsung] | (e.getAction() & MotionEvent.ACTION_POINTER_INDEX_MASK));
+        }
+
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            int i = e.getActionIndex();
+            int tool = e.getToolType(i);
+            if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    getWindow().getDecorView().requestUnbufferedDispatch(e);
+                }
+            }
+        }
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event != null) {
+            int tool = event.getToolType(event.getActionIndex());
+            if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    getWindow().getDecorView().requestUnbufferedDispatch(event);
+                }
+            }
+            if (event.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD) ||
+                event.isFromSource(android.view.InputDevice.SOURCE_MOUSE) ||
+                event.isFromSource(android.view.InputDevice.SOURCE_STYLUS)) {
+                return super.dispatchGenericMotionEvent(event);
+            }
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    public ActionMode onWindowStartingActionMode(ActionMode.Callback callback, int type) {
+        return null;
+    }
+
+    @Override
+    public ActionMode onWindowStartingActionMode(ActionMode.Callback callback) {
+        return null;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        suppressSelectionHandles();
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyEdgeToEdge();
         applyImmersiveFullscreen();
         Window window = getWindow();
         if (window != null) {
-            window.getDecorView().post(this::applyImmersiveFullscreen);
+            window.setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+        window.getDecorView().post(this::applyImmersiveFullscreen);
         }
-        imeSetup();
+        installCaptionBarInsets();
+        suppressSelectionHandles();
+        installDropTarget();
+        installInputView();
+        // Once, on the first launch: the settings screen that grants the app access to the device's
+        // storage (the font folders the shell links included). Answered later, outside the app, so
+        // the links the shell makes at startup are refreshed when the access arrives.
+        requestStoragePermission();
         handleIncomingFiles(getIntent());
+        // Ask GitHub whether a newer builder release exists (a few seconds in, off the main
+        // thread). The shared checker is installed next to this Activity by the builder.
+        com.artcraft.updater.UpdateCheck.start(this);
     }
 
     @Override
@@ -126,196 +889,61 @@ public final class PhotoCraftActivity extends NativeActivity {
         handleIncomingFiles(intent);
     }
 
+    /**
+     * On a real finish, end the process instead of running NativeActivity's teardown: the game
+     * glue's destroy handshake waits for the Rust thread to acknowledge the destroy, which
+     * winit's Android backend doesn't do once eframe's loop has stopped -- the main thread
+     * would hang there, and every later launch in this process with it, since winit's event
+     * loop cannot be created twice in one process. Staged file copies get a moment to land
+     * before the process goes.
+     */
+    @Override
+    protected void onDestroy() {
+        if (isFinishing()) {
+            io.shutdown();
+            try {
+                if (!io.awaitTermination(20, TimeUnit.SECONDS)) {
+                    Log.w(TAG, "staged copies still copying after 20 s; ending anyway");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            Log.i(TAG, "finished; ending the process");
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
+        super.onDestroy();
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             applyImmersiveFullscreen();
-        }
-    }
-
-    /**
-     * Install the invisible, focusable {@link EditText} that makes Android's soft keyboard usable.
-     * Called from {@link #onCreate}; failures are logged and leave the app on the old (unreliable)
-     * decor-view path, so a device that rejects the extra view still runs.
-     */
-    private void imeSetup() {
-        try {
-            // The IME height must not resize or pan the fullscreen native surface; the keyboard
-            // simply overlays it. STATE_UNCHANGED keeps the initial hidden state under our control.
-            Window window = getWindow();
-            if (window != null) {
-                window.setSoftInputMode(
-                        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-                                | WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED);
-            }
-            imeView = new EditText(this) {
-                @Override
-                public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
-                    InputConnection base = super.onCreateInputConnection(outAttrs);
-                    if (base == null) {
-                        return null;
-                    }
-                    return new InputConnectionWrapper(base, true) {
-                        @Override
-                        public boolean commitText(CharSequence text, int newCursorPosition) {
-                            if (text != null && text.length() > 0) {
-                                imeEvents.offer("c" + text);
-                            }
-                            return super.commitText(text, newCursorPosition);
-                        }
-
-                        @Override
-                        public boolean setComposingText(CharSequence text, int newCursorPosition) {
-                            imeEvents.offer("p" + (text == null ? "" : text.toString()));
-                            return super.setComposingText(text, newCursorPosition);
-                        }
-
-                        @Override
-                        public boolean finishComposingText() {
-                            imeEvents.offer("f");
-                            return super.finishComposingText();
-                        }
-
-                        @Override
-                        public boolean deleteSurroundingText(int beforeLength, int afterLength) {
-                            if (beforeLength > 0 || afterLength > 0) {
-                                imeEvents.offer("d" + beforeLength + "," + afterLength);
-                            }
-                            return super.deleteSurroundingText(beforeLength, afterLength);
-                        }
-
-                        @Override
-                        public boolean performEditorAction(int actionCode) {
-                            imeEvents.offer("a" + actionCode);
-                            return super.performEditorAction(actionCode);
-                        }
-
-                        @Override
-                        public boolean sendKeyEvent(KeyEvent event) {
-                            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                                int code = event.getKeyCode();
-                                if (code == KeyEvent.KEYCODE_DEL) {
-                                    imeEvents.offer("d1,0");
-                                } else if (code == KeyEvent.KEYCODE_FORWARD_DEL) {
-                                    imeEvents.offer("d0,1");
-                                } else if (code == KeyEvent.KEYCODE_ENTER) {
-                                    imeEvents.offer("a6");
-                                }
-                            }
-                            return super.sendKeyEvent(event);
-                        }
-                    };
+            suppressSelectionHandles();
+            if (inputView != null && inputView.getVisibility() == View.VISIBLE) {
+                if (!inputView.isFocused()) {
+                    inputView.requestFocus();
                 }
-
-                @Override
-                public boolean onKeyDown(int keyCode, KeyEvent event) {
-                    // Let hardware key events fall through to the native input queue (winit), exactly
-                    // as they did before this view existed; the soft keyboard talks to us through the
-                    // InputConnection instead. This keeps physical keyboards working.
-                    return false;
-                }
-
-                @Override
-                public boolean onKeyUp(int keyCode, KeyEvent event) {
-                    return false;
-                }
-
-                @Override
-                public boolean onTouchEvent(android.view.MotionEvent event) {
-                    // Purely a keyboard target: never intercept touch, which belongs to the native
-                    // surface underneath.
-                    return false;
-                }
-            };
-            imeView.setBackground(null);
-            imeView.setCursorVisible(false);
-            imeView.setTextColor(0);
-            imeView.setAlpha(0.01f);
-            imeView.setSoundEffectsEnabled(false);
-            imeView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-            imeView.setImeOptions(EditorInfo.IME_FLAG_NO_FULLSCREEN);
-            imeView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(1, 1);
-            params.gravity = Gravity.TOP | Gravity.START;
-            addContentView(imeView, params);
-        } catch (Throwable error) {
-            Log.w(TAG, "Could not install the soft-keyboard host view", error);
-        }
-    }
-
-    /** Show the soft keyboard by focusing the IME host view. Called by the Rust shell via JNI. */
-    public void imeShow() {
-        final EditText view = imeView;
-        if (view == null) {
-            return;
-        }
-        imeWanted = true;
-        runOnUiThread(() -> {
-            if (!imeWanted) {
-                return;
-            }
-            try {
-                view.setFocusable(true);
-                view.setFocusableInTouchMode(true);
-                view.requestFocus();
-                InputMethodManager imm =
-                        (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-                if (imm != null && imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)) {
-                    return;
-                }
-                // Some devices ignore the request until focus and layout have settled; retry once on
-                // the next message-loop turn (guarded so a following hide wins).
-                view.post(() -> {
-                    if (!imeWanted) {
-                        return;
-                    }
-                    try {
-                        InputMethodManager retry =
-                                (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-                        if (retry != null) {
-                            retry.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
+                inputView.post(() -> {
+                    if (inputView != null && inputView.getVisibility() == View.VISIBLE) {
+                        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.showSoftInput(inputView, imeShowImplicitFlag ? InputMethodManager.SHOW_IMPLICIT : 0);
                         }
-                    } catch (Throwable error) {
-                        Log.w(TAG, "Could not show the soft keyboard", error);
                     }
                 });
-            } catch (Throwable error) {
-                Log.w(TAG, "Could not show the soft keyboard", error);
             }
-        });
-    }
-
-    /** Hide the soft keyboard and release the IME host view. Called by the Rust shell via JNI. */
-    public void imeHide() {
-        imeWanted = false;
-        final EditText view = imeView;
-        if (view == null) {
-            return;
         }
-        runOnUiThread(() -> {
-            try {
-                InputMethodManager imm =
-                        (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-                if (imm != null) {
-                    imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
-                }
-                view.clearFocus();
-                // Drop the scratch buffer between sessions so it cannot grow without bound.
-                view.setText("");
-            } catch (Throwable error) {
-                Log.w(TAG, "Could not hide the soft keyboard", error);
-            }
-        });
     }
 
-    /**
-     * Hand the Rust shell at most one queued keyboard event per call. The first character tags the
-     * event ("c" commit, "p" pre-edit, "f" finish, "d" delete-with-counts, "a" editor action) and
-     * the remainder is the payload; returns {@code null} when the queue is empty.
-     */
-    public String imePoll() {
-        return imeEvents.poll();
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyImmersiveFullscreen();
+        try {
+            dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_UNKNOWN));
+            dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_UNKNOWN));
+        } catch (Throwable ignored) {}
     }
 
     /**
@@ -327,7 +955,148 @@ public final class PhotoCraftActivity extends NativeActivity {
         return intentPaths.poll();
     }
 
+    /**
+     * How many files the system (or another app's drop) handed us that the shell has not opened
+     * yet. Asked without taking anything off the queue, so the frame that opens the file still
+     * finds it there. The shell's watcher thread uses it to wake an idle app: egui runs a frame
+     * only when something asks it to, so a file that arrives while the app sits untouched would
+     * otherwise wait in the queue until the user happened to touch the screen.
+     */
+    public int intentPending() {
+        return intentPaths.size();
+    }
+
+    /** Every {@code content://} URI the drag carries (text-only drags yield nothing). */
+    private List<Uri> collectDragUris(ClipData clip) {
+        List<Uri> uris = new ArrayList<>();
+        if (clip == null) return uris;
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            Uri uri = clip.getItemAt(i).getUri();
+            if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
+                uris.add(uri);
+            } else if (uri != null) {
+                Log.w(TAG, "Rejected non-content drag URI: " + uri);
+            }
+        }
+        return uris;
+    }
+
+    /**
+     * Best-effort persistable grant for a dropped URI. Drag-and-drop only grants temporary
+     * access, so a source that offered a persistable grant (the system file picker does) keeps
+     * the copy below readable even after the drag ends; the rest are copied while the drop's
+     * temporary grant still holds. Write access is asked for first, because a dropped document
+     * is saved back to the place it came from (the staged copy remembers the source URI), and a
+     * provider that only offered read access still gets the read grant.
+     */
+    private void persistDroppedPermission(Uri uri) {
+        Exception failure = null;
+        int[] grants = {
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        };
+        for (int flags : grants) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, flags);
+                return;
+            } catch (Exception e) {
+                failure = e;
+            }
+        }
+        Log.i(TAG, "Provider did not offer a persistable grant for " + uri, failure);
+    }
+
+    /**
+     * Copy dropped files into app-private staging and queue their paths for the Rust shell,
+     * mirroring the shared-file path: the copy runs off the UI thread and the shell picks each
+     * path up on a later {@link #intentPoll()}.
+     */
+    private void stageDroppedFiles(List<Uri> uris, DragAndDropPermissions permissions) {
+        io.execute(() -> {
+            try {
+                for (Uri uri : uris) {
+                    try {
+                        File stage = newStageFile(displayName(uri), uri);
+                        copyUriToFile(uri, stage);
+                        rememberUri(stage, uri);
+                        intentPaths.offer(stage.getAbsolutePath());
+                        wakeNativeLoop();
+                        Log.i(TAG, "Dropped file staged: " + stage.getAbsolutePath());
+                    } catch (Exception e) {
+                        Log.e(TAG, "Could not stage the dropped file: " + uri, e);
+                    }
+                }
+            } finally {
+                if (permissions != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        permissions.release();
+                    } catch (Throwable ignored) {}
+                }
+            }
+        });
+    }
+
+    /**
+     * Listen for drags on the whole window: the decor, the content frame and every child of it
+     * (the native surface and the keyboard host), so the drop is caught whichever view the
+     * system considers to be under the pointer. Views that don't handle a drag pass it on, so
+     * the same listener on all of them never conflicts.
+     */
+    private void installDropTarget() {
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+            View decor = window.getDecorView();
+            decor.setOnDragListener(dropListener);
+            View content = decor.findViewById(android.R.id.content);
+            if (content == null) return;
+            content.setOnDragListener(dropListener);
+            if (content instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) content;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    group.getChildAt(i).setOnDragListener(dropListener);
+                }
+            }
+        } catch (Throwable error) {
+            Log.e(TAG, "Could not install the drag-and-drop target", error);
+        }
+    }
+
     public String pcPollPickerResult() { return results.poll(); }
+    /** The font import result queue (see pcRequestFontFiles). */
+    public String pcPollFonts() { return fontResults.poll(); }
+
+    /** Pick one or more font files; the copies land in app-private custom-fonts/. */
+    public void pcRequestFontFiles(long id, boolean multiple) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                requestIds.put(REQ_FONT_FILES, id);
+                startActivityForResult(intent, REQ_FONT_FILES);
+            } catch (Exception e) {
+                fontEvent(id, "error", "Could not open the font picker: " + e, null);
+            }
+        });
+    }
+
+    /** Pick a folder of fonts; it is walked with a bound and the fonts copied into custom-fonts/. */
+    public void pcRequestFontFolder(long id) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                requestIds.put(REQ_FONT_FOLDER, id);
+                startActivityForResult(intent, REQ_FONT_FOLDER);
+            } catch (Exception e) {
+                fontEvent(id, "error", "Could not open the font folder picker: " + e, null);
+            }
+        });
+    }
+
 
     public void pcRequestOpen(long id, boolean multiple) {
         runOnUiThread(() -> {
@@ -335,7 +1104,7 @@ public final class PhotoCraftActivity extends NativeActivity {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
-                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
                 requestIds.put(REQ_OPEN, id);
                 startActivityForResult(intent, REQ_OPEN);
@@ -363,17 +1132,96 @@ public final class PhotoCraftActivity extends NativeActivity {
         });
     }
 
+    public void pcRequestFolder(long id) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        File docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+                        if (!docsDir.exists()) docsDir.mkdirs();
+                        Uri docsTreeUri = DocumentsContract.buildTreeDocumentUri(
+                                "com.android.externalstorage.documents",
+                                "primary:Documents"
+                        );
+                        intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, docsTreeUri);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Could not set initial tree URI for folder picker", e);
+                    }
+                }
+                requestIds.put(REQ_FOLDER, id);
+                startActivityForResult(intent, REQ_FOLDER);
+            } catch (Exception e) {
+                enqueueError(id, "folder", e.toString());
+            }
+        });
+    }
+
+    private String treeToPath(Uri tree) {
+        try {
+            String documentId = DocumentsContract.getTreeDocumentId(tree);
+            if (documentId == null) return null;
+            int colon = documentId.indexOf(':');
+            if (colon < 0) return null;
+            String volume = documentId.substring(0, colon);
+            String relative = documentId.substring(colon + 1);
+            File base;
+            if ("primary".equalsIgnoreCase(volume)) {
+                base = Environment.getExternalStorageDirectory();
+            } else {
+                base = new File("/storage/" + volume);
+                if (!base.exists()) {
+                    File[] externalDirs = getExternalFilesDirs(null);
+                    if (externalDirs != null) {
+                        for (File f : externalDirs) {
+                            if (f != null && f.getAbsolutePath().contains(volume)) {
+                                int idx = f.getAbsolutePath().indexOf(volume);
+                                base = new File(f.getAbsolutePath().substring(0, idx + volume.length()));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            return relative.isEmpty() ? base.getAbsolutePath() : new File(base, relative).getAbsolutePath();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_OPEN && requestCode != REQ_SAVE) return;
+        if (requestCode == REQ_FONT_FILES || requestCode == REQ_FONT_FOLDER) {
+            handleFontResult(requestCode, resultCode, data);
+            return;
+        }
+        if (requestCode != REQ_OPEN && requestCode != REQ_SAVE && requestCode != REQ_FOLDER) return;
         Long boxedId = requestIds.remove(requestCode);
         if (boxedId == null) return;
         final long id = boxedId;
-        final String kind = requestCode == REQ_OPEN ? "open" : "save";
+        final String kind = requestCode == REQ_OPEN ? "open" : requestCode == REQ_SAVE ? "save" : "folder";
         if (resultCode != RESULT_OK || data == null) {
             suggestedNames.remove(id);
             enqueueCancel(id, kind);
+            return;
+        }
+        if (requestCode == REQ_FOLDER) {
+            Uri tree = data.getData();
+            String path = tree == null ? null : treeToPath(tree);
+            if (path == null) {
+                enqueueError(id, kind, "Only folders on device storage can be opened");
+                return;
+            }
+            persistPermission(tree, data);
+            try {
+                JSONObject result = base(id, kind, "ok");
+                result.put("path", path);
+                results.offer(result.toString());
+            } catch (Exception e) {
+                enqueueError(id, kind, e.toString());
+            }
             return;
         }
         if (requestCode == REQ_SAVE) {
@@ -383,6 +1231,9 @@ public final class PhotoCraftActivity extends NativeActivity {
             try {
                 String name = displayName(uri);
                 if (name == null || name.trim().isEmpty()) name = suggestedNames.getOrDefault(id, "Untitled.pcraft");
+                name = extensionLast(name);
+                name = keepSuggestedExtension(name, suggestedNames.get(id));
+                uri = renameDocument(uri, name);
                 File stage = newStageFile(name, uri);
                 rememberUri(stage, uri);
                 enqueueSave(id, stage.getAbsolutePath());
@@ -428,21 +1279,177 @@ public final class PhotoCraftActivity extends NativeActivity {
     public String pcCommitIfMapped(String path) {
         try {
             String uriText = getSharedPreferences(PREFS, MODE_PRIVATE).getString("uri:" + path, null);
+            if (uriText == null) uriText = uriForSibling(path);
             if (uriText == null) return "NONE";
             Uri uri = Uri.parse(uriText);
-            OutputStream out = getContentResolver().openOutputStream(uri, "wt");
-            if (out == null) out = getContentResolver().openOutputStream(uri, "w");
-            if (out == null) return "ERROR: Android document provider did not open an output stream";
-            try (InputStream in = new FileInputStream(new File(path)); OutputStream target = out) {
-                byte[] buffer = new byte[64 * 1024];
-                int count;
-                while ((count = in.read(buffer)) != -1) target.write(buffer, 0, count);
-                target.flush();
+            if (!"content".equalsIgnoreCase(uri.getScheme())) {
+                Log.e(TAG, "pcCommitIfMapped refusing non-content URI: " + uri);
+                return "ERROR: Only content:// URIs are supported for SAF commit";
+            }
+            File srcFile = new File(path);
+            if (!srcFile.isFile()) {
+                return "ERROR: Staged file does not exist: " + path;
+            }
+            // Open staged source before truncating destination URI so missing files cannot wipe to 0B.
+            try (InputStream in = new FileInputStream(srcFile)) {
+                OutputStream out = openSafOutputStream(uri);
+                if (out == null) return "ERROR: Android document provider did not open an output stream";
+                try (OutputStream target = out) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    long total = 0;
+                    while ((count = in.read(buffer)) != -1) {
+                        target.write(buffer, 0, count);
+                        total += count;
+                    }
+                    target.flush();
+                    Log.i(TAG, "Committed " + total + " bytes from " + path + " to " + uri);
+                }
             }
             return "OK";
         } catch (Exception e) {
             Log.e(TAG, "Could not write a selected document", e);
             return "ERROR: Could not write the selected document: " + e.getMessage();
+        }
+    }
+
+    private OutputStream openSafOutputStream(Uri uri) throws java.io.FileNotFoundException {
+        ContentResolver resolver = getContentResolver();
+        // Try truncating modes first ("t" = truncate, not text) so overwriting with a smaller
+        // file does not leave stale trailing bytes from the previous contents.
+        String[] modes = new String[] {"wt", "rwt", "w"};
+        for (int i = 0; i < modes.length; i++) {
+            String mode = modes[i];
+            boolean isLast = (i == modes.length - 1);
+            try {
+                android.content.res.AssetFileDescriptor afd = resolver.openAssetFileDescriptor(uri, mode);
+                if (afd != null) {
+                    java.io.FileOutputStream fos = afd.createOutputStream();
+                    if (!mode.contains("t")) {
+                        try {
+                            fos.getChannel().truncate(0);
+                        } catch (Exception ignored) { }
+                    }
+                    final java.io.FileDescriptor fd = fos.getFD();
+                    return new java.io.FilterOutputStream(fos) {
+                        @Override
+                        public void write(byte[] b, int off, int len) throws java.io.IOException {
+                            out.write(b, off, len);
+                        }
+                        @Override
+                        public void close() throws java.io.IOException {
+                            try {
+                                out.flush();
+                            } finally {
+                                try {
+                                    fd.sync();
+                                } catch (Exception ignored) { }
+                                try {
+                                    out.close();
+                                } finally {
+                                    try { afd.close(); } catch (Exception ignored) { }
+                                }
+                            }
+                        }
+                    };
+                }
+            } catch (IllegalArgumentException | UnsupportedOperationException | SecurityException | java.io.IOException e) {
+                if (isLast) {
+                    OutputStream direct = resolver.openOutputStream(uri, mode);
+                    if (direct != null) return direct;
+                    if (e instanceof java.io.FileNotFoundException) {
+                        throw (java.io.FileNotFoundException) e;
+                    }
+                    java.io.FileNotFoundException wrapped = new java.io.FileNotFoundException(e.getMessage());
+                    wrapped.initCause(e);
+                    throw wrapped;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String stagedStem(String path) {
+        File file = new File(path);
+        String name = file.getName();
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        File parent = file.getParentFile();
+        return parent == null ? stem : new File(parent, stem).getAbsolutePath();
+    }
+
+    private String uriForSibling(String path) {
+        String stem = stagedStem(path);
+        File target = new File(path);
+        File targetParent = target.getParentFile();
+        String targetName = target.getName();
+        String fallback = null;
+        try {
+            for (Map.Entry<String, ?> entry : getSharedPreferences(PREFS, MODE_PRIVATE).getAll().entrySet()) {
+                if (!entry.getKey().startsWith("uri:") || !(entry.getValue() instanceof String uriText)) continue;
+                String staged = entry.getKey().substring("uri:".length());
+                if (staged.equals(stem)) return uriText;
+                if (fallback == null && stagedStem(staged).equals(stem)) {
+                    fallback = uriText;
+                    continue;
+                }
+                File stagedFile = new File(staged);
+                File stagedParent = stagedFile.getParentFile();
+                boolean sameParent = targetParent == null ? stagedParent == null : targetParent.equals(stagedParent);
+                if (fallback == null && sameParent && targetName.startsWith(stagedFile.getName() + ".")) {
+                    fallback = uriText;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not look up a staged document", e);
+        }
+        return fallback;
+    }
+
+    private static String keepSuggestedExtension(String name, String suggested) {
+        if (name == null || suggested == null) return name;
+        int dot = name.lastIndexOf('.');
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (dot > slash + 1 && dot < name.length() - 1) return name;
+        int suggestedDot = suggested.lastIndexOf('.');
+        if (suggestedDot <= 0 || suggestedDot >= suggested.length() - 1) return name;
+        return name + suggested.substring(suggestedDot);
+    }
+
+    /**
+     * Move a duplicate-file counter added by the Android picker after the extension (e.g.
+     * {@code Presets.pcpresets (1)}) ahead of the extension ({@code Presets (1).pcpresets}) so
+     * the app keeps the real extension and maps back to the SAF document.
+     */
+    private static String extensionLast(String name) {
+        if (name == null) return name;
+        int close = name.lastIndexOf(')');
+        if (close != name.length() - 1) return name;
+        int open = name.lastIndexOf('(', close);
+        if (open <= 0) return name;
+        String counter = name.substring(open);
+        String head = name.substring(0, open).trim();
+        int dot = head.lastIndexOf('.');
+        if (dot <= 0) return name;
+        return head.substring(0, dot) + " " + counter + head.substring(dot);
+    }
+
+    private Uri renameDocument(Uri uri, String name) {
+        try {
+            String current = displayName(uri);
+            if (current == null || current.equals(name)) return uri;
+            Uri renamed = DocumentsContract.renameDocument(getContentResolver(), uri, name);
+            if (renamed == null) return uri;
+            try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(renamed, "rw")) {
+                return renamed;
+            } catch (Exception e) {
+                try {
+                    DocumentsContract.renameDocument(getContentResolver(), renamed, current);
+                } catch (Exception ignored) { }
+                return uri;
+            }
+        } catch (Exception e) {
+            return uri;
         }
     }
 
@@ -506,14 +1513,38 @@ public final class PhotoCraftActivity extends NativeActivity {
     }
 
     private void rememberUri(File path, Uri uri) {
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString()).apply();
+        if (uri == null || !"content".equalsIgnoreCase(uri.getScheme())) {
+            Log.w(TAG, "Refusing to remember non-content URI for path: " + path + ", uri: " + uri);
+            return;
+        }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString()).commit();
     }
 
     private void copyUriToFile(Uri uri, File destination) throws Exception {
+        try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+            if (pfd != null) {
+                try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+                     FileOutputStream out = new FileOutputStream(destination)) {
+                    java.nio.channels.FileChannel inChannel = in.getChannel();
+                    java.nio.channels.FileChannel outChannel = out.getChannel();
+                    long size = inChannel.size();
+                    long transferred = 0;
+                    while (transferred < size) {
+                        long count = outChannel.transferFrom(inChannel, transferred, size - transferred);
+                        if (count <= 0) break;
+                        transferred += count;
+                    }
+                    if (size > 0 && transferred == size) {
+                        out.flush();
+                        return;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
         InputStream input = getContentResolver().openInputStream(uri);
         if (input == null) throw new Exception("Android document provider did not open the selected file");
         try (InputStream in = input; FileOutputStream out = new FileOutputStream(destination)) {
-            byte[] buffer = new byte[64 * 1024];
+            byte[] buffer = new byte[256 * 1024];
             int count;
             while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
             out.flush();
@@ -547,7 +1578,15 @@ public final class PhotoCraftActivity extends NativeActivity {
                 if (uri != null) uris.add(uri);
             }
         }
-        return new ArrayList<>(uris);
+        List<Uri> validUris = new ArrayList<>();
+        for (Uri uri : uris) {
+            if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
+                validUris.add(uri);
+            } else if (uri != null) {
+                Log.w(TAG, "Rejected non-content incoming URI: " + uri);
+            }
+        }
+        return validUris;
     }
 
     /**
@@ -613,5 +1652,160 @@ public final class PhotoCraftActivity extends NativeActivity {
         if (lower.endsWith(".bmp")) return "image/bmp";
         if (lower.endsWith(".svg")) return "image/svg+xml";
         return "application/octet-stream";
+    }
+
+    public void setSurfacePointerIcon(final int pointerIconType) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) return;
+        android.util.Log.i(TAG, "setSurfacePointerIcon: type=" + pointerIconType);
+        runOnUiThread(() -> {
+            try {
+                android.view.Window window = getWindow();
+                if (window == null) return;
+                android.view.View decor = window.getDecorView();
+                if (decor == null) return;
+                android.view.PointerIcon icon =
+                        android.view.PointerIcon.getSystemIcon(this, pointerIconType);
+                // Set on the decor and content views (the parents of the SurfaceView).
+                // The SurfaceView's onResolvePointerIcon returns null (no icon set on it),
+                // so the parent (FrameLayout content) is asked and returns the icon.
+                // Setting it directly on the SurfaceView doesn't visually update the cursor.
+                decor.setPointerIcon(icon);
+                android.view.View content = decor.findViewById(android.R.id.content);
+                if (content != null) {
+                    content.setPointerIcon(icon);
+                }
+            } catch (Throwable error) {
+                android.util.Log.w(TAG, "Could not set surface pointer icon", error);
+            }
+        });
+    }
+
+
+    // ---- Font import (File > Add Font File… / Add Font Folder…) ------------------------------
+
+    private void handleFontResult(int requestCode, int resultCode, Intent data) {
+        Long boxedId = requestIds.remove(requestCode);
+        if (boxedId == null) return;
+        final long id = boxedId;
+        if (resultCode != RESULT_OK || data == null) {
+            fontEvent(id, "cancel", "Font import cancelled", null);
+            return;
+        }
+        final File cache = new File(appStorageDir(), "custom-fonts");
+        Thread worker = new Thread(() -> {
+            JSONArray paths = new JSONArray();
+            long[] copied = {0};
+            boolean[] limit = {false};
+            try {
+                if (!cache.isDirectory() && !cache.mkdirs()) {
+                    throw new Exception("Could not create the imported fonts folder");
+                }
+                if (requestCode == REQ_FONT_FOLDER) {
+                    Uri tree = data.getData();
+                    if (tree == null) throw new Exception("No font folder was chosen");
+                    fontScanTree(tree, cache, paths, copied, limit);
+                } else {
+                    ClipData clip = data.getClipData();
+                    if (clip != null) {
+                        for (int i = 0; i < clip.getItemCount() && paths.length() < FONT_MAX_FILES; ++i) {
+                            Uri uri = clip.getItemAt(i).getUri();
+                            if (uri != null) fontCopyOne(uri, cache, paths, copied, limit);
+                        }
+                    } else if (data.getData() != null) {
+                        fontCopyOne(data.getData(), cache, paths, copied, limit);
+                    }
+                }
+                fontEvent(id, "ok", "Imported " + paths.length() + " font file(s)", paths);
+            } catch (Exception e) {
+                Log.w(TAG, "Font import failed", e);
+                fontEvent(id, "error", e.toString(), paths);
+            }
+        }, "artcraft-font-import");
+        worker.start();
+    }
+
+    private void fontScanTree(Uri tree, File cache, JSONArray paths, long[] copied, boolean[] limit) throws Exception {
+        ContentResolver resolver = getContentResolver();
+        ArrayDeque<String> pending = new ArrayDeque<>();
+        pending.add(DocumentsContract.getTreeDocumentId(tree));
+        int visited = 0;
+        while (!pending.isEmpty() && visited < FONT_MAX_FOLDERS && paths.length() < FONT_MAX_FILES && copied[0] < FONT_MAX_BYTES) {
+            String parentId = pending.removeFirst();
+            visited++;
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
+            String[] cols = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+            };
+            try (Cursor cursor = resolver.query(children, cols, null, null, null)) {
+                if (cursor == null) continue;
+                while (cursor.moveToNext()) {
+                    String childId = cursor.getString(0);
+                    String mime = cursor.getString(1);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        if (visited + pending.size() < FONT_MAX_FOLDERS) pending.addLast(childId);
+                        else limit[0] = true;
+                        continue;
+                    }
+                    if (paths.length() >= FONT_MAX_FILES) { limit[0] = true; break; }
+                    Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, childId);
+                    fontCopyOne(file, cache, paths, copied, limit);
+                }
+            }
+        }
+        if (!pending.isEmpty() || visited >= FONT_MAX_FOLDERS || paths.length() >= FONT_MAX_FILES) limit[0] = true;
+    }
+
+    private void fontCopyOne(Uri uri, File cache, JSONArray paths, long[] copied, boolean[] limit) {
+        String name = displayName(uri);
+        if (name == null) return;
+        String lower = name.toLowerCase(Locale.ROOT);
+        String extension = lower.endsWith(".ttf") ? ".ttf"
+            : lower.endsWith(".otf") ? ".otf"
+            : lower.endsWith(".ttc") ? ".ttc"
+            : lower.endsWith(".otc") ? ".otc" : null;
+        if (extension == null) return;
+        File target = new File(cache, "font-" + java.util.UUID.nameUUIDFromBytes(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + extension);
+        File staging = new File(cache, target.getName() + ".tmp");
+        long total = 0;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) return;
+            try (FileOutputStream output = new FileOutputStream(staging)) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count == 0) continue;
+                    total += count;
+                    if (total > FONT_MAX_ONE || total > FONT_MAX_BYTES - copied[0]) {
+                        limit[0] = true;
+                        throw new Exception("Font import limit exceeded");
+                    }
+                    output.write(buffer, 0, count);
+                }
+            }
+            if (total < 4) { staging.delete(); return; }
+            if (target.exists() && !target.delete()) throw new Exception("Old font cache file cannot be replaced");
+            if (!staging.renameTo(target)) throw new Exception("Could not save the imported font");
+            paths.put(target.getAbsolutePath());
+            copied[0] += total;
+        } catch (Exception e) {
+            staging.delete();
+            Log.w(TAG, "Skipping font " + name + ": " + e);
+        }
+    }
+
+    private void fontEvent(long id, String status, String message, JSONArray paths) {
+        try {
+            JSONObject value = new JSONObject();
+            value.put("id", id);
+            value.put("kind", "font");
+            value.put("status", status);
+            value.put("message", message == null ? "" : message);
+            value.put("paths", paths == null ? new JSONArray() : paths);
+            fontResults.offer(value.toString());
+        } catch (Exception e) {
+            Log.w(TAG, "Could not send the font import result", e);
+        }
     }
 }

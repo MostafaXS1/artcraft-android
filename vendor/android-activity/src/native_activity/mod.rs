@@ -34,6 +34,19 @@ pub const LOOPER_ID_MAIN: libc::c_int = 1;
 pub const LOOPER_ID_INPUT: libc::c_int = 2;
 //pub const LOOPER_ID_USER: ::std::os::raw::c_uint = 3;
 
+static WAKER: std::sync::OnceLock<crate::waker::AndroidAppWaker> = std::sync::OnceLock::new();
+static LAST_POINTER_WAS_TOUCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+#[no_mangle]
+pub extern "system" fn Java_com_artcraft_ime_ArtCraftIme_wake(
+    _env: *mut libc::c_void,
+    _class: *mut libc::c_void,
+) {
+    if let Some(waker) = WAKER.get() {
+        waker.wake();
+    }
+}
+
 /// An interface for saving application state during [MainEvent::SaveState] events
 ///
 /// This interface is only available temporarily while handling a [MainEvent::SaveState] event.
@@ -92,6 +105,10 @@ impl AndroidApp {
                 .new_global_ref(jni_activity)
                 .expect("Failed to create global ref for Activity instance");
 
+            // The keyboard's state is read from the platform when it is asked, so the asset
+            // manager (which reads the platform's configuration) has to be reachable.
+            crate::config::remember_asset_manager(&app_asset_manager);
+
             let app = Self {
                 inner: Arc::new(RwLock::new(AndroidAppInner {
                     jvm: jvm.clone(),
@@ -105,6 +122,8 @@ impl AndroidApp {
                     input_receiver: Mutex::new(None),
                 })),
             };
+
+            let _ = WAKER.set(app.create_waker());
 
             {
                 let guard = app.inner.write().unwrap();
@@ -364,6 +383,17 @@ impl AndroidAppInner {
 
     // TODO: move into a trait
     pub fn show_soft_input(&self, show_implicit: bool) {
+        // When a hardware keyboard is active and the user interacted via mouse/trackpad/stylus,
+        // use SHOW_IMPLICIT so Android still binds an InputConnection (allowing Gboard's floating
+        // language/settings bubble to appear) without forcing the full on-screen keyboard open.
+        let hardware_keyboard_pointing =
+            !LAST_POINTER_WAS_TOUCH.load(std::sync::atomic::Ordering::Relaxed) && {
+                let cfg = self.config();
+                cfg.keyboard() == ndk::configuration::Keyboard::Qwerty
+                    && cfg.keys_hidden() == ndk::configuration::KeysHidden::No
+            };
+        let implicit = show_implicit || hardware_keyboard_pointing;
+
         let guard = self.native_activity.mutex.lock().unwrap();
         let na = guard.activity;
         if na.is_null() {
@@ -376,17 +406,25 @@ impl AndroidAppInner {
         let res = self
             .jvm
             .attach_current_thread(|env| -> jni::errors::Result<()> {
-                // Prefer the Activity's own IME host view when it provides one. A bare NativeActivity
-                // has no editable view, so showSoftInput() on the decor view is unreliable and never
-                // delivers text; the generated Activity focuses a real editable EditText instead.
-                // Activities that do not opt in fall through to the stock decor-view call.
-                if env
-                    .call_method(self.activity.as_ref(), jni::jni_str!("imeShow"), jni::jni_sig!("()V"), &[])
-                    .is_ok()
-                {
-                    return Ok(());
+                let activity_method = if implicit {
+                    jni::jni_str!("imeShowImplicit")
+                } else {
+                    jni::jni_str!("imeShow")
+                };
+                match env.call_method(self.activity.as_ref(), activity_method, jni::jni_sig!("()V"), &[]) {
+                    Ok(_) => return Ok(()),
+                    Err(_) => {
+                        let _ = env.exception_clear();
+                    }
                 }
-                let _ = env.exception_clear();
+                if implicit {
+                    match env.call_method(self.activity.as_ref(), jni::jni_str!("imeShow"), jni::jni_sig!("()V"), &[]) {
+                        Ok(_) => return Ok(()),
+                        Err(_) => {
+                            let _ = env.exception_clear();
+                        }
+                    }
+                }
 
                 let activity = env.as_cast::<Activity>(self.activity.as_ref())?;
 
@@ -395,7 +433,7 @@ impl AndroidAppInner {
                 let im_manager = InputMethodManager::cast_local(env, im_manager)?;
                 let jni_window = activity.get_window(env)?;
                 let view = jni_window.get_decor_view(env)?;
-                let flags = if show_implicit {
+                let flags = if implicit {
                     ndk_sys::ANATIVEACTIVITY_SHOW_SOFT_INPUT_IMPLICIT as i32
                 } else {
                     0
@@ -422,16 +460,12 @@ impl AndroidAppInner {
         let res = self
             .jvm
             .attach_current_thread(|env| -> jni::errors::Result<()> {
-                // Mirror `show_soft_input`: when the Activity owns an IME host view, dismiss the
-                // keyboard through it (and release its focus). Falls through to the decor view
-                // otherwise.
-                if env
-                    .call_method(self.activity.as_ref(), jni::jni_str!("imeHide"), jni::jni_sig!("()V"), &[])
-                    .is_ok()
-                {
-                    return Ok(());
+                match env.call_method(self.activity.as_ref(), jni::jni_str!("imeHide"), jni::jni_sig!("()V"), &[]) {
+                    Ok(_) => return Ok(()),
+                    Err(_) => {
+                        let _ = env.exception_clear();
+                    }
                 }
-                let _ = env.exception_clear();
 
                 let activity = env.as_cast::<Activity>(self.activity.as_ref())?;
 
@@ -608,6 +642,33 @@ impl InputIteratorInner<'_> {
                     }
                     _ => todo!("NDK added a new type"),
                 };
+
+                if let input::InputEvent::MotionEvent(ref motion) = event {
+                    match motion.action() {
+                        crate::input::MotionAction::ButtonPress => {
+                            LAST_POINTER_WAS_TOUCH.store(false, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        crate::input::MotionAction::Down => {
+                            let src = u32::from(motion.source());
+                            const SOURCE_MOUSE: u32 = 0x0000_2000;
+                            const SOURCE_STYLUS: u32 = 0x0000_4000;
+                            const SOURCE_BLUETOOTH_STYLUS: u32 = 0x0000_8000;
+                            const SOURCE_TRACKBALL: u32 = 0x0001_0000;
+                            const SOURCE_MOUSE_RELATIVE: u32 = 0x0002_0000;
+                            const SOURCE_TOUCHPAD: u32 = 0x0010_0000;
+                            let is_pointing = src & (SOURCE_MOUSE | SOURCE_TRACKBALL | SOURCE_MOUSE_RELATIVE | SOURCE_TOUCHPAD | SOURCE_STYLUS | SOURCE_BLUETOOTH_STYLUS) != 0;
+                            let tool = if motion.pointer_count() > 0 {
+                                motion.pointer_at_index(0).tool_type()
+                            } else {
+                                crate::input::ToolType::Unknown
+                            };
+                            let is_mouse_or_stylus_tool = matches!(tool, crate::input::ToolType::Mouse | crate::input::ToolType::Stylus | crate::input::ToolType::Eraser);
+                            let was_touch = !is_pointing && !is_mouse_or_stylus_tool;
+                            LAST_POINTER_WAS_TOUCH.store(was_touch, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        _ => {}
+                    }
+                }
 
                 // `finish_event` needs to be called for each event otherwise
                 // the app would likely get an ANR

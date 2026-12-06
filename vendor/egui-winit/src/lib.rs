@@ -22,10 +22,21 @@ pub use winit;
 
 pub mod clipboard;
 mod dropped_file;
+#[cfg(target_os = "android")]
+pub mod android_activity;
+#[cfg(target_os = "android")]
+pub mod ime;
+#[cfg(target_os = "android")]
+pub mod open_url;
+mod pointer_icon;
 mod safe_area;
+#[cfg(target_os = "android")]
+pub mod system_theme;
+#[cfg(not(target_os = "android"))]
+mod system_theme;
 mod window_settings;
 
-pub use window_settings::WindowSettings;
+pub use window_settings::{WindowGeometry, WindowSettings};
 
 use raw_window_handle::HasDisplayHandle;
 
@@ -58,6 +69,85 @@ pub fn pixels_per_point(egui_ctx: &egui::Context, window: &Window) -> f32 {
 }
 
 // ----------------------------------------------------------------------------
+
+/// Deferred single-finger pointer press state to prevent accidental element touches / clicks
+/// during multi-finger gestures (undo/redo taps, two-finger pan, pinch-zoom).
+///
+/// The press is sent once the gesture is known to be a drag (the finger moved past the slop)
+/// or a tap (the finger lifts). A finger that stays still becomes a hold-to-right-click
+/// instead, and never presses anything underneath it.
+#[derive(Clone, Copy, Debug)]
+struct PendingPointerDown {
+    touch_id: u64,
+    location: winit::dpi::PhysicalPosition<f64>,
+}
+
+/// Movement (in physical pixels) that turns a finger that stayed still into a drag.
+const POINTER_DOWN_SLOP_PX: f64 = 20.0;
+
+/// Hold-to-right-click configuration and state.
+/// When a single finger is held for the configured duration without moving beyond slop,
+/// a right-click is emitted at that location.
+#[derive(Clone, Copy, Debug)]
+struct HoldToRightClick {
+    /// The touch ID being tracked.
+    #[allow(dead_code)]
+    touch_id: u64,
+    /// The position where the touch started (in physical pixels).
+    start_pos: winit::dpi::PhysicalPosition<f64>,
+    /// The time when the touch started.
+    start_time: web_time::Instant,
+    /// Whether the right-click has been emitted.
+    fired: bool,
+    /// Whether a primary (left) press was already sent for this touch.
+    ///
+    /// A finger does not press the pointer until it moves (see `pending_pointer_down`), so a
+    /// hold never has a primary press to cancel. A stylus does press right away, and then the
+    /// hold may only fire once that press is too old for egui to turn the release into a
+    /// click — otherwise the hold would activate the widget underneath it as well.
+    press_sent: bool,
+}
+
+impl HoldToRightClick {
+    const HOLD_DURATION_MS: u64 = 500;
+    const SLOP_PX: f64 = 40.0; // allowable movement in physical pixels
+
+    fn new(
+        touch_id: u64,
+        start_pos: winit::dpi::PhysicalPosition<f64>,
+        press_sent: bool,
+    ) -> Self {
+        Self {
+            touch_id,
+            start_pos,
+            start_time: web_time::Instant::now(),
+            fired: false,
+            press_sent,
+        }
+    }
+
+    fn should_fire(&self, current_pos: winit::dpi::PhysicalPosition<f64>) -> bool {
+        if self.fired {
+            return false;
+        }
+        let dx = current_pos.x - self.start_pos.x;
+        let dy = current_pos.y - self.start_pos.y;
+        if dx * dx + dy * dy > Self::SLOP_PX * Self::SLOP_PX {
+            return false;
+        }
+        self.start_time.elapsed().as_millis() >= Self::HOLD_DURATION_MS as u128
+    }
+
+    fn is_cancelled(&self, current_pos: winit::dpi::PhysicalPosition<f64>) -> bool {
+        if self.fired {
+            return false;
+        }
+        let dx = current_pos.x - self.start_pos.x;
+        let dy = current_pos.y - self.start_pos.y;
+        dx * dx + dy * dy > Self::SLOP_PX * Self::SLOP_PX
+    }
+}
+
 
 #[must_use]
 #[derive(Clone, Copy, Debug, Default)]
@@ -119,6 +209,30 @@ pub struct State {
     /// Only one touch will be interpreted as pointer at any time.
     pointer_touch_id: Option<u64>,
 
+    /// Touch ids seen since the current gesture began, used to tell a multi-finger gesture apart
+    /// from a fresh single-finger one. A one-finger drag becomes a mouse drag (selection,
+    /// drag-to-scroll); as soon as a second finger joins, the gesture is multi-touch (two-finger
+    /// scroll, pinch) and must not drive the pointer, or the first finger would keep selecting text
+    /// underneath the scroll. This set is deliberately rebuilt from `Started` events only — never
+    /// pruned by `Ended` — because the platform backend may legitimately stop forwarding a
+    /// gesture's touches once it becomes a scroll, and relying on `Ended` to clean up would leave
+    /// the suppression stuck on and break every later gesture.
+    gesture_touch_ids: Vec<u64>,
+
+    /// Hold-to-right-click: tracks a single finger hold for configurable duration before emitting
+    /// a right-click. Cancelled by movement beyond slop, second finger, or lift.
+    hold_to_right_click: Option<HoldToRightClick>,
+
+    pending_pointer_down: Option<PendingPointerDown>,
+    /// Where a press committed this frame was anchored. egui hit-tests a press at the last
+    /// pointer position in the frame, so moves that arrive after the press would otherwise
+    /// hit whatever lies under the finger now instead of the pressed widget. The pointer is
+    /// pinned back here once, just before the input is handed to egui.
+    press_origin_repin: Option<winit::dpi::PhysicalPosition<f64>>,
+    gesture_was_multi_finger: bool,
+
+    clipboard_shortcuts: bool,
+
     #[cfg(feature = "accesskit")]
     pub accesskit: Option<accesskit_winit::Adapter>,
 
@@ -169,6 +283,12 @@ impl State {
 
             simulate_touch_screen: false,
             pointer_touch_id: None,
+            gesture_touch_ids: Vec::new(),
+            hold_to_right_click: None,
+            pending_pointer_down: None,
+            press_origin_repin: None,
+            gesture_was_multi_finger: false,
+            clipboard_shortcuts: true,
 
             #[cfg(feature = "accesskit")]
             accesskit: None,
@@ -266,16 +386,95 @@ impl State {
 
         self.egui_input.time = Some(self.start_time.elapsed().as_secs_f64());
 
+        // Android's winit backend never emits `ThemeChanged`, so the OS light/dark state
+        // reaches egui through a direct read of the Activity's configuration instead —
+        // `RawInput::system_theme`, the same field the desktop path fills (see
+        // `system_theme`). Set every frame; egui resolves `ThemePreference::System`
+        // against it and only re-themes when the value actually changes.
+        #[cfg(target_os = "android")]
+        {
+            self.egui_input.system_theme = crate::system_theme::system_theme();
+            if self.allow_ime {
+                self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            }
+            for ev in crate::ime::android::poll_all_ime_events() {
+                if ev == "\x08" {
+                    self.egui_input.events.push(egui::Event::Key {
+                        key: egui::Key::Backspace,
+                        physical_key: Some(egui::Key::Backspace),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: self.modifiers,
+                    });
+                    self.egui_input.events.push(egui::Event::Key {
+                        key: egui::Key::Backspace,
+                        physical_key: Some(egui::Key::Backspace),
+                        pressed: false,
+                        repeat: false,
+                        modifiers: self.modifiers,
+                    });
+                } else if ev == "\n" {
+                    self.egui_input.events.push(egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: Some(egui::Key::Enter),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: self.modifiers,
+                    });
+                    self.egui_input.events.push(egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: Some(egui::Key::Enter),
+                        pressed: false,
+                        repeat: false,
+                        modifiers: self.modifiers,
+                    });
+                    self.egui_input.events.push(egui::Event::Text("\n".to_string()));
+                } else {
+                    self.egui_input.events.push(egui::Event::Text(ev));
+                }
+            }
+        }
+        self.check_pending_pointer_down(window);
+        self.check_hold_to_right_click_timer();
+
         // On Windows, a minimized window will have 0 width and height.
         // See: https://github.com/rust-windowing/winit/issues/208
         // This solves an issue where egui window positions would be changed when minimizing on Windows.
         let screen_size_in_pixels = screen_size_in_pixels(window);
+        let pixels_per_point = pixels_per_point(&self.egui_ctx, window);
         let screen_size_in_points =
-            screen_size_in_pixels / pixels_per_point(&self.egui_ctx, window);
+            screen_size_in_pixels / pixels_per_point;
 
-        self.egui_input.screen_rect = (screen_size_in_points.x > 0.0
-            && screen_size_in_points.y > 0.0)
-            .then(|| Rect::from_min_size(Pos2::ZERO, screen_size_in_points));
+        #[cfg(target_os = "android")]
+        let safe_insets_points = if pixels_per_point > 0.0 {
+            let px = crate::safe_area::inset_pixels();
+            egui::epaint::MarginF32 {
+                left: px.left.max(0.0) / pixels_per_point,
+                top: px.top.max(0.0) / pixels_per_point,
+                right: px.right.max(0.0) / pixels_per_point,
+                bottom: px.bottom.max(0.0) / pixels_per_point,
+            }
+        } else {
+            egui::epaint::MarginF32::default()
+        };
+        #[cfg(not(target_os = "android"))]
+        let safe_insets_points = egui::epaint::MarginF32::default();
+
+        let max_x = screen_size_in_points.x - safe_insets_points.right;
+        let max_y = screen_size_in_points.y - safe_insets_points.bottom;
+        self.egui_input.screen_rect = (max_x > safe_insets_points.left
+            && max_y > safe_insets_points.top)
+            .then(|| {
+                Rect::from_min_max(
+                    Pos2::new(safe_insets_points.left, safe_insets_points.top),
+                    Pos2::new(max_x, max_y),
+                )
+            });
+
+        #[cfg(target_os = "android")]
+        {
+            self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(safe_insets_points));
+        }
 
         // Tell egui which viewport is now active:
         self.egui_input.viewport_id = self.viewport_id;
@@ -285,6 +484,15 @@ impl State {
             .entry(self.viewport_id)
             .or_default()
             .native_pixels_per_point = Some(window.scale_factor() as f32);
+
+        // A press committed since the last frame is hit-tested at the pointer's last
+        // position. Pin the pointer back to the press origin as the frame's final pointer
+        // event, so a burst of moves that arrived after the press cannot move the hit test
+        // off the widget the finger actually pressed (a panel divider, a slider, a
+        // scrollbar). The drag's own delta starts from the next frame's moves.
+        if let Some(pos) = self.press_origin_repin.take() {
+            self.on_cursor_moved(window, pos);
+        }
 
         self.egui_input.take()
     }
@@ -525,12 +733,20 @@ impl State {
             // Things we completely ignore:
             WindowEvent::ActivationTokenDone { .. }
             | WindowEvent::AxisMotion { .. }
-            | WindowEvent::DoubleTapGesture { .. } => EventResponse {
+            | WindowEvent::DoubleTapGesture { .. }
+            | WindowEvent::ImeResetCompleted { .. } => EventResponse {
                 repaint: false,
                 consumed: false,
             },
 
             WindowEvent::PinchGesture { delta, .. } => {
+                if self.pointer_touch_id.is_some() {
+                    self.pointer_touch_id = None;
+                    self.on_mouse_button_input(
+                        winit::event::ElementState::Released,
+                        winit::event::MouseButton::Left,
+                    );
+                }
                 // Positive delta values indicate magnification (zooming in).
                 // Negative delta values indicate shrinking (zooming out).
                 let zoom_factor = (*delta as f32).exp();
@@ -561,6 +777,7 @@ impl State {
                     unit: egui::MouseWheelUnit::Point,
                     delta: Vec2::new(delta.x, delta.y) / pixels_per_point,
                     phase: to_egui_touch_phase(*phase),
+                    source: egui::MouseWheelSource::Unknown,
                     modifiers: self.modifiers,
                 });
                 EventResponse {
@@ -781,6 +998,12 @@ impl State {
         self.pointer_pos_in_points.is_some()
     }
 
+    /// Whether a mouse-motion event needs a repaint. Hover, cursors and tool previews always do,
+    /// so this is always true (eframe asks before requesting a repaint for a pointer move).
+    pub fn mouse_motion_needs_repaint(&self) -> bool {
+        true
+    }
+
     /// Returns `true` if any pointer button is currently held down.
     pub fn is_any_pointer_button_down(&self) -> bool {
         self.any_pointer_button_down
@@ -875,8 +1098,154 @@ impl State {
         }
     }
 
+    fn fire_hold_to_right_click(&mut self) {
+        if let Some(ref mut hold) = self.hold_to_right_click {
+            if !hold.fired {
+                hold.fired = true;
+                // A hold is a right-click and never a left-click.
+                //
+                // A finger's primary press is only sent once the finger moves (see
+                // `pending_pointer_down`), so a finger that stays still has no press to
+                // cancel: drop the pending press and send no primary release at all. Nothing
+                // under the finger is activated — not the widget, not a drag, not a stroke.
+                self.pending_pointer_down = None;
+                if self.pointer_touch_id.is_some() {
+                    // A stylus, whose press is sent right away: release it so the press does
+                    // not stay down. The hold only fires once that press is too old to become
+                    // a click, so this release cannot activate anything either.
+                    self.on_mouse_button_input(
+                        winit::event::ElementState::Released,
+                        winit::event::MouseButton::Left,
+                    );
+                }
+                // Emit Right button Pressed and Released at current pointer position
+                self.on_mouse_button_input(
+                    winit::event::ElementState::Pressed,
+                    winit::event::MouseButton::Right,
+                );
+                self.on_mouse_button_input(
+                    winit::event::ElementState::Released,
+                    winit::event::MouseButton::Right,
+                );
+                self.egui_ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Whether the tracked hold may fire now.
+    ///
+    /// It has to have been held long enough, and — when a primary press was already sent for
+    /// this touch (a stylus) — that press has to be too old for egui to turn its release into
+    /// a click. egui only reports a click while the press is younger than
+    /// `InputOptions::max_click_duration` (0.8 s by default), so a hold that fires inside
+    /// that window would activate the widget underneath the finger as well.
+    fn hold_may_fire(&self, hold: &HoldToRightClick) -> bool {
+        let elapsed = hold.start_time.elapsed().as_secs_f64();
+        if elapsed < HoldToRightClick::HOLD_DURATION_MS as f64 / 1000.0 {
+            return false;
+        }
+        if hold.press_sent {
+            let click_window = self.egui_ctx.options(|o| o.input_options.max_click_duration);
+            if elapsed < click_window {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn check_hold_to_right_click_timer(&mut self) {
+        if let Some(hold) = self.hold_to_right_click {
+            if !hold.fired {
+                if self.hold_may_fire(&hold) {
+                    self.fire_hold_to_right_click();
+                } else {
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                }
+            }
+        }
+    }
+
+    fn commit_pending_pointer_down(&mut self, window: &Window) {
+        if let Some(pending) = self.pending_pointer_down.take() {
+            if !self.gesture_was_multi_finger && self.gesture_touch_ids.len() <= 1 {
+                self.pointer_touch_id = Some(pending.touch_id);
+                self.on_cursor_moved(window, pending.location);
+                self.on_mouse_button_input(
+                    winit::event::ElementState::Pressed,
+                    winit::event::MouseButton::Left,
+                );
+                // Keep the hit test anchored where the finger went down even if more moves
+                // arrive in this same frame (see `press_origin_repin`).
+                self.press_origin_repin = Some(pending.location);
+                // The finger moved: this is a drag, not a hold-to-right-click. Drop the hold
+                // so it cannot fire later and cancel the drag with a right-click.
+                self.hold_to_right_click = None;
+            }
+        }
+    }
+
+    fn check_pending_pointer_down(&mut self, _window: &Window) {
+        // A multi-finger gesture must not press anything underneath it: drop the pending
+        // press as soon as a second finger joins. (The press is only sent once the finger
+        // moves, so there is nothing to release.)
+        if self.pending_pointer_down.is_some()
+            && (self.gesture_was_multi_finger || self.gesture_touch_ids.len() > 1)
+        {
+            self.pending_pointer_down = None;
+            self.hold_to_right_click = None;
+        }
+    }
+
+    #[inline]
+    pub fn clipboard_shortcuts(&self) -> bool {
+        self.clipboard_shortcuts
+    }
+
+    #[inline]
+    pub fn set_clipboard_shortcuts(&mut self, enabled: bool) {
+        self.clipboard_shortcuts = enabled;
+    }
+
+    pub fn request_cut(&mut self, _window: &Window) {
+        self.egui_input.events.push(egui::Event::Cut);
+    }
+
+    pub fn request_copy(&mut self, _window: &Window) {
+        self.egui_input.events.push(egui::Event::Copy);
+    }
+
+    pub fn request_paste(&mut self, _window: &Window) {
+        if let Some(text) = self.clipboard.get() {
+            self.egui_input.events.push(egui::Event::Paste(text));
+        }
+    }
+
     fn on_touch(&mut self, window: &Window, touch: &winit::event::Touch) {
         let pixels_per_point = pixels_per_point(&self.egui_ctx, window);
+
+        // Keep track of which fingers make up the current gesture. A finger we have not seen before
+        // begins a fresh gesture, so the set resets to just that finger; a finger already in the
+        // set is another finger of the gesture in progress and is added. Two or more means
+        // multi-touch. A lifted finger is dropped, so a gesture that ends can never leave the set
+        // (and the pointer suppression) stuck on. See `gesture_touch_ids` for why both a reset on
+        // `Started` and a prune on `Ended` are needed.
+        match touch.phase {
+            winit::event::TouchPhase::Started => {
+                if !self.gesture_touch_ids.contains(&touch.id) {
+                    self.gesture_touch_ids.push(touch.id);
+                }
+                if self.gesture_touch_ids.len() > 1 {
+                    self.gesture_was_multi_finger = true;
+                }
+            }
+            winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
+                self.gesture_touch_ids.retain(|id| *id != touch.id);
+                if self.gesture_touch_ids.is_empty() {
+                    self.gesture_was_multi_finger = false;
+                }
+            }
+            winit::event::TouchPhase::Moved => {}
+        }
 
         // Emit touch event
         self.egui_input.events.push(egui::Event::Touch {
@@ -897,36 +1266,137 @@ impl State {
                 None => None,
             },
         });
-        // If we're not yet translating a touch or we're translating this very
-        // touch …
-        if self.pointer_touch_id.is_none() || self.pointer_touch_id.unwrap_or_default() == touch.id
-        {
-            // … emit PointerButton resp. PointerMoved events to emulate mouse
+
+        // A multi-finger gesture (undo/redo taps, two-finger scroll, or pinch) must not
+        // press, click, or drag any UI element underneath. Cancel any pending or active
+        // pointer press immediately without emitting a click!
+        if self.gesture_touch_ids.len() > 1 || self.gesture_was_multi_finger {
+            self.pending_pointer_down = None;
+            self.hold_to_right_click = None;
+            if self.pointer_touch_id.is_some() {
+                self.pointer_touch_id = None;
+                self.pointer_pos_in_points = None;
+                self.egui_input.events.push(egui::Event::PointerGone);
+            }
+            return;
+        }
+
+        let is_stylus = (touch.id & (1u64 << 32)) != 0;
+        let was_pointer = self.pointer_touch_id == Some(touch.id);
+        if self.pointer_touch_id.is_none() || was_pointer || self.pending_pointer_down.is_some() {
             match touch.phase {
+                winit::event::TouchPhase::Started if self.pointer_touch_id.is_some() => {}
+                winit::event::TouchPhase::Moved if !was_pointer && self.pending_pointer_down.is_none() => {}
+                winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+                    if !was_pointer && self.pending_pointer_down.is_none() =>
+                {
+                    if self.gesture_touch_ids.is_empty() && self.pointer_pos_in_points.is_some() {
+                        self.pointer_pos_in_points = None;
+                        self.egui_input.events.push(egui::Event::PointerGone);
+                    }
+                }
                 winit::event::TouchPhase::Started => {
-                    self.pointer_touch_id = Some(touch.id);
-                    // First move the pointer to the right location
-                    self.on_cursor_moved(window, touch.location);
-                    self.on_mouse_button_input(
-                        winit::event::ElementState::Pressed,
-                        winit::event::MouseButton::Left,
-                    );
+                    if is_stylus {
+                        self.pointer_touch_id = Some(touch.id);
+                        self.on_cursor_moved(window, touch.location);
+                        self.on_mouse_button_input(
+                            winit::event::ElementState::Pressed,
+                            winit::event::MouseButton::Left,
+                        );
+                        self.hold_to_right_click = Some(HoldToRightClick::new(
+                            touch.id,
+                            touch.location,
+                            true,
+                        ));
+                        self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    } else {
+                        // A single finger does not press the pointer straight away. The press
+                        // waits until the gesture is known to be a drag (the finger moved) or a
+                        // tap (the finger lifts): a finger that stays still becomes a
+                        // hold-to-right-click, and a hold must not also activate the widget
+                        // underneath it, so it never sends a primary press at all.
+                        //
+                        // Deferring the press also keeps a second finger (multi-finger tap,
+                        // pinch/pan) from touching anything underneath it.
+                        self.pending_pointer_down = Some(PendingPointerDown {
+                            touch_id: touch.id,
+                            location: touch.location,
+                        });
+                        // The hold is timed from the touch-down, so a long press is
+                        // HOLD_DURATION_MS of holding.
+                        self.hold_to_right_click = Some(HoldToRightClick::new(
+                            touch.id,
+                            touch.location,
+                            false,
+                        ));
+                        self.on_cursor_moved(window, touch.location);
+                        self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    }
                 }
                 winit::event::TouchPhase::Moved => {
+                    // Move the pointer to where the finger is now, then commit the press
+                    // anchored at the touch-down point. The commit's move-and-press are the
+                    // last events of the frame, so egui's hit test runs at the point the
+                    // finger went down: a drag starts on the widget that was actually
+                    // pressed (a panel divider, a slider, a scrollbar), not on whatever lies
+                    // under the finger after it crossed the slop.
                     self.on_cursor_moved(window, touch.location);
+                    if let Some(pending) = self.pending_pointer_down {
+                        let dx = touch.location.x - pending.location.x;
+                        let dy = touch.location.y - pending.location.y;
+                        if (dx * dx + dy * dy) > POINTER_DOWN_SLOP_PX * POINTER_DOWN_SLOP_PX {
+                            self.commit_pending_pointer_down(window);
+                        }
+                    }
+                    if let Some(hold) = self.hold_to_right_click {
+                        if hold.should_fire(touch.location) && self.hold_may_fire(&hold) {
+                            self.fire_hold_to_right_click();
+                        } else if hold.is_cancelled(touch.location) {
+                            self.hold_to_right_click = None;
+                        }
+                    }
                 }
                 winit::event::TouchPhase::Ended => {
-                    self.pointer_touch_id = None;
-                    self.on_mouse_button_input(
-                        winit::event::ElementState::Released,
-                        winit::event::MouseButton::Left,
-                    );
-                    // The pointer should vanish completely to not get any
-                    // hover effects
-                    self.pointer_pos_in_points = None;
-                    self.egui_input.events.push(egui::Event::PointerGone);
+                    // A release ends the gesture: never re-pin the pointer after it.
+                    self.press_origin_repin = None;
+                    if let Some(pending) = self.pending_pointer_down.take() {
+                        // The finger never moved and no hold fired: a tap. Press and release
+                        // right away so it behaves like an ordinary click.
+                        let hold_fired = self.hold_to_right_click.as_ref().is_some_and(|h| h.fired);
+                        self.hold_to_right_click = None;
+                        if !self.gesture_was_multi_finger && !hold_fired {
+                            self.pointer_touch_id = Some(pending.touch_id);
+                            self.on_cursor_moved(window, pending.location);
+                            self.on_mouse_button_input(
+                                winit::event::ElementState::Pressed,
+                                winit::event::MouseButton::Left,
+                            );
+                            self.on_mouse_button_input(
+                                winit::event::ElementState::Released,
+                                winit::event::MouseButton::Left,
+                            );
+                            self.pointer_touch_id = None;
+                        }
+                        self.pointer_pos_in_points = None;
+                        self.egui_input.events.push(egui::Event::PointerGone);
+                    } else {
+                        let was_hold_fired = self.hold_to_right_click.as_ref().map_or(false, |h| h.fired);
+                        self.hold_to_right_click = None;
+                        self.pointer_touch_id = None;
+                        if !was_hold_fired && was_pointer && !self.gesture_was_multi_finger {
+                            self.on_mouse_button_input(
+                                winit::event::ElementState::Released,
+                                winit::event::MouseButton::Left,
+                            );
+                        }
+                        self.pointer_pos_in_points = None;
+                        self.egui_input.events.push(egui::Event::PointerGone);
+                    }
                 }
                 winit::event::TouchPhase::Cancelled => {
+                    self.press_origin_repin = None;
+                    self.pending_pointer_down = None;
+                    self.hold_to_right_click = None;
                     self.pointer_touch_id = None;
                     self.pointer_pos_in_points = None;
                     self.egui_input.events.push(egui::Event::PointerGone);
@@ -962,6 +1432,7 @@ impl State {
                 unit,
                 delta,
                 phase,
+                source: egui::MouseWheelSource::Unknown,
                 modifiers,
             });
         }
@@ -1111,12 +1582,9 @@ impl State {
             commands,
             cursor_icon,
             cursor_image,
-            events: _,                    // handled elsewhere
-            mutable_text_under_cursor: _, // only used in eframe web
             ime,
             accesskit_update,
-            num_completed_passes: _,    // `egui::Context::run` handles this
-            request_discard_reasons: _, // `egui::Context::run` handles this
+            ..
         } = platform_output;
 
         for command in commands {
@@ -1130,13 +1598,15 @@ impl State {
                 egui::OutputCommand::OpenUrl(open_url) => {
                     open_url_in_browser(&open_url.url);
                 }
+                egui::OutputCommand::TextSelectionSettled(_) => {}
             }
         }
 
         self.apply_cursor(window, event_loop, cursor_icon, cursor_image.as_ref());
 
         let allow_ime = ime.is_some();
-        let is_toggling_ime = self.allow_ime != allow_ime;
+        let is_toggling_ime = self.allow_ime != allow_ime
+            && !(cfg!(target_os = "android") && !allow_ime && !self.egui_input.focused);
         if is_toggling_ime {
             self.allow_ime = allow_ime;
             #[cfg(target_os = "windows")]
@@ -1154,11 +1624,11 @@ impl State {
         }
 
         if let Some(ime) = ime {
-            // The builder's Android shell owns a real, editable IME view (see
-            // templates/android/SafActivity.java). Toggling `set_ime_allowed` off then on to
-            // interrupt a composition maps there to an actual hide followed by a show of the soft
-            // keyboard — a visible flash. Android integrations interrupt composition by replacing
-            // the pre-edit text instead, so skip the toggle on Android.
+            // Android uses GameActivity's native IME (the shell polls the text state); it has no
+            // editable Java view, and toggling `set_ime_allowed` off then on to interrupt a
+            // composition would map to an actual hide followed by a show of the soft keyboard — a
+            // visible flash. Android integrations interrupt composition by replacing the pre-edit
+            // text instead, so skip the toggle on Android.
             if !cfg!(target_os = "android")
                 && !is_toggling_ime
                 && ime.should_interrupt_composition
@@ -1296,6 +1766,15 @@ impl State {
         } else {
             window.set_cursor_visible(false);
         }
+
+        // winit's Android `set_cursor` is a no-op, so the icon the interface resolved above
+        // never reaches the screen: a mouse keeps Android's default arrow over text, buttons,
+        // and splitters alike. Forward it to the Activity's surface view as a system pointer
+        // icon instead. This runs only when the icon really changed (the dedupe above returns
+        // early otherwise), so a still pointer costs no JNI traffic at all. (`None` icons are
+        // excluded by `pointer_icon_type` itself.)
+        #[cfg(target_os = "android")]
+        crate::pointer_icon::apply(cursor_icon);
     }
 }
 
@@ -1399,15 +1878,26 @@ pub fn update_viewport_info(
     viewport_info.focused = Some(window.has_focus());
 }
 
-fn open_url_in_browser(_url: &str) {
-    #[cfg(feature = "webbrowser")]
-    if let Err(err) = webbrowser::open(_url) {
-        log::warn!("Failed to open url: {err}");
+fn open_url_in_browser(url: &str) {
+    // Android has no usable `webbrowser` here (the `links` feature is off for the ArtCraft apps),
+    // so open the URL with an `ACTION_VIEW` intent instead — see `open_url`.
+    #[cfg(target_os = "android")]
+    {
+        crate::open_url::open_url(url);
+        return;
     }
 
-    #[cfg(not(feature = "webbrowser"))]
+    #[cfg(not(target_os = "android"))]
     {
-        log::warn!("Cannot open url - feature \"links\" not enabled.");
+        #[cfg(feature = "webbrowser")]
+        if let Err(err) = webbrowser::open(url) {
+            log::warn!("Failed to open url: {err}");
+        }
+
+        #[cfg(not(feature = "webbrowser"))]
+        {
+            log::warn!("Cannot open url - feature \"links\" not enabled.");
+        }
     }
 }
 
@@ -1446,6 +1936,9 @@ fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::Poi
         winit::event::MouseButton::Left => Some(egui::PointerButton::Primary),
         winit::event::MouseButton::Right => Some(egui::PointerButton::Secondary),
         winit::event::MouseButton::Middle => Some(egui::PointerButton::Middle),
+        #[cfg(target_os = "android")]
+        winit::event::MouseButton::Back => Some(egui::PointerButton::Secondary),
+        #[cfg(not(target_os = "android"))]
         winit::event::MouseButton::Back => Some(egui::PointerButton::Extra1),
         winit::event::MouseButton::Forward => Some(egui::PointerButton::Extra2),
         winit::event::MouseButton::Other(_) => None,
@@ -1713,12 +2206,19 @@ fn translate_cursor(cursor_icon: egui::CursorIcon) -> Option<winit::window::Curs
 
 // Helpers for egui Viewports
 // ---------------------------------------------------------------------------
-#[derive(PartialEq, Eq, Hash, Debug)]
+#[derive(Debug)]
 pub enum ActionRequested {
-    Screenshot(egui::UserData),
+    Screenshot(egui::ScreenshotCallback),
     Cut,
     Copy,
     Paste,
+    PaintWhileHidden,
+}
+
+impl ActionRequested {
+    pub fn wants_paint(&self) -> bool {
+        matches!(self, Self::Screenshot(_) | Self::PaintWhileHidden)
+    }
 }
 
 pub fn process_viewport_commands(
@@ -1726,6 +2226,7 @@ pub fn process_viewport_commands(
     info: &mut ViewportInfo,
     commands: impl IntoIterator<Item = ViewportCommand>,
     window: &Window,
+    _state: &mut State,
     actions_requested: &mut Vec<ActionRequested>,
 ) {
     for command in commands {
@@ -1947,6 +2448,9 @@ fn process_viewport_command(
         }
         ViewportCommand::Screenshot(user_data) => {
             actions_requested.push(ActionRequested::Screenshot(user_data));
+        }
+        ViewportCommand::RequestPaintWhileHidden => {
+            actions_requested.push(ActionRequested::PaintWhileHidden);
         }
         ViewportCommand::RequestCut => {
             actions_requested.push(ActionRequested::Cut);
@@ -2339,5 +2843,6 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
         WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
+        WindowEvent::ImeResetCompleted { .. } => "WindowEvent::ImeResetCompleted",
     }
 }

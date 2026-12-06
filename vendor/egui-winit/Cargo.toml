@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.95"
 name = "egui-winit"
-version = "0.36.2"
+version = "0.37.0"
 authors = ["Emil Ernerfeldt <emil.ernerfeldt@gmail.com>"]
 build = false
 include = [
@@ -72,6 +72,10 @@ default = [
     "x11",
 ]
 links = ["webbrowser"]
+# `clipboard-image` is requested by storytold eframe 0.37's `clipboard` feature.
+# The builder's patched egui-winit already routes clipboard through arboard/JNI;
+# expose the feature flag so eframe 0.37 resolves against this 0.36.2 copy.
+clipboard-image = ["clipboard"]
 serde = [
     "egui/serde",
     "dep:serde",
@@ -90,7 +94,7 @@ name = "egui_winit"
 path = "src/lib.rs"
 
 [dependencies.accesskit_winit]
-version = "0.32.0"
+version = "0.34.1"
 optional = true
 
 [dependencies.bytemuck]
@@ -102,7 +106,7 @@ version = "0.2.12"
 optional = true
 
 [dependencies.egui]
-version = "0.36.2"
+version = "0.37.0"
 default-features = false
 
 [dependencies.log]
@@ -388,3 +392,8 @@ priority = -1
 
 [lints.rustdoc]
 all = "warn"
+
+
+[patch.crates-io]
+winit = { path = "../winit" }
+android-activity = { path = "../android-activity" }

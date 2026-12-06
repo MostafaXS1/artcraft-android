@@ -31,11 +31,13 @@ use vectorcraft_ui_egui::{FilePick, Inbox, Services, VectorcraftApp};
 // Shared with the generated launchers: brings the device's own system fonts into the egui fallback
 // chain and makes them visible to the app's own font scanners (see templates/android/system_fonts.rs).
 mod system_fonts;
+mod gpu_fallback;
+mod mcp_http;
+mod mobile_text_bar;
+mod touch_gestures;
 
-// Shared with the generated launchers: turns Android's soft keyboard into egui IME events (see
-// templates/android/ime_bridge.rs). The `mod ime_bridge;` marker also keeps the vendored
-// android-activity, which forwards show/hide to this Activity's imeShow/imeHide, in step.
-mod ime_bridge;
+pub static CONTROL_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<vectorcraft_ui_egui::ControlRequest>>> = std::sync::Mutex::new(None);
+pub static EGUI_CTX: std::sync::Mutex<Option<egui::Context>> = std::sync::Mutex::new(None);
 
 /// Emitted at startup so the builder can confirm the bridge is present in the packaged `.so`.
 const SAF_BRIDGE_MARKER: &str = "ARTCRAFT_VECTORCRAFT_SAF_BRIDGE_V1";
@@ -43,6 +45,13 @@ const SAF_BRIDGE_MARKER: &str = "ARTCRAFT_VECTORCRAFT_SAF_BRIDGE_V1";
 /// Emitted at startup so a device log (and the packaged `.so` strings) can confirm this shell —
 /// including the Android modifier-key fix and immersive fullscreen — is the one that is running.
 const ANDROID_SHELL_MARKER: &str = "ARTCRAFT_VECTORCRAFT_ANDROID_SHELL_V2_MODIFIERS_FULLSCREEN";
+
+/// Cleared when the app shuts down, so a background watcher stops talking to the Activity.
+///
+/// Android releases the Activity's Java object as soon as the native thread returns, so a
+/// watcher that kept asking it for files after that would call into a dead object. The flag is
+/// cleared when the app is dropped, which happens before the native thread returns.
+static ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 struct AndroidFileBridge {
     app: AndroidApp,
@@ -118,6 +127,24 @@ impl AndroidFileBridge {
             .map_err(|e| e.to_string())
     }
 
+    fn request_folder(&self, id: u64) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it
+                // without taking ownership or attempting to delete the reference.
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("vcRequestFolder"),
+                    jni_sig!("(J)V"),
+                    &[JValue::Long(id as i64)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
     fn poll_result(&self) -> Result<Option<String>, String> {
         self.vm
             .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
@@ -129,6 +156,64 @@ impl AndroidFileBridge {
                     .call_method(
                         &*activity,
                         jni_str!("vcPollPickerResult"),
+                        jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )?
+                    .l()?;
+                if value.is_null() {
+                    return Ok(None);
+                }
+                let value = JString::cast_local(env, value)?;
+                let value: String = value.try_to_string(env)?;
+                Ok(Some(value))
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Ask for one or more font files (File › Add Font File…).
+    pub fn request_font_files(&self, id: u64, multiple: bool) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("vcRequestFontFiles"),
+                    jni_sig!("(JZ)V"),
+                    &[JValue::Long(id as i64), JValue::Bool(multiple)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Ask for a folder of fonts (File › Add Font Folder…).
+    pub fn request_font_folder(&self, id: u64) -> Result<(), String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                env.call_method(
+                    &*activity,
+                    jni_str!("vcRequestFontFolder"),
+                    jni_sig!("(J)V"),
+                    &[JValue::Long(id as i64)],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// The next finished font import, as the JSON the Activity queued.
+    pub fn poll_fonts(&self) -> Result<Option<String>, String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                let value = env
+                    .call_method(
+                        &*activity,
+                        jni_str!("vcPollFonts"),
                         jni_sig!("()Ljava/lang/String;"),
                         &[],
                     )?
@@ -173,6 +258,35 @@ impl AndroidFileBridge {
                 let value = JString::cast_local(env, value)?;
                 let value: String = value.try_to_string(env)?;
                 Ok(Some(value))
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    /// How many files the system (or a drop) handed us that the shell has not opened yet.
+    /// Asked without taking anything off the queue, so the frame that opens the file still
+    /// finds it there. The watcher's thread uses it to wake an idle app.
+    fn intent_pending(&self) -> Result<usize, String> {
+        self.vm
+            .attach_current_thread(|env| -> jni::errors::Result<usize> {
+                let activity_raw = self.app.activity_as_ptr() as jni::sys::jobject;
+                // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it
+                // without taking ownership or attempting to delete the reference.
+                let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+                let value = match env.call_method(
+                    &*activity,
+                    jni_str!("intentPending"),
+                    jni_sig!("()I"),
+                    &[],
+                ) {
+                    Ok(value) => value.i()?,
+                    Err(error) => {
+                        // A missing `intentPending` leaves a pending NoSuchMethodError on the shared
+                        // JNI thread (which the SAF bridge also uses); clear it before returning.
+                        env.exception_clear();
+                        return Err(error);
+                    }
+                };
+                Ok(value.max(0) as usize)
             })
             .map_err(|e| e.to_string())
     }
@@ -251,13 +365,20 @@ impl PickState {
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id)
     }
+
+    fn is_empty(&self) -> bool {
+        self.senders
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
 }
 
 /// A MIME type for an open dialog, from its first file-type filter (every file when it has none).
 fn mime_for_filters(pick: &FilePick) -> String {
     pick.filters
         .first()
-        .and_then(|(_, exts)| exts.first().copied())
+        .and_then(|(_, exts)| exts.first().map(|s| s.as_str()))
         .map(mime_for_extension)
         .unwrap_or_else(|| "*/*".to_string())
 }
@@ -280,13 +401,28 @@ fn mime_for_extension(ext: &str) -> String {
         "gif" => "image/gif",
         "tif" | "tiff" => "image/tiff",
         "bmp" => "image/bmp",
+        "tga" => "image/x-tga",
+        "psd" => "image/vnd.adobe.photoshop",
+        "eps" | "ai" | "ait" => "application/postscript",
+        "dxf" => "application/dxf",
+        "txt" => "text/plain",
+        "vectorcraft" | "vctemplate" => "application/octet-stream",
         _ => "*/*",
     }
     .to_string()
 }
 
+fn save_mime_for_name(name: &str) -> String {
+    let mime = mime_for_name(name);
+    if mime == "*/*" {
+        "application/octet-stream".to_string()
+    } else {
+        mime
+    }
+}
+
 /// Show `request`'s Android picker off the UI thread; the answer arrives on the receiver. `None`
-/// when this host can't (a folder picker): the request is then dropped as cancelled.
+/// when launching the picker fails: the request is then dropped as cancelled.
 fn start_pick(
     state: &Arc<PickState>,
     bridge: &AndroidFileBridge,
@@ -310,11 +446,14 @@ fn start_pick(
             } else {
                 pick.name.clone()
             };
-            let mime = mime_for_name(&name);
+            let mime = save_mime_for_name(&name);
             state.insert(id, tx);
             bridge.request_save(id, &name, &mime)
         }
-        PickRequest::Folder => return None,
+        PickRequest::Folder => {
+            state.insert(id, tx);
+            bridge.request_folder(id)
+        }
     };
     if let Err(error) = launch {
         state.remove(id);
@@ -379,16 +518,37 @@ fn poll_answers(state: &Arc<PickState>, bridge: &AndroidFileBridge, ctx: &egui::
         let _ = sender.send(paths);
         ctx.request_repaint();
     }
+    if !state.is_empty() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    }
 }
 
-/// Write `bytes` to `path`, then copy them to the selected SAF document when `path` is staged.
+/// Write `bytes` to `path` atomically, then copy them to the selected SAF document when `path` is staged.
 fn write_mobile(bridge: &AndroidFileBridge, path: &str, bytes: &[u8]) -> Result<(), String> {
     let target = Path::new(path);
     if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
     }
-    fs::write(target, bytes).map_err(|e| format!("Could not write {}: {e}", target.display()))?;
+    let temporary = target.with_file_name(format!(
+        ".{}.{}.tmp",
+        target.file_name().and_then(|n| n.to_str()).unwrap_or("save"),
+        std::process::id()
+    ));
+    let mut file = fs::File::create(&temporary)
+        .map_err(|e| format!("Could not write {}: {e}", temporary.display()))?;
+    std::io::Write::write_all(&mut file, bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| {
+            let _ = fs::remove_file(&temporary);
+            format!("Could not write {}: {e}", target.display())
+        })?;
+    drop(file);
+    fs::rename(&temporary, target)
+        .map_err(|e| {
+            let _ = fs::remove_file(&temporary);
+            format!("Could not replace {}: {e}", target.display())
+        })?;
     match bridge.commit_if_mapped(path)? {
         state if state == "NONE" || state == "OK" => Ok(()),
         state if state.starts_with("ERROR:") => Err(state.trim_start_matches("ERROR:").to_owned()),
@@ -402,8 +562,65 @@ fn write_mobile(bridge: &AndroidFileBridge, path: &str, bytes: &[u8]) -> Result<
 /// or MTP without root. The external directory is preferred so the settings, autosaves and exported
 /// documents are actually findable; the internal directory is the fallback for the rare device where
 /// external storage is unmounted or unavailable.
+fn migrate_dir_contents(src: &Path, dst: &Path) {
+    if !src.is_dir() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(dst);
+    if let Ok(entries) = std::fs::read_dir(src) {
+        for entry in entries.flatten() {
+            let src_path = entry.path();
+            let file_name = entry.file_name();
+            let dst_path = dst.join(file_name);
+            if src_path.is_dir() {
+                migrate_dir_contents(&src_path, &dst_path);
+                let _ = std::fs::remove_dir(&src_path);
+            } else if src_path.is_file() {
+                if std::fs::rename(&src_path, &dst_path).is_err() {
+                    if std::fs::copy(&src_path, &dst_path).is_ok() {
+                        let _ = std::fs::remove_file(&src_path);
+                    }
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(src);
+}
+
 fn app_data_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
-    app.external_data_path().or_else(|| app.internal_data_path())
+    if let Some(path) = app.external_data_path() {
+        let s = path.to_string_lossy();
+        if s.contains("/Android/data/") {
+            let replaced = s.replace("/Android/data/", "/Android/media/");
+            let media_path = std::path::PathBuf::from(replaced);
+            let _ = std::fs::create_dir_all(&media_path);
+            if path.exists() && path != media_path {
+                migrate_dir_contents(&path, &media_path);
+            }
+            if let Some(parent) = path.parent() {
+                if parent.exists() {
+                    if let Ok(entries) = std::fs::read_dir(parent) {
+                        for entry in entries.flatten() {
+                            let ep = entry.path();
+                            if ep != path {
+                                if let Some(name) = ep.file_name() {
+                                    let dst = media_path.join(name);
+                                    if ep.is_dir() {
+                                        migrate_dir_contents(&ep, &dst);
+                                    } else {
+                                        let _ = std::fs::rename(&ep, &dst);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return Some(media_path);
+        }
+        return Some(path);
+    }
+    app.internal_data_path()
 }
 
 /// Where the app keeps its settings, preferences and recent-file list: the app's private files
@@ -416,28 +633,55 @@ fn persist_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
 
 /// Point the platform path helpers at app-private storage before the app reads them, so anything
 /// the app writes itself (autosave, recovery copies, caches) also lands there.
+///
+/// Only the settings and caches are set here, and only to the external app directory, so they stay
+/// reachable over USB. `HOME` and `XDG_DATA_HOME` are left to
+/// [`system_fonts::install_font_env`], which keeps them on internal storage: they are the roots the
+/// apps' font scanners read, and the symlinks to `/system/fonts` they need can only be created
+/// there (`/storage/emulated/0` refuses `symlink`).
 #[allow(unused_unsafe)]
 fn install_persist_env(app: &AndroidApp) {
     let Some(base) = app_data_dir(app) else { return };
     let config = base.join("config");
     let cache = base.join("cache");
-    let home = base.join("home");
     let _ = fs::create_dir_all(config.join(".config"));
     let _ = fs::create_dir_all(&cache);
-    let _ = fs::create_dir_all(&home);
     // SAFETY: `android_main` runs before the app starts any worker thread, so no other thread is
     // reading the environment here.
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", &config);
-        std::env::set_var("XDG_DATA_HOME", &base);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        let home = app.internal_data_path().unwrap_or_else(|| base.clone()).join("home");
+        let _ = fs::create_dir_all(&home);
         std::env::set_var("HOME", &home);
+        std::env::set_var("XDG_DATA_HOME", &base);
     }
     log::info!("settings directory: {}", config.display());
 }
 
 fn persist_read(dir: &Path, name: &str) -> Option<Vec<u8>> {
     fs::read(dir.join(name)).ok()
+}
+
+/// Ask the Activity whether the screen is below 600 dpi (phones) for the launch to apply the
+/// app's own scale. Denser screens stay at Auto. Returns `None` when unreadable.
+fn device_is_high_density(app: &AndroidApp) -> Option<bool> {
+    // SAFETY: AndroidApp owns the live VM pointer for the lifetime of the activity.
+    let jvm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) };
+    let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+    let result = jvm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+        let activity = unsafe { env.as_cast_raw::<jni::objects::JObject>(&activity_raw)? };
+        Ok(env
+            .call_method(&*activity, jni_str!("isHighDensityDevice"), jni_sig!("()Z"), &[])?
+            .z()?)
+    });
+    match result {
+        Ok(is_dense) => Some(is_dense),
+        Err(error) => {
+            log::warn!("Could not determine the screen density: {error}");
+            None
+        }
+    }
 }
 
 /// Write `bytes` to `dir/name` through a temporary file renamed over the old one, so a crash leaves
@@ -453,6 +697,24 @@ fn persist_write(dir: &Path, name: &str, bytes: &[u8]) {
     if let Err(error) = written {
         log::warn!("settings: {}: {error}", path.display());
     }
+}
+
+/// Whether the high-density UI scale should be applied to this launch, and the sidecar that
+/// remembers that it was.
+///
+/// The scale belongs to the *device*, but `ui.json` belongs to the *user*: it is written on the
+/// first launch and never revisited, so a screen that later stops being high-density (a foldable, an
+/// external display, a display-size change) kept the old scale. The choice is remembered in its own
+/// sidecar (`device_class`), so "first launch" means "the scale has not been set for this device
+/// yet" and a user who changes the scale by hand keeps it: the sidecar already says it was applied,
+/// so nothing is re-applied.
+fn device_scale_first_time(dir: &Path) -> bool {
+    let marker = dir.join("device_class");
+    if fs::read_to_string(&marker).ok().is_some_and(|saved| saved.trim() == "scaled") {
+        return false;
+    }
+    persist_write(dir, "device_class", b"scaled");
+    true
 }
 
 /// Read a saved `ui.json` leniently: a docking layout or hidden-panel entry this version cannot
@@ -498,6 +760,8 @@ fn persist_load(app: &mut VectorcraftApp, dir: &Path) {
         app.ui = ui.sanitized();
     }
     vectorcraft_ui_egui::prefs_dialog::restore(app);
+    let recovery = dir.join("Data Recovery").to_string_lossy().to_string();
+    app.session.recovery.set_default_folder(Some(recovery));
 }
 
 /// Save the UI state and engine preferences, as the desktop app does on exit.
@@ -506,6 +770,11 @@ fn persist_save(app: &mut VectorcraftApp, dir: &Path) {
     ui.engine_prefs = app.session.prefs.to_json();
     if let Ok(bytes) = serde_json::to_vec_pretty(&ui) {
         persist_write(dir, "ui.json", &bytes);
+    }
+    if app.session.documents().iter().any(|doc| doc.is_dirty()) {
+        vectorcraft_ui_egui::recovery::tick(app, 0.0);
+        vectorcraft_ui_egui::recovery::tick(app, 1e9);
+        vectorcraft_ui_egui::background::wait_all(app);
     }
 }
 
@@ -523,6 +792,14 @@ fn apply_android_modifiers(state: &mut egui::Modifiers, raw: &mut egui::RawInput
     let mut kept: Vec<egui::Event> = Vec::with_capacity(raw.events.len());
     for mut event in raw.events.drain(..) {
         match &mut event {
+            egui::Event::ModifiersChanged(m) => {
+                state.shift = m.shift;
+                state.ctrl = m.ctrl;
+                state.alt = m.alt;
+                state.mac_cmd = m.mac_cmd;
+                state.command = m.command || m.ctrl;
+                kept.push(event);
+            }
             egui::Event::Key {
                 key,
                 physical_key,
@@ -539,15 +816,28 @@ fn apply_android_modifiers(state: &mut egui::Modifiers, raw: &mut egui::RawInput
                 }
                 state.mac_cmd = false;
                 state.command = state.ctrl;
-                *modifiers = *state;
+                if matches!(*key, egui::Key::Backspace | egui::Key::Delete) {
+                    *modifiers = egui::Modifiers::default();
+                } else {
+                    modifiers.shift |= state.shift;
+                    modifiers.ctrl |= state.ctrl;
+                    modifiers.alt |= state.alt;
+                    modifiers.command |= state.command;
+                }
                 kept.push(event);
             }
             egui::Event::PointerButton { modifiers, .. } => {
-                *modifiers = *state;
+                modifiers.shift |= state.shift;
+                modifiers.ctrl |= state.ctrl;
+                modifiers.alt |= state.alt;
+                modifiers.command |= state.command;
                 kept.push(event);
             }
             egui::Event::MouseWheel { modifiers, .. } => {
-                *modifiers = *state;
+                modifiers.shift |= state.shift;
+                modifiers.ctrl |= state.ctrl;
+                modifiers.alt |= state.alt;
+                modifiers.command |= state.command;
                 kept.push(event);
             }
             egui::Event::Text(_) if state.ctrl || state.command || state.mac_cmd => {
@@ -568,8 +858,144 @@ fn apply_android_modifiers(state: &mut egui::Modifiers, raw: &mut egui::RawInput
     }
 }
 
+/// Read the Android system clipboard's text (empty when there is none).
+fn android_clipboard_get(app: &AndroidApp) -> String {
+    let app = app.clone();
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) };
+    let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+        let service = JObject::from(env.new_string("clipboard")?);
+        let manager = env
+            .call_method(
+                &*activity,
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                &[JValue::Object(&service)],
+            )?
+            .l()?;
+        if manager.is_null() {
+            return Ok(String::new());
+        }
+        let clip = env
+            .call_method(
+                &manager,
+                jni_str!("getPrimaryClip"),
+                jni_sig!("()Landroid/content/ClipData;"),
+                &[],
+            )?
+            .l()?;
+        if clip.is_null() {
+            return Ok(String::new());
+        }
+        let count = env
+            .call_method(&clip, jni_str!("getItemCount"), jni_sig!("()I"), &[])?
+            .i()?;
+        if count <= 0 {
+            return Ok(String::new());
+        }
+        let item = env
+            .call_method(
+                &clip,
+                jni_str!("getItemAt"),
+                jni_sig!("(I)Landroid/content/ClipData$Item;"),
+                &[JValue::Int(0)],
+            )?
+            .l()?;
+        if item.is_null() {
+            return Ok(String::new());
+        }
+        let text = env
+            .call_method(
+                &item,
+                jni_str!("getText"),
+                jni_sig!("()Ljava/lang/CharSequence;"),
+                &[],
+            )?
+            .l()?;
+        let text = if !text.is_null() {
+            text
+        } else {
+            env.call_method(
+                &item,
+                jni_str!("coerceToText"),
+                jni_sig!("(Landroid/content/Context;)Ljava/lang/CharSequence;"),
+                &[JValue::Object(&*activity)],
+            )?
+            .l()?
+        };
+        if text.is_null() {
+            return Ok(String::new());
+        }
+        let text = env
+            .call_method(
+                &text,
+                jni_str!("toString"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        if text.is_null() {
+            return Ok(String::new());
+        }
+        let text = JString::cast_local(env, text)?;
+        Ok(text.try_to_string(env)?)
+    });
+    result.unwrap_or_else(|error| {
+        log::error!("Could not read the Android clipboard: {error}");
+        String::new()
+    })
+}
+
+/// Write text to the Android system clipboard (`ClipboardManager`).
+fn android_clipboard_set(app: &AndroidApp, text: &str) {
+    let app = app.clone();
+    let text = text.to_owned();
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) };
+    let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+        let service = JObject::from(env.new_string("clipboard")?);
+        let manager = env
+            .call_method(
+                &*activity,
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                &[JValue::Object(&service)],
+            )?
+            .l()?;
+        if manager.is_null() {
+            return Ok(());
+        }
+        let text_obj = JObject::from(env.new_string(&text)?);
+        let label = JObject::from(env.new_string("egui")?);
+        let clip = env
+            .call_static_method(
+                jni_str!("android/content/ClipData"),
+                jni_str!("newPlainText"),
+                jni_sig!("(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"),
+                &[JValue::Object(&label), JValue::Object(&text_obj)],
+            )?
+            .l()?;
+        if clip.is_null() {
+            return Ok(());
+        }
+        env.call_method(
+            &manager,
+            jni_str!("setPrimaryClip"),
+            jni_sig!("(Landroid/content/ClipData;)V"),
+            &[JValue::Object(&clip)],
+        )?;
+        Ok(())
+    });
+    if let Err(error) = result {
+        log::error!("Could not write the Android clipboard: {error}");
+    }
+}
+
 fn services(bridge: AndroidFileBridge, state: Arc<PickState>, inbox: Inbox) -> Services {
     let write_bridge = bridge.clone_for_services();
+    let write_shared_bridge = bridge.clone_for_services();
     let pick_bridge = bridge.clone_for_services();
     let pick_state = state.clone();
     Services {
@@ -583,12 +1009,18 @@ fn services(bridge: AndroidFileBridge, state: Arc<PickState>, inbox: Inbox) -> S
         write: Some(Box::new(move |path: &str, bytes: &[u8]| {
             write_mobile(&write_bridge, path, bytes)
         })),
+        write_shared: Some(Arc::new(move |path: &str, bytes: &[u8]| {
+            write_mobile(&write_shared_bridge, path, bytes)
+        })),
         // Shown off the UI thread, so `ask` never calls these; they make the dialogs count as
         // available (`picks::can`).
         pick_open: Some(Box::new(|_pick: &FilePick| None)),
         pick_save: Some(Box::new(|_pick: &FilePick| None)),
         pick_open_multi: Some(Box::new(Vec::new)),
         pick_folder: Some(Box::new(|| None)),
+        open_url: Some(Box::new(|url: &str| {
+            egui_winit::open_url::open_url(url);
+        })),
         start_pick: Some(Box::new(move |request: PickRequest| {
             start_pick(&pick_state, &pick_bridge, request)
         })),
@@ -596,11 +1028,47 @@ fn services(bridge: AndroidFileBridge, state: Arc<PickState>, inbox: Inbox) -> S
     }
 }
 
+#[allow(dead_code)]
+/// Diff keyboard text into the edit egui understands.
+fn ime_diff(prev: &str, now: &str) -> (usize, String, bool) {
+    let common = prev.chars().zip(now.chars()).take_while(|(a, b)| a == b).count();
+    let backspaces = prev.chars().count() - common;
+    let added: String = now.chars().skip(common).collect();
+    let enter = added.contains('\n');
+    let insert: String = added.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+    (backspaces, insert, enter)
+}
+
+#[allow(dead_code)]
+fn ime_events(edit: &(usize, String, bool)) -> Vec<egui::Event> {
+    let (backspaces, insert, enter) = edit.clone();
+    let key = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut out: Vec<egui::Event> = Vec::with_capacity(backspaces + 2);
+    for _ in 0..backspaces {
+        out.push(key(egui::Key::Backspace));
+    }
+    if !insert.is_empty() {
+        out.push(egui::Event::Text(insert));
+    }
+    if enter {
+        out.push(key(egui::Key::Enter));
+    }
+    out
+}
+
 struct VectorCraftAndroidApp {
     inner: VectorcraftApp,
     bridge: AndroidFileBridge,
     picks: Arc<PickState>,
-    ime: ime_bridge::ime::ImeBridge,
+    ime_text: String,
+    ime_stale: Option<String>,
+    editing: bool,
     modifiers: egui::Modifiers,
     persist: Option<std::path::PathBuf>,
     persist_last: Option<std::time::Instant>,
@@ -613,11 +1081,43 @@ struct VectorCraftAndroidApp {
     // when the one-time orphan sweep of the directory is due.
     staged_seen: Vec<String>,
     staged_sweep_at: Option<std::time::Instant>,
+    last_system_theme: Option<egui::Theme>,
+    _mcp: Option<mcp_http::Endpoint>,
 }
 
 /// Read the files the system asked this app to open (an `ACTION_VIEW`/`ACTION_SEND` it is registered
 /// for) into the app's import inbox, exactly like a document chosen in the picker. Each staged path
 /// is read once; a launcher without the intent host stops the poll after one error.
+/// Watch for files the system (or another app's drop) handed the app while it was idle.
+///
+/// egui runs a frame only when something asks it to, so a file that arrives while the app sits
+/// untouched would wait in the Activity's queue until the user happened to touch the screen. The
+/// watcher asks the Activity how many files are waiting (without taking any of them) and asks
+/// egui for a repaint when there is one, so the file opens on its own. The file itself is still
+/// opened on the frame thread, in `drain_incoming`.
+fn watch_incoming(bridge: &AndroidFileBridge, ctx: &egui::Context) {
+    static WATCHER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if WATCHER.set(()).is_err() {
+        return;
+    }
+    let bridge = bridge.clone_for_services();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if !ALIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        match bridge.intent_pending() {
+            Ok(pending) if pending > 0 => ctx.request_repaint(),
+            Ok(_) => {}
+            Err(error) => {
+                log::info!("Launcher does not report incoming files: {error}");
+                break;
+            }
+        }
+    });
+}
+
 fn drain_incoming(bridge: &AndroidFileBridge, inbox: &Inbox, warmup: &mut i64) {
     if *warmup > 0 {
         *warmup -= 1;
@@ -748,32 +1248,137 @@ impl VectorCraftAndroidApp {
             persist_save(&mut self.inner, &dir);
         }
     }
+
+    /// Poll android-activity's IME text and turn changes into egui events.
+    ///
+    /// winit opens the soft keyboard for a focused text field but drops GameActivity's text
+    /// events, so the shell drains the keyboard's own text state. While a field has focus the
+    /// buffer is polled every frame and a change becomes Backspace/Text/Enter events.
+    #[allow(dead_code)]
+    fn poll_ime(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // A focused egui field, or text the app edits on its canvas: the canvas asks for the
+        // keyboard through egui's IME output instead of focusing a field.
+        let editing = ctx.egui_wants_keyboard_input() || ctx.output(|o| o.ime.is_some());
+        if editing != self.editing && !(!editing && !ctx.input(|i| i.focused)) {
+            self.editing = editing;
+            if editing {
+                self.bridge.app.set_ime_editor_info(
+                    android_activity::input::InputType::TYPE_CLASS_TEXT
+                        | android_activity::input::InputType::TYPE_TEXT_FLAG_MULTI_LINE,
+                    android_activity::input::TextInputAction::None,
+                    android_activity::input::ImeOptions::IME_FLAG_NO_FULLSCREEN,
+                );
+                self.bridge.app.set_text_input_state(android_activity::input::TextInputState {
+                    text: String::new(),
+                    selection: android_activity::input::TextSpan { start: 0, end: 0 },
+                    compose_region: None,
+                });
+                let old = std::mem::take(&mut self.ime_text);
+                self.ime_stale = if old.is_empty() { None } else { Some(old) };
+                self.bridge.app.show_soft_input(false);
+            } else {
+                self.bridge.app.hide_soft_input(false);
+            }
+        }
+        if self.editing {
+            // The user tapped in the text again or pressed a key: if Android's back key had
+            // dismissed the keyboard, bring it back. Escape is the back key itself.
+            let interacted = raw.events.iter().any(|event| match event {
+                egui::Event::PointerButton { pressed: true, .. } => true,
+                egui::Event::Key { key, pressed: true, .. } => *key != egui::Key::Escape,
+                _ => false,
+            });
+            if interacted {
+                self.bridge.app.show_soft_input(false);
+            }
+            let now = self.bridge.app.text_input_state().text;
+            if self.ime_stale.as_ref().is_some_and(|old| *old != now) {
+                self.ime_stale = None;
+            }
+            if now != self.ime_text && self.ime_stale.is_none() {
+                let prev = self.ime_text.clone();
+                self.ime_text = now.clone();
+                for event in ime_events(&ime_diff(&prev, &now)) {
+                    raw.events.push(event);
+                }
+            }
+            // GameActivity's text events don't wake the UI: keep a frame coming while typing.
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
+    }
+}
+
+impl Drop for VectorCraftAndroidApp {
+    fn drop(&mut self) {
+        // The Activity is about to go: stop the watcher before the native thread returns.
+        ALIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl eframe::App for VectorCraftAndroidApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Ok(mut g) = EGUI_CTX.lock() {
+            *g = Some(ctx.clone());
+        }
         // Deliver picker answers before the app's own logic runs, so `picks::poll` resumes the
         // entry that asked in this same frame.
         poll_answers(&self.picks, &self.bridge, ctx);
-        // Then deliver any file the system asked us to open, through the same inbox.
+        // Wake the app when a file the system handed us is waiting, then deliver it through the
+        // same inbox.
+        watch_incoming(&self.bridge, ctx);
         drain_incoming(&self.bridge, &self.intent_inbox, &mut self.intent_warmup);
         self.staged_prune_tick();
+        // Sync appearance only when the Android system theme itself changes, so a user's
+        // manual Brightness choice in Preferences is preserved across frames and launches.
+        let sys_theme = egui_winit::system_theme::system_theme();
+        if sys_theme != self.last_system_theme {
+            self.last_system_theme = sys_theme;
+            if let Some(theme) = sys_theme {
+                let is_light = theme == egui::Theme::Light;
+                let cur_is_light = matches!(
+                    self.inner.ui.brightness,
+                    vectorcraft_ui_egui::theme::Brightness::Light
+                        | vectorcraft_ui_egui::theme::Brightness::MediumLight
+                );
+                if cur_is_light != is_light {
+                    let b = if is_light {
+                        vectorcraft_ui_egui::theme::Brightness::Light
+                    } else {
+                        vectorcraft_ui_egui::theme::Brightness::MediumDark
+                    };
+                    let _ = self.inner.session.execute(
+                        "prefs.set",
+                        &serde_json::json!({"key": "uiBrightness", "value": b.id()}),
+                    );
+                    self.inner.ui.brightness = b;
+                }
+            }
+        }
         self.inner.logic(ctx);
         self.persist_tick();
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        self.ime.poll(raw);
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        mobile_text_bar::process_raw_input(ctx, raw);
+        touch_gestures::process_raw_input(ctx, raw);
         apply_android_modifiers(&mut self.modifiers, raw);
+        vectorcraft_ui_egui::topbar_modifiers::apply_to_raw_input(&self.modifiers, raw);
+        // The Shift/Ctrl/Alt buttons stand in for the soft keyboard: with a hardware
+        // keyboard attached they are in the way.
+        vectorcraft_ui_egui::topbar_modifiers::set_hardware_keyboard_connected(
+            android_activity::hardware_keyboard_connected(),
+        );
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
             self.persist_now();
         }
-        self.inner.raw_input_hook(raw);
+        self.inner.raw_input_hook(ctx, raw);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        gpu_fallback::mark_ok();
         system_fonts::install_system_fonts(ui.ctx());
         self.inner.ui(ui);
+        mobile_text_bar::show_text_bar(ui.ctx());
     }
 
     fn on_exit(&mut self) {
@@ -784,9 +1389,26 @@ impl eframe::App for VectorCraftAndroidApp {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(android_app: AndroidApp) {
-    log::info!("{SAF_BRIDGE_MARKER} ready; {ANDROID_SHELL_MARKER}; {}", ime_bridge::ime::IME_MARKER);
+    #[allow(unused_unsafe)]
+    unsafe {
+        std::env::set_var("RUST_BACKTRACE", "1");
+        if let Some(path) = android_app.internal_data_path().or_else(|| android_app.external_data_path()) {
+            let tmp = path.join("tmp");
+            let _ = std::fs::create_dir_all(&tmp);
+            std::env::set_var("TMPDIR", &tmp);
+        }
+    }
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("com.artcraft.vectorcraft"),
+    );
+    log::info!("{SAF_BRIDGE_MARKER} ready; {ANDROID_SHELL_MARKER}; ARTCRAFT_ANDROID_NATIVE_IME_V1");
+    egui_winit::android_activity::set_activity(android_app.activity_as_ptr());
+    egui_winit::android_activity::set_vm(android_app.vm_as_ptr());
     install_persist_env(&android_app);
     system_fonts::install_font_env(&android_app);
+    let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let bridge = match AndroidFileBridge::new(android_app.clone()) {
         Ok(bridge) => bridge,
         Err(error) => {
@@ -799,33 +1421,89 @@ fn android_main(android_app: AndroidApp) {
     }
     let picks = Arc::new(PickState::default());
     let intent_inbox: Inbox = Arc::new(Mutex::new(Vec::new()));
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("VectorCraft")
             .with_drag_and_drop(true),
+        renderer: eframe::Renderer::Wgpu,
         android_app: Some(android_app),
         ..Default::default()
     };
+    options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
+    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
+        create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
+        create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
+        create.device_descriptor = std::sync::Arc::new(|adapter: &eframe::wgpu::Adapter| {
+            let supported = adapter.limits();
+            let base = if adapter.get_info().backend == eframe::wgpu::Backend::Gl {
+                eframe::wgpu::Limits::downlevel_webgl2_defaults()
+            } else {
+                eframe::wgpu::Limits::default()
+            };
+            let base = base.or_worse_values_from(&supported);
+            eframe::wgpu::DeviceDescriptor {
+                label: Some("VectorCraft wgpu device"),
+                required_limits: eframe::wgpu::Limits {
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_buffer_size: supported.max_buffer_size,
+                    ..base
+                },
+                ..Default::default()
+            }
+        });
+    }
     let app_bridge = bridge.clone_for_services();
     let app_picks = picks.clone();
     let app_intent_inbox = intent_inbox.clone();
     let result = eframe::run_native(
         "VectorCraft",
         options,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
+            if let Ok(mut g) = EGUI_CTX.lock() { *g = Some(cc.egui_ctx.clone()); }
             let mut app = VectorcraftApp::new(
                 Session::new(),
                 services(app_bridge.clone_for_services(), app_picks.clone(), app_intent_inbox.clone()),
             );
+            let (control_tx, control_rx) = std::sync::mpsc::channel();
+            if let Ok(mut g) = CONTROL_TX.lock() { *g = Some(control_tx); }
+            app = app.with_control(control_rx);
+            let initial_system_theme = egui_winit::system_theme::system_theme();
+            if initial_system_theme == Some(egui::Theme::Light) {
+                app.ui.brightness = vectorcraft_ui_egui::theme::Brightness::Light;
+            }
             let persist = persist_dir(&app_bridge.app);
             if let Some(dir) = &persist {
+                // Load the saved settings *first*, so the device's default UI scale below is not
+                // overwritten by `prefs_dialog::restore` (which rebuilds the prefs from the saved
+                // state, or from the defaults when there is none).
                 persist_load(&mut app, dir);
+                // VectorCraft draws its work on a canvas, so a high-density screen gets a *smaller*
+                // interface (75 %), not a larger one; every other screen keeps the app's own
+                // default, Auto. Applied once (`device_scale_first_time`), which covers a first
+                // launch and an upgrade from a build without this bootstrap; a user who sets the
+                // scale by hand keeps it, since the sidecar already says it was applied.
+                if device_is_high_density(&app_bridge.app) == Some(true) && device_scale_first_time(dir) {
+                    let _ = app.session.execute("prefs.set", &serde_json::json!({"key": "uiScaling", "value": 0.75}));
+                    persist_save(&mut app, dir);
+                }
             }
+            let _mcp = mcp_http::start_mcp_service(
+                "VectorCraft".to_string(),
+                "0.22.0".to_string(),
+                Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+            );
+            let app_clip = app_bridge.app.clone();
+            mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));
+            let app_clip_set = app_bridge.app.clone();
+            mobile_text_bar::set_clipboard_setter(move |text| android_clipboard_set(&app_clip_set, text));
             Ok(Box::new(VectorCraftAndroidApp {
                 inner: app,
                 bridge: app_bridge.clone_for_services(),
                 picks: app_picks.clone(),
-                ime: ime_bridge::ime::ImeBridge::new(&app_bridge.app),
+                ime_text: String::new(),
+                ime_stale: None,
+                editing: false,
                 modifiers: egui::Modifiers::default(),
                 persist,
                 persist_last: None,
@@ -833,10 +1511,13 @@ fn android_main(android_app: AndroidApp) {
                 intent_warmup: 2,
                 staged_seen: Vec::new(),
                 staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+                last_system_theme: initial_system_theme,
+                _mcp,
             }))
         }),
     );
     if let Err(error) = result {
         log::error!("VectorCraft Android exited with an error: {error}");
+        gpu_guard.record_error();
     }
 }

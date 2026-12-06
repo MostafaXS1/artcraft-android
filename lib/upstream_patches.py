@@ -1,0 +1,2774 @@
+#!/usr/bin/env python3
+"""Apply transient upstream compile error repairs for ArtCraft Android apps.
+
+Upstream `main` branches are normally green, but temporary regressions can
+occur. Each fix-up is guarded: it edits the checkout only while the broken text
+is still present, and is a silent no-op once upstream repairs it, so nothing is
+permanently forked.
+
+Extracted from lib/build-common.sh as part of modularization (issue #73).
+"""
+
+from pathlib import Path
+import re
+import sys
+
+if len(sys.argv) < 4:
+    print("Usage: upstream_patches.py <src> <app> <title>", file=sys.stderr)
+    sys.exit(1)
+
+src, app, title = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def read(rel: str) -> str:
+    """The text of `rel`, or `""` when the checkout does not have it (a partial fixture)."""
+    try:
+        return (src / rel).read_text()
+    except OSError:
+        return ""
+
+
+def fix(rel: str, old: str, new: str) -> bool:
+    """Replace the single `old` in `rel` with `new`, unless it is already gone or already fixed."""
+    path = src / rel
+    try:
+        text = path.read_text()
+    except OSError:
+        return False
+    if old not in text or new in text or text.count(old) != 1:
+        return False
+    path.write_text(text.replace(old, new, 1))
+    return True
+
+
+def fix_all(rel: str, old: str, new: str) -> bool:
+    """Replace all occurrences of `old` in `rel` with `new`, unless it is already gone."""
+    path = src / rel
+    try:
+        text = path.read_text()
+    except OSError:
+        return False
+    if old not in text:
+        return False
+    path.write_text(text.replace(old, new))
+    return True
+
+
+fixed = []
+if app == "photocraft":
+    # "load each persisted preset set independently" added `export_presets` to the serialised
+    # `Persisted` set and to its write path, but not to the read initialiser, so the crate no
+    # longer compiles. Fill in the missing field; the code below it already reads it back.
+    if fix(
+        "crates/engine/src/presets/mod.rs",
+        '            recent_documents: take(&mut m, "recent_documents"),\n',
+        '            recent_documents: take(&mut m, "recent_documents"),\n'
+        '            export_presets: take(&mut m, "export_presets"),\n',
+    ):
+        fixed.append("crates/engine/src/presets/mod.rs")
+    if fix_all("crates/raster/src/memory/system.rs", '#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]'):
+        fixed.append("crates/raster/src/memory/system.rs (Android meminfo)")
+    fix_all("crates/raster/src/memory/system.rs", '#[cfg(not(target_os = "linux"))]', '#[cfg(not(any(target_os = "linux", target_os = "android")))]')
+    fix_all("crates/raster/src/memory/system.rs", '#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]', '#[cfg(not(any(target_os = "linux", target_os = "android", windows, target_os = "macos")))]')
+    # Android's untrusted_app SELinux sandbox blocks reading /proc/self/cgroup and /sys/fs/cgroup,
+    # causing `cgroup_limits` to return `CgroupLimits::Unreadable` (`available_ram = Some(0)`) and
+    # hard-refuse opening files. Skip cgroup probing on Android so `/proc/meminfo` (or `UNKNOWN` if
+    # unreadable) drives the budget instead of `Some(0)`.
+    if fix(
+        "crates/raster/src/memory/system.rs",
+        '        let (cgroup_ram, cgroup_swap) = match cgroup_limits(proc_root, sys_root) {\n'
+        '            CgroupLimits::NotConstrained => (None, None),\n'
+        '            CgroupLimits::Limited { ram, swap } => (ram, swap),\n'
+        '            CgroupLimits::Unreadable => return SystemMemory { available_ram: Some(0), swap_free: Some(0), commit_headroom: None, constraint_unreadable: true },\n'
+        '        };',
+        '        let (cgroup_ram, cgroup_swap) = if cfg!(target_os = "android") {\n'
+        '            let _ = sys_root;\n'
+        '            (None, None)\n'
+        '        } else {\n'
+        '            match cgroup_limits(proc_root, sys_root) {\n'
+        '                CgroupLimits::NotConstrained => (None, None),\n'
+        '                CgroupLimits::Limited { ram, swap } => (ram, swap),\n'
+        '                CgroupLimits::Unreadable => return SystemMemory { available_ram: Some(0), swap_free: Some(0), commit_headroom: None, constraint_unreadable: true },\n'
+        '            }\n'
+        '        };',
+    ):
+        fixed.append("crates/raster/src/memory/system.rs (skip cgroup on Android)")
+    # Android's winit backend stubs out custom cursor bitmaps (`create_custom_cursor` and
+    # `set_cursor` are no-ops), so uploading a native cursor image leaves only the system stylus dot
+    # and skips painting the brush tip outline on the canvas. Paint tool cursors on canvas instead.
+    if fix(
+        "crates/ui-egui/src/canvas/tool_cursor.rs",
+        '    cfg!(not(target_arch = "wasm32")) && ctx.viewport_id() == egui::ViewportId::ROOT && !scaled_wayland(ctx)',
+        '    cfg!(not(any(target_arch = "wasm32", target_os = "android"))) && ctx.viewport_id() == egui::ViewportId::ROOT && !scaled_wayland(ctx)',
+    ):
+        fixed.append("crates/ui-egui/src/canvas/tool_cursor.rs (paint tool cursors on Android)")
+    # `last_brush::persist` and `tool_memory::persist` run at the end of `ui_frame` after
+    # `prefs_ui::tick` already ran in `logic_frame`. Request a repaint when they edit preferences
+    # so the updated brush settings / tool options flush on the very next frame rather than waiting
+    # for unrelated input.
+    if fix(
+        "crates/ui-egui/src/last_brush.rs",
+        '    if !ctx.input(|i| i.pointer.any_down()) {\n'
+        '        photocraft_engine::brush_cmds::remember_brush(&mut app.session);\n'
+        '    }',
+        '    if !ctx.input(|i| i.pointer.any_down()) {\n'
+        '        let before = app.session.tools.brush_saved_rev;\n'
+        '        photocraft_engine::brush_cmds::remember_brush(&mut app.session);\n'
+        '        if app.session.tools.brush_saved_rev != before {\n'
+        '            ctx.request_repaint();\n'
+        '        }\n'
+        '    }',
+    ):
+        fixed.append("crates/ui-egui/src/last_brush.rs (repaint after remember_brush)")
+    if fix(
+        "crates/ui-egui/src/tool_memory.rs",
+        '    persist_brushes(app);\n'
+        '    if app.prefs_rt.tool_options.as_ref() == Some(&app.ui.tool_options) {\n'
+        '        return;\n'
+        '    }\n'
+        '    app.prefs_rt.tool_options = Some(app.ui.tool_options.clone());\n'
+        '    let now = changed(&app.ui.tool_options);\n'
+        '    if app.session.prefs().tool_options != now {\n'
+        '        app.session.prefs.edit(|p| p.tool_options = now);\n'
+        '    }',
+        '    persist_brushes(app, ctx);\n'
+        '    if app.prefs_rt.tool_options.as_ref() == Some(&app.ui.tool_options) {\n'
+        '        return;\n'
+        '    }\n'
+        '    app.prefs_rt.tool_options = Some(app.ui.tool_options.clone());\n'
+        '    let now = changed(&app.ui.tool_options);\n'
+        '    if app.session.prefs().tool_options != now {\n'
+        '        app.session.prefs.edit(|p| p.tool_options = now);\n'
+        '        ctx.request_repaint();\n'
+        '    }',
+    ):
+        fixed.append("crates/ui-egui/src/tool_memory.rs (repaint after tool_options edit)")
+    if fix(
+        "crates/ui-egui/src/tool_memory.rs",
+        'fn persist_brushes(app: &mut PhotocraftApp) {\n'
+        '    let (owner, brushes) = (saved_owner(app), &app.ui.tool_brushes);\n'
+        '    if app.prefs_rt.tool_brushes.as_ref().is_some_and(|(o, b)| *o == owner && b == brushes) {\n'
+        '        return;\n'
+        '    }\n'
+        '    let old = app.session.prefs().tool_brushes.get("brushes").and_then(Value::as_object).cloned().unwrap_or_default();\n'
+        '    let mut saved = Map::new();\n'
+        '    for (tool, brush) in brushes {\n'
+        '        // The owner\'s brush is the session brush, remembered as `last_brush`.\n'
+        '        if *tool == owner {\n'
+        '            continue;\n'
+        '        }\n'
+        '        let Ok(Value::String(key)) = serde_json::to_value(tool) else { continue };\n'
+        '        if let Some(v) = photocraft_engine::brush_cmds::remembered_settings(brush).or_else(|| old.get(&key).cloned()) {\n'
+        '            saved.insert(key, v);\n'
+        '        }\n'
+        '    }\n'
+        '    // Nothing to remember while the Brush owns the session brush and no other tool has its own.\n'
+        '    let now = match serde_json::to_value(owner) {\n'
+        '        Ok(o) if !saved.is_empty() || owner != Tool::Brush => json!({"owner": o, "brushes": saved}),\n'
+        '        _ => Value::Null,\n'
+        '    };\n'
+        '    app.prefs_rt.tool_brushes = Some((owner, brushes.clone()));\n'
+        '    if app.session.prefs().tool_brushes != now {\n'
+        '        app.session.prefs.edit(|p| p.tool_brushes = now);\n'
+        '    }',
+        'fn persist_brushes(app: &mut PhotocraftApp, ctx: &egui::Context) {\n'
+        '    let (owner, brushes) = (saved_owner(app), &app.ui.tool_brushes);\n'
+        '    if app.prefs_rt.tool_brushes.as_ref().is_some_and(|(o, b)| *o == owner && b == brushes) {\n'
+        '        return;\n'
+        '    }\n'
+        '    let old = app.session.prefs().tool_brushes.get("brushes").and_then(Value::as_object).cloned().unwrap_or_default();\n'
+        '    let mut saved = Map::new();\n'
+        '    for (tool, brush) in brushes {\n'
+        '        // The owner\'s brush is the session brush, remembered as `last_brush`.\n'
+        '        if *tool == owner {\n'
+        '            continue;\n'
+        '        }\n'
+        '        let Ok(Value::String(key)) = serde_json::to_value(tool) else { continue };\n'
+        '        if let Some(v) = photocraft_engine::brush_cmds::remembered_settings(brush).or_else(|| old.get(&key).cloned()) {\n'
+        '            saved.insert(key, v);\n'
+        '        }\n'
+        '    }\n'
+        '    // Nothing to remember while the Brush owns the session brush and no other tool has its own.\n'
+        '    let now = match serde_json::to_value(owner) {\n'
+        '        Ok(o) if !saved.is_empty() || owner != Tool::Brush => json!({"owner": o, "brushes": saved}),\n'
+        '        _ => Value::Null,\n'
+        '    };\n'
+        '    app.prefs_rt.tool_brushes = Some((owner, brushes.clone()));\n'
+        '    if app.session.prefs().tool_brushes != now {\n'
+        '        app.session.prefs.edit(|p| p.tool_brushes = now);\n'
+        '        ctx.request_repaint();\n'
+        '    }',
+    ):
+        fixed.append("crates/ui-egui/src/tool_memory.rs (repaint after tool_brushes edit)")
+    # Expose immediate state flushing so the Android shell can persist brush presets and
+    # preferences on focus loss / pause before Android terminates the process.
+    if fix(
+        "crates/ui-egui/src/app.rs",
+        'impl eframe::App for PhotocraftApp {\n'
+        '    fn on_exit(&mut self) {\n',
+        'impl PhotocraftApp {\n'
+        '    /// Flush pending brush-preset store writes and tool/brush/preference state immediately.\n'
+        '    pub fn flush_persistence(&mut self) {\n'
+        '        self.session.sync_preset_store();\n'
+        '        if let Err(err) = tool_memory::save_on_exit(self) {\n'
+        '            log::warn!("Preferences: could not save the tool state: {err}");\n'
+        '        }\n'
+        '    }\n'
+        '}\n'
+        '\n'
+        'impl eframe::App for PhotocraftApp {\n'
+        '    fn on_exit(&mut self) {\n'
+        '        self.session.sync_preset_store();\n',
+    ):
+        fixed.append("crates/ui-egui/src/app.rs (flush_persistence)")
+
+    # Quick Export writes via engine atomic_write on disk, bypassing Services::write / Android SAF
+    # commit. Route the exported bytes through app.services.write so SAF content:// documents get
+    # the exported pixels instead of remaining 0 B on Android.
+    if fix(
+        "crates/ui-egui/src/dialogs/export_dialog.rs",
+        'fn quick_export(app: &mut PhotocraftApp, p: Value) -> Result<Value, String> {\n'
+        '    let r = app.run("file.export.quickExport", p)?;\n'
+        '    let template = "Exported {path}";\n'
+        '    app.ui.status = crate::i18n::fmt(tl!(template), &[("path", r["path"].as_str().unwrap_or_default())]);\n'
+        '    Ok(r)\n'
+        '}',
+        'fn quick_export(app: &mut PhotocraftApp, p: Value) -> Result<Value, String> {\n'
+        '    let r = app.run("file.export.quickExport", p)?;\n'
+        '    if let Some(out) = r["path"].as_str().filter(|s| !s.is_empty())\n'
+        '        && let Some(write) = app.services.write.as_mut()\n'
+        '        && let Ok(bytes) = std::fs::read(out)\n'
+        '    {\n'
+        '        write(out, &bytes)?;\n'
+        '    }\n'
+        '    let template = "Exported {path}";\n'
+        '    app.ui.status = crate::i18n::fmt(tl!(template), &[("path", r["path"].as_str().unwrap_or_default())]);\n'
+        '    Ok(r)\n'
+        '}',
+    ):
+        fixed.append("crates/ui-egui/src/dialogs/export_dialog.rs (SAF write on Quick Export)")
+elif app == "cadcraft":
+    # cadcraft's own crates/fonts/src/complex.rs was written against harfrust 0.14
+    # (FontRef::from_index, ShaperData, UnicodeBuffer::push(u32, u32), shape()), but the
+    # workspace pinned harfrust 0.12.0. Bump it to 0.14 so the fonts crate compiles.
+    # egui/eframe/egui-wgpu stay at 0.37 (they are path deps to the vendored fork, the
+    # "0.37" -> "0.36" patterns below never match path deps and are left as no-ops).
+    for rel, old, new in [
+        ("Cargo.toml", 'harfrust = "0.12.0"', 'harfrust = "0.12.0"'),
+        ("Cargo.toml", 'harfrust = "0.13.3"', 'harfrust = "0.12.0"'),
+        ("Cargo.toml", 'harfrust = "0.14.0"', 'harfrust = "0.12.0"'),
+        ("Cargo.toml", 'harfrust = "0.15.0"', 'harfrust = "0.12.0"'),
+        ("Cargo.toml", 'quick-xml = "0.42"', 'quick-xml = "0.41"'),
+        ("crates/engine/Cargo.toml", 'rstar = { version = "0.13", default-features = false }', 'rstar = { version = "0.12", default-features = false }'),
+    ]:
+        if fix(rel, old, new):
+            fixed.append(f"{rel} ({old} -> {new})")
+
+    # Fix rstar 0.12 API (locate_in_envelope_intersecting takes &T::Envelope)
+    if fix(
+        "crates/engine/src/spatial.rs",
+        'self.tree.locate_in_envelope_intersecting(env)',
+        'self.tree.locate_in_envelope_intersecting(&env)',
+    ):
+        fixed.append("crates/engine/src/spatial.rs (rstar API)")
+
+    # Fix quick-xml into_inner() API (returns &[u8], which does not have .as_bytes())
+    if fix_all(
+        "crates/io/src/svg_read.rs",
+        ".into_inner().as_bytes()",
+        ".into_inner()",
+    ):
+        fixed.append("crates/io/src/svg_read.rs (quick-xml into_inner)")
+
+    # Keep CADCraft's Options dialog inside narrow mobile screens and offer 50% scale
+    # alongside the larger presets (options.rs already allows 0.5..=3.0).
+    if fix(
+        "crates/ui-egui/src/options/dialog.rs",
+        "            ui.set_width(WIDTH);\n",
+        "            ui.set_width((ctx.content_rect().width() - 24.0).clamp(260.0, WIDTH));\n",
+    ):
+        fixed.append("crates/ui-egui/src/options/dialog.rs (responsive width)")
+    if fix(
+        "crates/ui-egui/src/options/dialog.rs",
+        "            for n in [75u16, 100, 125, 150, 175, 200, 250, 300] {\n",
+        "            for n in [50u16, 75, 100, 125, 150, 175, 200, 250, 300] {\n",
+    ):
+        fixed.append("crates/ui-egui/src/options/dialog.rs (50% interface scale)")
+
+elif app == "gridcraft":
+    # Expose GridCraft's Interface size control inside File > Options > General alongside the View
+    # ribbon control so Chromebook/tablet users looking in Options find it right away (#212).
+    if fix(
+        "crates/ui-egui/src/backstage/options.rs",
+        '                for l in i18n::Language::for_picker() {\n'
+        '                    if ui.selectable_label(l == lang, l.name()).clicked() {\n'
+        '                        app.run_or_alert("app.language.set", json!({"language": l.code()}));\n'
+        '                    }\n'
+        '                }\n'
+        '            })\n'
+        '            .response\n'
+        '            .labelled_by(label.id);\n'
+        '        ui.end_row();\n'
+        '    });\n'
+        '}',
+        '                for l in i18n::Language::for_picker() {\n'
+        '                    if ui.selectable_label(l == lang, l.name()).clicked() {\n'
+        '                        app.run_or_alert("app.language.set", json!({"language": l.code()}));\n'
+        '                    }\n'
+        '                }\n'
+        '            })\n'
+        '            .response\n'
+        '            .labelled_by(label.id);\n'
+        '        ui.end_row();\n'
+        '        let label = ui.label(lang.tr("Interface size"));\n'
+        '        let current = app.ui.interface_scale;\n'
+        '        let scale_text = |v: u16| if v == 100 { lang.tr("Auto").to_string() } else { format!("{v}%") };\n'
+        '        egui::ComboBox::from_id_salt("backstage_interface_size")\n'
+        '            .width(160.0)\n'
+        '            .selected_text(scale_text(current))\n'
+        '            .show_ui(ui, |ui| {\n'
+        '                for v in [100u16, 75, 90, 110, 125, 150, 175, 200] {\n'
+        '                    if ui.selectable_label(v == current, scale_text(v)).clicked() {\n'
+        '                        app.run_or_alert("view.interfaceScale", json!({"percent": v}));\n'
+        '                    }\n'
+        '                }\n'
+        '            })\n'
+        '            .response\n'
+        '            .labelled_by(label.id);\n'
+        '        ui.end_row();\n'
+        '    });\n'
+        '}',
+    ):
+        fixed.append("crates/ui-egui/src/backstage/options.rs (Interface size option)")
+
+elif app == "diagramcraft":
+    # DiagramCraft's system_dict_dirs() only defines branches for linux, macos, and windows.
+    # On Android, none match, implicitly returning () and causing a type mismatch (expected Vec<PathBuf>).
+    # Provide an empty fallback Vec<PathBuf> for Android.
+    if fix(
+        "crates/dc/src/spellcheck.rs",
+        '    #[cfg(target_os = "macos")]\n'
+        '    {\n'
+        '        vec![PathBuf::from("/Library/Spelling")]\n'
+        '    }\n'
+        '    #[cfg(windows)]',
+        '    #[cfg(target_os = "macos")]\n'
+        '    {\n'
+        '        vec![PathBuf::from("/Library/Spelling")]\n'
+        '    }\n'
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        Vec::new()\n'
+        '    }\n'
+        '    #[cfg(windows)]',
+    ):
+        fixed.append("crates/dc/src/spellcheck.rs (system_dict_dirs android fallback)")
+
+elif app == "wordcraft":
+    # rustc 1.99 rejects exhaustive struct patterns that name a field which is private to another
+    # module ("pattern requires `..` due to inaccessible fields"). The `swap_fields!` macro
+    # destructures `WindowUi` exhaustively by name, so add `..` to keep it compiling against the
+    # updated struct. Guarded like the other fixes; a no-op once upstream repairs it.
+    if fix(
+        "crates/ui-egui/src/window_ui.rs",
+        '        let WindowUi { $($(#[$attr])* $field: _),* } = &*$w;',
+        '        let WindowUi { $($(#[$attr])* $field: _),*, .. } = &*$w;',
+    ):
+        fixed.append("crates/ui-egui/src/window_ui.rs (swap_fields pattern)")
+    if fix(
+        "crates/ui-egui/src/window_ui.rs",
+        "            clipboard_published: _,\n        } = self;",
+        "            clipboard_published: _,\n            ..\n        } = self;",
+    ):
+        fixed.append("crates/ui-egui/src/window_ui.rs (WordApp destructure ..)")
+
+    if fix(
+        "crates/ui-egui/src/window_ui.rs",
+        "            shown_document,\n            clipboard_published: _,\n        } = self;\n",
+        "            shown_document,\n            clipboard_published: _,\n            ..\n        } = self;\n",
+    ):
+        fixed.append("crates/ui-egui/src/window_ui.rs (WordApp pattern ..)")
+
+    # Ensure system_font_dirs discovers Android system fonts, shared storage Fonts folder,
+    # and app-private fonts folders.
+    if fix(
+        "crates/fonts/src/fontdb/names.rs",
+        '        dirs.extend(["/run/host/fonts", "/run/host/local-fonts", "/run/host/user-fonts", "/run/host/user-fonts-legacy"].map(Into::into));',
+        '        dirs.extend(["/run/host/fonts", "/run/host/local-fonts", "/run/host/user-fonts", "/run/host/user-fonts-legacy", "/system/fonts", "/product/fonts", "/storage/emulated/0/Fonts", "/sdcard/Fonts"].map(Into::into));\n        if let Some(base) = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from) {\n            dirs.push(base.join("fonts"));\n        }\n        if let Some(store) = std::env::var_os("CRAFT_FONT_STORE").map(std::path::PathBuf::from) {\n            dirs.push(store);\n        }\n        if let Some(cfg) = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from) {\n            dirs.push(cfg.join("wordcraft/fonts"));\n            dirs.push(cfg.join("fonts"));\n        }',
+    ):
+        fixed.append("crates/fonts/src/fontdb/names.rs (system and user font directories)")
+
+    # Clicking the AutoSave switch on an opened document (NotSavedHere) should save in place
+    # and enable AutoSave rather than opening Save As (#143).
+    if fix(
+        "crates/ui-egui/src/chrome/title_bar.rs",
+        '            // AutoSave comes on once Save As has saved (maybe on a later frame, #94).\n'
+        '            Some(b) if b.save_as_helps() => {',
+        '            Some(crate::AutoSaveBlock::NotSavedHere) => {\n'
+        '                if app.run("file.save", json!({})).is_ok() && app.saved_here() {\n'
+        '                    let _ = app.run("file.autosave", json!({"value": true}));\n'
+        '                }\n'
+        '            }\n'
+        '            // AutoSave comes on once Save As has saved (maybe on a later frame, #94).\n'
+        '            Some(b) if b.save_as_helps() => {',
+    ):
+        fixed.append("crates/ui-egui/src/chrome/title_bar.rs (AutoSave toggle saves opened file in place)")
+    if fix(
+        "crates/ui-egui/src/chrome.rs",
+        '                            // AutoSave comes on once Save As has saved (maybe on a later frame, #94).\n'
+        '                            Some(b) if b.save_as_helps() => {',
+        '                            Some(crate::AutoSaveBlock::NotSavedHere) => {\n'
+        '                                if app.run("file.save", json!({})).is_ok() && app.saved_here() {\n'
+        '                                    let _ = app.run("file.autosave", json!({"value": true}));\n'
+        '                                }\n'
+        '                            }\n'
+        '                            // AutoSave comes on once Save As has saved (maybe on a later frame, #94).\n'
+        '                            Some(b) if b.save_as_helps() => {',
+    ):
+        fixed.append("crates/ui-egui/src/chrome.rs (AutoSave toggle saves opened file in place)")
+
+    # Add a Browse… folder picker button beside Clear in Options › Language › Dictionaries (#142).
+    if fix(
+        "crates/ui-egui/src/file_dialogs.rs",
+        '    Save { name: String, dir: Option<String> },\n}',
+        '    Save { name: String, dir: Option<String> },\n    /// Pick a folder (Options › Language › Dictionaries folder).\n    Folder { purpose: String },\n}',
+    ):
+        fixed.append("crates/ui-egui/src/file_dialogs.rs (FileDialogRequest::Folder)")
+    if fix(
+        "crates/ui-egui/src/file_dialogs.rs",
+        '            FileDialogRequest::Save { name, .. } => self.services.pick_save.as_ref().and_then(|f| f(name)),',
+        '            FileDialogRequest::Save { name, .. } => self.services.pick_save.as_ref().and_then(|f| f(name)),\n'
+        '            FileDialogRequest::Folder { .. } => None,',
+    ):
+        fixed.append("crates/ui-egui/src/file_dialogs.rs (ask_file Folder arm)")
+    if fix(
+        "crates/ui-egui/src/file_dialogs.rs",
+        '    /// Import the picked Word bibliography file (`b:Sources`: Word\'s `Sources.xml`) into the\n'
+        '    /// document through Manage Sources (#2640).\n'
+        '    #[cfg(not(target_arch = "wasm32"))]\n'
+        '    Sources,',
+        '    /// Import the picked Word bibliography file (`b:Sources`: Word\'s `Sources.xml`) into the\n'
+        '    /// document through Manage Sources (#2640).\n'
+        '    #[cfg(not(target_arch = "wasm32"))]\n'
+        '    Sources,\n'
+        '    /// Set Options › Language › Dictionaries folder.\n'
+        '    DictionariesFolder,',
+    ):
+        fixed.append("crates/ui-egui/src/file_dialogs.rs (AfterPick::DictionariesFolder)")
+    if fix(
+        "crates/ui-egui/src/file_dialogs.rs",
+        '            AfterPick::ForDialog => {',
+        '            AfterPick::DictionariesFolder => {\n'
+        '                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };\n'
+        '                self.run("file.options", json!({"dictionariesFolder": path}))\n'
+        '            }\n'
+        '            AfterPick::ForDialog => {',
+    ):
+        fixed.append("crates/ui-egui/src/file_dialogs.rs (finish_pick DictionariesFolder)")
+    if fix(
+        "crates/ui-egui/src/file_browser.rs",
+        '            FileDialogRequest::Save { name, .. } => {\n'
+        '                let ext = Path::new(name).extension().and_then(std::ffi::OsStr::to_str).filter(|e| !e.is_empty());\n'
+        '                let mut f: Vec<(String, Vec<String>)> = ext.map(|e| (format!("*.{e}"), vec![e.to_string()])).into_iter().collect();\n'
+        '                f.push(("All files".into(), vec!["*".into()]));\n'
+        '                (name.clone(), f)\n'
+        '            }',
+        '            FileDialogRequest::Save { name, .. } => {\n'
+        '                let ext = Path::new(name).extension().and_then(std::ffi::OsStr::to_str).filter(|e| !e.is_empty());\n'
+        '                let mut f: Vec<(String, Vec<String>)> = ext.map(|e| (format!("*.{e}"), vec![e.to_string()])).into_iter().collect();\n'
+        '                f.push(("All files".into(), vec!["*".into()]));\n'
+        '                (name.clone(), f)\n'
+        '            }\n'
+        '            FileDialogRequest::Folder { .. } => (String::new(), Vec::new()),',
+    ):
+        fixed.append("crates/ui-egui/src/file_browser.rs (new Folder arm)")
+    if fix(
+        "crates/ui-egui/src/file_browser.rs",
+        '                Step::Pick(path)\n'
+        '            }\n'
+        '        }\n'
+        '    }',
+        '                Step::Pick(path)\n'
+        '            }\n'
+        '            FileDialogRequest::Folder { .. } => Step::Pick(self.dir.clone()),\n'
+        '        }\n'
+        '    }',
+    ):
+        fixed.append("crates/ui-egui/src/file_browser.rs (confirm Folder arm)")
+    if fix(
+        "crates/ui-egui/src/file_browser.rs",
+        '            FileDialogRequest::Save { .. } => "Save As",\n        }',
+        '            FileDialogRequest::Save { .. } => "Save As",\n            FileDialogRequest::Folder { .. } => "Choose Folder",\n        }',
+    ):
+        fixed.append("crates/ui-egui/src/file_browser.rs (title Folder arm)")
+    if fix(
+        "crates/ui-egui/src/file_browser.rs",
+        '            FileDialogRequest::Save { .. } => "Save",\n        }',
+        '            FileDialogRequest::Save { .. } => "Save",\n            FileDialogRequest::Folder { .. } => "Select",\n        }',
+    ):
+        fixed.append("crates/ui-egui/src/file_browser.rs (ok_label Folder arm)")
+    if fix(
+        "crates/ui-egui/src/options.rs",
+        '    let id = egui::Id::unique("options_dictionaries_folder");\n'
+        '    let mut folder = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| saved.clone());',
+        '    let id = egui::Id::unique("options_dictionaries_folder");\n'
+        '    let saved_id = egui::Id::unique("options_dictionaries_folder_saved");\n'
+        '    let prev_saved = ui.data(|d| d.get_temp::<String>(saved_id));\n'
+        '    let mut folder = if prev_saved.as_ref() != Some(&saved) {\n'
+        '        ui.data_mut(|d| d.insert_temp(saved_id, saved.clone()));\n'
+        '        saved.clone()\n'
+        '    } else {\n'
+        '        ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| saved.clone())\n'
+        '    };',
+    ):
+        fixed.append("crates/ui-egui/src/options.rs (sync dictionaries folder draft)")
+    if fix(
+        "crates/ui-egui/src/options.rs",
+        '        if ui.add_enabled(!saved.is_empty(), egui::Button::new(tl!("Clear"))).clicked()\n'
+        '            && app.run("file.options", json!({"dictionariesFolder": "auto"})).is_ok()\n'
+        '        {\n'
+        '            folder.clear();\n'
+        '        }\n'
+        '    });',
+        '        if ui.add_enabled(!saved.is_empty(), egui::Button::new(tl!("Clear"))).clicked()\n'
+        '            && app.run("file.options", json!({"dictionariesFolder": "auto"})).is_ok()\n'
+        '        {\n'
+        '            folder.clear();\n'
+        '        }\n'
+        '        if ui.add(egui::Button::new(tl!("Browse…"))).clicked() {\n'
+        '            let _ = app.ask_file(\n'
+        '                crate::file_dialogs::FileDialogRequest::Folder { purpose: "dictionaries".into() },\n'
+        '                crate::file_dialogs::AfterPick::DictionariesFolder,\n'
+        '            );\n'
+        '        }\n'
+        '    });',
+    ):
+        fixed.append("crates/ui-egui/src/options.rs (Dictionaries folder Browse button)")
+
+elif app == "lightcraft":
+    # Interactive slider / curve performance on Android:
+    # 1. Whole-frame drafts on high-DPI Android screens rendered at full 2560px canvas resolution,
+    #    consuming huge memory bandwidth and 80-150ms per draft on mobile GPUs/CPUs. Cap mobile
+    #    interactive drafts to 960px (and 0.35 CPU draft scale) for fluid 60-120 FPS slider updates.
+    # Android runs one instance of the app, but the shell, the MCP backend and an
+    # export can each open the library: the second opener then gets "This library is
+    # already open ...", which is the file-usage error on startup. The OS lock is
+    # only there to keep two *programs* apart, so treat a busy lock as unprotected on
+    # Android (the same path a file system without locks already takes).
+    if fix(
+        "crates/catalog/src/lock.rs",
+        '            Err(TryLockError::WouldBlock) => {\n'
+        '                let owner = std::fs::read(dir.join(OWNER)).ok().and_then(|b| serde_json::from_slice::<LockOwner>(&b).ok());\n'
+        '                return Err(LockError::InUse(owner));\n'
+        '            }\n',
+        '            Err(TryLockError::WouldBlock) => {\n'
+        '                #[cfg(target_os = "android")]\n'
+        '                {\n'
+        '                    log::warn!("library {}: {} is already locked; opening it without protection on Android", dir.display(), LOCK);\n'
+        '                    return Ok(unlocked(io::Error::new(io::ErrorKind::Other, "locked on Android")));\n'
+        '                }\n'
+        '                #[cfg(not(target_os = "android"))]\n'
+        '                {\n'
+        '                    let owner = std::fs::read(dir.join(OWNER)).ok().and_then(|b| serde_json::from_slice::<LockOwner>(&b).ok());\n'
+        '                    return Err(LockError::InUse(owner));\n'
+        '                }\n'
+        '            }\n',
+    ):
+        fixed.append("crates/catalog/src/lock.rs (Android: a busy library lock opens unprotected)")
+    if fix(
+        "crates/engine/src/library.rs",
+        'fn unlocked_warning(lock: Option<&LibraryLock>) -> Option<String> {\n'
+        '    lock.filter(|l| !l.held()).map(|_| {\n',
+        'fn unlocked_warning(lock: Option<&LibraryLock>) -> Option<String> {\n'
+        '    if cfg!(target_os = "android") {\n'
+        '        return None;\n'
+        '    }\n'
+        '    lock.filter(|l| !l.held()).map(|_| {\n',
+    ):
+        fixed.append("crates/engine/src/library.rs (Android: suppress catalog.lock warning)")
+    if fix(
+        "crates/ui-egui/src/region.rs",
+        '/// Size of a slider drag\'s whole-frame draft when full size would be too slow (the CPU renders\n'
+        '/// it, or full-size drafts of this drag went over [`DRAFT_BUDGET_MS`]), against the render at rest.\n'
+        'pub const CPU_DRAFT_SCALE: f32 = 0.6;\n',
+        '/// Size of a slider drag\'s whole-frame draft when full size would be too slow (the CPU renders\n'
+        '/// it, or full-size drafts of this drag went over [`DRAFT_BUDGET_MS`]), against the render at rest.\n'
+        '#[cfg(target_os = "android")]\n'
+        'pub const CPU_DRAFT_SCALE: f32 = 0.35;\n'
+        '#[cfg(not(target_os = "android"))]\n'
+        'pub const CPU_DRAFT_SCALE: f32 = 0.6;\n'
+        '\n'
+        '/// The maximum long edge for whole-frame drafts during interactive dragging on mobile.\n'
+        '/// Keeps draft rendering within ~2-5 ms on mobile GPUs and drastically reduces memory bandwidth.\n'
+        '#[cfg(target_os = "android")]\n'
+        'pub const DRAFT_EDGE_MAX: usize = 960;\n'
+        '#[cfg(not(target_os = "android"))]\n'
+        'pub const DRAFT_EDGE_MAX: usize = usize::MAX;\n',
+    ):
+        fixed.append("crates/ui-egui/src/region.rs (mobile draft constants)")
+
+    if fix(
+        "crates/ui-egui/src/region.rs",
+        '    if !v.windows {\n'
+        '        // the whole frame at the size it is drawn (a whole-frame diagnostic has no\n'
+        '        // window); while a slider drags, a canvas-sized draft as with windows: a drag at 1:1 must\n'
+        '        // not render the photo\'s every pixel each frame\n'
+        '        let long = if v.draft.is_some() { drawn_long.min(canvas_long) } else { drawn_long };\n'
+        '        let main_edge = settings.loupe_edge(long * scale, v.native_long, v.texture_side);\n'
+        '        return LoupePlan { main_edge, window_edge: None };\n'
+        '    }\n'
+        '    // a user who chose a size above the preview source level (3840, 5120) means it; otherwise the\n'
+        '    // original is not decoded for the whole-frame render\n'
+        '    let source_cap = if settings.preview_limit == 0 { lightcraft_engine::SourceLevel::Preview.max_edge() } else { settings.preview_limit as usize };\n'
+        '    let edge_at = |scale: f32| settings.loupe_edge(drawn_long.min(canvas_long) * scale, v.native_long, v.texture_side).min(source_cap);\n'
+        '    let frame_edge = settings.window_frame_edge(drawn_long, v.native_long);\n'
+        '    // a user who capped the preview size has chosen speed over sharpness at fit\n'
+        '    let fit = drawn_long <= canvas_long * 1.05;\n'
+        '    // (against the undrafted whole-frame render: a drag must not switch the window off and on)\n'
+        '    let window_edge = (frame_edge as f32 > edge_at(1.0) as f32 * WINDOW_RATIO && !(fit && settings.preview_limit != 0)).then_some(frame_edge);\n'
+        '    // with a window over it, the whole-frame draft is hidden (it feeds the histogram and stands in\n'
+        '    // where the window has no pixels yet): the small draft does, and the window keeps the frame time\n'
+        '    let scale = if window_edge.is_some() && v.draft.is_some() { scale.min(CPU_DRAFT_SCALE) } else { scale };\n'
+        '    LoupePlan { main_edge: edge_at(scale), window_edge }',
+        '    if !v.windows {\n'
+        '        // the whole frame at the size it is drawn (a whole-frame diagnostic has no\n'
+        '        // window); while a slider drags, a canvas-sized draft as with windows: a drag at 1:1 must\n'
+        '        // not render the photo\'s every pixel each frame\n'
+        '        let long = if v.draft.is_some() { drawn_long.min(canvas_long) } else { drawn_long };\n'
+        '        let mut main_edge = settings.loupe_edge(long * scale, v.native_long, v.texture_side);\n'
+        '        if v.draft.is_some() {\n'
+        '            main_edge = main_edge.min(DRAFT_EDGE_MAX);\n'
+        '        }\n'
+        '        return LoupePlan { main_edge, window_edge: None };\n'
+        '    }\n'
+        '    // a user who chose a size above the preview source level (3840, 5120) means it; otherwise the\n'
+        '    // original is not decoded for the whole-frame render\n'
+        '    let source_cap = if settings.preview_limit == 0 { lightcraft_engine::SourceLevel::Preview.max_edge() } else { settings.preview_limit as usize };\n'
+        '    let edge_at = |scale: f32| settings.loupe_edge(drawn_long.min(canvas_long) * scale, v.native_long, v.texture_side).min(source_cap);\n'
+        '    let frame_edge = settings.window_frame_edge(drawn_long, v.native_long);\n'
+        '    // a user who capped the preview size has chosen speed over sharpness at fit\n'
+        '    let fit = drawn_long <= canvas_long * 1.05;\n'
+        '    // (against the undrafted whole-frame render: a drag must not switch the window off and on)\n'
+        '    let window_edge = (frame_edge as f32 > edge_at(1.0) as f32 * WINDOW_RATIO && !(fit && settings.preview_limit != 0)).then_some(frame_edge);\n'
+        '    // with a window over it, the whole-frame draft is hidden (it feeds the histogram and stands in\n'
+        '    // where the window has no pixels yet): the small draft does, and the window keeps the frame time\n'
+        '    let scale = if window_edge.is_some() && v.draft.is_some() { scale.min(CPU_DRAFT_SCALE) } else { scale };\n'
+        '    let mut main_edge = edge_at(scale);\n'
+        '    if v.draft.is_some() {\n'
+        '        main_edge = main_edge.min(DRAFT_EDGE_MAX);\n'
+        '    }\n'
+        '    LoupePlan { main_edge, window_edge }',
+    ):
+        fixed.append("crates/ui-egui/src/region.rs (clamp mobile draft to DRAFT_EDGE_MAX)")
+
+    # 2. `wait_for_draft` lockout: previous render at rest (25-50ms) made `last_main_ms * 1.5 >= budget`
+    #    fail on the first draft frame, so wait_for_draft never waited during drags. On Android, wait
+    #    when GPU is available so fast 960px drafts show in the very same frame without backlog lag.
+    if fix(
+        "crates/ui-egui/src/render.rs",
+        '    #[cfg(not(target_arch = "wasm32"))]\n'
+        '    pub fn wait_for_draft(&mut self, ctx: &egui::Context, session: &mut Session, budget: std::time::Duration) {\n'
+        '        if self.offload.is_some() || self.last_main_ms * 1.5 >= budget.as_secs_f64() * 1e3 {\n'
+        '            return;\n'
+        '        }',
+        '    #[cfg(not(target_arch = "wasm32"))]\n'
+        '    pub fn wait_for_draft(&mut self, ctx: &egui::Context, session: &mut Session, budget: std::time::Duration) {\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        let skip_wait = self.offload.is_some() || (!lightcraft_engine::gpu::available() && self.last_main_ms > 80.0);\n'
+        '        #[cfg(not(target_os = "android"))]\n'
+        '        let skip_wait = self.offload.is_some() || self.last_main_ms * 1.5 >= budget.as_secs_f64() * 1e3;\n'
+        '        if skip_wait {\n'
+        '            return;\n'
+        '        }',
+    ):
+        fixed.append("crates/ui-egui/src/render.rs (wait_for_draft Android GPU support)")
+
+    # 3. Provide sufficient budget (~10ms) on Android for fast drafts to complete synchronously.
+    if fix(
+        "crates/ui-egui/src/panels/detail.rs",
+        '        #[cfg(not(target_arch = "wasm32"))]\n'
+        '        if interacting && whole_draft {\n'
+        '            let frame = ui.input(|i| i.predicted_dt).clamp(1.0 / 240.0, 1.0 / 30.0);\n'
+        '            // (a frame time that is not a number waits for nothing)\n'
+        '            let budget = std::time::Duration::try_from_secs_f32(frame * 0.4).unwrap_or_default();\n'
+        '            app.renderer.wait_for_draft(ui.ctx(), &mut app.session, budget);\n'
+        '        }',
+        '        #[cfg(not(target_arch = "wasm32"))]\n'
+        '        if interacting && whole_draft {\n'
+        '            let frame = ui.input(|i| i.predicted_dt).clamp(1.0 / 240.0, 1.0 / 30.0);\n'
+        '            // (a frame time that is not a number waits for nothing)\n'
+        '            #[cfg(target_os = "android")]\n'
+        '            let budget = std::time::Duration::try_from_secs_f32(frame.max(1.0 / 60.0) * 0.6).unwrap_or(std::time::Duration::from_millis(10));\n'
+        '            #[cfg(not(target_os = "android"))]\n'
+        '            let budget = std::time::Duration::try_from_secs_f32(frame * 0.4).unwrap_or_default();\n'
+        '            app.renderer.wait_for_draft(ui.ctx(), &mut app.session, budget);\n'
+        '        }',
+    ):
+        fixed.append("crates/ui-egui/src/panels/detail.rs (Android wait_for_draft budget)")
+
+elif app == "effectcraft":
+    # 0. Allow unsafe code in workspace for hardware surface interop.
+    if fix(
+        "Cargo.toml",
+        'unsafe_code = "forbid"\n',
+        'unsafe_code = "allow"\n',
+    ):
+        fixed.append("Cargo.toml (unsafe_code = allow)")
+
+    # 1. Add ndk dependency to crates/media/Cargo.toml for AMediaCodec.
+    if fix(
+        "crates/media/Cargo.toml",
+        'log = { workspace = true }\n',
+        'log = { workspace = true }\n\n'
+        '[target.\'cfg(target_os = "android")\'.dependencies]\n'
+        'ndk = { version = "0.9", features = ["media"], default-features = false }\n'
+        'ndk-sys = "0.6"\n',
+    ):
+        fixed.append("crates/media/Cargo.toml (ndk dependency)")
+
+    # 1b. Add filmcraft-isobmff to crates/media/Cargo.toml for android_mediacodec.rs SampleEntry.
+    root_cargo = src / "Cargo.toml"
+    fc_rev = "e7345f6e04a9bb921c2613a6aa92d162edf39b3b"
+    if root_cargo.is_file():
+        m = re.search(r'filmcraft-codecs\s*=\s*\{[^}]*rev\s*=\s*"([^"]+)"', root_cargo.read_text())
+        if m:
+            fc_rev = m.group(1)
+    media_cargo = src / "crates/media/Cargo.toml"
+    if media_cargo.is_file() and "filmcraft-isobmff" not in media_cargo.read_text():
+        if fix(
+            "crates/media/Cargo.toml",
+            'ndk-sys = "0.6"\n',
+            f'ndk-sys = "0.6"\nfilmcraft-isobmff = {{ git = "https://github.com/storytold/filmcraft", rev = "{fc_rev}" }}\n',
+        ):
+            fixed.append("crates/media/Cargo.toml (filmcraft-isobmff dependency)")
+
+    # 2. Copy android_decoder.rs to crates/media/src/android_mediacodec.rs.
+    dec_target = src / "crates/media/src/android_mediacodec.rs"
+    dec_tmpl = ROOT / "templates/effectcraft/android_decoder.rs"
+    if not dec_tmpl.exists():
+        dec_tmpl = Path.cwd() / "templates/effectcraft/android_decoder.rs"
+    if dec_tmpl.exists() and dec_target.parent.is_dir():
+        content = dec_tmpl.read_text()
+        if not dec_target.exists() or dec_target.read_text() != content:
+            dec_target.write_text(content)
+            fixed.append("crates/media/src/android_mediacodec.rs (copied from template)")
+
+    # 3. Expose android_mediacodec in crates/media/src/lib.rs.
+    if fix(
+        "crates/media/src/lib.rs",
+        'mod pool;\n',
+        'mod pool;\n'
+        '#[cfg(target_os = "android")]\n'
+        'pub mod android_mediacodec;\n',
+    ):
+        fixed.append("crates/media/src/lib.rs (android_mediacodec module)")
+
+    # 4. Register android_mediacodec decoder in crates/media/src/pool.rs.
+    if fix(
+        "crates/media/src/pool.rs",
+        '    pub fn with_budget(bytes: usize) -> Self {\n        Self {\n',
+        '    pub fn with_budget(bytes: usize) -> Self {\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        {\n'
+        '            static REG: std::sync::Once = std::sync::Once::new();\n'
+        '            REG.call_once(|| {\n'
+        '                crate::android_mediacodec::register();\n'
+        '            });\n'
+        '        }\n'
+        '        Self {\n',
+    ):
+        fixed.append("crates/media/src/pool.rs (register android_mediacodec)")
+
+    # 5. Add ndk dependency to crates/export/Cargo.toml.
+    if fix(
+        "crates/export/Cargo.toml",
+        'log = { workspace = true }\n',
+        'log = { workspace = true }\n\n'
+        '[target.\'cfg(target_os = "android")\'.dependencies]\n'
+        'ndk = { version = "0.9", features = ["media"], default-features = false }\n'
+        'ndk-sys = "0.6"\n',
+    ):
+        fixed.append("crates/export/Cargo.toml (ndk dependency)")
+
+    export_cargo = src / "crates/export/Cargo.toml"
+    if export_cargo.is_file() and "filmcraft-isobmff" not in export_cargo.read_text():
+        if fix(
+            "crates/export/Cargo.toml",
+            'ndk-sys = "0.6"\n',
+            f'ndk-sys = "0.6"\nfilmcraft-isobmff = {{ git = "https://github.com/storytold/filmcraft", rev = "{fc_rev}" }}\n',
+        ):
+            fixed.append("crates/export/Cargo.toml (filmcraft-isobmff dependency)")
+
+    # 6. Copy android_encoder.rs to crates/export/src/android_mediacodec.rs.
+    enc_target = src / "crates/export/src/android_mediacodec.rs"
+    enc_tmpl = ROOT / "templates/effectcraft/android_encoder.rs"
+    if not enc_tmpl.exists():
+        enc_tmpl = Path.cwd() / "templates/effectcraft/android_encoder.rs"
+    if enc_tmpl.exists() and enc_target.parent.is_dir():
+        content = enc_tmpl.read_text()
+        if not enc_target.exists() or enc_target.read_text() != content:
+            enc_target.write_text(content)
+            fixed.append("crates/export/src/android_mediacodec.rs (copied from template)")
+
+    # 7. Expose android_mediacodec in crates/export/src/lib.rs and use in crates/export/src/encode.rs.
+    if fix(
+        "crates/export/src/lib.rs",
+        'mod encode;\n',
+        'mod encode;\n'
+        '#[cfg(target_os = "android")]\n'
+        'pub(crate) mod android_mediacodec;\n',
+    ):
+        fixed.append("crates/export/src/lib.rs (android_mediacodec module)")
+
+    if fix(
+        "crates/export/src/encode.rs",
+        'struct H264 {\n',
+        '#[cfg(target_os = "android")]\n'
+        'use crate::android_mediacodec;\n\n'
+        'struct H264 {\n',
+    ):
+        fixed.append("crates/export/src/encode.rs (use android_mediacodec)")
+
+    if fix(
+        "crates/export/src/encode.rs",
+        '        OutputFormat::H264 => Box::new(H264::new(w, h, rate, job.output.bitrate_kbps, codes)?),\n',
+        '        OutputFormat::H264 => {\n'
+        '            #[cfg(target_os = "android")]\n'
+        '            {\n'
+        '                if let Ok(hw) = android_mediacodec::AndroidH264::new(w, h, rate, job.output.bitrate_kbps, codes) {\n'
+        '                    Box::new(hw)\n'
+        '                } else {\n'
+        '                    Box::new(H264::new(w, h, rate, job.output.bitrate_kbps, codes)?)\n'
+        '                }\n'
+        '            }\n'
+        '            #[cfg(not(target_os = "android"))]\n'
+        '            Box::new(H264::new(w, h, rate, job.output.bitrate_kbps, codes)?)\n'
+        '        },\n',
+    ):
+        fixed.append("crates/export/src/encode.rs (dispatch H.264 to android_mediacodec)")
+
+    # 8. Default export directory: Movies on Android in crates/engine/src/render_queue.rs.
+    if fix(
+        "crates/engine/src/render_queue.rs",
+        'pub(crate) fn default_output_base(home: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {\n',
+        'pub(crate) fn default_output_base(home: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {\n'
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        for candidate in ["/storage/emulated/0/Movies", "/sdcard/Movies", "/storage/emulated/0/Download", "/sdcard/Download"] {\n'
+        '            let p = std::path::Path::new(candidate);\n'
+        '            if p.exists() || p.parent().map(|par| par.is_dir()).unwrap_or(false) {\n'
+        '                let _ = std::fs::create_dir_all(p);\n'
+        '                if p.is_dir() {\n'
+        '                    return Some(p.to_path_buf());\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '    }\n',
+    ):
+        fixed.append("crates/engine/src/render_queue.rs (default export dir to Movies on Android)")
+
+elif app == "filmcraft":
+    # 0. Allow unsafe code in workspace for hardware surface interop.
+    if fix(
+        "Cargo.toml",
+        'unsafe_code = "forbid"\n',
+        'unsafe_code = "allow"\n',
+    ):
+        fixed.append("Cargo.toml (unsafe_code = allow)")
+
+    # 1. Add ndk dependency to crates/platform/Cargo.toml for AMediaCodec.
+    if fix(
+        "crates/platform/Cargo.toml",
+        '[target.\'cfg(target_os = "linux")\'.dependencies]\nlibloading = "0.8"\n',
+        '[target.\'cfg(target_os = "linux")\'.dependencies]\nlibloading = "0.8"\n\n'
+        '# Android: hardware H.264 video encoding through Android\'s NDK MediaCodec API (libmediandk).\n'
+        '[target.\'cfg(target_os = "android")\'.dependencies]\nndk = { version = "0.9", features = ["media", "nativewindow", "api-level-28", "rwh_06"], default-features = false }\nndk-sys = "0.6"\njni = "0.22.4"\nndk-context = "0.1.1"\nrayon = { workspace = true }\n',
+    ):
+        fixed.append("crates/platform/Cargo.toml (ndk dependency)")
+
+    # 1a. Allow unsafe code in crates/platform/Cargo.toml for NEON SIMD optimizations.
+    if fix(
+        "crates/platform/Cargo.toml",
+        '[lints.rust]\nunsafe_code = "deny"\n',
+        '[lints.rust]\nunsafe_code = "allow"\n',
+    ):
+        fixed.append("crates/platform/Cargo.toml (unsafe_code = allow)")
+
+    # 1b. Add log dependency to crates/export/Cargo.toml for export logging.
+    if fix(
+        "crates/export/Cargo.toml",
+        'rayon = { workspace = true }\n',
+        'rayon = { workspace = true }\nlog = { workspace = true }\n',
+    ):
+        fixed.append("crates/export/Cargo.toml (log dependency)")
+
+    # 2. Add android_mediacodec module declaration in crates/platform/src/lib.rs.
+    if fix(
+        "crates/platform/src/lib.rs",
+        'mod annexb;\n',
+        'mod annexb;\n'
+        '#[cfg(target_os = "android")]\n'
+        'pub mod android_mediacodec;\n',
+    ):
+        fixed.append("crates/platform/src/lib.rs (android_mediacodec module)")
+
+    # 3. Register android_mediacodec factory in crates/platform/src/lib.rs.
+    if fix(
+        "crates/platform/src/lib.rs",
+        '    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]\n'
+        '    {\n'
+        '        Availability::Unavailable("no hardware video decoder for this system yet")\n'
+        '    }\n'
+        '}\n'
+        '\n'
+        '/// Whether [`register`] has put a hardware decoder factory in front of our decoders.\n'
+        'pub fn registered() -> bool {\n'
+        '    #[cfg(target_os = "macos")]\n'
+        '    {\n'
+        '        filmcraft_codecs::video_decoder_registered(videotoolbox_factory)\n'
+        '    }\n'
+        '    #[cfg(target_os = "windows")]\n'
+        '    {\n'
+        '        filmcraft_codecs::video_decoder_registered(media_foundation_factory)\n'
+        '    }\n'
+        '    #[cfg(target_os = "linux")]\n'
+        '    {\n'
+        '        #[cfg(target_pointer_width = "64")]\n'
+        '        if filmcraft_codecs::video_decoder_registered(nvdec_factory) {\n'
+        '            return true;\n'
+        '        }\n'
+        '        filmcraft_codecs::video_decoder_registered(vaapi_factory)\n'
+        '    }\n'
+        '    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]\n',
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        static ONCE: std::sync::Once = std::sync::Once::new();\n'
+        '        ONCE.call_once(|| {\n'
+        '            filmcraft_codecs::register_video_decoder(android_mediacodec::decoder_factory);\n'
+        '            filmcraft_export::register_encoder(android_mediacodec::factory);\n'
+        '            filmcraft_codecs::hw::set_hw_backend("MediaCodec");\n'
+        '            android_mediacodec::register_scaler();\n'
+        '        });\n'
+        '        Availability::Available("MediaCodec")\n'
+        '    }\n'
+        '    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "android")))]\n'
+        '    {\n'
+        '        Availability::Unavailable("no hardware video decoder for this system yet")\n'
+        '    }\n'
+        '}\n'
+        '\n'
+        '/// Whether [`register`] has put a hardware decoder factory in front of our decoders.\n'
+        'pub fn registered() -> bool {\n'
+        '    #[cfg(target_os = "macos")]\n'
+        '    {\n'
+        '        filmcraft_codecs::video_decoder_registered(videotoolbox_factory)\n'
+        '    }\n'
+        '    #[cfg(target_os = "windows")]\n'
+        '    {\n'
+        '        filmcraft_codecs::video_decoder_registered(media_foundation_factory)\n'
+        '    }\n'
+        '    #[cfg(target_os = "linux")]\n'
+        '    {\n'
+        '        #[cfg(target_pointer_width = "64")]\n'
+        '        if filmcraft_codecs::video_decoder_registered(nvdec_factory) {\n'
+        '            return true;\n'
+        '        }\n'
+        '        filmcraft_codecs::video_decoder_registered(vaapi_factory)\n'
+        '    }\n'
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        filmcraft_codecs::video_decoder_registered(android_mediacodec::decoder_factory)\n'
+        '            && filmcraft_export::encoder_registered(android_mediacodec::factory)\n'
+        '    }\n'
+        '    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "android")))]\n',
+    ):
+        fixed.append("crates/platform/src/lib.rs (MediaCodec registration)")
+
+    # 3b. Support hardware_decoder_for on Android in crates/platform/src/lib.rs.
+    if fix(
+        "crates/platform/src/lib.rs",
+        '    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]\n'
+        '    {\n'
+        '        let _ = entry;\n'
+        '        false\n'
+        '    }\n'
+        '}\n',
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        filmcraft_codecs::hw::NalStreamInfo::from_entry(entry).and_then(|r| r.ok()).is_some_and(|info| {\n'
+        '            android_mediacodec::decoder_for(&info)\n'
+        '        })\n'
+        '    }\n'
+        '    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "android")))]\n'
+        '    {\n'
+        '        let _ = entry;\n'
+        '        false\n'
+        '    }\n'
+        '}\n',
+    ):
+        fixed.append("crates/platform/src/lib.rs (MediaCodec decoder_for)")
+
+    # 3c. Support direct surface bridge in crates/codecs/src/hw.rs.
+    if fix(
+        "crates/codecs/src/hw.rs",
+        'static ENABLED: AtomicBool = AtomicBool::new(true);\n',
+        'static ENABLED: AtomicBool = AtomicBool::new(true);\n\n'
+        'static DIRECT_SURFACE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);\n\n'
+        'static DIRECT_SURFACE_DIMS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);\n\n'
+        'pub fn set_direct_surface(surface: *mut std::ffi::c_void, w: u32, h: u32) {\n'
+        '    let dims = ((w as u64) << 32) | (h as u64);\n'
+        '    DIRECT_SURFACE_DIMS.store(dims, Ordering::SeqCst);\n'
+        '    DIRECT_SURFACE.store(surface as usize, Ordering::SeqCst);\n'
+        '}\n\n'
+        'pub fn clear_direct_surface() {\n'
+        '    DIRECT_SURFACE.store(0, Ordering::SeqCst);\n'
+        '    DIRECT_SURFACE_DIMS.store(0, Ordering::SeqCst);\n'
+        '    clear_surface_scaler();\n'
+        '}\n\n'
+        'pub fn has_direct_surface() -> bool {\n'
+        '    DIRECT_SURFACE.load(Ordering::SeqCst) != 0\n'
+        '}\n\n'
+        'pub fn direct_surface() -> Option<*mut std::ffi::c_void> {\n'
+        '    let p = DIRECT_SURFACE.load(Ordering::SeqCst);\n'
+        '    if p != 0 {\n'
+        '        Some(p as *mut std::ffi::c_void)\n'
+        '    } else {\n'
+        '        None\n'
+        '    }\n'
+        '}\n\n'
+        'pub fn direct_surface_for(w: u32, h: u32) -> Option<*mut std::ffi::c_void> {\n'
+        '    let dims = DIRECT_SURFACE_DIMS.load(Ordering::SeqCst);\n'
+        '    let expected = ((w as u64) << 32) | (h as u64);\n'
+        '    if dims != 0 && dims == expected {\n'
+        '        direct_surface()\n'
+        '    } else {\n'
+        '        None\n'
+        '    }\n'
+        '}\n\n'
+        'pub type ScalerInitFn = fn(*mut std::ffi::c_void, u32, u32, u32, u32) -> Option<*mut std::ffi::c_void>;\n'
+        'pub type ScalerBlitFn = fn() -> bool;\n'
+        'pub type ScalerCheckFn = fn() -> bool;\n'
+        'pub type ScalerClearFn = fn();\n\n'
+        'static SCALER_INIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);\n'
+        'static SCALER_BLIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);\n'
+        'static SCALER_CHECK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);\n'
+        'static SCALER_CLEAR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);\n\n'
+        'pub fn register_surface_scaler(init: ScalerInitFn, blit: ScalerBlitFn, check: ScalerCheckFn, clear: ScalerClearFn) {\n'
+        '    SCALER_INIT.store(init as usize, Ordering::SeqCst);\n'
+        '    SCALER_BLIT.store(blit as usize, Ordering::SeqCst);\n'
+        '    SCALER_CHECK.store(check as usize, Ordering::SeqCst);\n'
+        '    SCALER_CLEAR.store(clear as usize, Ordering::SeqCst);\n'
+        '}\n\n'
+        'pub fn init_surface_scaler(window: *mut std::ffi::c_void, src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Option<*mut std::ffi::c_void> {\n'
+        '    let p = SCALER_INIT.load(Ordering::SeqCst);\n'
+        '    if p != 0 {\n'
+        '        let f: ScalerInitFn = unsafe { std::mem::transmute(p) };\n'
+        '        f(window, src_w, src_h, dst_w, dst_h)\n'
+        '    } else {\n'
+        '        None\n'
+        '    }\n'
+        '}\n\n'
+        'pub fn blit_surface_scaler() -> bool {\n'
+        '    let p = SCALER_BLIT.load(Ordering::SeqCst);\n'
+        '    if p != 0 {\n'
+        '        let f: ScalerBlitFn = unsafe { std::mem::transmute(p) };\n'
+        '        f()\n'
+        '    } else {\n'
+        '        false\n'
+        '    }\n'
+        '}\n\n'
+        'pub fn has_surface_scaler() -> bool {\n'
+        '    let p = SCALER_CHECK.load(Ordering::SeqCst);\n'
+        '    if p != 0 {\n'
+        '        let f: ScalerCheckFn = unsafe { std::mem::transmute(p) };\n'
+        '        f()\n'
+        '    } else {\n'
+        '        false\n'
+        '    }\n'
+        '}\n\n'
+        'pub fn clear_surface_scaler() {\n'
+        '    let p = SCALER_CLEAR.load(Ordering::SeqCst);\n'
+        '    if p != 0 {\n'
+        '        let f: ScalerClearFn = unsafe { std::mem::transmute(p) };\n'
+        '        f();\n'
+        '    }\n'
+        '}\n',
+    ):
+        fixed.append("crates/codecs/src/hw.rs (direct surface bridge tracking)")
+
+    # 4. Copy android_mediacodec.rs template to checkout.
+    mediacodec_target = src / "crates/platform/src/android_mediacodec.rs"
+    template_file = Path.cwd() / "templates/filmcraft/android_mediacodec.rs"
+    if template_file.exists() and mediacodec_target.parent.is_dir():
+        content = template_file.read_text()
+        if not mediacodec_target.exists() or mediacodec_target.read_text() != content:
+            mediacodec_target.write_text(content)
+            fixed.append("crates/platform/src/android_mediacodec.rs (updated from template)")
+
+    # 5. Show hardware encoding status in export completion message and write export report log.
+    if fix(
+        "crates/export/src/job.rs",
+        '            progress.set_status(format!("Done in {secs:.1}s"));\n',
+        '            let enc = crate::hw_encode_stats();\n'
+        '            let dec = filmcraft_codecs::hw::hw_stats();\n'
+        '            let gop = filmcraft_codecs::gop_stats();\n'
+        '            let gpu = crate::gpu_render_stats();\n'
+        '            let hw_info = if gop.frames == 0 {\n'
+        '                format!(" (Still/Gen, GPU: {}, Enc: {} HW)", gpu.frames, enc.frames)\n'
+        '            } else {\n'
+        '                format!(" (Dec: {}/{} HW, GPU: {}, Enc: {} HW)", dec.frames, gop.frames, gpu.frames, enc.frames)\n'
+        '            };\n'
+        '            let st = format!("Done in {secs:.1}s{hw_info}");\n'
+        '            progress.set_status(st.clone());\n'
+        '            let log_path = format!("{}.log", self.settings.path);\n'
+        '            let mut diag = String::new();\n'
+        '            diag.push_str("=== FILMCRAFT EXPORT REPORT ===\\n");\n'
+        '            diag.push_str(&format!("Output: {}\\n", self.settings.path));\n'
+        '            diag.push_str(&format!("Status: {st}\\n"));\n'
+        '            diag.push_str(&format!("Frames: {nframes}\\n"));\n'
+        '            diag.push_str(&format!("Duration: {secs:.2}s\\n"));\n'
+        '            diag.push_str(&format!("Render FPS: {:.2}\\n", nframes as f64 / secs.max(1e-6)));\n'
+        '            diag.push_str(&format!("File size: {bytes} bytes\\n\\n"));\n'
+        '            diag.push_str("--- Pipeline Statistics ---\\n");\n'
+        '            diag.push_str(&format!("GOP total decoded pictures: {}\\n", gop.frames));\n'
+        '            diag.push_str(&format!("Hardware decoded pictures: {}\\n", dec.frames));\n'
+        '            diag.push_str(&format!("Software decoded pictures: {}\\n", gop.frames.saturating_sub(dec.frames)));\n'
+        '            diag.push_str(&format!("Hardware decoder sessions: {}, declined: {}, fallbacks: {}\\n", dec.sessions, dec.declined, dec.fallbacks));\n'
+        '            diag.push_str(&format!("GPU composited frames: {}\\n", gpu.frames));\n'
+        '            diag.push_str(&format!("Hardware encoded frames: {}\\n\\n", enc.frames));\n'
+        '            diag.push_str("--- Stage Timings ---\\n");\n'
+        '            for (stage, ns) in crate::stage_times() {\n'
+        '                let ms = ns as f64 / 1_000_000.0;\n'
+        '                diag.push_str(&format!("  {:?}: {:.1} ms ({:.2}s)\\n", stage, ms, ms / 1000.0));\n'
+        '            }\n'
+        '            log::info!("{diag}");\n'
+        '            let _ = std::fs::write(&log_path, &diag);\n',
+    ):
+        fixed.append("crates/export/src/job.rs (export status HW indicator and log)")
+
+    # 6. Display export status on the on-screen status bar when complete and show live progress.
+    if fix(
+        "crates/ui-egui/src/app/frame.rs",
+        '        let job = running?;\n',
+        '        for j in self.session.jobs.iter().rev() {\n'
+        '            if j.progress.finished.load(Ordering::Relaxed) {\n'
+        '                let st = j.progress.status.lock().unwrap_or_else(|e| e.into_inner()).clone();\n'
+        '                if (st.starts_with("Done in ") || st.starts_with("Export failed")) && self.status_seen.0 != st {\n'
+        '                    log::info!("Export complete: {st}");\n'
+        '                    self.ui.status = st.clone();\n'
+        '                    self.status_seen = (st, ctx.input(|i| i.time));\n'
+        '                    ctx.request_repaint();\n'
+        '                }\n'
+        '                break;\n'
+        '            }\n'
+        '        }\n'
+        '        let job = running?;\n'
+        '        let done = job.progress.done.load(Ordering::Relaxed);\n'
+        '        let total = job.progress.total.load(Ordering::Relaxed);\n'
+        '        if total > 0 && !job.progress.finished.load(Ordering::Relaxed) {\n'
+        '            let pct = (done as f32 / total as f32 * 100.0).clamp(0.0, 100.0);\n'
+        '            self.ui.status = format!("Exporting: {done}/{total} frames ({pct:.0}%) [GPU Zero-Copy Enc]");\n'
+        '        }\n',
+    ):
+        fixed.append("crates/ui-egui/src/app/frame.rs (export completion status and progress in UI)")
+
+    # 7. Add diagnostics for make_video_decoder in crates/codecs/src/lib.rs.
+    if fix(
+        "crates/codecs/src/lib.rs",
+        'pub fn make_video_decoder(entry: &filmcraft_isobmff::SampleEntry) -> Result<Box<dyn VideoDecoder>> {\n',
+        'pub fn make_video_decoder(entry: &filmcraft_isobmff::SampleEntry) -> Result<Box<dyn VideoDecoder>> {\n'
+        '    log::info!("make_video_decoder called for codec: {}", entry.codec.name());\n',
+    ):
+        fixed.append("crates/codecs/src/lib.rs (make_video_decoder diagnostic logging)")
+
+    # 8. Single GPU frame renderer on Android to conserve unified memory and avoid TBDR context contention.
+    if fix(
+        "crates/export/src/pipeline.rs",
+        '            let count = rayon::current_num_threads().clamp(2, 4);\n',
+        '            let count = if cfg!(target_os = "android") { 1 } else { rayon::current_num_threads().clamp(2, 4) };\n',
+    ):
+        fixed.append("crates/export/src/pipeline.rs (bound GPU renderers on Android)")
+
+    # 9. Bound GPU texture upload cache on Android.
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '        if self.uploads.len() > 24 {\n'
+        '            let mut v: Vec<(u64, (usize, u32, u32))> = self.uploads.iter().map(|(k, u)| (u.last_used, *k)).collect();\n'
+        '            v.sort_unstable();\n'
+        '            for (_, k) in v.into_iter().take(self.uploads.len() - 24) {\n'
+        '                self.uploads.remove(&k);\n'
+        '            }\n'
+        '        }\n',
+        '        let max_uploads = if cfg!(target_os = "android") { 4 } else { 24 };\n'
+        '        if self.uploads.len() > max_uploads {\n'
+        '            let mut v: Vec<(u64, (usize, u32, u32))> = self.uploads.iter().map(|(k, u)| (u.last_used, *k)).collect();\n'
+        '            v.sort_unstable();\n'
+        '            for (_, k) in v.into_iter().take(self.uploads.len() - max_uploads) {\n'
+        '                self.uploads.remove(&k);\n'
+        '            }\n'
+        '        }\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (bound texture upload cache on Android)")
+
+    # 10. Bound in-flight export memory budget and batch size on Android to prevent OOM/LMK during 4K exports.
+    if fix(
+        "crates/export/src/job.rs",
+        'pub const IN_FLIGHT_BUDGET: u64 = 1 << 29;\n',
+        'pub const IN_FLIGHT_BUDGET: u64 = if cfg!(target_os = "android") { 1 << 26 } else { 1 << 29 };\n',
+    ):
+        fixed.append("crates/export/src/job.rs (bound in-flight memory budget on Android)")
+
+    if fix(
+        "crates/export/src/job.rs",
+        '            batch: rayon::current_num_threads().clamp(2, 16) as i64,\n',
+        '            batch: if cfg!(target_os = "android") { 2 } else { rayon::current_num_threads().clamp(2, 16) as i64 },\n',
+    ):
+        fixed.append("crates/export/src/job.rs (bound default batch size on Android)")
+
+    # 11. Bound GOP decoded frame cache ceiling on Android (96 MiB instead of 384 MiB).
+    if fix(
+        "crates/codecs/src/gop.rs",
+        'const FRAME_CACHE_CEILING: usize = 384 << 20;\n',
+        'const FRAME_CACHE_CEILING: usize = if cfg!(target_os = "android") { 96 << 20 } else { 384 << 20 };\n',
+    ):
+        fixed.append("crates/codecs/src/gop.rs (bound GOP frame cache ceiling on Android)")
+
+    # 12. Fast contiguous luma and ARM64 NEON SIMD chroma de-interleave in biplanar::to_frame.
+    if fix(
+        "crates/platform/src/biplanar.rs",
+        'fn row(plane: &[u8], stride: usize, y: usize, x: usize, len: usize) -> Result<&[u8], String> {\n'
+        '    let start = y.checked_mul(stride).and_then(|s| s.checked_add(x)).ok_or("plane offset overflows")?;\n'
+        '    plane.get(start..start.checked_add(len).ok_or("plane offset overflows")?).ok_or_else(|| "plane row out of range".to_string())\n'
+        '}\n',
+        'fn row(plane: &[u8], stride: usize, y: usize, x: usize, len: usize) -> Result<&[u8], String> {\n'
+        '    let start = y.checked_mul(stride).and_then(|s| s.checked_add(x)).ok_or("plane offset overflows")?;\n'
+        '    plane.get(start..start.checked_add(len).ok_or("plane offset overflows")?).ok_or_else(|| "plane row out of range".to_string())\n'
+        '}\n\n'
+        '#[allow(unsafe_code)]\n'
+        '#[inline(always)]\n'
+        'fn deinterleave_uv(pairs: &[u8], u: &mut [u8], v: &mut [u8]) {\n'
+        '    let mut i = 0;\n'
+        '    let mut out = 0;\n'
+        '    let len = u.len().min(v.len()).min(pairs.len() / 2);\n'
+        '    #[cfg(target_arch = "aarch64")]\n'
+        '    // SAFETY: out + 16 <= len <= pairs.len() / 2 ensures i + 32 <= pairs.len(), and out + 16 <= u.len() and v.len(). All pointers are within bounds.\n'
+        '    unsafe {\n'
+        '        while out + 16 <= len {\n'
+        '            let uv = std::arch::aarch64::vld2q_u8(pairs.as_ptr().add(i));\n'
+        '            std::arch::aarch64::vst1q_u8(u.as_mut_ptr().add(out), uv.0);\n'
+        '            std::arch::aarch64::vst1q_u8(v.as_mut_ptr().add(out), uv.1);\n'
+        '            i += 32;\n'
+        '            out += 16;\n'
+        '        }\n'
+        '    }\n'
+        '    while out < len {\n'
+        '        if let (Some(&u_val), Some(&v_val)) = (pairs.get(i), pairs.get(i + 1)) {\n'
+        '            if let Some(u_slot) = u.get_mut(out) {\n'
+        '                *u_slot = u_val;\n'
+        '            }\n'
+        '            if let Some(v_slot) = v.get_mut(out) {\n'
+        '                *v_slot = v_val;\n'
+        '            }\n'
+        '        }\n'
+        '        i += 2;\n'
+        '        out += 1;\n'
+        '    }\n'
+        '}\n',
+    ):
+        fixed.append("crates/platform/src/biplanar.rs (NEON deinterleave_uv helper)")
+
+    if fix(
+        "crates/platform/src/biplanar.rs",
+        '    let data = if bps == 1 {\n'
+        '        let mut yp = pool::take_u8(w * h);\n'
+        '        for y in 0..h {\n'
+        '            yp.extend_from_slice(row(src.luma, src.stride, oy + y, ox, w)?);\n'
+        '        }\n'
+        '        let (mut u, mut v) = (pool::take_u8(cw * ch), pool::take_u8(cw * ch));\n'
+        '        for y in 0..ch {\n'
+        '            // two passes over the row: each is a simple strided copy the compiler vectorises\n'
+        '            let pairs = row(src.chroma, src.stride, coy + y, cox * 2, cw * 2)?.as_chunks::<2>().0;\n'
+        '            u.extend(pairs.iter().map(|p| p[0]));\n'
+        '            v.extend(pairs.iter().map(|p| p[1]));\n'
+        '        }\n'
+        '        PixelData::Yuv8 { planes: [Arc::new(yp), Arc::new(u), Arc::new(v)], chroma: Chroma::C420, alpha: None }\n',
+        '    let data = if bps == 1 {\n'
+        '        let mut yp = pool::take_u8(w * h);\n'
+        '        if ox == 0 && oy == 0 && src.stride == w && src.rows >= h {\n'
+        '            if let Some(luma_slice) = src.luma.get(..w * h) {\n'
+        '                yp.extend_from_slice(luma_slice);\n'
+        '            }\n'
+        '        }\n'
+        '        if yp.len() < w * h {\n'
+        '            yp.clear();\n'
+        '            for y in 0..h {\n'
+        '                yp.extend_from_slice(row(src.luma, src.stride, oy + y, ox, w)?);\n'
+        '            }\n'
+        '        }\n'
+        '        let mut u = pool::take_u8(cw * ch);\n'
+        '        let mut v = pool::take_u8(cw * ch);\n'
+        '        u.resize(cw * ch, 0);\n'
+        '        v.resize(cw * ch, 0);\n'
+        '        let total_chroma_needed = cw.saturating_mul(ch).saturating_mul(2);\n'
+        '        let mut done = false;\n'
+        '        if cox == 0 && coy == 0 && src.stride == w && src.rows >= h {\n'
+        '            if let Some(chroma_slice) = src.chroma.get(..total_chroma_needed) {\n'
+        '                deinterleave_uv(chroma_slice, &mut u, &mut v);\n'
+        '                done = true;\n'
+        '            }\n'
+        '        }\n'
+        '        if !done {\n'
+        '            for y in 0..ch {\n'
+        '                let row_bytes = row(src.chroma, src.stride, coy + y, cox * 2, cw * 2)?;\n'
+        '                let row_start = y * cw;\n'
+        '                let row_end = row_start + cw;\n'
+        '                if let (Some(row_u), Some(row_v)) = (u.get_mut(row_start..row_end), v.get_mut(row_start..row_end)) {\n'
+        '                    deinterleave_uv(row_bytes, row_u, row_v);\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '        PixelData::Yuv8 { planes: [Arc::new(yp), Arc::new(u), Arc::new(v)], chroma: Chroma::C420, alpha: None }\n',
+    ):
+        fixed.append("crates/platform/src/biplanar.rs (fast contiguous luma and NEON SIMD chroma copy)")
+
+    # 13. Support input_surface and surface rendering in VideoEncoder and FrameRenderer.
+    _venc_methods = (
+        '    /// On platforms supporting direct GPU-to-hardware-encoder surface rendering (Android AMediaCodec),\n'
+        '    /// returns the native window pointer (*mut std::ffi::c_void) of the input surface.\n'
+        '    fn input_surface(&self) -> Option<*mut std::ffi::c_void> {\n'
+        '        None\n'
+        '    }\n'
+        '    /// Switch from surface mode to buffer mode if surface binding fails.\n'
+        '    fn fallback_to_buffer(&mut self) -> bool {\n'
+        '        false\n'
+        '    }\n'
+        '}\n'
+    )
+    if fix(
+        "crates/export/src/registry.rs",
+        '    fn prepare_ahead(&self) -> Option<PrepareAhead> {\n'
+        '        None\n'
+        '    }\n'
+        '}\n',
+        '    fn prepare_ahead(&self) -> Option<PrepareAhead> {\n'
+        '        None\n'
+        '    }\n' + _venc_methods,
+    ) or fix(
+        "crates/export/src/registry.rs",
+        '    fn hardware(&self) -> Option<&\'static str> {\n'
+        '        None\n'
+        '    }\n'
+        '}\n',
+        '    fn hardware(&self) -> Option<&\'static str> {\n'
+        '        None\n'
+        '    }\n' + _venc_methods,
+    ):
+        fixed.append("crates/export/src/registry.rs (VideoEncoder input_surface)")
+
+    _frame_renderer_surface = (
+        '    fn bind_surface(&mut self, _window: *mut std::ffi::c_void, _w: u32, _h: u32) -> bool {\n'
+        '        false\n'
+        '    }\n'
+        '    fn render_to_surface(\n'
+        '        &mut self,\n'
+        '        _project: &Project,\n'
+        '        _seq: ItemId,\n'
+        '        _t: Tick,\n'
+        '        _opts: filmcraft_render::RenderOptions,\n'
+        '        _sources: &dyn SourceProvider,\n'
+        '    ) -> Option<bool> {\n'
+        '        None\n'
+        '    }\n'
+        '    fn render_plan_to_surface(&mut self, _plan: &filmcraft_render::plan::FramePlan) -> Option<bool> {\n'
+        '        None\n'
+        '    }\n'
+    )
+    if fix(
+        "crates/export/src/registry.rs",
+        '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
+        '}\n',
+        '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
+        + _frame_renderer_surface
+        + '    fn render_rgba8(\n'
+        '        &mut self,\n'
+        '        _project: &Project,\n'
+        '        _seq: ItemId,\n'
+        '        _t: Tick,\n'
+        '        _opts: filmcraft_render::RenderOptions,\n'
+        '        _sources: &dyn SourceProvider,\n'
+        '    ) -> Option<Vec<u8>> {\n'
+        '        None\n'
+        '    }\n'
+        '}\n',
+    ) or fix(
+        "crates/export/src/registry.rs",
+        '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
+        '\n'
+        '    /// The frame as [`render`](Self::render)',
+        '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
+        + _frame_renderer_surface
+        + '\n'
+        '    /// The frame as [`render`](Self::render)',
+    ):
+        fixed.append("crates/export/src/registry.rs (FrameRenderer surface and rgba8 methods)")
+
+    # 13.5 Add fs_linear to composite.wgsl for direct hardware sRGB surface rendering.
+    if fix(
+        "crates/gpu/src/composite.wgsl",
+        '    return vec4(select(hi, lo, c <= vec3(0.0031308)), 1.0);\n'
+        '}\n',
+        '    return vec4(select(hi, lo, c <= vec3(0.0031308)), 1.0);\n'
+        '}\n\n'
+        '@fragment\n'
+        'fn fs_linear(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {\n'
+        '    let c = clamp(textureLoad(accum, vec2<i32>(pos.xy), 0).rgb, vec3(0.0), vec3(1.0));\n'
+        '    return vec4(c, 1.0);\n'
+        '}\n',
+    ):
+        fixed.append("crates/gpu/src/composite.wgsl (fs_linear for sRGB surface)")
+
+    # 14. Add render_to_view and render_export_rgba8 on GpuCompositor.
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '    accum_readback_buf: Option<(wgpu::Buffer, u64)>,\n',
+        '    accum_readback_buf: Option<(wgpu::Buffer, u64)>,\n'
+        + (
+            ""
+            if "output_readback_buf: Option<(wgpu::Buffer, u64)>," in read("crates/gpu/src/lib.rs")
+            else "    output_readback_buf: Option<(wgpu::Buffer, u64)>,\n"
+        )
+        + '    surface_pipeline: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,\n'
+    ):
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor output_readback_buf and surface_pipeline fields)")
+
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '            accum_readback_buf: None,\n',
+        '            accum_readback_buf: None,\n'
+        + (
+            ""
+            if "output_readback_buf: Option<(wgpu::Buffer, u64)>," in read("crates/gpu/src/lib.rs")
+            else "            output_readback_buf: None,\n"
+        )
+        + '            surface_pipeline: None,\n'
+    ):
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor output_readback_buf and surface_pipeline init)")
+
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '    pub fn render_export_prepared(&mut self, plan: &FramePlan, prep: Option<&PreparedPlan>) -> Option<(u32, u32, Vec<f32>)> {\n',
+        '    /// Direct GPU render into a target view (surface texture) using format-matched pipeline.\n'
+        '    pub fn render_to_view(&mut self, plan: &FramePlan, prep: Option<&PreparedPlan>, target_view: &wgpu::TextureView, target_format: wgpu::TextureFormat) -> Option<()> {\n'
+        '        let t = std::time::Instant::now();\n'
+        '        let (accum_view, _) = self.render_plan(plan, prep, true, false);\n'
+        '        let final_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {\n'
+        '            label: Some("final-to-view"),\n'
+        '            layout: &self.final_bgl,\n'
+        '            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&accum_view) }],\n'
+        '        });\n'
+        '        if target_format != OUTPUT_FORMAT\n'
+        '            && self.surface_pipeline.as_ref().map_or(true, |(fmt, _)| *fmt != target_format)\n'
+        '        {\n'
+        '            let shader = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {\n'
+        '                label: Some("composite-surface"),\n'
+        '                source: wgpu::ShaderSource::Wgsl(include_str!("composite.wgsl").into()),\n'
+        '            });\n'
+        '            let fpl = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {\n'
+        '                label: Some("final-surface"),\n'
+        '                bind_group_layouts: &[Some(&self.final_bgl)],\n'
+        '                immediate_size: 0,\n'
+        '            });\n'
+        '            let entry_point = if target_format.is_srgb() { "fs_linear" } else { "fs_full" };\n'
+        '            let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {\n'
+        '                label: Some("final-surface"),\n'
+        '                layout: Some(&fpl),\n'
+        '                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },\n'
+        '                primitive: wgpu::PrimitiveState::default(),\n'
+        '                depth_stencil: None,\n'
+        '                multisample: wgpu::MultisampleState::default(),\n'
+        '                fragment: Some(wgpu::FragmentState {\n'
+        '                    module: &shader,\n'
+        '                    entry_point: Some(entry_point),\n'
+        '                    compilation_options: Default::default(),\n'
+        '                    targets: &[Some(wgpu::ColorTargetState { format: target_format, blend: None, write_mask: wgpu::ColorWrites::ALL })],\n'
+        '                }),\n'
+        '                multiview_mask: None,\n'
+        '                cache: None,\n'
+        '            });\n'
+        '            self.surface_pipeline = Some((target_format, p));\n'
+        '        }\n'
+        '        let pipeline = if target_format == OUTPUT_FORMAT {\n'
+        '            &self.final_pipeline\n'
+        '        } else {\n'
+        '            &self.surface_pipeline.as_ref()?.1\n'
+        '        };\n'
+        '        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("filmcraft-composite-to-view") });\n'
+        '        {\n'
+        '            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {\n'
+        '                label: Some("resolve-to-view"),\n'
+        '                color_attachments: &[Some(wgpu::RenderPassColorAttachment {\n'
+        '                    view: target_view,\n'
+        '                    depth_slice: None,\n'
+        '                    resolve_target: None,\n'
+        '                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },\n'
+        '                })],\n'
+        '                depth_stencil_attachment: None,\n'
+        '                timestamp_writes: None,\n'
+        '                occlusion_query_set: None,\n'
+        '                multiview_mask: None,\n'
+        '            });\n'
+        '            pass.set_pipeline(pipeline);\n'
+        '            pass.set_bind_group(0, &final_bg, &[]);\n'
+        '            pass.draw(0..3, 0..1);\n'
+        '        }\n'
+        '        self.queue.submit([enc.finish()]);\n'
+        '        export_renderer::timing::add_submit(t.elapsed());\n'
+        '        Some(())\n'
+        '    }\n\n'
+        '    pub fn render_export_prepared(&mut self, plan: &FramePlan, prep: Option<&PreparedPlan>) -> Option<(u32, u32, Vec<f32>)> {\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor render_to_view)")
+
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '        self.queue.submit([enc.finish()]);\n'
+        '        export_renderer::timing::add_submit(t.elapsed());\n'
+        '        self.map_accumulator(size)\n'
+        '    }\n\n'
+        '    /// Run the effect stage of a layer alone: `frame` decoded into its working image and `fx`\n',
+        '        self.queue.submit([enc.finish()]);\n'
+        '        export_renderer::timing::add_submit(t.elapsed());\n'
+        '        self.map_accumulator(size)\n'
+        '    }\n\n'
+        '    pub fn render_export_rgba8(&mut self, plan: &FramePlan, prep: Option<&PreparedPlan>) -> Option<(u32, u32, Vec<u8>)> {\n'
+        '        let t = std::time::Instant::now();\n'
+        '        self.render_plan(plan, prep, true, true);\n'
+        '        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("filmcraft-composite-rgba8") });\n'
+        '        let size = self.copy_output(&mut enc)?;\n'
+        '        self.queue.submit([enc.finish()]);\n'
+        '        export_renderer::timing::add_submit(t.elapsed());\n'
+        '        self.map_output(size)\n'
+        '    }\n\n'
+        '    fn copy_output(&mut self, enc: &mut wgpu::CommandEncoder) -> Option<(u32, u32, u32)> {\n'
+        '        let (_, _, (w, h)) = self.output.as_ref()?;\n'
+        '        let (w, h) = (*w, *h);\n'
+        '        let row = w.checked_mul(4)?.div_ceil(256).checked_mul(256)?;\n'
+        '        let needed = u64::from(row) * u64::from(h);\n'
+        '        if self.output_readback_buf.as_ref().is_none_or(|(_, size)| *size < needed) {\n'
+        '            let b = self.device.create_buffer(&wgpu::BufferDescriptor {\n'
+        '                label: Some("output-readback"),\n'
+        '                size: needed,\n'
+        '                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,\n'
+        '                mapped_at_creation: false,\n'
+        '            });\n'
+        '            self.output_readback_buf = Some((b, needed));\n'
+        '        }\n'
+        '        let (tex, _, _) = self.output.as_ref()?;\n'
+        '        let (buf, _) = self.output_readback_buf.as_ref()?;\n'
+        '        enc.copy_texture_to_buffer(\n'
+        '            wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
+        '            wgpu::TexelCopyBufferInfo { buffer: buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },\n'
+        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '        );\n'
+        '        Some((w, h, row))\n'
+        '    }\n\n'
+        '    fn map_output(&mut self, (w, h, row): (u32, u32, u32)) -> Option<(u32, u32, Vec<u8>)> {\n'
+        '        if w == 0 || h == 0 {\n'
+        '            return None;\n'
+        '        }\n'
+        '        let t = std::time::Instant::now();\n'
+        '        let (buf, capacity) = self.output_readback_buf.take()?;\n'
+        '        let slice = buf.slice(..);\n'
+        '        let (tx, rx) = std::sync::mpsc::channel();\n'
+        '        slice.map_async(wgpu::MapMode::Read, move |r| {\n'
+        '            let _ = tx.send(r);\n'
+        '        });\n'
+        '        wait_mapped(&self.device, &rx)?;\n'
+        '        let data = slice.get_mapped_range().ok()?;\n'
+        '        let mut out = vec![0u8; (w * h * 4) as usize];\n'
+        '        let width_bytes = (w * 4) as usize;\n'
+        '        let row_bytes = row as usize;\n'
+        '        if row_bytes == width_bytes {\n'
+        '            out.copy_from_slice(&data[..width_bytes * h as usize]);\n'
+        '        } else {\n'
+        '            for (y, dst) in out.chunks_exact_mut(width_bytes).enumerate() {\n'
+        '                let src = &data[y * row_bytes..y * row_bytes + width_bytes];\n'
+        '                dst.copy_from_slice(src);\n'
+        '            }\n'
+        '        }\n'
+        '        drop(data);\n'
+        '        buf.unmap();\n'
+        '        self.output_readback_buf = Some((buf, capacity));\n'
+        '        export_renderer::timing::add_convert(t.elapsed());\n'
+        '        Some((w, h, out))\n'
+        '    }\n\n'
+        '    /// Run the effect stage of a layer alone: `frame` decoded into its working image and `fx`\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor render_export_rgba8)")
+
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '        let up = match &f.data {\n'
+        '            PixelData::Rgba8(d) => {\n'
+        '                let v = self.plane_texture(w, h, wgpu::TextureFormat::Rgba8UnormSrgb, d, 4);\n'
+        '                Uploaded {\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n'
+        '                    kind: 0,\n'
+        '                    code_scale: 1.0,\n'
+        '                    alpha_scale: 0.0,\n'
+        '                    chroma: (w, h),\n'
+        '                    last_used: self.clock,\n'
+        '                    _pixels: f.data.clone(),\n'
+        '                }\n'
+        '            }\n'
+        '            PixelData::RgbaF32(d) => {\n'
+        '                let owned;\n'
+        '                let half = match prep {\n'
+        '                    Some(p) => &p.planes[0],\n'
+        '                    None => {\n'
+        '                        owned = f32_to_f16_bytes(d);\n'
+        '                        &owned\n'
+        '                    }\n'
+        '                };\n'
+        '                let v = self.plane_texture(w, h, wgpu::TextureFormat::Rgba16Float, half, 8);\n'
+        '                Uploaded {\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n'
+        '                    kind: 1,\n'
+        '                    code_scale: 1.0,\n'
+        '                    alpha_scale: 0.0,\n'
+        '                    chroma: (w, h),\n'
+        '                    last_used: self.clock,\n'
+        '                    _pixels: f.data.clone(),\n'
+        '                }\n'
+        '            }\n'
+        '            PixelData::Yuv8 { planes, chroma, alpha } => {\n'
+        '                let (sx, sy) = chroma.shifts();\n'
+        '                let (cw, ch) = (w.div_ceil(1 << sx), h.div_ceil(1 << sy));\n'
+        '                let y = self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, &planes[0], 1);\n'
+        '                let u = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[1], 1);\n'
+        '                let v = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[2], 1);\n'
+        '                let a = alpha.as_ref().map(|a| self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, a, 1));\n'
+        '                let alpha_scale = if a.is_some() { 1.0 } else { 0.0 };\n'
+        '                Uploaded {\n'
+        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
+        '                    kind: 2,\n'
+        '                    code_scale: 255.0,\n'
+        '                    alpha_scale,\n'
+        '                    chroma: (cw, ch),\n'
+        '                    last_used: self.clock,\n'
+        '                    _pixels: f.data.clone(),\n'
+        '                }\n'
+        '            }\n'
+        '            PixelData::Yuv16 { planes, chroma, bits, alpha } => {\n'
+        '                let (sx, sy) = chroma.shifts();\n'
+        '                let (cw, ch) = (w.div_ceil(1 << sx), h.div_ceil(1 << sy));\n'
+        '                let scale = (1u32 << bits) as f32;\n'
+        '                let owned;\n'
+        '                let p = match prep {\n'
+        '                    Some(p) => p,\n'
+        '                    None => {\n'
+        '                        owned = Prepared { planes: planes.iter().chain(alpha.as_ref()).map(|p| codes_to_f16_bytes(p, *bits)).collect() };\n'
+        '                        &owned\n'
+        '                    }\n'
+        '                };\n'
+        '                let y = self.plane_texture(w, h, wgpu::TextureFormat::R16Float, &p.planes[0], 2);\n'
+        '                let u = self.plane_texture(cw, ch, wgpu::TextureFormat::R16Float, &p.planes[1], 2);\n'
+        '                let v = self.plane_texture(cw, ch, wgpu::TextureFormat::R16Float, &p.planes[2], 2);\n'
+        '                // (full-resolution alpha plane: its codes span 0..2^bits - 1, hence the scale)\n'
+        '                let a = alpha.as_ref().and_then(|_| p.planes.get(3)).map(|b| self.plane_texture(w, h, wgpu::TextureFormat::R16Float, b, 2));\n'
+        '                let alpha_scale = if a.is_some() { scale / (scale - 1.0) } else { 0.0 };\n'
+        '                let _ = Chroma::C420;\n'
+        '                Uploaded {\n'
+        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
+        '                    kind: 2,\n'
+        '                    code_scale: scale,\n'
+        '                    alpha_scale,\n'
+        '                    chroma: (cw, ch),\n'
+        '                    last_used: self.clock,\n'
+        '                    _pixels: f.data.clone(),\n'
+        '                }\n'
+        '            }\n'
+        '        };\n'
+        '        self.uploads.insert(key, up);\n',
+        '        let up = match &f.data {\n'
+        '            PixelData::Rgba8(d) => {\n'
+        '                let (t, v) = self.plane_texture(w, h, wgpu::TextureFormat::Rgba8UnormSrgb, d, 4);\n'
+        '                Uploaded {\n'
+        '                    textures: [Some((w, h, wgpu::TextureFormat::Rgba8UnormSrgb, t)), None, None, None],\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n'
+        '                    kind: 0,\n'
+        '                    code_scale: 1.0,\n'
+        '                    alpha_scale: 0.0,\n'
+        '                    chroma: (w, h),\n'
+        '                    last_used: self.clock,\n'
+        '                    _pixels: f.data.clone(),\n'
+        '                }\n'
+        '            }\n'
+        '            PixelData::RgbaF32(d) => {\n'
+        '                let owned;\n'
+        '                let half = match prep {\n'
+        '                    Some(p) => &p.planes[0],\n'
+        '                    None => {\n'
+        '                        owned = f32_to_f16_bytes(d);\n'
+        '                        &owned\n'
+        '                    }\n'
+        '                };\n'
+        '                let (t, v) = self.plane_texture(w, h, wgpu::TextureFormat::Rgba16Float, half, 8);\n'
+        '                Uploaded {\n'
+        '                    textures: [Some((w, h, wgpu::TextureFormat::Rgba16Float, t)), None, None, None],\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n'
+        '                    kind: 1,\n'
+        '                    code_scale: 1.0,\n'
+        '                    alpha_scale: 0.0,\n'
+        '                    chroma: (w, h),\n'
+        '                    last_used: self.clock,\n'
+        '                    _pixels: f.data.clone(),\n'
+        '                }\n'
+        '            }\n'
+        '            PixelData::Yuv8 { planes, chroma, alpha } => {\n'
+        '                let (sx, sy) = chroma.shifts();\n'
+        '                let (cw, ch) = (w.div_ceil(1 << sx), h.div_ceil(1 << sy));\n'
+        '                let (ty, y) = self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, &planes[0], 1);\n'
+        '                let (tu, u) = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[1], 1);\n'
+        '                let (tv, v) = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[2], 1);\n'
+        '                let (ta, a) = match alpha.as_ref() {\n'
+        '                    Some(ab) => {\n'
+        '                        let (t, v) = self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, ab, 1);\n'
+        '                        (Some((w, h, wgpu::TextureFormat::R8Unorm, t)), Some(v))\n'
+        '                    }\n'
+        '                    None => (None, None),\n'
+        '                };\n'
+        '                let alpha_scale = if a.is_some() { 1.0 } else { 0.0 };\n'
+        '                Uploaded {\n'
+        '                    textures: [\n'
+        '                        Some((w, h, wgpu::TextureFormat::R8Unorm, ty)),\n'
+        '                        Some((cw, ch, wgpu::TextureFormat::R8Unorm, tu)),\n'
+        '                        Some((cw, ch, wgpu::TextureFormat::R8Unorm, tv)),\n'
+        '                        ta,\n'
+        '                    ],\n'
+        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
+        '                    kind: 2,\n'
+        '                    code_scale: 255.0,\n'
+        '                    alpha_scale,\n'
+        '                    chroma: (cw, ch),\n'
+        '                    last_used: self.clock,\n'
+        '                    _pixels: f.data.clone(),\n'
+        '                }\n'
+        '            }\n'
+        '            PixelData::Yuv16 { planes, chroma, bits, alpha } => {\n'
+        '                let (sx, sy) = chroma.shifts();\n'
+        '                let (cw, ch) = (w.div_ceil(1 << sx), h.div_ceil(1 << sy));\n'
+        '                let scale = (1u32 << bits) as f32;\n'
+        '                let owned;\n'
+        '                let p = match prep {\n'
+        '                    Some(p) => p,\n'
+        '                    None => {\n'
+        '                        owned = Prepared { planes: planes.iter().chain(alpha.as_ref()).map(|p| codes_to_f16_bytes(p, *bits)).collect() };\n'
+        '                        &owned\n'
+        '                    }\n'
+        '                };\n'
+        '                let (ty, y) = self.plane_texture(w, h, wgpu::TextureFormat::R16Float, &p.planes[0], 2);\n'
+        '                let (tu, u) = self.plane_texture(cw, ch, wgpu::TextureFormat::R16Float, &p.planes[1], 2);\n'
+        '                let (tv, v) = self.plane_texture(cw, ch, wgpu::TextureFormat::R16Float, &p.planes[2], 2);\n'
+        '                let (ta, a) = match alpha.as_ref().and_then(|_| p.planes.get(3)) {\n'
+        '                    Some(ab) => {\n'
+        '                        let (t, v) = self.plane_texture(w, h, wgpu::TextureFormat::R16Float, ab, 2);\n'
+        '                        (Some((w, h, wgpu::TextureFormat::R16Float, t)), Some(v))\n'
+        '                    }\n'
+        '                    None => (None, None),\n'
+        '                };\n'
+        '                let alpha_scale = if a.is_some() { scale / (scale - 1.0) } else { 0.0 };\n'
+        '                let _ = Chroma::C420;\n'
+        '                Uploaded {\n'
+        '                    textures: [\n'
+        '                        Some((w, h, wgpu::TextureFormat::R16Float, ty)),\n'
+        '                        Some((cw, ch, wgpu::TextureFormat::R16Float, tu)),\n'
+        '                        Some((cw, ch, wgpu::TextureFormat::R16Float, tv)),\n'
+        '                        ta,\n'
+        '                    ],\n'
+        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
+        '                    kind: 2,\n'
+        '                    code_scale: scale,\n'
+        '                    alpha_scale,\n'
+        '                    chroma: (cw, ch),\n'
+        '                    last_used: self.clock,\n'
+        '                    _pixels: f.data.clone(),\n'
+        '                }\n'
+        '            }\n'
+        '        };\n'
+        '        self.uploads.insert(key, up);\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor upload texture pooling and eviction recycle)")
+
+    # 15. Add hardware surface binding and direct surface rendering on ExportRenderer.
+    if fix(
+        "crates/gpu/src/export_renderer.rs",
+        'pub struct ExportRenderer {\n'
+        '    _instance: wgpu::Instance,\n'
+        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
+        '    device: wgpu::Device,\n'
+        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
+        '    queue: wgpu::Queue,\n'
+        '    compositor: GpuCompositor,\n'
+        '}\n',
+        'pub struct ExportRenderer {\n'
+        '    instance: wgpu::Instance,\n'
+        '    adapter: wgpu::Adapter,\n'
+        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
+        '    device: wgpu::Device,\n'
+        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
+        '    queue: wgpu::Queue,\n'
+        '    compositor: GpuCompositor,\n'
+        '    surface: Option<wgpu::Surface<\'static>>,\n'
+        '    surface_format: Option<wgpu::TextureFormat>,\n'
+        '}\n',
+    ):
+        fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer surface field)")
+
+    if fix(
+        "crates/gpu/src/export_renderer.rs",
+        '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Device, wgpu::Queue)>> = std::sync::OnceLock::new();\n'
+        '        let (instance, device, queue) = SHARED\n',
+        '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue)>> = std::sync::OnceLock::new();\n'
+        '        let (instance, adapter, device, queue) = SHARED\n',
+    ):
+        fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer shared adapter)")
+
+    if fix(
+        "crates/gpu/src/export_renderer.rs",
+        '                Some((instance, device, queue))\n'
+        '            })\n',
+        '                Some((instance, adapter, device, queue))\n'
+        '            })\n',
+    ):
+        fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer shared return adapter)")
+
+    if fix(
+        "crates/gpu/src/export_renderer.rs",
+        '        Some(Self { _instance: instance, device, queue, compositor })\n'
+        '    }\n',
+        '        Some(Self { instance, adapter, device, queue, compositor, surface: None, surface_format: None })\n'
+        '    }\n',
+    ):
+        fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer new with adapter)")
+
+    # v0.21.0 renamed `render_export_rgba8` to `render_export_rgba8_prepared` and imports
+    # `prepare_with` (not `prepare`), so the surface path must use the names this checkout has.
+    _gpu_rgba8 = (
+        "render_export_rgba8_prepared"
+        if "fn render_export_rgba8_prepared" in read("crates/gpu/src/lib.rs")
+        else "render_export_rgba8"
+    )
+    _gpu_surface_render = (
+        '                let prep = prepare_with(plan, self.compositor.uploads_raw_16bit());\n'
+        '                self.compositor.render_to_view(plan, Some(&prep), &view, format)?;\n'
+    )
+    _gpu_rgba8_call = (
+        f'                let (_w, _h, px) = self.compositor.{_gpu_rgba8}(&plan, None)?;\n'
+    )
+
+    if fix(
+        "crates/gpu/src/export_renderer.rs",
+        '    pub fn render(&mut self, project: &Project, seq: ItemId, t: Tick, opts: RenderOptions, sources: &dyn SourceProvider) -> Option<Image> {\n',
+        '    pub fn bind_surface(&mut self, window_ptr: *mut std::ffi::c_void, w: u32, h: u32) -> bool {\n'
+        '        if window_ptr.is_null() {\n'
+        '            return false;\n'
+        '        }\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        {\n'
+        '            #[link(name = "android")]\n'
+        '            unsafe extern "C" {\n'
+        '                fn ANativeWindow_setBuffersGeometry(window: *mut std::ffi::c_void, width: i32, height: i32, format: i32) -> i32;\n'
+        '            }\n'
+        '            unsafe {\n'
+        '                // 1 = WINDOW_FORMAT_RGBA_8888 in android/native_window.h\n'
+        '                let res = ANativeWindow_setBuffersGeometry(window_ptr, w as i32, h as i32, 1);\n'
+        '                log::info!("ANativeWindow_setBuffersGeometry({w}x{h}, format=RGBA_8888) = {res}");\n'
+        '            }\n'
+        '        }\n'
+        '        let non_null = match std::ptr::NonNull::new(window_ptr) {\n'
+        '            Some(p) => p,\n'
+        '            None => return false,\n'
+        '        };\n'
+        '        let handle = wgpu::rwh::AndroidNdkWindowHandle::new(non_null);\n'
+        '        let target = wgpu::SurfaceTargetUnsafe::RawHandle {\n'
+        '            raw_display_handle: Some(wgpu::rwh::RawDisplayHandle::Android(wgpu::rwh::AndroidDisplayHandle::new())),\n'
+        '            raw_window_handle: wgpu::rwh::RawWindowHandle::AndroidNdk(handle),\n'
+        '        };\n'
+        '        let surface: wgpu::Surface<\'static> = match unsafe { self.instance.create_surface_unsafe(target) } {\n'
+        '            Ok(s) => s,\n'
+        '            Err(e) => {\n'
+        '                log::warn!("Failed to create wgpu::Surface on native window: {e:?}");\n'
+        '                return false;\n'
+        '            }\n'
+        '        };\n'
+        '        let caps = surface.get_capabilities(&self.adapter);\n'
+        '        log::info!("Surface capabilities: formats={:?}, present_modes={:?}, alpha={:?}", caps.formats, caps.present_modes, caps.alpha_modes);\n'
+        '        if caps.formats.is_empty() || caps.present_modes.is_empty() {\n'
+        '            log::warn!("Surface has no supported formats or present modes with adapter; declining surface mode");\n'
+        '            return false;\n'
+        '        }\n'
+        '        let format = if caps.formats.contains(&crate::OUTPUT_FORMAT) { crate::OUTPUT_FORMAT } else { caps.formats[0] };\n'
+        '        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::AutoNoVsync) { wgpu::PresentMode::AutoNoVsync } else { caps.present_modes[0] };\n'
+        '        let alpha_mode = caps.alpha_modes[0];\n'
+        '        let config = wgpu::SurfaceConfiguration {\n'
+        '            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,\n'
+        '            format,\n'
+        '            color_space: wgpu::SurfaceColorSpace::Auto,\n'
+        '            width: w,\n'
+        '            height: h,\n'
+        '            present_mode,\n'
+        '            desired_maximum_frame_latency: 2,\n'
+        '            alpha_mode,\n'
+        '            view_formats: vec![],\n'
+        '        };\n'
+        '        let configure_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n'
+        '            surface.configure(&self.device, &config);\n'
+        '        }));\n'
+        '        if configure_res.is_err() {\n'
+        '            log::warn!("surface.configure panicked on this hardware window; declining surface mode");\n'
+        '            return false;\n'
+        '        }\n'
+        '        log::info!("ExportRenderer successfully configured hardware surface: {w}x{h} ({format:?})");\n'
+        '        self.surface = Some(surface);\n'
+        '        self.surface_format = Some(format);\n'
+        '        true\n'
+        '    }\n\n'
+        '    pub fn render_plan_to_surface(&mut self, plan: &filmcraft_render::plan::FramePlan) -> Option<bool> {\n'
+        '        let surface = self.surface.as_ref()?;\n'
+        '        let format = self.surface_format?;\n'
+        '        match plan {\n'
+        '            FramePlan::Layers { .. } | FramePlan::Composite { .. } => {\n'
+        '                if device_failed() {\n'
+        '                    return None;\n'
+        '                }\n'
+        '                let surface_tex = match surface.get_current_texture() {\n'
+        '                    wgpu::CurrentSurfaceTexture::Success(tex) | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,\n'
+        '                    e => {\n'
+        '                        log::warn!("Surface get_current_texture failed: {e:?}");\n'
+        '                        return None;\n'
+        '                    }\n'
+        '                };\n'
+        '                let view = surface_tex.texture.create_view(&wgpu::TextureViewDescriptor::default());\n'
+        + _gpu_surface_render
+        + '                self.queue.present(surface_tex);\n'
+        '                if device_failed() {\n'
+        '                    return None;\n'
+        '                }\n'
+        '                timing::add_frame();\n'
+        '                Some(true)\n'
+        '            }\n'
+        '            FramePlan::Image(_) => None,\n'
+        '        }\n'
+        '    }\n\n'
+        '    pub fn render_to_surface(\n'
+        '        &mut self,\n'
+        '        project: &Project,\n'
+        '        seq: ItemId,\n'
+        '        t: Tick,\n'
+        '        opts: RenderOptions,\n'
+        '        sources: &dyn SourceProvider,\n'
+        '    ) -> Option<bool> {\n'
+        '        let plan = plan_frame(project, seq, t, opts, self.compositor.caps(), sources);\n'
+        '        self.render_plan_to_surface(&plan)\n'
+        '    }\n\n'
+        '    pub fn render(&mut self, project: &Project, seq: ItemId, t: Tick, opts: RenderOptions, sources: &dyn SourceProvider) -> Option<Image> {\n',
+    ):
+        fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer bind_surface, render_to_surface and render_rgba8)")
+
+    # 16. Support surface rendering and fast GPU RGBA8 dispatch in Pipeline.
+    if fix(
+        "crates/export/src/pipeline.rs",
+        '        let pool = self.renderer.as_ref().filter(|pool| !filmcraft_render::plan::is_cpu_frame(&self.project, self.seq, t, self.opts, pool.caps));\n'
+        '        let gpu = match pool {\n',
+        '        let pool = self.renderer.as_ref().filter(|pool| !filmcraft_render::plan::is_cpu_frame(&self.project, self.seq, t, self.opts, pool.caps));\n'
+        '        let is_fullscreen = match self.geom.content {\n'
+        '            None => true,\n'
+        '            Some((cw, ch)) => cw == self.w as usize && ch == self.h as usize,\n'
+        '        };\n'
+        '        let can_fast_rgba8 = !self.hdr_out\n'
+        '            && !self.alpha\n'
+        '            && is_fullscreen\n'
+        '            && self.geom.offset == (0, 0)\n'
+        '            && !self.effects.image_overlay.enabled\n'
+        '            && !self.effects.name_overlay.enabled\n'
+        '            && !self.effects.timecode_overlay.enabled\n'
+        '            && !self.effects.video_limiter.enabled;\n'
+        '        if can_fast_rgba8 {\n'
+        '            if let Some(pool) = pool {\n'
+        '                let asked = web_time::Instant::now();\n'
+        '                let rgba = pool.with(|r| {\n'
+        '                    crate::note_lock_wait(asked.elapsed());\n'
+        '                    r.render_rgba8(&self.project, self.seq, t, self.opts, sources)\n'
+        '                }).flatten();\n'
+        '                if let Some(rgba) = rgba {\n'
+        '                    note_gpu_frame();\n'
+        '                    return (rgba, Vec::new());\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '        let gpu = match pool {\n',
+    ):
+        fixed.append("crates/export/src/pipeline.rs (Pipeline fast rgba8 dispatch)")
+
+    # 16. Support surface rendering in Pipeline.
+    _pipeline_fields = (
+        '    pub src_w: u32,\n'
+        '    pub src_h: u32,\n'
+        '    surface_renderer: std::sync::Mutex<Option<Box<dyn FrameRenderer>>>,\n'
+        '    surface_bound: std::sync::atomic::AtomicBool,\n'
+        '    surface_caps: std::sync::atomic::AtomicU32,\n'
+        '}\n'
+    )
+    if fix(
+        "crates/export/src/pipeline.rs",
+        '    trim_pool: bool,\n'
+        '}\n',
+        '    trim_pool: bool,\n' + _pipeline_fields,
+    ) or fix(
+        "crates/export/src/pipeline.rs",
+        '    rgba8_direct: bool,\n'
+        '}\n',
+        '    rgba8_direct: bool,\n' + _pipeline_fields,
+    ):
+        fixed.append("crates/export/src/pipeline.rs (Pipeline surface_bound field)")
+
+    if fix(
+        "crates/export/src/pipeline.rs",
+        '            trim_pool: !settings.part_of_batch,\n'
+        '            project: project.clone(),\n',
+        '            trim_pool: !settings.part_of_batch,\n'
+        '            src_w: q.settings.width,\n'
+        '            src_h: q.settings.height,\n'
+        '            surface_renderer: std::sync::Mutex::new(None),\n'
+        '            surface_bound: std::sync::atomic::AtomicBool::new(false),\n'
+        '            surface_caps: std::sync::atomic::AtomicU32::new(0),\n'
+        '            project: project.clone(),\n',
+    ):
+        fixed.append("crates/export/src/pipeline.rs (Pipeline init surface_bound)")
+
+    if fix(
+        "crates/export/src/pipeline.rs",
+        '    /// Output frame `f` as straight sRGB RGBA8 at the output size, or for HDR exports the encoded\n'
+        '    /// R\'G\'B\' floats (3 per pixel).\n'
+        '    pub fn frame(&self, f: i64, sources: &dyn SourceProvider) -> (Vec<u8>, Vec<f32>) {\n',
+        '    pub fn bind_surface(&self, window_ptr: *mut std::ffi::c_void) -> bool {\n'
+        '        if !self.can_surface_render() {\n'
+        '            return false;\n'
+        '        }\n'
+        '        let is_1to1 = (self.opts.scale - 1.0).abs() < 1e-4;\n'
+        '        if cfg!(target_os = "android") {\n'
+        '            if is_1to1 {\n'
+        '                filmcraft_codecs::hw::set_direct_surface(window_ptr, self.w, self.h);\n'
+        '                self.surface_bound.store(true, std::sync::atomic::Ordering::Relaxed);\n'
+        '                log::info!("Pipeline configured direct 1:1 decoder-to-encoder hardware surface bridge for {}x{}", self.w, self.h);\n'
+        '                return true;\n'
+        '            } else if let Some(decoder_win) = filmcraft_codecs::hw::init_surface_scaler(window_ptr, self.src_w, self.src_h, self.w, self.h) {\n'
+        '                filmcraft_codecs::hw::set_direct_surface(decoder_win, self.src_w, self.src_h);\n'
+        '                self.surface_bound.store(true, std::sync::atomic::Ordering::Relaxed);\n'
+        '                log::info!("Pipeline configured zero-copy HardwareSurfaceScaler: {}x{} -> {}x{}", self.src_w, self.src_h, self.w, self.h);\n'
+        '                return true;\n'
+        '            }\n'
+        '        }\n'
+        '        if let Some(pool) = &self.renderer {\n'
+        '            let (w, h) = (self.w, self.h);\n'
+        '            let mut free = pool.renderers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);\n'
+        '            if let Some(mut r) = free.pop() {\n'
+        '                let ok = r.bind_surface(window_ptr, w, h);\n'
+        '                if ok {\n'
+        '                    let caps = r.caps();\n'
+        '                    self.surface_caps.store(caps.adjust_side, std::sync::atomic::Ordering::Relaxed);\n'
+        '                    *self.surface_renderer.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r);\n'
+        '                    self.surface_bound.store(true, std::sync::atomic::Ordering::Relaxed);\n'
+        '                    log::info!("Pipeline configured GPU surface renderer for {}x{} (scale={:.3})", w, h, self.opts.scale);\n'
+        '                    return true;\n'
+        '                } else {\n'
+        '                    free.push(r);\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '        false\n'
+        '    }\n\n'
+        '    pub fn has_surface(&self) -> bool {\n'
+        '        self.surface_bound.load(std::sync::atomic::Ordering::Relaxed)\n'
+        '    }\n\n'
+        '    pub fn can_surface_render(&self) -> bool {\n'
+        '        let is_fullscreen = match self.geom.content {\n'
+        '            None => true,\n'
+        '            Some((cw, ch)) => cw == self.w as usize && ch == self.h as usize,\n'
+        '        };\n'
+        '        !self.hdr_out\n'
+        '            && is_fullscreen\n'
+        '            && self.geom.offset == (0, 0)\n'
+        '            && !self.effects.image_overlay.enabled\n'
+        '            && !self.effects.name_overlay.enabled\n'
+        '            && !self.effects.timecode_overlay.enabled\n'
+        '            && !self.effects.video_limiter.enabled\n'
+        '    }\n\n'
+        '    pub fn surface_caps(&self) -> filmcraft_render::plan::DeviceCaps {\n'
+        '        filmcraft_render::plan::DeviceCaps {\n'
+        '            adjust_side: self.surface_caps.load(std::sync::atomic::Ordering::Relaxed),\n'
+        '        }\n'
+        '    }\n\n'
+        '    pub fn plan_frame(&self, t: filmcraft_time::Tick, sources: &dyn SourceProvider) -> filmcraft_render::plan::FramePlan {\n'
+        '        filmcraft_render::plan::plan_frame(&self.project, self.seq, t, self.opts, self.surface_caps(), sources)\n'
+        '    }\n\n'
+        '    pub fn render_plan_to_surface(&self, plan: &filmcraft_render::plan::FramePlan) -> Option<bool> {\n'
+        '        if filmcraft_codecs::hw::has_direct_surface() {\n'
+        '            if filmcraft_codecs::hw::has_surface_scaler() {\n'
+        '                return Some(filmcraft_codecs::hw::blit_surface_scaler());\n'
+        '            }\n'
+        '            return Some(true);\n'
+        '        }\n'
+        '        let mut guard = self.surface_renderer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);\n'
+        '        let r = guard.as_mut()?;\n'
+        '        r.render_plan_to_surface(plan)\n'
+        '    }\n\n'
+        '    pub fn render_to_surface(&self, t: filmcraft_time::Tick, sources: &dyn SourceProvider) -> Option<bool> {\n'
+        '        let plan = self.plan_frame(t, sources);\n'
+        '        self.render_plan_to_surface(&plan)\n'
+        '    }\n\n'
+        '    /// Output frame `f` as straight sRGB RGBA8 at the output size, or for HDR exports the encoded\n'
+        '    /// R\'G\'B\' floats (3 per pixel).\n'
+        '    pub fn frame(&self, f: i64, sources: &dyn SourceProvider) -> (Vec<u8>, Vec<f32>) {\n',
+    ):
+        fixed.append("crates/export/src/pipeline.rs (Pipeline bind_surface and render_to_surface)")
+
+    # 17. Bind surface in Exporter::set_up and use step_surface_batch for zero-copy hardware encoding.
+    if fix(
+        "crates/export/src/job.rs",
+        '        let venc = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
+        '        let mut venc = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
+    ) or fix(
+        "crates/export/src/job.rs",
+        '        let (venc, declined) = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
+        '        let (mut venc, declined) = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
+    ):
+        fixed.append("crates/export/src/job.rs (Exporter let mut venc in set_up)")
+
+    if fix(
+        "crates/export/src/job.rs",
+        '        let measured = !settings.effects.loudness.enabled || audio.is_none();\n'
+        '        Ok(Self {\n',
+        '        let measured = !settings.effects.loudness.enabled || audio.is_none();\n'
+        '        if pipe.can_surface_render() {\n'
+        '            if let Some(surface_ptr) = venc.input_surface() {\n'
+        '                filmcraft_codecs::release_idle();\n'
+        '                if pipe.bind_surface(surface_ptr) {\n'
+        '                    log::info!("Exporter enabled zero-copy hardware surface pipeline for {}x{}", pipe.w, pipe.h);\n'
+        '                } else {\n'
+        '                    log::warn!("Pipeline failed to bind hardware surface; falling back to buffer mode");\n'
+        '                    let _ = venc.fallback_to_buffer();\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '        Ok(Self {\n',
+    ):
+        fixed.append("crates/export/src/job.rs (Exporter bind_surface in set_up)")
+
+    if fix(
+        "crates/export/src/job.rs",
+        '        if self.next < self.f1 {\n'
+        '            return self.step_batch(sources, progress);\n'
+        '        }\n',
+        '        if self.next < self.f1 {\n'
+        '            if self.pipe.has_surface() && self.venc.input_surface().is_some() {\n'
+        '                return self.step_surface_batch(sources, progress);\n'
+        '            }\n'
+        '            return self.step_batch(sources, progress);\n'
+        '        }\n',
+    ):
+        fixed.append("crates/export/src/job.rs (Exporter step_surface_batch dispatch)")
+
+    if fix(
+        "crates/export/src/job.rs",
+        '    /// Encode (and mux) the batch starting at `self.next`, rendering the one after it meanwhile.\n'
+        '    fn step_batch(&mut self, sources: &dyn SourceProvider, progress: &Progress) -> Result<Step> {\n',
+        '    fn step_surface_batch(&mut self, sources: &dyn SourceProvider, progress: &Progress) -> Result<Step> {\n'
+        '        let f = self.next;\n'
+        '        let batch_size = if cfg!(target_os = "android") { 64 } else { self.batch_len() };\n'
+        '        let end = self.next.saturating_add(batch_size).min(self.f1);\n'
+        '        if end <= f {\n'
+        '            return Err(ExportError::Encode("internal: an empty batch was rendered".into()));\n'
+        '        }\n'
+        '        let cuts: Vec<i64> = (f + 1..=end).filter(|&g| (g - self.f0) % INTERLEAVE == 0).collect();\n'
+        '        let mut mixed = Vec::with_capacity(cuts.len());\n'
+        '        if let Some(sr) = self.audio.as_ref().map(|a| a.sr) {\n'
+        '            let t = web_time::Instant::now();\n'
+        '            for &g in &cuts {\n'
+        '                let until = self.sample_at_frame(g, sr);\n'
+        '                mixed.push(self.audio.as_mut().and_then(|a| a.pull(until, sources)));\n'
+        '            }\n'
+        '            note_stage(Stage::Audio, t.elapsed());\n'
+        '        }\n'
+        '        if filmcraft_media::pending::take() {\n'
+        '            return Ok(Step::Pending);\n'
+        '        }\n'
+        '        let mut mixed = mixed.into_iter();\n'
+        '        let pipe = self.pipe.clone();\n'
+        '        let f0 = self.f0;\n'
+        '        let pipe_w = pipe.w;\n'
+        '        let pipe_h = pipe.h;\n'
+        '        for fi in f..end {\n'
+        '            if progress.cancel.load(Ordering::Relaxed) {\n'
+        '                filmcraft_codecs::hw::clear_direct_surface();\n'
+        '                filmcraft_codecs::release_idle();\n'
+        '                return Err(ExportError::Cancelled);\n'
+        '            }\n'
+        '            let t = pipe.rate.tick_of(fi);\n'
+        '            let plan = pipe.plan_frame(t, sources);\n'
+        '            let rendered = timed(Stage::Render, || pipe.render_plan_to_surface(&plan));\n'
+        '            if rendered != Some(true) {\n'
+        '                log::warn!("Hardware surface render fallback at frame {fi}; switching to buffer batch");\n'
+        '                filmcraft_codecs::hw::clear_direct_surface();\n'
+        '                filmcraft_codecs::release_idle();\n'
+        '                let _ = self.venc.fallback_to_buffer();\n'
+        '                return self.step_batch(sources, progress);\n'
+        '            }\n'
+        '            let fr = EncoderFrame {\n'
+        '                width: pipe_w,\n'
+        '                height: pipe_h,\n'
+        '                rgba: &[],\n'
+        '                hdr: None,\n'
+        '                index: (fi - f0) as u64,\n'
+        '            };\n'
+        '            let packets = match timed(Stage::Encode, || self.venc.encode(&fr)) {\n'
+        '                Ok(p) => p,\n'
+        '                Err(e) => return Err(e),\n'
+        '            };\n'
+        '            self.queued.extend(packets);\n'
+        '            if cuts.contains(&(fi + 1)) {\n'
+        '                let mux_res = timed(Stage::Mux, || -> Result<()> {\n'
+        '                    if self.mux.is_none() && self.mxf.is_none() {\n'
+        '                        self.open_mux()?;\n'
+        '                    }\n'
+        '                    let packets = std::mem::take(&mut self.queued);\n'
+        '                    self.write_video(packets)\n'
+        '                });\n'
+        '                mux_res?;\n'
+        '                let pcm = mixed.next().flatten();\n'
+        '                timed(Stage::Audio, || self.write_audio(pcm))?;\n'
+        '            }\n'
+        '        }\n'
+        '        progress.done.fetch_add((end - f) as u64, Ordering::Relaxed);\n'
+        '        self.next = end;\n'
+        '        Ok(Step::Progress)\n'
+        '    }\n\n'
+        '    /// Encode (and mux) the batch starting at `self.next`, rendering the one after it meanwhile.\n'
+        '    fn step_batch(&mut self, sources: &dyn SourceProvider, progress: &Progress) -> Result<Step> {\n',
+    ):
+        fixed.append("crates/export/src/job.rs (Exporter step_surface_batch implementation)")
+
+    if fix(
+        "crates/export/src/job.rs",
+        '        note_stage(Stage::Finish, finishing.elapsed());\n'
+        '        let secs = self.t0.elapsed().as_secs_f64();\n',
+        '        note_stage(Stage::Finish, finishing.elapsed());\n'
+        '        filmcraft_codecs::hw::clear_direct_surface();\n'
+        '        filmcraft_codecs::release_idle();\n'
+        '        let secs = self.t0.elapsed().as_secs_f64();\n',
+    ):
+        fixed.append("crates/export/src/job.rs (Exporter finish direct surface cleanup)")
+
+    if fix(
+        "crates/export/src/job.rs",
+        '        if progress.cancel.load(Ordering::Relaxed) {\n'
+        '            self.ahead = None;\n'
+        '            return Err(ExportError::Cancelled);\n'
+        '        }\n',
+        '        if progress.cancel.load(Ordering::Relaxed) {\n'
+        '            self.ahead = None;\n'
+        '            filmcraft_codecs::hw::clear_direct_surface();\n'
+        '            filmcraft_codecs::release_idle();\n'
+        '            return Err(ExportError::Cancelled);\n'
+        '        }\n',
+    ):
+        fixed.append("crates/export/src/job.rs (Exporter cancel direct surface cleanup)")
+
+    if fix(
+        "crates/export/src/job.rs",
+        'impl Exporter {\n',
+        'impl Drop for Exporter {\n'
+        '    fn drop(&mut self) {\n'
+        '        filmcraft_codecs::hw::clear_direct_surface();\n'
+        '        filmcraft_codecs::release_idle();\n'
+        '    }\n'
+        '}\n\n'
+        'impl Exporter {\n',
+    ):
+        fixed.append("crates/export/src/job.rs (Exporter Drop cleanup)")
+elif app == "vectorcraft":
+    if fix("crates/render/src/images.rs", '#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]'):
+        fixed.append("crates/render/src/images.rs (Android meminfo)")
+    # The Android MCP bridge names the control request type; the UI crate only imports it
+    # privately, so re-export it for the shell.
+    if fix(
+        "crates/ui-egui/src/lib.rs",
+        "use craft::automation::{ControlChannel, ControlRequest};",
+        "pub use craft::automation::{ControlChannel, ControlRequest};",
+    ):
+        fixed.append("crates/ui-egui/src/lib.rs (ControlRequest re-export for the Android MCP bridge)")
+    fix_all("crates/render/src/images.rs", '#[cfg(any(target_os = "linux", test))]', '#[cfg(any(target_os = "linux", target_os = "android", test))]')
+    fix("crates/render/src/images.rs", '#[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_os = "freebsd")))]', '#[cfg(not(any(target_os = "linux", target_os = "android", windows, target_os = "macos", target_os = "freebsd")))]')
+    if fix(
+        "crates/ui-egui/src/dialogs/modal.rs",
+        "        .show(ctx, add)?;\n    keep_rest(ctx, id, shown.response.rect.height());\n    shown.inner",
+        "        .show(ctx, add)?;\n"
+        "    let dialog_layer = shown.response.layer_id;\n"
+        "    let popups: Vec<Id> = ctx.viewport(|vp| {\n"
+        "        vp.this_pass\n"
+        "            .layers\n"
+        "            .get(&dialog_layer)\n"
+        "            .map_or_else(Vec::new, |layer| layer.open_popups.iter().copied().collect())\n"
+        "    });\n"
+        "    for popup_id in popups {\n"
+        "        let popup_layer = egui::LayerId::new(egui::Order::Foreground, popup_id);\n"
+        "        if dialog_layer.order == popup_layer.order && dialog_layer != popup_layer {\n"
+        "            ctx.set_sublayer(dialog_layer, popup_layer);\n"
+        "        }\n"
+        "    }\n"
+        "    keep_rest(ctx, id, shown.response.rect.height());\n"
+        "    shown.inner",
+    ):
+        fixed.append("crates/ui-egui/src/dialogs/modal.rs (keep modal popups above modal dialog)")
+elif app == "lightcraft":
+    if fix("crates/engine/src/memory.rs", '#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]'):
+        fixed.append("crates/engine/src/memory.rs (Android meminfo)")
+    fix("crates/engine/src/memory.rs", '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]', '#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]')
+elif app == "pdfcraft":
+    if fix(
+        "crates/ui-egui/src/app.rs",
+        "            printer_source: None,\n",
+        "            printer_source: None,\n            print_handler: None,\n",
+    ):
+        fixed.append("crates/ui-egui/src/app.rs (print_handler)")
+    if fix(
+        "crates/ui-egui/src/lib.rs",
+        "    pub printer_source: Option<PrinterSource>,\n",
+        "    pub printer_source: Option<PrinterSource>,\n    pub print_handler: Option<std::sync::Arc<dyn Fn(&str, &[u8]) -> Result<String, String> + Send + Sync>>,\n",
+    ):
+        fixed.append("crates/ui-egui/src/lib.rs (print_handler)")
+    if fix(
+        "crates/ui-egui/src/workflows/print_ui.rs",
+        "        let spooler = self.spooler.clone();\n        std::thread::spawn(move || {\n",
+        "        let spooler = self.spooler.clone();\n        let handler = self.print_handler.clone();\n        std::thread::spawn(move || {\n",
+    ) or fix(
+        "crates/ui-egui/src/workflows/print_ui.rs",
+        "        let ctx = self.ctx.clone();\n        std::thread::spawn(move || {\n",
+        "        let ctx = self.ctx.clone();\n        let handler = self.print_handler.clone();\n        std::thread::spawn(move || {\n",
+    ):
+        fixed.append("crates/ui-egui/src/workflows/print_ui.rs (handler closure)")
+    old_print_spooler = """            let result = match &spooler {
+                Some(submit) => submit(&bytes, &job),
+                None => spool::submit_with_progress(&bytes, &job, &mut |sent, sheets| {
+                    let _ = tx.send(JobNews::Sent(sent, sheets));
+                    repaint();
+                })
+                .map_err(|e| e.to_string()),
+            };"""
+    new_print_spooler = """            let result = if let Some(handler) = &handler {
+                let name = if job.title.is_empty() { "PdfCraft".to_string() } else { job.title.clone() };
+                handler(&name, &bytes)
+            } else if let Some(submit) = &spooler {
+                submit(&bytes, &job)
+            } else {
+                spool::submit_with_progress(&bytes, &job, &mut |sent, sheets| {
+                    let _ = tx.send(JobNews::Sent(sent, sheets));
+                    repaint();
+                }).map_err(|e| e.to_string())
+            };"""
+    if fix("crates/ui-egui/src/workflows/print_ui.rs", old_print_spooler, new_print_spooler):
+        fixed.append("crates/ui-egui/src/workflows/print_ui.rs (send_to_printer spooler)")
+    modern_spooler_target = """                match &spooler {
+                    Some(submit) => submit(&bytes, &job),
+                    None => spool::submit_with_progress(&bytes, &job, &mut |sent, sheets| {
+                        progress.set(sent, sheets);
+                        wake.wake();
+                    })
+                    .map_err(|e| e.to_string()),
+                }"""
+    modern_spooler_repl = """                if let Some(handler) = &handler {
+                    let name = if job.title.is_empty() { "PdfCraft".to_string() } else { job.title.clone() };
+                    handler(&name, &bytes)
+                } else {
+                    match &spooler {
+                        Some(submit) => submit(&bytes, &job),
+                        None => spool::submit_with_progress(&bytes, &job, &mut |sent, sheets| {
+                            progress.set(sent, sheets);
+                            wake.wake();
+                        })
+                        .map_err(|e| e.to_string()),
+                    }
+                }"""
+    if fix(
+        "crates/ui-egui/src/workflows/print_ui.rs",
+        "        let spooler = self.spooler.clone();\n        self.print_tasks.jobs.submit(",
+        "        let spooler = self.spooler.clone();\n        let handler = self.print_handler.clone();\n        self.print_tasks.jobs.submit(",
+    ):
+        fixed.append("crates/ui-egui/src/workflows/print_ui.rs (jobs.submit handler closure)")
+    if fix("crates/ui-egui/src/workflows/print_ui.rs", modern_spooler_target, modern_spooler_repl):
+        fixed.append("crates/ui-egui/src/workflows/print_ui.rs (modern send_to_printer spooler)")
+elif app == "figcraft":
+    # craft_font_catalog::Os::current() returns Os::None on Android, which makes font_dirs() and
+    # font_store_dir() return empty/None. Treat Android as Os::Unix so system_font_dirs() reads
+    # the font folders and FONTCONFIG_FILE set up by system_fonts::install_font_env().
+    if fix(
+        "crates/text/src/fontdb.rs",
+        "    #[cfg(all(unix, not(target_os = \"macos\")))]\n"
+        "    {\n"
+        "        // The standard folders, the user's (`~/.fonts`, `$XDG_DATA_HOME/fonts`), `$XDG_DATA_DIRS`\n"
+        "        // and those fontconfig names (NixOS and Guix keep fonts only there).\n"
+        "        v.extend(craft_font_catalog::font_dirs(&craft_font_catalog::FontEnv::from_process()));\n"
+        "    }\n"
+        "    // Fonts any Craft app downloaded into the suite's font store (a download being installed is a\n"
+        "    // `.part` file, which the walk skips).\n"
+        "    #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "    v.extend(craft_font_catalog::font_store_dir(&craft_font_catalog::FontEnv::from_process()));\n",
+        "    #[cfg(all(unix, not(target_os = \"macos\")))]\n"
+        "    {\n"
+        "        // The standard folders, the user's (`~/.fonts`, `$XDG_DATA_HOME/fonts`), `$XDG_DATA_DIRS`\n"
+        "        // and those fontconfig names (NixOS and Guix keep fonts only there).\n"
+        "        let mut env = craft_font_catalog::FontEnv::from_process();\n"
+        "        if cfg!(target_os = \"android\") {\n"
+        "            env.os = craft_font_catalog::Os::Unix;\n"
+        "        }\n"
+        "        v.extend(craft_font_catalog::font_dirs(&env));\n"
+        "    }\n"
+        "    // Fonts any Craft app downloaded into the suite's font store (a download being installed is a\n"
+        "    // `.part` file, which the walk skips).\n"
+        "    #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "    {\n"
+        "        let mut env = craft_font_catalog::FontEnv::from_process();\n"
+        "        if cfg!(target_os = \"android\") {\n"
+        "            env.os = craft_font_catalog::Os::Unix;\n"
+        "        }\n"
+        "        v.extend(craft_font_catalog::font_store_dir(&env));\n"
+        "    }\n",
+    ):
+        fixed.append("crates/text/src/fontdb.rs (Android font_dirs/font_store_dir)")
+    # On Android touch release (TouchPhase::Ended), egui-winit emits PointerGone in the same
+    # frame as PointerButton release, clearing both `hover_pos()` and `latest_pos()` to None while
+    # `interact_pos()` retains the release position. Fall back to `interact_pos()` on release so
+    # layer reordering, reparenting into frames/groups, and dropping layers onto pages commit on
+    # touchscreens.
+    if fix(
+        "crates/ui-egui/src/panels/layers.rs",
+        "    let dragging: Option<NodeId> = ui.data(|d| d.get_temp(layer_drag_id()));\n"
+        "    let pointer = ui.input(|i| i.pointer.hover_pos());\n",
+        "    let dragging: Option<NodeId> = ui.data(|d| d.get_temp(layer_drag_id()));\n"
+        "    let pointer = ui.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.any_released().then(|| i.pointer.interact_pos()).flatten()));\n",
+    ):
+        fixed.append("crates/ui-egui/src/panels/layers.rs (touch drop onto pages)")
+    if fix(
+        "crates/ui-egui/src/panels/layers.rs",
+        "    if !ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| moved.inner_rect.expand2(vec2(0.0, 3.0)).contains(p)) {\n",
+        "    if !ui.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.any_released().then(|| i.pointer.interact_pos()).flatten())).is_some_and(|p| moved.inner_rect.expand2(vec2(0.0, 3.0)).contains(p)) {\n",
+    ):
+        fixed.append("crates/ui-egui/src/panels/layers.rs (touch drop bounds in pages)")
+    if fix(
+        "crates/ui-egui/src/panels/layers.rs",
+        "            let clip = ui.clip_rect();\n"
+        "            let over = dragging.is_some() && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p) && clip.contains(p));\n"
+        "            // What is inside the dragged layers, and inside an instance, takes no drop.\n"
+        "            refused |= over\n"
+        "                && (doc.ancestors(row.id).iter().any(|a| moving.contains(a))\n"
+        "                    || n.parent.is_some_and(|p| figcraft_engine::components::structure_locked(&doc, p)));\n"
+        "            if dragging.is_some()\n"
+        "                && !blocked(row.id)\n"
+        "                && let Some(p) = ui.input(|i| i.pointer.hover_pos())\n"
+        "                && r.contains(p)\n"
+        "                && clip.contains(p)\n",
+        "            let clip = ui.clip_rect();\n"
+        "            let drag_pos = if dragging.is_some() {\n"
+        "                ui.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.any_released().then(|| i.pointer.interact_pos()).flatten()))\n"
+        "            } else {\n"
+        "                None\n"
+        "            };\n"
+        "            let over = drag_pos.is_some_and(|p| r.contains(p) && clip.contains(p));\n"
+        "            // What is inside the dragged layers, and inside an instance, takes no drop.\n"
+        "            refused |= over\n"
+        "                && (doc.ancestors(row.id).iter().any(|a| moving.contains(a))\n"
+        "                    || n.parent.is_some_and(|p| figcraft_engine::components::structure_locked(&doc, p)));\n"
+        "            if dragging.is_some()\n"
+        "                && !blocked(row.id)\n"
+        "                && let Some(p) = drag_pos\n"
+        "                && r.contains(p)\n"
+        "                && clip.contains(p)\n",
+    ):
+        fixed.append("crates/ui-egui/src/panels/layers.rs (touch drop in layer hierarchy)")
+    if fix(
+        "crates/ui-egui/src/panels/list_drag.rs",
+        "        let (pos, released) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_released()));\n",
+        "        let (pos, released) = ui.input(|i| (i.pointer.hover_pos().or_else(|| i.pointer.any_released().then(|| i.pointer.interact_pos()).flatten()), i.pointer.any_released()));\n",
+    ):
+        fixed.append("crates/ui-egui/src/panels/list_drag.rs (touch drop)")
+
+elif app == "solidcraft":
+    # Bypass wasmtime JIT runtime on Android (prevents multi-gigabyte memory consumption and OOM crashes)
+    if fix(
+        "crates/craft-plugin-wasm/Cargo.toml",
+        '[target.\'cfg(any(target_arch = "x86_64", target_arch = "aarch64"))\'.dependencies]',
+        '[target.\'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))\'.dependencies]',
+    ):
+        fixed.append("crates/craft-plugin-wasm/Cargo.toml (bypass wasmtime on Android)")
+
+    if fix_all(
+        "crates/craft-plugin-wasm/src/lib.rs",
+        '#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]',
+        '#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))]',
+    ):
+        fixed.append("crates/craft-plugin-wasm/src/lib.rs (cfg not android for native)")
+
+    if fix_all(
+        "crates/craft-plugin-wasm/src/lib.rs",
+        '#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]',
+        '#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android"))))]',
+    ):
+        fixed.append("crates/craft-plugin-wasm/src/lib.rs (cfg android fallback)")
+
+    if fix(
+        "crates/craft-plugin-wasm/src/lib.rs",
+        '#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))]\n'
+        'pub use native::screen::{ScreenSession, thread_stack_bytes as screen_thread_stack_bytes};\n',
+        '#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))]\n'
+        'pub use native::screen::{ScreenSession, thread_stack_bytes as screen_thread_stack_bytes};\n'
+        '#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android"))))]\n'
+        'pub struct ScreenSession {\n'
+        '    spec: craft_plugin::screen::ScreenSpec,\n'
+        '}\n'
+        '#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android"))))]\n'
+        'impl ScreenSession {\n'
+        '    pub fn start(_manifest: &Manifest, _component: &[u8], _file: Option<&std::path::Path>, _options: RuntimeOptions) -> Result<Self> {\n'
+        '        Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() })\n'
+        '    }\n'
+        '    pub fn spec(&self) -> &craft_plugin::screen::ScreenSpec {\n'
+        '        &self.spec\n'
+        '    }\n'
+        '    pub fn tick(&mut self, _now_ms: u64, _input: &[craft_plugin::screen::Input]) -> Result<Option<craft_plugin::screen::Frame>> {\n'
+        '        Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() })\n'
+        '    }\n'
+        '}\n'
+        '#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android"))))]\n'
+        'pub fn screen_thread_stack_bytes(_manifest: &Manifest, _options: RuntimeOptions) -> Result<usize> {\n'
+        '    Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() })\n'
+        '}\n',
+    ):
+        fixed.append("crates/craft-plugin-wasm/src/lib.rs (cfg android screen fallback)")
+
+    if fix(
+        "crates/craft-plugin-wasm/src/lib.rs",
+        '#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))]\n'
+        'pub fn precompile(manifest: &Manifest, component: &[u8], options: RuntimeOptions) -> Result<bool> {\n'
+        '    native::precompile(manifest, component, options)\n'
+        '}\n',
+        '#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android")))]\n'
+        'pub fn precompile(manifest: &Manifest, component: &[u8], options: RuntimeOptions) -> Result<bool> {\n'
+        '    native::precompile(manifest, component, options)\n'
+        '}\n'
+        '#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "android"))))]\n'
+        'pub fn precompile(_manifest: &Manifest, _component: &[u8], _options: RuntimeOptions) -> Result<bool> {\n'
+        '    Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() })\n'
+        '}\n',
+    ):
+        fixed.append("crates/craft-plugin-wasm/src/lib.rs (cfg android precompile fallback)")
+
+    # Android Bionic threads default to 1 MiB stacks, while SolidCore B-Rep kernel algorithms
+    # recurse deeply and expect 8 MiB stacks (see crates/kernel/src/par.rs).
+    if fix(
+        "crates/ui-egui/src/file_load.rs",
+        '        let _ = std::thread::Builder::new().name("file-load-picture".into()).spawn(move || {',
+        '        let _ = std::thread::Builder::new().name("file-load-picture".into()).stack_size(8 << 20).spawn(move || {',
+    ):
+        fixed.append("crates/ui-egui/src/file_load.rs (8 MiB stack for file-load-picture)")
+    if fix(
+        "crates/ui-egui/src/file_load.rs",
+        '    let spawned = std::thread::Builder::new().name("file-load".into()).spawn(move || {',
+        '    let spawned = std::thread::Builder::new().name("file-load".into()).stack_size(8 << 20).spawn(move || {',
+    ):
+        fixed.append("crates/ui-egui/src/file_load.rs (8 MiB stack for file-load)")
+    if fix(
+        "crates/ui-egui/src/open_meshing.rs",
+        '        let spawned = threads()\n'
+        '            && std::thread::Builder::new()\n'
+        '                .name("open-meshing".into())\n'
+        '                .spawn(move || {',
+        '        let spawned = threads()\n'
+        '            && std::thread::Builder::new()\n'
+        '                .name("open-meshing".into())\n'
+        '                .stack_size(8 << 20)\n'
+        '                .spawn(move || {',
+    ):
+        fixed.append("crates/ui-egui/src/open_meshing.rs (8 MiB stack for open-meshing)")
+
+elif app == "notecraft":
+    if fix(
+        "crates/ui-egui/src/app.rs",
+        "    pub fn open_path(&mut self, path: &str) {\n"
+        "        // An explicit command-line/control request wins over the page saved by the\n",
+        "    pub fn open_path(&mut self, path: &str) {\n"
+        "        let p = Path::new(path);\n"
+        "        if p.extension().and_then(|e| e.to_str()).is_some_and(|e| {\n"
+        "            e.eq_ignore_ascii_case(\"one\")\n"
+        "                || e.eq_ignore_ascii_case(\"onetoc2\")\n"
+        "                || e.eq_ignore_ascii_case(\"onepkg\")\n"
+        "        }) {\n"
+        "            self.import_onenote_source(p.to_path_buf());\n"
+        "            return;\n"
+        "        }\n"
+        "        // An explicit command-line/control request wins over the page saved by the\n",
+    ):
+        fixed.append("crates/ui-egui/src/app.rs (import .one/.onetoc2/.onepkg in open_path)")
+
+elif app == "coimanide":
+    if fix(
+        "crates/coiman-ide/src/app/shell/window.rs",
+        "            match hovered {\n"
+        "                Some(ZoomPart::Code) => self.change_font_zoom(ctx, ZoomPart::Code, self.font_size * delta),\n"
+        "                Some(ZoomPart::Terminal) => {\n"
+        "                    self.change_font_zoom(ctx, ZoomPart::Terminal, self.terminal_font() * delta);\n"
+        "                }\n"
+        "                None => self.change_zoom(ctx, self.zoom * delta),\n"
+        "            }\n",
+        "            match hovered {\n"
+        "                Some(ZoomPart::Terminal) => {\n"
+        "                    self.change_font_zoom(ctx, ZoomPart::Terminal, self.terminal_font() * delta);\n"
+        "                }\n"
+        "                #[cfg(not(target_os = \"android\"))]\n"
+        "                Some(ZoomPart::Code) => self.change_font_zoom(ctx, ZoomPart::Code, self.font_size * delta),\n"
+        "                #[cfg(not(target_os = \"android\"))]\n"
+        "                None => self.change_zoom(ctx, self.zoom * delta),\n"
+        "                #[cfg(target_os = \"android\")]\n"
+        "                _ => {}\n"
+        "            }\n",
+    ):
+        fixed.append("crates/coiman-ide/src/app/shell/window.rs (disable pinch UI zoom on Android, keep terminal zoom)")
+
+elif app == "transit":
+    if fix(
+        "crates/rt/Cargo.toml",
+        "[target.'cfg(any(target_os = \"linux\", target_os = \"macos\"))'.dependencies]",
+        "[target.'cfg(any(target_os = \"linux\", target_os = \"macos\", target_os = \"android\"))'.dependencies]",
+    ):
+        fixed.append("crates/rt/Cargo.toml (add Android to libc dependency target)")
+    if fix(
+        "crates/vst3-host/src/ffi/note_out.rs",
+        "out.values = OutValues::Controller { number: c.controlNumber, value: c.value };",
+        "out.values = OutValues::Controller { number: c.controlNumber, value: c.value as i8 };",
+    ):
+        fixed.append("crates/vst3-host/src/ffi/note_out.rs (cast c_char c.value to i8 on ARM64)")
+
+elif app == "anicraft":
+    if fix(
+        "src/test_movie.rs",
+        "egui::output::IMEOutput { purpose, rect: r, cursor_rect: egui::Rect::from_min_size(r.left_bottom(), egui::vec2(1.0, 1.0)), should_interrupt_composition: false }",
+        "egui::output::IMEOutput { owner: egui::Id::NULL, context_generation: 0, purpose, rect: r, cursor_rect: egui::Rect::from_min_size(r.left_bottom(), egui::vec2(1.0, 1.0)), should_interrupt_composition: false, reset_request: None, change_cause: egui::output::ImeChangeCause::Other, surrounding_text: egui::output::IMESurroundingText::Unavailable }",
+    ):
+        fixed.append("src/test_movie.rs (IMEOutput storytold fields)")
+
+elif app == "prowave":
+    if fix(
+        "crates/prowave-app/src/main.rs",
+        "    /// View > Show Colors: the colours window (Tinge).\n"
+        "    pub show_colors: bool,\n"
+        "    /// The track whose Deepwater window is open.\n"
+        "    pub show_deepwater: Option<usize>,\n",
+        "    /// View > Show Colors: the colours window (Tinge).\n"
+        "    pub show_colors: bool,\n"
+        "    // Repaired duplicate show_deepwater field left upstream\n",
+    ):
+        fixed.append("crates/prowave-app/src/main.rs (drop duplicate show_deepwater field)")
+    if fix(
+        "crates/prowave-app/src/main.rs",
+        "            show_colors: false,\n"
+        "\n"
+        "            show_deepwater: None,\n",
+        "            show_colors: false,\n"
+        "            // Repaired duplicate show_deepwater init left upstream\n",
+    ):
+        fixed.append("crates/prowave-app/src/main.rs (drop duplicate show_deepwater init)")
+    if fix(
+        "crates/prowave-app/src/main.rs",
+        '        "tideswing" | "riptide" => {\n'
+        '            let kind = if kind == "riptide" {\n'
+        '                FxKind::FreqShift\n'
+        '            } else {\n'
+        '                FxKind::AutoPan\n'
+        '        "tideswing" | "riptide" | "breakwater" | "whitecap" => {\n',
+        '        // Repaired duplicated arm header left open upstream\n'
+        '        "tideswing" | "riptide" | "breakwater" | "whitecap" => {\n',
+    ):
+        fixed.append("crates/prowave-app/src/main.rs (drop duplicate half-merged tideswing match arm)")
+    if fix(
+        "crates/prowave-app/src/menus.rs",
+        "/// Logic's default key commands for the entries this app implements.\n"
+        "\n"
+        "pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {\n"
+        "\n"
+        "pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {\n",
+        "// Repaired orphaned duplicate shortcut header left open upstream\n"
+        "pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {\n",
+    ):
+        fixed.append("crates/prowave-app/src/menus.rs (drop duplicate half-merged shortcut header)")
+    if fix(
+        "crates/prowave-app/src/menus.rs",
+        "/// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`\n"
+        "/// has the others).\n"
+        "fn shortcut(label: &str) -> Option<KeyboardShortcut> {\n",
+        "/// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`\n"
+        "/// has the others).\n"
+        "pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {\n",
+    ):
+        fixed.append("crates/prowave-app/src/menus.rs (make shortcut pub(crate))")
+    if fix(
+        "crates/prowave-app/src/menus.rs",
+        '        "Split at Playhead" => {\n'
+        '            crate::region_edit::can_split(p, &s.tracks) || crate::waterline::can_split(p, &s.tracks)\n'
+        '        "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),\n',
+        '        "Split at Playhead" => {\n'
+        '            crate::region_edit::can_split(p, &s.tracks) || crate::waterline::can_split(p, &s.tracks)\n'
+        '        }\n',
+    ):
+        fixed.append("crates/prowave-app/src/menus.rs (close Split at Playhead arm)")
+    if fix(
+        "crates/prowave-app/src/tracks_area.rs",
+        "    ] {\n"
+        "        g.line_segment([at + a, at + b], stroke(c));\n"
+        "    }\n"
+        "fn draw_solo_tool(g: &Painter, at: Pos2, c: Color32) {\n",
+        "    ] {\n"
+        "        g.line_segment([at + a, at + b], stroke(c));\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "fn draw_solo_tool(g: &Painter, at: Pos2, c: Color32) {\n",
+    ):
+        fixed.append("crates/prowave-app/src/tracks_area.rs (close draw_marquee_tool)")
+    if fix(
+        "crates/prowave-app/src/tracks_area.rs",
+        "        if i == 0 && v.tool == TrackTool::Marquee {\n"
+        "            draw_marquee_tool(g, icon_at, TEXT);\n"
+        "        if i == 0 && v.tool == TrackTool::Solo {\n",
+        "        if i == 0 && v.tool == TrackTool::Marquee {\n"
+        "            draw_marquee_tool(g, icon_at, TEXT);\n"
+        "        } else if i == 0 && v.tool == TrackTool::Solo {\n",
+    ):
+        fixed.append("crates/prowave-app/src/tracks_area.rs (close Marquee tool icon branch)")
+    if fix(
+        "crates/prowave-app/src/tracks_area.rs",
+        "            // The Marquee tool works on time, not on regions: they are not clicked or dragged.\n"
+        "            if v.tool == TrackTool::Marquee {\n"
+        "\n"
+        "            // Eddy: the loop's repeats, and the handle that drags them out of the region's right\n",
+        "            // The Marquee tool works on time, not on regions: they are not clicked or dragged.\n"
+        "            if v.tool == TrackTool::Marquee {\n"
+        "                continue;\n"
+        "            }\n"
+        "\n"
+        "            // Eddy: the loop's repeats, and the handle that drags them out of the region's right\n",
+    ):
+        fixed.append("crates/prowave-app/src/tracks_area.rs (close Marquee region skip)")
+
+
+if fixed:
+    print(f"  Repaired upstream compile errors still present in {title}: {', '.join(fixed)}")

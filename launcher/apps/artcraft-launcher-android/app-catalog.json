@@ -1,0 +1,674 @@
+{
+  "version": 1,
+  "updated_at": "2026-11-14T00:00:00Z",
+  "query_packages": [],
+  "official_apps": [
+    {
+      "id": "photocraft",
+      "name": "PhotoCraft",
+      "tagline": "Image editing",
+      "color": [
+        47,
+        123,
+        245
+      ],
+      "repo": "storytold/photocraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "vectorcraft",
+      "name": "VectorCraft",
+      "tagline": "Vector illustration",
+      "color": [
+        232,
+        87,
+        63
+      ],
+      "repo": "storytold/vectorcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "filmcraft",
+      "name": "FilmCraft",
+      "tagline": "Video editing, color and sound",
+      "color": [
+        139,
+        92,
+        246
+      ],
+      "repo": "storytold/filmcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "lightcraft",
+      "name": "LightCraft",
+      "tagline": "Photo library and raw development",
+      "color": [
+        242,
+        165,
+        22
+      ],
+      "repo": "storytold/lightcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "pdfcraft",
+      "name": "PdfCraft",
+      "tagline": "Reading, organizing and protecting PDFs",
+      "color": [
+        232,
+        32,
+        79
+      ],
+      "repo": "storytold/pdfcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "effectcraft",
+      "name": "EffectCraft",
+      "tagline": "Image effects and filters",
+      "color": [
+        224,
+        54,
+        143
+      ],
+      "repo": "storytold/effectcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "designcraft",
+      "name": "DesignCraft",
+      "tagline": "Graphic design and layout",
+      "color": [
+        123,
+        181,
+        28
+      ],
+      "repo": "storytold/designcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "figcraft",
+      "name": "FigCraft",
+      "tagline": "Diagramming and whiteboarding",
+      "color": [
+        2,
+        218,
+        150
+      ],
+      "repo": "storytold/figcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "wordcraft",
+      "name": "WordCraft",
+      "tagline": "Writing and word processing",
+      "color": [
+        63,
+        95,
+        224
+      ],
+      "repo": "storytold/wordcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "soundcraft",
+      "name": "SoundCraft",
+      "tagline": "Audio recording and editing",
+      "color": [
+        31,
+        165,
+        201
+      ],
+      "repo": "storytold/soundcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "deckcraft",
+      "name": "DeckCraft",
+      "tagline": "Presentations and slide decks",
+      "color": [
+        240,
+        122,
+        30
+      ],
+      "repo": "storytold/deckcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "cadcraft",
+      "name": "CadCraft",
+      "tagline": "2D and 3D CAD drawings",
+      "color": [
+        62,
+        166,
+        232
+      ],
+      "repo": "storytold/cadcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "gridcraft",
+      "name": "GridCraft",
+      "tagline": "Spreadsheets and tables",
+      "color": [
+        31,
+        157,
+        85
+      ],
+      "repo": "storytold/gridcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "materialcraft",
+      "name": "MaterialCraft",
+      "tagline": "Materials and textures for 3D work",
+      "color": [
+        23,
+        138,
+        156
+      ],
+      "repo": "storytold/materialcraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "texturecraft",
+      "name": "TextureCraft",
+      "tagline": "3D texture painting",
+      "color": [
+        194,
+        103,
+        43
+      ],
+      "repo": "storytold/texturecraft",
+      "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "anicraft",
+      "name": "AniCraft",
+      "tagline": "Frame-by-frame 2D animation",
+      "color": [
+        223,
+        202,
+        0
+      ],
+      "repo": "storytold/anicraft",
+      "discord": "https://discord.gg/artcraft"
+    }
+  ],
+  "community_apps": [
+    {
+      "id": "subcraft",
+      "name": "SubCraft",
+      "tagline": "3D texture painting on models",
+      "color": [
+        255,
+        134,
+        26
+      ],
+      "repo": "Aalzard/subcraft",
+      "publisher": "Aalzard",
+      "bundle": null,
+      "image": "subcraft.png"
+    },
+    {
+      "id": "solidcraft",
+      "name": "SolidCraft",
+      "tagline": "Parametric 3D CAD",
+      "color": [
+        70,
+        161,
+        251
+      ],
+      "repo": "tangency-labs/solidcraft",
+      "publisher": "Tangency Labs",
+      "site": "https://solidcraft.io",
+      "bundle": "io.tangencylabs.solidcraft",
+      "image": "solidcraft.png",
+      "discord": "https://discord.gg/FtU4NQNVDH"
+    },
+    {
+      "id": "bimcraft",
+      "name": "BIMCraft",
+      "tagline": "Building information modeling",
+      "color": [
+        86,
+        157,
+        126
+      ],
+      "repo": "IPedrax/BIMCraft",
+      "publisher": "IPedrax",
+      "bundle": null,
+      "image": "bimcraft.png"
+    },
+    {
+      "id": "capsulecraft",
+      "name": "CapsuleCraft",
+      "tagline": "Notes as plain .eml files",
+      "color": [
+        26,
+        169,
+        251
+      ],
+      "repo": "kostyk348/CapsuleCraft",
+      "publisher": "kostyk348",
+      "bundle": null,
+      "image": "capsulecraft.png"
+    },
+    {
+      "id": "diagramcraft",
+      "name": "DiagramCraft",
+      "tagline": "Visio-style diagrams and stencils",
+      "color": [
+        255,
+        201,
+        62
+      ],
+      "repo": "baradhili/DiagramCraft",
+      "publisher": "baradhili",
+      "bundle": null,
+      "image": "diagramcraft.png"
+    },
+    {
+      "id": "earthcraft",
+      "name": "EarthCraft",
+      "tagline": "3D globe explorer",
+      "color": [
+        18,
+        216,
+        208
+      ],
+      "repo": "therichronicles/EarthCraft",
+      "publisher": "therichronicles",
+      "bundle": null,
+      "image": "earthcraft.png"
+    },
+    {
+      "id": "humanmotioncraft",
+      "name": "HumanMotionCraft",
+      "tagline": "Humanoid pose and animation",
+      "color": [
+        250,
+        123,
+        61
+      ],
+      "repo": "YalKouassi/HumanMotionCraft",
+      "publisher": "YalKouassi",
+      "bundle": null,
+      "image": "humanmotioncraft.png"
+    },
+    {
+      "id": "mapcraft",
+      "name": "MapCraft",
+      "tagline": "Brush-based level editor",
+      "color": [
+        248,
+        144,
+        40
+      ],
+      "repo": "bearlikelion/MapCraft",
+      "publisher": "bearlikelion",
+      "site": "https://mapcraft.site",
+      "bundle": null,
+      "image": "mapcraft.png"
+    },
+    {
+      "id": "notecraft",
+      "name": "NoteCraft",
+      "tagline": "Notebooks and notes on local files",
+      "color": [
+        157,
+        40,
+        255
+      ],
+      "repo": "AlienTechSoftware/notecraft",
+      "publisher": "AlienTechSoftware",
+      "bundle": null,
+      "image": "notecraft.png",
+      "discord": "https://discord.com/invite/artcraft"
+    },
+    {
+      "id": "paintcraft",
+      "name": "PaintCraft",
+      "tagline": "Painting and image editing",
+      "color": [
+        255,
+        146,
+        25
+      ],
+      "repo": "replicraft/PaintCraft",
+      "publisher": "replicraft",
+      "bundle": null,
+      "image": "paintcraft.png"
+    },
+    {
+      "id": "picassosuite",
+      "name": "PicassoSuite",
+      "tagline": "Video editing on Resolve-style pages",
+      "color": [
+        26,
+        175,
+        255
+      ],
+      "repo": "fabox-os/Picasso-Suite",
+      "publisher": "fabox",
+      "site": "https://fabox-os.github.io/Picasso-Suite/",
+      "bundle": null,
+      "image": "picassosuite.png",
+      "discord": "https://discord.gg/zuMqg3nVnX"
+    },
+    {
+      "id": "prowave",
+      "name": "ProWave",
+      "tagline": "Music production and DAW",
+      "color": [
+        26,
+        230,
+        252
+      ],
+      "repo": "fabox-os/Pro-Wave",
+      "publisher": "fabox",
+      "site": "https://fabox-os.github.io/Pro-Wave/",
+      "bundle": null,
+      "image": "prowave.png",
+      "discord": "https://discord.gg/zuMqg3nVnX"
+    },
+    {
+      "id": "rustgis",
+      "name": "RustGIS",
+      "tagline": "Geospatial maps and analysis",
+      "color": [
+        184,
+        74,
+        44
+      ],
+      "repo": "opengeos/RustGIS",
+      "publisher": "opengeos",
+      "site": "https://rustgis.app",
+      "package": "org.rustgis.mobile",
+      "bundle": "org.rustgis.mobile",
+      "image": "rustgis.png",
+      "release": {
+        "repo": "opengeos/RustGIS",
+        "asset": "RustGIS-*-android-arm64.apk"
+      }
+    },
+    {
+      "id": "tracedraw",
+      "name": "TraceDraw",
+      "tagline": "Vector illustration and print",
+      "color": [
+        83,
+        198,
+        255
+      ],
+      "repo": "tracedraw/tracedraw",
+      "publisher": "TraceDraw",
+      "site": "https://tracedraw.github.io/tracedraw/",
+      "bundle": null,
+      "package": "dev.tracedraw.app",
+      "image": "tracedraw.png"
+    },
+    {
+      "id": "transit",
+      "name": "Transit",
+      "tagline": "Digital audio workstation",
+      "color": [
+        79,
+        186,
+        252
+      ],
+      "repo": "transit-audio/transit",
+      "publisher": "transit-audio",
+      "site": "https://transit-audio.com/",
+      "bundle": null,
+      "image": "transit.png",
+      "discord": "https://discord.gg/7PPUBZqA66"
+    },
+    {
+      "id": "coimanide",
+      "name": "Coiman IDE",
+      "tagline": "Code editor with language servers and Git",
+      "color": [
+        47,
+        140,
+        255
+      ],
+      "repo": "ManuelCoimbra/coiman-ide",
+      "publisher": "ManuelCoimbra",
+      "bundle": null,
+      "image": "coimanide.png"
+    },
+    {
+      "id": "keydeck",
+      "name": "Keydeck",
+      "tagline": "Presentations: Keynote and PowerPoint files",
+      "color": [
+        194,
+        48,
+        106
+      ],
+      "repo": "bramble-apps/bramble-office",
+      "publisher": "Bramble Apps",
+      "site": "https://bramble-apps.github.io",
+      "bundle": null,
+      "release": {
+        "repo": "bramble-apps/bramble-office",
+        "asset": "Keydeck*apk"
+      },
+      "package": "app.bramble.keydeck",
+      "image": "keydeck.png"
+    },
+    {
+      "id": "values",
+      "name": "Values",
+      "tagline": "Spreadsheets: Numbers and Excel files",
+      "color": [
+        142,
+        58,
+        138
+      ],
+      "repo": "bramble-apps/bramble-office",
+      "publisher": "Bramble Apps",
+      "site": "https://bramble-apps.github.io",
+      "bundle": null,
+      "release": {
+        "repo": "bramble-apps/bramble-office",
+        "asset": "Values*apk"
+      },
+      "package": "app.bramble.values",
+      "image": "values.png"
+    },
+    {
+      "id": "letters",
+      "name": "Letters",
+      "tagline": "Word processing and page layout",
+      "color": [
+        90,
+        127,
+        60
+      ],
+      "repo": "bramble-apps/bramble-office",
+      "publisher": "Bramble Apps",
+      "site": "https://bramble-apps.github.io",
+      "bundle": null,
+      "release": {
+        "repo": "bramble-apps/bramble-office",
+        "asset": "Letters*apk"
+      },
+      "package": "app.bramble.letters",
+      "image": "letters.png"
+    },
+    {
+      "id": "procraft",
+      "name": "ProCraft",
+      "tagline": "Digital painting and illustration with pressure-sensitive brushes, layers and animation",
+      "color": [
+        255,
+        163,
+        55
+      ],
+      "repo": "artcraft-android/procraft",
+      "publisher": "Bearinmind",
+      "bundle": null,
+      "release": {
+        "repo": "artcraft-android/procraft",
+        "asset": "procraft-*-android-arm64.apk"
+      },
+      "package": "io.github.artcraftandroid.procraft",
+      "image": "procraft.png",
+      "discord": "https://discord.gg/gypGes3Uca"
+    },
+    {
+      "id": "capcraft",
+      "name": "CapCraft",
+      "tagline": "Mobile video editing with filters, effects, transitions and captions",
+      "color": [
+        25,
+        25,
+        25
+      ],
+      "repo": "artcraft-android/capcraft-android",
+      "publisher": "Bearinmind",
+      "bundle": null,
+      "release": {
+        "repo": "artcraft-android/capcraft-android",
+        "asset": "capcraft-android-*.apk"
+      },
+      "package": "io.github.artcraftandroid.capcraft",
+      "image": "capcraft.png"
+    },
+    {
+      "id": "concat",
+      "name": "Concat",
+      "tagline": "Local-first video editor, scriptable through JSON-RPC",
+      "color": [
+        5,
+        104,
+        253
+      ],
+      "repo": "jub0t/Concat",
+      "publisher": "jub0t",
+      "site": "https://concat.standalones.org",
+      "bundle": null,
+      "release": {
+        "repo": "jub0t/Concat",
+        "asset": "Concat-*-android-arm64.apk"
+      },
+      "package": "app.concat.editor",
+      "image": "concat.png",
+      "discord": "https://discord.gg/DVuPfpXfqP"
+    },
+    {
+      "id": "shapecraft",
+      "name": "ShapeCraft",
+      "tagline": "Direct-modeling CAD for STEP, IGES, STL, OBJ and .shapr files",
+      "color": [
+        77,
+        133,
+        251
+      ],
+      "repo": "jackharvest/shapecraft",
+      "publisher": "jackharvest",
+      "site": "https://jackharvest.com/shapecraft/",
+      "bundle": null,
+      "release": {
+        "repo": "jackharvest/shapecraft",
+        "asset": "shapecraft-*-android-arm64.apk"
+      },
+      "package": "com.jackharvest.shapecraft",
+      "image": "shapecraft.png",
+      "discord": "https://discord.gg/qHW22aC8Rn"
+    },
+    {
+      "id": "pcbcraft",
+      "name": "PCBCraft",
+      "tagline": "Printed circuit board design and layout",
+      "color": [
+        24,
+        138,
+        68
+      ],
+      "repo": "tangency-labs/pcbcraft",
+      "publisher": "Tangency Labs",
+      "site": "https://github.com/tangency-labs/pcbcraft",
+      "bundle": "io.tangencylabs.pcbcraft",
+      "image": "pcbcraft.png"
+    },
+    {
+      "id": "fieldcraft",
+      "name": "FieldCraft",
+      "tagline": "Finite element analysis and physics simulation",
+      "color": [
+        38,
+        110,
+        215
+      ],
+      "repo": "tangency-labs/fieldcraft",
+      "publisher": "Tangency Labs",
+      "site": "https://github.com/tangency-labs/fieldcraft",
+      "bundle": "io.tangencylabs.fieldcraft",
+      "image": "fieldcraft.png"
+    },
+    {
+      "id": "papercraft",
+      "name": "PaperCraft",
+      "tagline": "A local design canvas built in Rust and egui",
+      "color": [
+        234,
+        76,
+        137
+      ],
+      "repo": "slyim/papercraft",
+      "publisher": "slyim",
+      "site": "https://github.com/slyim/papercraft",
+      "bundle": "com.artcraft.papercraft",
+      "image": "papercraft.png"
+    },
+    {
+      "id": "ferrite",
+      "name": "Ferrite",
+      "tagline": "Fast, lightweight text editor for Markdown and JSON",
+      "color": [
+        249,
+        115,
+        22
+      ],
+      "repo": "OlaProeis/Ferrite",
+      "publisher": "OlaProeis",
+      "site": "https://github.com/OlaProeis/Ferrite",
+      "bundle": "com.artcraft.ferrite",
+      "image": "ferrite.png"
+    },
+    {
+      "id": "pixelcraft",
+      "name": "PixelCraft",
+      "tagline": "Fast, native pixel art editor and animator",
+      "color": [
+        86,
+        201,
+        184
+      ],
+      "repo": "asad-albadi/PixelCraft",
+      "publisher": "Asad",
+      "site": "https://github.com/asad-albadi/PixelCraft",
+      "bundle": "com.artcraft.pixelcraft",
+      "image": "pixelcraft.png"
+    },
+    {
+      "id": "clothcraft",
+      "name": "ClothCraft",
+      "tagline": "Native garment editor and CPU FEM drape simulation",
+      "color": [
+        30,
+        136,
+        229
+      ],
+      "repo": "erythrofr/ClothCraft",
+      "publisher": "erythrofr",
+      "site": "https://github.com/erythrofr/ClothCraft",
+      "bundle": "com.artcraft.clothcraft",
+      "image": "clothcraft.png"
+    }
+  ]
+}
