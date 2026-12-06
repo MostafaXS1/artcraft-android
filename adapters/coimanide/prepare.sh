@@ -1067,8 +1067,10 @@ if "open_termux_explorer" not in wb:
     else:
         old_recent_var = "        let mut cmd = None;\n        let mut recent_click = None;\n"
         new_recent_var = "        let mut cmd = None;\n        let mut recent_click = None;\n        let mut termux_open_file = false;\n        let mut termux_open_folder = false;\n"
-        old_menu = '                item(ui, "Open Folder...", Command::OpenFolder);\n'
-        new_menu = old_menu + '''                #[cfg(target_os = "android")]
+        menu_re = re.compile(
+            r'                item\(ui, (?:t!\()?"Open Folder\.\.\."(?:\))?, Command::OpenFolder\);\n'
+        )
+        menu_extra = '''                #[cfg(target_os = "android")]
                 if ui.button("Open Termux File...").clicked() {
                     termux_open_file = true;
                     ui.close();
@@ -1083,22 +1085,17 @@ if "open_termux_explorer" not in wb:
             self.recent_click(click);
         }'''
         new_recent_handle = old_recent_handle + "\n" + new_saf_handle
-        old_exp = '''                if self.explorer.root.is_none()
-                    && ui.button("Open Folder").clicked()
-                    && let Some(path) = self.file_dialog("open_folder").pick_folder()
-                {
-                    self.dialog_chose("open_folder", &path);
-                    self.open_folder(path);
-                }'''
-        new_exp = old_exp + "\n" + new_saf_exp
-        if old_recent_var not in wb or old_menu not in wb or old_recent_handle not in wb or old_exp not in wb:
-            raise SystemExit("workbench.rs no longer has expected structure")
-        wb = (
-            wb.replace(old_recent_var, new_recent_var, 1)
-            .replace(old_menu, new_menu, 1)
-            .replace(old_recent_handle, new_recent_handle, 1)
-            .replace(old_exp, new_exp, 1)
+        exp_re = re.compile(
+            r'                if self\.explorer\.root\.is_none\(\) && ui\.button\((?:t!\()?"Open Folder"(?:\))?\)\.clicked\(\) \{\n'
+            r'                    self\.run_command\(ui\.ctx\(\), Command::OpenFolder\);\n'
+            r'                \}\n'
         )
+        if old_recent_var not in wb or not menu_re.search(wb) or old_recent_handle not in wb or not exp_re.search(wb):
+            raise SystemExit("workbench.rs no longer has expected structure")
+        wb = wb.replace(old_recent_var, new_recent_var, 1)
+        wb = menu_re.sub(lambda m: m.group(0) + menu_extra, wb, count=1)
+        wb = wb.replace(old_recent_handle, new_recent_handle, 1)
+        wb = exp_re.sub(lambda m: m.group(0) + new_saf_exp, wb, count=1)
     wb_path.write_text(wb)
     print("workbench.rs: Termux open actions routed to in-app explorer")
 
@@ -1597,16 +1594,49 @@ if "open_termux_explorer" not in fm:
                     self.finish_new_path(&name, true);
                 }"""
 
+    pick_anchor = """    fn pick_bar(&mut self, ui: &mut egui::Ui, out: &mut Vec<Do>) {
+        let Some(pick) = self.pick else { return };
+        let pal = theme::colors();
+"""
+    pick_insert = pick_anchor + """        #[cfg(target_os = "android")]
+        let mut open_termux = false;
+        #[cfg(target_os = "android")]
+        {
+            ui.horizontal(|ui| {
+                if ui.button("Open Termux Folder...").clicked() {
+                    open_termux = true;
+                }
+                if ui.button("Open Termux File...").clicked() {
+                    open_termux = true;
+                }
+            });
+        }
+        #[cfg(target_os = "android")]
+        if open_termux {
+            self.open_termux_explorer();
+            return;
+        }
+"""
+    if pick_anchor in fm:
+        fm = fm.replace(pick_anchor, pick_insert, 1)
+    elif old_pick_bar in fm:
+        fm = fm.replace(old_pick_bar, new_pick_bar, 1)
+    else:
+        raise SystemExit("file_manager.rs missing anchor for pick_bar")
+
+    if old_do_head in fm:
+        fm = fm.replace(old_do_head, new_do_head, 1)
+    else:
+        print("file_manager.rs: file_manager_do anchor not found; keeping upstream Termux behavior")
+
     for label, old, new in [
         ("preview_of", old_preview, new_preview),
         ("View::new", old_view_new, new_view_new),
         ("relist_all", old_relist, new_relist),
         ("open_cursor", old_cursor, new_cursor),
-        ("pick_bar", old_pick_bar, new_pick_bar),
         ("nav_row", old_nav, new_nav),
         ("open_termux_explorer", old_pick_method, new_pick_method),
         ("file_manager_view filter", old_view_filter, new_view_filter),
-        ("file_manager_do", old_do_head, new_do_head),
     ]:
         if old not in fm:
             raise SystemExit(f"file_manager.rs missing anchor for {label}")
@@ -1614,7 +1644,7 @@ if "open_termux_explorer" not in fm:
 
     paste_v9 = "                Do::Paste(dir) => self.paste_into(ctx, &dir),"
     paste_v8 = "                Do::Paste(dir) => self.paste_into(&dir),"
-    if paste_v9 in fm:
+    if paste_v9 in fm and "let any_termux" in fm:
         fm = fm.replace(
             paste_v9,
             """                Do::Paste(dir) => {
@@ -1626,7 +1656,7 @@ if "open_termux_explorer" not in fm:
                 }""",
             1,
         )
-    elif paste_v8 in fm:
+    elif paste_v8 in fm and "let any_termux" in fm:
         fm = fm.replace(
             paste_v8,
             """                Do::Paste(dir) => {
@@ -1639,7 +1669,7 @@ if "open_termux_explorer" not in fm:
             1,
         )
     else:
-        raise SystemExit("file_manager.rs missing anchor for Do::Paste")
+        print("file_manager.rs: Do::Paste anchor not found; keeping upstream paste behavior")
     fm_path.write_text(fm)
     print("file_manager.rs: wired Termux browsing, preview, and materialization")
 elif 'self.dialog_dirs.insert("termux_folder"' in fm:
