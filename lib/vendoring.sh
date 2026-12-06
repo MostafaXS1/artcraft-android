@@ -14,13 +14,13 @@ vendor_dependencies() {
     elif [[ "$APP" == "ferrite" ]]; then
         rm -rf "$src_dir/vendor/egui-winit"
         cp -a "$ROOT/vendor/egui-winit-0.34" "$src_dir/vendor/egui-winit"
-    elif [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" ]]; then
+    elif [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "rustgis" ]]; then
         echo "Skipping builder egui-winit copy for $APP (handled by prepare.sh)"
     else
         rm -rf "$src_dir/vendor/egui-winit"
         cp -a "$ROOT/vendor/egui-winit" "$src_dir/vendor/egui-winit"
     fi
-    if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" ]]; then
+    if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "rustgis" ]]; then
         echo "Skipping egui patching for $APP (handled by prepare.sh)"
     else
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" egui-winit auto "https://github.com/storytold/egui.git"
@@ -97,7 +97,7 @@ vendor_dependencies() {
         local wgpu_target="$src_dir/vendor/egui/crates/egui-wgpu"
         [[ -d "$wgpu_target" ]] || wgpu_target="$src_dir/vendor/egui-wgpu"
         python3 "$ROOT/lib/cargo_patches.py" patch-egui-wgpu-surface "$wgpu_target"
-    elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" ]]; then
+    elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" ]]; then
         echo "Skipping builder egui-wgpu copy for $APP (handled by prepare.sh)"
     elif [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
         rm -rf "$src_dir/vendor/egui-wgpu"
@@ -107,7 +107,7 @@ vendor_dependencies() {
         cp -a "$ROOT/vendor/egui-wgpu" "$src_dir/vendor/egui-wgpu"
     fi
 
-    if [[ "$APP" != "solidcraft" && "$APP" != "fieldcraft" && "$APP" != "pcbcraft" && "$APP" != "ferrite" ]]; then
+    if [[ "$APP" != "solidcraft" && "$APP" != "fieldcraft" && "$APP" != "pcbcraft" && "$APP" != "ferrite" && "$APP" != "rustgis" ]]; then
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" egui-wgpu "vendor/egui-wgpu" "https://github.com/storytold/egui.git"
     fi
 

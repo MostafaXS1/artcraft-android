@@ -35,23 +35,53 @@ upstream = src / "apps" / "photocraft" / "src" / "control_server.rs"
 target = dest / "src" / "control_server.rs"
 
 if not upstream.is_file():
-    raise SystemExit(
-        f"photocraft: upstream no longer has {upstream}; the Android control server has to be "
-        "adapted by hand"
-    )
+    root_toml = src / "Cargo.toml"
+    if root_toml.is_file() and re.search(r'(?m)^craft\s*=', root_toml.read_text()):
+        dest_toml = dest / "Cargo.toml"
+        toml_text = dest_toml.read_text()
+        if not re.search(r'(?m)^craft\s*=', toml_text):
+            toml_text = toml_text.replace(
+                "[dependencies]\n",
+                '[dependencies]\ncraft = { workspace = true, features = ["ui", "control-agents"] }\n',
+                1,
+            )
+            dest_toml.write_text(toml_text)
+        target.write_text(
+            """use std::net::TcpListener;
+use std::sync::mpsc::Receiver;
 
-text = upstream.read_text()
+pub fn start(
+    listener: TcpListener,
+    token: String,
+    ctx: egui::Context,
+) -> Receiver<craft::automation::control::ControlRequest> {
+    let host = craft::ui::runtime::windows::WindowHost::of(&ctx);
+    let (requests, server) = craft::automation::server::serve(listener, token, host)
+        .expect("photocraft control server");
+    std::mem::forget(server);
+    requests
+}
+"""
+        )
+        print("photocraft: synthesized control_server.rs via craft::automation::server::serve")
+    else:
+        raise SystemExit(
+            f"photocraft: upstream no longer has {upstream}; the Android control server has to be "
+            "adapted by hand"
+        )
+else:
+    text = upstream.read_text()
 
-# The desktop logs to stderr; on Android the records go to logcat through the `log` crate.
-text = text.replace("eprintln!(", "log::info!(")
+    # The desktop logs to stderr; on Android the records go to logcat through the `log` crate.
+    text = text.replace("eprintln!(", "log::info!(")
 
-# The tests need the desktop crate's test-only dependencies; the Android launcher has none.
-marker = "#[cfg(test)]\nmod tests {"
-if marker in text:
-    text = text[: text.index(marker)].rstrip() + "\n"
+    # The tests need the desktop crate's test-only dependencies; the Android launcher has none.
+    marker = "#[cfg(test)]\nmod tests {"
+    if marker in text:
+        text = text[: text.index(marker)].rstrip() + "\n"
 
-target.write_text(text)
-print(f"photocraft: the control server follows upstream ({upstream.name})")
+    target.write_text(text)
+    print(f"photocraft: the control server follows upstream ({upstream.name})")
 PY
 
 # Apply mobile dialog and popup scaling adaptations to upstream ui-egui crates

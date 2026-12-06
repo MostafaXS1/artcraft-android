@@ -1476,7 +1476,7 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> 
     let file_bridge = bridge.clone_ref();
     let file_state = Arc::clone(&state);
     Services {
-        pick_open: Some(Box::new(move |_exts: &[&str]| {
+        pick_open: Some(Box::new(move |_filters| {
             let bridge = open_bridge.clone_ref();
             let state = Arc::clone(&open_state);
             Box::pin(async move {

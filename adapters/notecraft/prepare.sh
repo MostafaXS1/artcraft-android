@@ -15,7 +15,7 @@ sed -i 's/rfd = { version = "0.15".*/rfd = "0.17"/' "$SRC_ABS/Cargo.toml"
 # Inject storytold/egui 0.37 patches so eframe matches vendored egui-winit and egui-wgpu
 python3 - "$SRC_ABS/Cargo.toml" <<'PY'
 from pathlib import Path
-import sys, tomllib
+import re, sys, tomllib
 p = Path(sys.argv[1])
 s = p.read_text()
 entries = '''
@@ -29,10 +29,22 @@ egui_extras = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799
 egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 egui_system_font_provider = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 eframe = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
-'''
-if "https://github.com/storytold/egui.git" not in s:
-    header = "[patch.crates-io]"
-    s = s.replace(header, header + "\n" + entries.strip(), 1)
+'''.strip().splitlines()
+header = "[patch.crates-io]"
+m = re.search(r'(?m)^\[patch\.crates-io\]\s*$', s)
+if m:
+    after = s[m.end():]
+    next_sec = re.search(r'(?m)^\[', after)
+    patch_sec = after[:next_sec.start()] if next_sec else after
+    rest = after[next_sec.start():] if next_sec else ""
+    existing = set(re.findall(r'(?m)^\s*([A-Za-z0-9_-]+)\s*=', patch_sec))
+    to_add = [line for line in entries if line.split("=", 1)[0].strip() not in existing]
+    if to_add:
+        s = s[:m.end()] + "\n" + "\n".join(to_add) + patch_sec + rest
+        tomllib.loads(s)
+        p.write_text(s)
+else:
+    s = s.rstrip() + "\n\n" + header + "\n" + "\n".join(entries) + "\n"
     tomllib.loads(s)
     p.write_text(s)
 PY

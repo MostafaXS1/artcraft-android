@@ -33,27 +33,32 @@ def patch_crates_io(
     entry = f'{crate_name} = {{ path = "{path_rel}" }}'
 
     header = "[patch.crates-io]"
-    if header in text:
-        parts = text.split(header, 1)
-        next_sec = re.search(r"\n\[", parts[1])
-        patch_sec = parts[1][: next_sec.start()] if next_sec else parts[1]
-        rest = parts[1][next_sec.start() :] if next_sec else ""
+    m_header = re.search(r"(?m)^\[patch\.crates-io\]\s*$", text)
+    if m_header:
+        before = text[: m_header.start()]
+        after_header = text[m_header.end() :]
+        next_sec = re.search(r"(?m)^\[", after_header)
+        patch_sec = after_header[: next_sec.start()] if next_sec else after_header
+        rest = after_header[next_sec.start() :] if next_sec else ""
         patch_sec = re.sub(
             rf"^\s*{re.escape(crate_name)}\s*=\s*\{{.*?\}}\s*(?:#.*)?\n?",
             "",
             patch_sec,
             flags=re.M,
         )
-        text = parts[0] + header + "\n" + entry + "\n" + patch_sec.lstrip("\n") + rest
+        text = before + header + "\n" + entry + "\n" + patch_sec.lstrip("\n") + rest
     else:
         text = text.rstrip() + "\n\n" + header + "\n" + entry + "\n"
 
     if git_url and git_url in text:
         git_header = f'[patch."{git_url}"]'
-        if git_header in text:
-            section = text.split(git_header)[1].split("\n[")[0]
+        m_git = re.search(rf'(?m)^{re.escape(git_header)}\s*$', text)
+        if m_git:
+            after_git = text[m_git.end() :]
+            next_git_sec = re.search(r"(?m)^\[", after_git)
+            section = after_git[: next_git_sec.start()] if next_git_sec else after_git
             if entry not in section:
-                text = text.replace(git_header, git_header + "\n" + entry, 1)
+                text = text[: m_git.end()] + "\n" + entry + after_git
         else:
             text = text.rstrip() + "\n\n" + git_header + "\n" + entry + "\n"
 
