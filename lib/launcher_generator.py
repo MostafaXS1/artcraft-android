@@ -3393,38 +3393,7 @@ fn install_cadcraft_io() {
         )
 
     app_clipboard_init = ""
-    if app == "wordcraft":
-        app_clipboard_init = """        let app_clip_text = app.clone();
-        inner.services.clipboard_text = Some(Box::new({
-            let app = app_clip_text.clone();
-            move || {
-                let t = android_clipboard_get(&app);
-                if t.is_empty() {
-                    None
-                } else {
-                    Some(t)
-                }
-            }
-        }));
-        let app_clip_html = app.clone();
-        inner.services.clipboard_html = Some(Box::new({
-            let app = app_clip_html.clone();
-            move || android_clipboard_get_html(&app)
-        }));
-        let app_clip_set_rich = app.clone();
-        inner.services.set_clipboard_rich = Some(Box::new({
-            let app = app_clip_set_rich.clone();
-            move |text, html, _rtf, _mathml| {
-                if !html.is_empty() {
-                    android_clipboard_set_html(&app, text, html)
-                } else {
-                    android_clipboard_set(&app, text);
-                    true
-                }
-            }
-        }));
-"""
-    elif app == "designcraft":
+    if app == "designcraft":
         app_clipboard_init = """        let app_clip_text = app.clone();
         inner.services.clipboard_text = Some(Box::new({
             let app = app_clip_text.clone();
