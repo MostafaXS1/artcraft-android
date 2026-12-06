@@ -87,6 +87,16 @@ else:
 
     target.write_text(text)
     print(f"photocraft: the control server follows upstream ({upstream.name})")
+
+# v0.24+ moved Session::sync_preset_store() to photocraft_engine::preset_store::PresetStoreExt.
+preset_store_rs = src / "crates" / "engine" / "src" / "preset_store.rs"
+if preset_store_rs.is_file() and "PresetStoreExt" in preset_store_rs.read_text():
+    imp = "use photocraft_engine::preset_store::PresetStoreExt;\n"
+    for rs_path in (src / "crates" / "ui-egui" / "src" / "app.rs", dest / "src" / "lib.rs"):
+        if rs_path.is_file():
+            rs_text = rs_path.read_text()
+            if "PresetStoreExt" not in rs_text:
+                rs_path.write_text(imp + rs_text)
 PY
 
 # Apply mobile dialog and popup scaling adaptations to upstream ui-egui crates
