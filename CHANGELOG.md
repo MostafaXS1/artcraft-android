@@ -9,6 +9,7 @@
 **Fixed**: WordCraft updated to v0.20.1 (`craft::ui` + `rfd`) with responsive narrow-window Export/Backstage layout, hidden desktop-only file browser button, and DeX window `X` close-button save confirmation prompt
 **Fixed**: DeckCraft not discovering Android system and user fonts
 **Fixed**: EffectCraft Effects and Animation Presets not applying on touchscreens (tapping an already-selected row now applies it)
+**Fixed**: Removed desktop window decorations (close, minimize, maximize/restore buttons and their reserved space) in PDFCraft and Ferrite
 
 ---
 
