@@ -532,6 +532,33 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             except Exception:
                 pass
 
+        # 3. Widen sidebar/panel divider hit target for touch resizing.
+        for targets_rs in base.glob("craft-libs-*/**/docking/targets.rs"):
+            try:
+                targets_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = targets_rs.read_text()
+                if "reach: size.hit.target," in text:
+                    text = text.replace("reach: size.hit.target,", "reach: size.hit.target.max(24.0),", 1)
+                    targets_rs.write_text(text)
+                    print(f"  -> patched craft-ui-panels divider reach in {targets_rs}")
+            except Exception:
+                pass
+
+        for divider_rs in base.glob("craft-libs-*/**/docking/divider.rs"):
+            try:
+                divider_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = divider_rs.read_text()
+                if "divider.bar = divider.bar.intersect(rect);" in text:
+                    text = text.replace(
+                        "divider.bar = divider.bar.intersect(rect);",
+                        "// keep full touch reach across column edge",
+                        1,
+                    )
+                    divider_rs.write_text(text)
+                    print(f"  -> patched craft-ui-panels column_edge bar in {divider_rs}")
+            except Exception:
+                pass
+
 
 def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
     """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support."""

@@ -4,6 +4,7 @@
 
 **Fixed**: Backported scrollable context menu behavior for `craft::ui` apps (restored standard vertical scrollbars instead of hover-only scroll strips and enabled touch drag-to-scroll inside popup menus)
 **Fixed**: Coiman IDE terminal failing with `coiman-*.pty.sh: No such file or directory` due to literal quotes in the generated `pty_script`/`fifo` path
+**Fixed**: Sidebar and panel divider resizing on touchscreens by widening divider grab reach and removing half-bar edge clipping in `craft::ui`
 
 ---
 
