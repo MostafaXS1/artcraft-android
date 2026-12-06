@@ -2317,7 +2317,7 @@ else:
 control_tx_def = ""
 control_init = ""
 ctx_store = ""
-if app in ("cadcraft", "wordcraft", "deckcraft", "designcraft", "lightcraft", "soundcraft"):
+if app in ("cadcraft", "deckcraft", "designcraft", "lightcraft", "soundcraft") or (app == "wordcraft" and "ControlRequest" in ui_text and "with_control" in ui_text):
     control_tx_def = f"""pub static CONTROL_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<{ui_ident}::ControlRequest>>> = std::sync::Mutex::new(None);
 pub static EGUI_CTX: std::sync::Mutex<Option<egui::Context>> = std::sync::Mutex::new(None);
 
@@ -4527,7 +4527,7 @@ let make: MakeServer = Arc::new(move || {
     default_make = '''    let make: MakeServer = Arc::new(move || {
         Box::new(DefaultMcpServer::new(app_name.clone(), app_version.clone()))
     });'''
-    if app in suites:
+    if app in suites and (app != "wordcraft" or ("ControlRequest" in ui_text and "with_control" in ui_text)):
         mcp_code = mcp_code.replace(default_make, suites[app].strip())
     (staging_dir / "src" / "mcp_http.rs").write_text(mcp_code)
     # The custom IME bridge is removed to allow egui native IME. Do not copy ime_bridge.rs
