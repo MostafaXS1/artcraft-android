@@ -8,6 +8,7 @@ mod mobile_text_bar;
 mod touch_gestures;
 mod mcp_http;
 use solidcraft_engine::Session;
+// v0.57 groups the Open dialog filters; the SAF host ignores the groups and opens any type.
 use solidcraft_ui_egui::{OpenFilter, SolveApp, Services};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
