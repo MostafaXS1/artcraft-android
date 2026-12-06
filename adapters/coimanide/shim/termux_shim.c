@@ -593,9 +593,9 @@ int main(int argc, char **argv) {
     fprintf(script, "fifo_dir=\"${PREFIX:-/data/data/com.termux/files/usr}/tmp\"\n");
     fprintf(script, "[ -d \"$fifo_dir\" ] || fifo_dir=\"$HOME\"\n");
     fprintf(script, "mkdir -p \"$fifo_dir\" 2>/dev/null\n");
-    fprintf(script, "fifo=\"$fifo_dir/coiman-");
+    fprintf(script, "fifo=\"$fifo_dir/coiman-\"");
     shell_quote(script, token);
-    fprintf(script, ".in\"\n");
+    fprintf(script, ".in\n");
     fprintf(script, "rm -f \"$fifo\"\n");
     fprintf(script, "if mkfifo \"$fifo\" 2>/dev/null; then\n");
     fprintf(script, "  (\n");
@@ -649,9 +649,9 @@ int main(int argc, char **argv) {
      * end of file at once and exit cleanly before interactive input arrives. */
     if (use_pty) {
         fprintf(script, "if [ \"$stdin_source\" = /dev/null ]; then\n");
-        fprintf(script, "  stdin_source=\"$fifo_dir/coiman-");
+        fprintf(script, "  stdin_source=\"$fifo_dir/coiman-\"");
         shell_quote(script, token);
-        fprintf(script, ".keep\"\n");
+        fprintf(script, ".keep\n");
         fprintf(script, "  rm -f \"$stdin_source\"\n");
         fprintf(script, "  mkfifo \"$stdin_source\" 2>/dev/null && (sleep 86400 > \"$stdin_source\" &) || stdin_source=/dev/null\n");
         fprintf(script, "fi\n");
@@ -683,9 +683,9 @@ int main(int argc, char **argv) {
         fprintf(script, "export COIMAN_SIZE_FILE=");
         shell_quote(script, size_path);
         fprintf(script, "\n");
-        fprintf(script, "pty_script=\"$fifo_dir/coiman-");
+        fprintf(script, "pty_script=\"$fifo_dir/coiman-\"");
         shell_quote(script, token);
-        fprintf(script, ".pty.sh\"\n");
+        fprintf(script, ".pty.sh\n");
         fprintf(script, "cat > \"$pty_script\" <<'COIMAN_PTY_%s'\n", token);
         fprintf(script, "#!%s\n", TERMUX_BASH);
         fprintf(script, "stty rows %d cols %d 2>/dev/null\n", lines, columns);

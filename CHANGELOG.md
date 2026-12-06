@@ -3,6 +3,7 @@
 ## v0.7.45 — 2026-12-07
 
 **Fixed**: Backported scrollable context menu behavior for `craft::ui` apps (restored standard vertical scrollbars instead of hover-only scroll strips and enabled touch drag-to-scroll inside popup menus)
+**Fixed**: Coiman IDE terminal failing with `coiman-*.pty.sh: No such file or directory` due to literal quotes in the generated `pty_script`/`fifo` path
 
 ---
 
