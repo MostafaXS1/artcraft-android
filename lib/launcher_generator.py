@@ -886,7 +886,7 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
         "imports": "use std::sync::atomic::{AtomicU64, Ordering};\nuse std::sync::Arc;",
         "post_construct": """    load_wordcraft_user_fonts(&android_app);
 """,
-        "setup": RFD_SAF_SETUP,
+        "setup": RFD_SAF_SETUP + "    let platform_services = saf_services(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state), saf_inbox.clone());\n",
         "state": '''
 pub type SafInbox = ();
 
