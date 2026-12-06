@@ -115,6 +115,32 @@ if p.exists():
             p.write_text(s.replace(target, replacement, 1))
 PY
 
+# Remove desktop window control buttons (close, maximize/restore, minimize) and their reserved width on Android
+python3 - "$SRC_ABS/src/app/title_bar.rs" <<'PY'
+from pathlib import Path
+import re, sys
+
+p = Path(sys.argv[1])
+if p.is_file():
+    s = p.read_text()
+    s = s.replace(
+        "const WINDOW_BUTTON_AREA_WIDTH: f32 = 400.0;",
+        "const WINDOW_BUTTON_AREA_WIDTH: f32 = 290.0;",
+        1,
+    )
+    s_new, count = re.subn(
+        r"([ \t]*// ── Close button \(×\) ─+.*?\n)(?=[ \t]*// Fullscreen button)",
+        "",
+        s,
+        count=1,
+        flags=re.S,
+    )
+    if count == 1:
+        s = s_new
+    p.write_text(s)
+    print(f"ferrite: title_bar.rs window controls removed (blocks={count})")
+PY
+
 mkdir -p "$DEST"
 cp -a "$ADAPTER/." "$DEST/"
 rm -f "$DEST/prepare.sh" "$DEST/README.md" "$DEST/src/touch_gestures.rs"

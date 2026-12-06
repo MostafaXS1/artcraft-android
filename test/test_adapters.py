@@ -370,12 +370,12 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("bool use_pty = is_terminal ||", shim_c)
 
     def test_photocraft_targets_v024_apis(self):
-        """Ensure PhotoCraft adapter matches v0.24.1 APIs (craft::host::Files, ThemeId, SettingsStore)."""
+        """Ensure PhotoCraft adapter matches v0.24.1 APIs (craft::host::Files, AppTheme, SettingsStore)."""
         cargo = (ROOT / "adapters" / "photocraft" / "Cargo.toml").read_text()
         self.assertIn("craft = ", cargo)
         lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
         self.assertIn("craft::host::Files", lib_rs)
-        self.assertIn("ThemeId::ProLight", lib_rs)
+        self.assertIn("AppTheme::pro_light()", lib_rs)
         self.assertIn("mod control_server;", lib_rs)
         self.assertIn("settings,", lib_rs)
         prepare_sh = (ROOT / "adapters" / "photocraft" / "prepare.sh").read_text()

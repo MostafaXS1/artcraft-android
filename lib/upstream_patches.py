@@ -2446,6 +2446,12 @@ elif app == "lightcraft":
     fix("crates/engine/src/memory.rs", '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]', '#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]')
 elif app == "pdfcraft":
     if fix(
+        "crates/ui-egui/src/chrome.rs",
+        "    let out = TitleBar::new()\n",
+        "    let out = TitleBar::new()\n        .frame(craft::ui::shell::Frame::Native)\n",
+    ):
+        fixed.append("crates/ui-egui/src/chrome.rs (hide window caption buttons and space)")
+    if fix(
         "crates/ui-egui/src/app.rs",
         "            printer_source: None,\n",
         "            printer_source: None,\n            print_handler: None,\n",
