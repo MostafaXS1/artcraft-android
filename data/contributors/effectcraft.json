@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "cacf3ebba787579f1173bd928acb52bd8fdf40b8",
-  "head_date": "2026-12-04T12:46:18Z",
-  "commits": 5692,
+  "head": "0702e31545ece58f74b74884307e1ea3ba93ce17",
+  "head_date": "2026-12-05T07:38:04Z",
+  "commits": 5717,
   "unattributed_commits": 11,
   "contributors": [
     {
@@ -77,13 +77,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 21,
-      "commits": 270,
+      "commits": 273,
       "lines_added": 174289,
       "lines_deleted": 169624,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-16T16:07:45Z",
-      "last_commit": "2026-11-26T04:09:14Z"
+      "last_commit": "2026-12-05T07:38:04Z"
     },
     {
       "login": "arnav-hiwarkar",
@@ -359,6 +359,19 @@
       "last_commit": "2026-10-29T23:47:55Z"
     },
     {
+      "login": "davidmann4",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 3,
+      "commits": 22,
+      "lines_added": 3519,
+      "lines_deleted": 768,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-02T23:09:52Z",
+      "last_commit": "2026-12-04T20:36:48Z"
+    },
+    {
       "login": "Minher0",
       "people_entry": false,
       "github_name": null,
@@ -567,6 +580,19 @@
       "last_commit": "2026-10-27T21:13:27Z"
     },
     {
+      "login": "Barzabel",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 3,
+      "commits": 8,
+      "lines_added": 1536,
+      "lines_deleted": 527,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-22T17:10:51Z",
+      "last_commit": "2026-12-04T17:36:31Z"
+    },
+    {
       "login": "cjcwwww",
       "people_entry": true,
       "github_name": null,
@@ -669,19 +695,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-24T04:32:56Z",
       "last_commit": "2026-10-25T10:36:06Z"
-    },
-    {
-      "login": "Barzabel",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 3,
-      "commits": 7,
-      "lines_added": 705,
-      "lines_deleted": 68,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-22T17:10:51Z",
-      "last_commit": "2026-10-26T17:38:03Z"
     },
     {
       "login": "KattKnight",
@@ -2367,9 +2380,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1370,
-      "lines_added": 471187,
-      "lines_deleted": 36956
+      "commits": 1391,
+      "lines_added": 474706,
+      "lines_deleted": 37724
     },
     {
       "id": "anthropic/claude-sonnet/5.5",

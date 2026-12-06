@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/soundcraft",
   "branch": "main",
-  "head": "0eff297515faab5ed8ffc3129902f53d5b290b51",
-  "head_date": "2026-12-04T14:28:19Z",
-  "commits": 1942,
+  "head": "bebeea7bf9a167f884734209b27eb93403320be3",
+  "head_date": "2026-12-05T07:37:32Z",
+  "commits": 1950,
   "unattributed_commits": 18,
   "contributors": [
     {
@@ -25,13 +25,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 19,
-      "commits": 168,
+      "commits": 170,
       "lines_added": 50278,
       "lines_deleted": 47825,
       "binary_added": 10,
       "binary_deleted": 0,
       "first_commit": "2026-10-16T17:32:35Z",
-      "last_commit": "2026-11-26T04:08:34Z"
+      "last_commit": "2026-12-05T07:37:32Z"
     },
     {
       "login": "FredApps",
@@ -383,6 +383,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-26T22:18:45Z",
       "last_commit": "2026-10-27T19:12:44Z"
+    },
+    {
+      "login": "davidmann4",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 2,
+      "commits": 6,
+      "lines_added": 1825,
+      "lines_deleted": 172,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-03T02:00:46Z",
+      "last_commit": "2026-12-03T23:23:03Z"
     },
     {
       "login": "Jafz2001",
@@ -1379,9 +1392,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 324,
-      "lines_added": 104988,
-      "lines_deleted": 4835
+      "commits": 330,
+      "lines_added": 106813,
+      "lines_deleted": 5007
     },
     {
       "id": "anthropic/claude-haiku/5.5",

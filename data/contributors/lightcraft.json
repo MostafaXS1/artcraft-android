@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/lightcraft",
   "branch": "main",
-  "head": "919f4b71317fa3bc10a660746773444ef24a077e",
-  "head_date": "2026-12-05T01:57:01Z",
-  "commits": 6942,
+  "head": "79cb398991f1de0e39ec9fc44fe4664b6b8de978",
+  "head_date": "2026-12-05T13:28:33Z",
+  "commits": 6944,
   "unattributed_commits": 12,
   "contributors": [
     {
@@ -336,14 +336,14 @@
       "login": "skylartaylor",
       "people_entry": false,
       "github_name": null,
-      "prs": 18,
-      "commits": 45,
-      "lines_added": 105644,
+      "prs": 19,
+      "commits": 46,
+      "lines_added": 105674,
       "lines_deleted": 12435,
       "binary_added": 0,
       "binary_deleted": 1,
       "first_commit": "2026-10-10T22:22:21Z",
-      "last_commit": "2026-12-05T00:01:52Z"
+      "last_commit": "2026-12-05T06:13:16Z"
     },
     {
       "login": "THEtheChad",
@@ -2517,6 +2517,19 @@
       "last_commit": "2026-11-11T07:02:05Z"
     },
     {
+      "login": "davidmann4",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 10,
+      "lines_deleted": 3,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-05T13:28:33Z",
+      "last_commit": "2026-12-05T13:28:33Z"
+    },
+    {
       "login": "diegozpy",
       "people_entry": false,
       "github_name": null,
@@ -3485,9 +3498,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 2056,
-      "lines_added": 378855,
-      "lines_deleted": 35705
+      "commits": 2057,
+      "lines_added": 378865,
+      "lines_deleted": 35708
     },
     {
       "id": "anthropic/claude",
