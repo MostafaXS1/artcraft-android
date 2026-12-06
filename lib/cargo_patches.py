@@ -486,6 +486,52 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             except Exception:
                 pass
 
+        # Backport scrollable menu behavior for touchscreens:
+        # 1. Replace hover-only scroll strips on Menu with a standard vertical scrollbar.
+        for popup_rs in base.glob("craft-libs-*/**/menu/popup.rs"):
+            try:
+                popup_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = popup_rs.read_text()
+                if ".scroll(Scroll::vertical().strips())" in text:
+                    text = text.replace(".scroll(Scroll::vertical().strips())", ".scroll(Scroll::vertical())")
+                    popup_rs.write_text(text)
+                    print(f"  -> patched craft-ui-widgets menu scrollbar in {popup_rs}")
+            except Exception:
+                pass
+
+        # 2. Allow single-finger touch/pointer drag-to-scroll inside popup menus.
+        for scroll_rs in base.glob("craft-libs-*/**/contract/body/scroll.rs"):
+            try:
+                scroll_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = scroll_rs.read_text()
+                anchor = "        if let Some(range) = core.scroll_moved(SCROLL_Y) {\n            offset.y = range.start;\n        }\n"
+                marker = "props.surface == SurfaceKind::Popup"
+                if anchor in text and marker not in text:
+                    drag_patch = anchor + """        if props.surface == SurfaceKind::Popup {
+            if let Some(view_rect) = self.last.view.map(rect_of) {
+                let drag = ctx.input(|i| {
+                    if i.pointer.primary_down() {
+                        match (i.pointer.press_origin(), i.pointer.interact_pos()) {
+                            (Some(origin), Some(pos)) => Some((origin, pos, i.pointer.delta())),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                });
+                if let Some((origin, pos, delta)) = drag {
+                    if view_rect.contains(origin) && (pos.y - origin.y).abs() > 6.0 && delta.y != 0.0 {
+                        offset.y -= f64::from(delta.y);
+                    }
+                }
+            }
+        }
+"""
+                    scroll_rs.write_text(text.replace(anchor, drag_patch, 1))
+                    print(f"  -> patched craft-ui-contract popup drag-to-scroll in {scroll_rs}")
+            except Exception:
+                pass
+
 
 def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
     """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support."""

@@ -412,5 +412,28 @@ class TestAdapters(unittest.TestCase):
             ew_lib = (ROOT / "vendor" / ew / "src" / "lib.rs").read_text()
             self.assertIn("tapped_ime_rect", ew_lib)
 
+    def test_patch_craft_libs_menu_scrolling(self):
+        """Ensure patch_craft_libs replaces hover-only menu strips with scrollbars and touch drag-to-scroll."""
+        import cargo_patches
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            checkout = base / "git" / "checkouts" / "craft-libs-abc" / "rev1"
+            popup_rs = checkout / "crates" / "ui-widgets" / "src" / "menu" / "popup.rs"
+            scroll_rs = checkout / "crates" / "ui-contract" / "src" / "contract" / "body" / "scroll.rs"
+            popup_rs.parent.mkdir(parents=True)
+            scroll_rs.parent.mkdir(parents=True)
+            popup_rs.write_text("let p = ContainerProps::new().scroll(Scroll::vertical().strips());\n")
+            scroll_rs.write_text(
+                "        if let Some(range) = core.scroll_moved(SCROLL_Y) {\n"
+                "            offset.y = range.start;\n"
+                "        }\n"
+            )
+            cargo_patches.patch_craft_libs(cargo_home=base)
+            self.assertIn(".scroll(Scroll::vertical())", popup_rs.read_text())
+            self.assertNotIn(".strips()", popup_rs.read_text())
+            self.assertIn("props.surface == SurfaceKind::Popup", scroll_rs.read_text())
+
 if __name__ == "__main__":
     unittest.main()

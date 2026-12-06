@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.45 — 2026-12-07
+
+**Fixed**: Backported scrollable context menu behavior for `craft::ui` apps (restored standard vertical scrollbars instead of hover-only scroll strips and enabled touch drag-to-scroll inside popup menus)
+
+---
+
 ## v0.7.4 — 2026-12-06
 
 **Fixed**: PDFCraft settings not persisting across restarts, ignoring Android system light/dark mode, lagging when idle due to eager system-font loading, and missing Cyrillic UI fallback glyphs
