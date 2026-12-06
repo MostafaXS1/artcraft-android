@@ -385,7 +385,7 @@ class TestAdapters(unittest.TestCase):
         """Ensure PDFCraft uses cc.egui_ctx + craft embed::install, and CADCraft wires scaling hooks."""
         gen = (ROOT / "lib" / "launcher_generator.py").read_text()
         self.assertIn('"construct_expr": "PdfCraftApp::new(&cc.egui_ctx)"', gen)
-        self.assertIn('craft = { workspace = true, features = ["ui", "window"] }', gen)
+        self.assertIn('craft = { workspace = true, features = ["ui", "window", "platform"] }', gen)
         self.assertIn("craft::ui::shell::embed::install(", gen)
         self.assertIn("cadcraft_ui_egui::framework::install_headless(&cc.egui_ctx);", gen)
         self.assertIn("self.inner.close_path(ctx);", gen)

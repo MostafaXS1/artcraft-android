@@ -2579,7 +2579,7 @@ try:
     # every open failed with "file formats are not available in this build". The launcher needs the
     # `cadcraft-io` crate to install them.
     io_dep = 'cadcraft-io = { path = "../../crates/io" }\n' if app == "cadcraft" else ''
-    craft_dep = 'craft = { workspace = true, features = ["ui", "window"] }\n' if app == "pdfcraft" else ''
+    craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n' if app == "pdfcraft" else ''
     wordcraft_dep = 'wordcraft-fonts = { workspace = true }\nwordcraft-control-key = { workspace = true }\n' if app == "wordcraft" else ''
     figcraft_dep = 'figcraft-text = { workspace = true }\n' if app == "figcraft" else ''
     platform_dep = (
