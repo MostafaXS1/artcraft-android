@@ -458,6 +458,18 @@ elif app == "wordcraft":
         '    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_arch = "wasm32")))]',
     ):
         fixed.append("crates/ui-egui/src/print_page.rs (responsive export buttons and hide desktop browser on Android)")
+    if fix(
+        "crates/ui-egui/src/print_page.rs",
+        '    // Linux and the BSDs (#3535): WordCraft\'s own browser when the system dialog doesn\'t appear.\n'
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]\n'
+        '    {\n'
+        '        if clicked(&Button::new(tl!("Browse in WordCraft…"))',
+        '    // Linux and the BSDs (#3535): WordCraft\'s own browser when the system dialog doesn\'t appear.\n'
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_arch = "wasm32")))]\n'
+        '    {\n'
+        '        if clicked(&Button::new(tl!("Browse in WordCraft…"))',
+    ):
+        fixed.append("crates/ui-egui/src/print_page.rs (hide desktop browser on Android)")
 
     # Add a Browse… folder picker button beside Clear in Options › Language › Dictionaries (#142).
     if fix(

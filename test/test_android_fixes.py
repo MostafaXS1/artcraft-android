@@ -172,7 +172,7 @@ class TestAppCrashes(unittest.TestCase):
 
     def test_designcraft_uses_rfd_dialogs_and_no_download_service(self):
         text = (ROOT / "lib" / "launcher_generator.py").read_text()
-        self.assertIn('rfd_dep = \'rfd = "0.17"\\n\' if re.search(r"\\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft", "designcraft")', text)
+        self.assertIn('rfd_dep = \'rfd = "0.17"\\n\' if re.search(r"\\brfd::", ui_text) or app in ("pdfcraft", "wordcraft", "materialcraft", "texturecraft", "designcraft")', text)
         self.assertIn('self.inner.show_file_dialogs(Some(&*frame));', text)
         # Ensure browser-download bypass (`download: Some(...)` / `open_async: Some(...)`) is removed from DesignCraft's SAF recipe.
         dc_section = text.split('"designcraft": {', 1)[1].split('"deckcraft": {', 1)[0]

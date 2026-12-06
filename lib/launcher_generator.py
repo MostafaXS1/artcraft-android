@@ -886,8 +886,9 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
         "imports": "use std::sync::atomic::{AtomicU64, Ordering};\nuse std::sync::Arc;",
         "post_construct": """    load_wordcraft_user_fonts(&android_app);
 """,
+        "setup": RFD_SAF_SETUP,
         "state": '''
-pub type SafInbox = wordcraft_ui_egui::Inbox;
+pub type SafInbox = ();
 
 #[derive(Default)]
 pub struct SafState {
@@ -970,61 +971,8 @@ pub fn load_wordcraft_user_fonts(app: &AndroidApp) {
     wordcraft_engine::packs::use_font_store(true);
 }
 
-/// Show WordCraft's native file dialog without blocking the frame loop (#94, #511). WordCraft has
-/// an asynchronous dialog API (`Services::file_dialog`) that exists for exactly this: the pick runs
-/// on a worker thread and the app picks the answer up on a later frame (`poll_file_dialog`).
-///
-/// Blocking the frame thread instead is what broke Save As / Open / Export on Android: the frame
-/// thread *is* the event-loop pump, so while it was parked the app never received Android's
-/// `Suspended` lifecycle event and its wgpu surface was never torn down. On resume Android hands
-/// over a new `ANativeWindow`, and recreating the surface for a window that still had a live
-/// `VkSurfaceKHR` aborted the process with `AndroidSurface failed: ERROR_NATIVE_WINDOW_IN_USE_KHR`.
-fn saf_file_dialog(
-    bridge: saf::Bridge,
-    state: Arc<SafState>,
-    request: wordcraft_ui_egui::FileDialogRequest,
-) -> std::sync::mpsc::Receiver<wordcraft_ui_egui::FileDialogAnswer> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let id = saf_next_id(&state);
-        let is_folder = matches!(&request, wordcraft_ui_egui::FileDialogRequest::Folder { .. });
-        let answer = if is_folder {
-            bridge.pick_folder_blocking_worker(id, saf::PICK_TIMEOUT)
-        } else {
-            let save_name = match &request {
-                // `..` and not a field list: the request has gained fields over time (the
-                // folder the picker starts in, `dir`), and the launcher only cares about the
-                // name, so it must not break when the source adds another one.
-                wordcraft_ui_egui::FileDialogRequest::Save { name, .. } => Some(name.as_str()),
-                // Every other request is an open; the catch-all keeps this working whether the
-                // source has one open variant or several (`Open`, `OpenMany`).
-                _ => None,
-            };
-            bridge.pick_blocking_worker(id, save_name, saf::PICK_TIMEOUT)
-        };
-        let answer = match answer {
-            Ok(saf::PickAnswer::Paths(paths)) => {
-                // WordCraft's file API is path-based: it writes the document itself, so watch the
-                // staged destination and mirror any writes to the chosen SAF document later.
-                if !is_folder {
-                    for path in &paths {
-                        state.mirror.track(id, path);
-                    }
-                }
-                PICKED_PATHS
-            }
-            Ok(saf::PickAnswer::Cancelled) => PICK_CANCELLED,
-            Err(error) => {
-                log::error!("Android file picker: {error}");
-                Err(error)
-            }
-        };
-        let _ = tx.send(answer);
-    });
-    rx
-}
-
 pub fn saf_new_state() -> Arc<SafState> {
+    init_wordcraft_font_store();
     Arc::new(SafState::default())
 }
 
@@ -1033,91 +981,15 @@ fn saf_next_id(state: &SafState) -> u64 {
 }
 ''',
         "services": '''
-fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, inbox: SafInbox) -> Services {
-    let print_bridge = bridge.clone_ref();
-    let dialog_bridge = bridge.clone_ref();
-    let dialog_state = Arc::clone(&state);
+fn saf_services(_bridge: saf::Bridge, _state: Arc<SafState>, _inbox: SafInbox) -> Services {
     Services {
-        // Open / Save As / Export go through `ask_file`, which prefers this asynchronous dialog
-        // (see `saf_file_dialog`): the pick runs off the frame thread, so the event loop keeps
-        // pumping Android's lifecycle and the renderer swaps its surface safely around the picker.
-        // A synchronous `pick_open`/`pick_save` here would park the frame thread and crash on a
-        // surface that was never torn down (`ERROR_NATIVE_WINDOW_IN_USE_KHR`).
-        file_dialog: Some(Box::new(move |request: wordcraft_ui_egui::FileDialogRequest| {
-            saf_file_dialog(dialog_bridge.clone_ref(), Arc::clone(&dialog_state), request)
-        })),
-        // NOTE: no `open_async`. Every dialog — Open, Insert/Change Picture, Add Font, recipients,
-        // Save As, Export, Print-to-PDF — goes through `file_dialog` above, so the app knows what
-        // each picked file is for (`AfterPick`) and there is exactly one place that consumes picker
-        // answers (the dialog's worker thread). `open_async` would answer through `inbox` instead,
-        // competing with the worker for the same answer queue.
-        //
-        // NOTE: no `download` service. `download` is the browser's save mechanism: when it is set,
-        // `file.save`/`file.saveAs`/`file.exportPdf`/`file.exportPng` ignore the picked path and
-        // ask a second save dialog for the bytes, so exporting opened the picker twice (the first
-        // destination stayed empty). Android saves like the desktop does — the engine writes to the
-        // picked path and `SaveMirror` commits that staged file to the chosen SAF document — so the
-        // path-based `file_dialog` above does the whole job with one dialog.
-        // Android keeps printer choice inside the system print dialog: it reaches every printer
-        // the device knows (Wi-Fi, network, cloud print services), not just ones an in-app list
-        // could discover itself. Offer exactly that one entry — named and defaulted so File >
-        // Print's auto-selection settles on it and enables submission — and the dialog the
-        // submit opens does the real printer/paper/duplex/color/page-range picking.
-        printers: Some(Box::new(|| {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let _ = tx.send(vec![wordcraft_ui_egui::printing::Printer {
-                name: "Android print system".to_owned(),
-                label: "Android print system".to_owned(),
-                default: true,
-            }]);
-            rx
-        })),
-        // The document arrives as a PDF WordCraft already collated (range and settings baked
-        // in), so handing it straight to the system spooler is the whole job; Java answers
-        // inside the same call, letting us report success or the reason for failure right
-        // where the desktop spooler would have.
-        print_native: Some(Box::new(move |bytes: Vec<u8>, settings: wordcraft_ui_egui::printing::Settings, _collate: bool, _options: Vec<(String, String)>| {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let duplex_debug = format!("{:?}", settings.duplex).to_lowercase();
-            let duplex_str = if duplex_debug.contains("long") {
-                "long_edge"
-            } else if duplex_debug.contains("short") {
-                "short_edge"
-            } else if duplex_debug.contains("off") {
-                "off"
-            } else {
-                "default"
-            };
-            let options = serde_json::json!({
-                "duplex": duplex_str,
-                "grayscale": settings.grayscale,
-                "copies": settings.copies,
-            }).to_string();
-            let receipt = print_bridge
-                .print_document_with_options("WordCraft", &bytes, &options)
-                .and_then(|answer| {
-                    if answer == "OK" {
-                        // Empty receipt renders as the clean "Print job submitted." message.
-                        Ok(String::new())
-                    } else {
-                        Err(answer)
-                    }
-                });
-            let _ = tx.send(receipt);
-            rx
-        })),
         templates_dir: wordcraft_control_key::settings_dir().map(|d| d.join("Templates")),
-        inbox: Some(inbox),
         ..Services::default()
     }
 }
 ''',
         "poll": '''
 fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
-    // Picker answers are consumed by the dialog's worker thread (`wait_answer_worker`), never here:
-    // both would `poll()` the same queue and the frame could steal the answer the dialog is waiting
-    // for. The frame only mirrors a finished path-based save to its chosen SAF document, once the
-    // engine has written the staged file.
     state.mirror.sync(bridge)
 }
 ''',
@@ -1692,7 +1564,7 @@ INTENT_OPEN = {
     "gridcraft": '''        self.inner.open_path(path);
 ''',
     "wordcraft": '''        self.saf_state.mirror.track(0, path);
-        if let Err(error) = self.inner.open_from_platform(path, None) {
+        if let Err(error) = self.inner.run("file.open", serde_json::json!({"path": path})) {
             log::error!("Could not open the incoming file {path}: {error}");
         }
         self.inner.ui.backstage = false;
@@ -2544,7 +2416,7 @@ try:
     # The SAF bridge for rfd-driven apps (pdfcraft) calls `rfd::artcraft_saf` from the launcher, so
     # the launcher needs rfd as a direct dependency. The app's workspace patches it to the vendored
     # Android copy (see below), which carries the artcraft_saf module.
-    rfd_dep = 'rfd = "0.17"\n' if re.search(r"\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft", "designcraft") else ''
+    rfd_dep = 'rfd = "0.17"\n' if re.search(r"\brfd::", ui_text) or app in ("pdfcraft", "wordcraft", "materialcraft", "texturecraft", "designcraft") else ''
     # Audio output on Android comes from the platform layer: the launcher compiles the app's own
     # desktop cpal module (copied in below, next to `mod audio;`) and injects it into the app, so
     # the launcher needs cpal as a direct dependency. Only these apps ship such a module; the third
@@ -2580,7 +2452,7 @@ try:
     # every open failed with "file formats are not available in this build". The launcher needs the
     # `cadcraft-io` crate to install them.
     io_dep = 'cadcraft-io = { path = "../../crates/io" }\n' if app == "cadcraft" else ''
-    craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n' if app == "pdfcraft" else ''
+    craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n' if app in ("pdfcraft", "wordcraft") else ''
     wordcraft_dep = 'wordcraft-fonts = { workspace = true }\nwordcraft-control-key = { workspace = true }\n' if app == "wordcraft" else ''
     figcraft_dep = 'figcraft-text = { workspace = true }\n' if app == "figcraft" else ''
     platform_dep = (
@@ -3866,6 +3738,28 @@ impl eframe::App for AndroidShell {{
         ),
         # PdfCraft's craft-ui runtime must be installed before PdfCraftApp::new(&cc.egui_ctx) so
         # frame input/UI hooks run and UI panels/tools respond to input.
+        "wordcraft": (
+            "            {\n"
+            "                let system = craft::ui::runtime::env::SystemReader::unwatched();\n"
+            "                system.report_theme(if matches!(cc.egui_ctx.theme(), egui::Theme::Dark) {\n"
+            "                    craft::platform::appearance::Theme::Dark\n"
+            "                } else {\n"
+            "                    craft::platform::appearance::Theme::Light\n"
+            "                });\n"
+            "                let spec = craft::ui::InstallSpec::new(\n"
+            "                    craft::host::target::ShellInfo::default(),\n"
+            "                    std::sync::Arc::new(craft::window::system::NoWindows),\n"
+            "                )\n"
+            "                .system(system);\n"
+            "                if let Err(e) = craft::ui::shell::embed::install(\n"
+            "                    &cc.egui_ctx,\n"
+            "                    spec,\n"
+            "                    &wordcraft_ui_egui::ui_fonts(wordcraft_ui_egui::i18n::Lang::EN),\n"
+            "                ) {\n"
+            "                    log::error!(\"WordCraft runtime install failed: {e}\");\n"
+            "                }\n"
+            "            }\n"
+        ),
         "pdfcraft": (
             "            {\n"
             "                let system = craft::ui::runtime::env::SystemReader::unwatched();\n"
