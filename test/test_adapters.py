@@ -392,5 +392,25 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("cadcraft_ui_egui::framework::before_ui(ui.ctx(), frame);", gen)
         self.assertIn("self.inner.before_input(ctx);", gen)
 
+    def test_v074_launcher_ime_and_font_fixes(self):
+        """Ensure v0.7.4 fixes for GridCraft, PDFCraft, DeX close guard, Cyrillic, IME, and keyboard reopen are wired."""
+        gen = (ROOT / "lib" / "launcher_generator.py").read_text()
+        self.assertIn("state.mirror.track(id, &path);", gen)
+        self.assertIn("open_async: None,", gen)
+        self.assertIn("inner.apply_settings(settings.get());", gen)
+        self.assertIn("SystemReader::unwatched()", gen)
+        self.assertIn("ViewportCommand::CancelClose", gen)
+        self.assertIn("PdfCraft manages its own on-demand font stack", gen)
+
+        sys_fonts = (ROOT / "templates" / "android" / "system_fonts.rs").read_text()
+        self.assertIn('"artcraft-cyrillic"', sys_fonts)
+
+        aa_mod = (ROOT / "vendor" / "android-activity" / "src" / "native_activity" / "mod.rs").read_text()
+        self.assertIn("register_ime_natives(env, jni_activity);", aa_mod)
+
+        for ew in ("egui-winit", "egui-winit-0.36"):
+            ew_lib = (ROOT / "vendor" / ew / "src" / "lib.rs").read_text()
+            self.assertIn("tapped_ime_rect", ew_lib)
+
 if __name__ == "__main__":
     unittest.main()

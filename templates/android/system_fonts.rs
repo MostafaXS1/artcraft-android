@@ -299,6 +299,15 @@ const SYSTEM_SCRIPTS: &[SystemScript] = &[
         ],
     },
     SystemScript {
+        key: "artcraft-cyrillic",
+        probe: 'Д',
+        candidates: &[
+            ("Roboto-Regular.ttf", 0),
+            ("NotoSans-Regular.ttf", 0),
+            ("DroidSans.ttf", 0),
+        ],
+    },
+    SystemScript {
         key: "artcraft-symbols",
         probe: '✓',
         candidates: &[

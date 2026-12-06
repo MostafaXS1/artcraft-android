@@ -1581,6 +1581,20 @@ impl State {
 
             profiling::scope!("set_ime_allowed");
             window.set_ime_allowed(allow_ime);
+        } else if cfg!(target_os = "android") && allow_ime {
+            // If the user dismissed the Android soft keyboard while the field kept focus,
+            // tapping inside the focused field again should reopen the keyboard.
+            if let Some(ime) = ime.as_ref() {
+                let tapped_ime_rect = self.egui_ctx.input(|i| {
+                    i.pointer.any_released()
+                        && i.pointer
+                            .interact_pos()
+                            .is_some_and(|pos| ime.rect.expand(8.0).contains(pos))
+                });
+                if tapped_ime_rect {
+                    window.set_ime_allowed(true);
+                }
+            }
         }
 
         if let Some(ime) = ime {

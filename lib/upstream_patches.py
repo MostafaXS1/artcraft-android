@@ -428,6 +428,37 @@ elif app == "wordcraft":
     ):
         fixed.append("crates/ui-egui/src/chrome.rs (AutoSave toggle saves opened file in place)")
 
+    # Make Backstage Export/Print fit narrow Android/DeX windows (#228, #230) and hide the
+    # desktop-only built-in file browser button on Export.
+    if fix(
+        "crates/ui-egui/src/backstage.rs",
+        '        let pad = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(40, 0));',
+        '        let h_margin = if ui.available_width() < 520.0 { 12 } else { 40 };\n'
+        '        let pad = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(h_margin, 0));',
+    ):
+        fixed.append("crates/ui-egui/src/backstage.rs (responsive narrow margin)")
+    if fix(
+        "crates/ui-egui/src/print_page.rs",
+        '    for &(label, ext) in EXPORT_FORMATS {\n'
+        '        if ui.add(egui::Button::new(egui::RichText::new(tl!(label)).font(medium(13.5))).min_size(vec2(320.0, 34.0))).clicked() {\n'
+        '            app.export_dialog(ext);\n'
+        '        }\n'
+        '        ui.add_space(4.0);\n'
+        '    }\n'
+        '    // Linux and the BSDs (#3535): WordCraft\'s own browser when the system dialog doesn\'t appear.\n'
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]',
+        '    let btn_w = 320.0_f32.min(ui.available_width());\n'
+        '    for &(label, ext) in EXPORT_FORMATS {\n'
+        '        if ui.add(egui::Button::new(egui::RichText::new(tl!(label)).font(medium(13.5))).min_size(vec2(btn_w, 34.0))).clicked() {\n'
+        '            app.export_dialog(ext);\n'
+        '        }\n'
+        '        ui.add_space(4.0);\n'
+        '    }\n'
+        '    // Linux and the BSDs (#3535): WordCraft\'s own browser when the system dialog doesn\'t appear.\n'
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_arch = "wasm32")))]',
+    ):
+        fixed.append("crates/ui-egui/src/print_page.rs (responsive export buttons and hide desktop browser on Android)")
+
     # Add a Browse… folder picker button beside Clear in Options › Language › Dictionaries (#142).
     if fix(
         "crates/ui-egui/src/file_dialogs.rs",
@@ -707,7 +738,71 @@ elif app == "lightcraft":
     ):
         fixed.append("crates/ui-egui/src/panels/detail.rs (Android wait_for_draft budget)")
 
+elif app == "deckcraft":
+    # Ensure system_font_dirs discovers Android system fonts, shared storage Fonts folder,
+    # and app-private fonts folders (#229).
+    if fix(
+        "crates/fonts/src/fontdb.rs",
+        '        dirs.extend(["/run/host/fonts", "/run/host/local-fonts", "/run/host/user-fonts"].map(Into::into));',
+        '        dirs.extend(["/run/host/fonts", "/run/host/local-fonts", "/run/host/user-fonts", "/system/fonts", "/product/fonts", "/storage/emulated/0/Fonts", "/sdcard/Fonts"].map(Into::into));\n'
+        '        if let Some(store) = std::env::var_os("CRAFT_FONT_STORE").map(std::path::PathBuf::from) {\n'
+        '            dirs.push(store);\n'
+        '        }\n'
+        '        if let Some(cfg) = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from) {\n'
+        '            dirs.push(cfg.join("deckcraft/fonts"));\n'
+        '            dirs.push(cfg.join("fonts"));\n'
+        '        }',
+    ):
+        fixed.append("crates/fonts/src/fontdb.rs (Android system and user font directories)")
+
 elif app == "effectcraft":
+    # Allow touch devices to apply effects and animation presets by tapping an already-selected row (#231).
+    if fix(
+        "crates/ui-egui/src/panels/effects_presets.rs",
+        '    if resp.clicked() {\n'
+        '        nav_click(&ctx, app, id);\n'
+        '    }\n'
+        '    if resp.double_clicked() {\n'
+        '        *apply = Some(Apply::Effect(e.id.to_string()));\n'
+        '    }',
+        '    if resp.clicked() {\n'
+        '        if selected {\n'
+        '            *apply = Some(Apply::Effect(e.id.to_string()));\n'
+        '        } else {\n'
+        '            nav_click(&ctx, app, id);\n'
+        '        }\n'
+        '    }\n'
+        '    if resp.double_clicked() {\n'
+        '        *apply = Some(Apply::Effect(e.id.to_string()));\n'
+        '    }',
+    ):
+        fixed.append("crates/ui-egui/src/panels/effects_presets.rs (tap selected effect row to apply)")
+    if fix(
+        "crates/ui-egui/src/panels/effects_presets.rs",
+        '    if resp.clicked() {\n'
+        '        nav_click(ui.ctx(), app, id);\n'
+        '    }\n'
+        '    if resp.drag_started() {\n'
+        '        egui::DragAndDrop::set_payload(ui.ctx(), DragPayload::Preset { preset: preset.clone(), name: name.to_string() });\n'
+        '    }\n'
+        '    if resp.double_clicked() {\n'
+        '        *apply = Some(Apply::Preset(preset));\n'
+        '    }',
+        '    if resp.clicked() {\n'
+        '        if selected {\n'
+        '            *apply = Some(Apply::Preset(preset.clone()));\n'
+        '        } else {\n'
+        '            nav_click(ui.ctx(), app, id);\n'
+        '        }\n'
+        '    }\n'
+        '    if resp.drag_started() {\n'
+        '        egui::DragAndDrop::set_payload(ui.ctx(), DragPayload::Preset { preset: preset.clone(), name: name.to_string() });\n'
+        '    }\n'
+        '    if resp.double_clicked() {\n'
+        '        *apply = Some(Apply::Preset(preset));\n'
+        '    }',
+    ):
+        fixed.append("crates/ui-egui/src/panels/effects_presets.rs (tap selected preset row to apply)")
     # 0. Allow unsafe code in workspace for hardware surface interop.
     if fix(
         "Cargo.toml",

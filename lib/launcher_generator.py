@@ -458,7 +458,14 @@ fn saf_write_and_commit(bridge: &saf::Bridge, path: &str, bytes: &[u8]) -> Resul
 fn saf_pick_open(bridge: &saf::Bridge, state: &SafState) -> Option<String> {
     let id = saf_next_id(state);
     match bridge.pick_blocking(id, None, saf::PICK_TIMEOUT) {
-        Ok(saf::PickAnswer::Paths(paths)) => paths.into_iter().next(),
+        Ok(saf::PickAnswer::Paths(paths)) => {
+            if let Some(path) = paths.into_iter().next() {
+                state.mirror.track(id, &path);
+                Some(path)
+            } else {
+                None
+            }
+        }
         Ok(saf::PickAnswer::Cancelled) => None,
         Err(error) => {
             log::error!("Android open picker: {error}");
@@ -656,7 +663,14 @@ fn saf_write_and_commit(bridge: &saf::Bridge, path: &str, bytes: &[u8]) -> Resul
 fn saf_pick_open(bridge: &saf::Bridge, state: &SafState) -> Option<String> {
     let id = saf_next_id(state);
     match bridge.pick_blocking(id, None, saf::PICK_TIMEOUT) {
-        Ok(saf::PickAnswer::Paths(paths)) => paths.into_iter().next(),
+        Ok(saf::PickAnswer::Paths(paths)) => {
+            if let Some(path) = paths.into_iter().next() {
+                state.mirror.track(id, &path);
+                Some(path)
+            } else {
+                None
+            }
+        }
         Ok(saf::PickAnswer::Cancelled) => None,
         Err(error) => {
             log::error!("Android open picker: {error}");
@@ -761,14 +775,9 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, inbox: SafInbox) -> S
         // bridge makes safe (`NonblockingCallbacks`), exactly as EffectCraft does.
         pick_open: Some(Box::new(move || saf_pick_open(&pick_open_bridge, &pick_open_state))),
         pick_save: Some(Box::new(move |name: &str| saf_pick_save(&pick_save_bridge, &pick_save_state, name))),
-        open_async: Some(Box::new(move || {
-            let id = saf_next_id(&open_state);
-            open_state.opens.lock().unwrap_or_else(|error| error.into_inner()).insert(id, open_inbox.clone());
-            if let Err(error) = open_bridge.request_open(id, false) {
-                log::error!("Could not start the Android open picker: {error}");
-                open_state.opens.lock().unwrap_or_else(|error| error.into_inner()).remove(&id);
-            }
-        })),
+        // GridCraft must use `pick_open` (not `open_async`) so `open_path(&path)` sets `d.path = Some(...)`
+        // and subsequent `File > Save` overwrites the opened file instead of opening "Save As" (#222).
+        open_async: None,
         pick_picture_async: Some(Box::new(move |target: SafInbox| {
             let id = saf_next_id(&picture_state);
             picture_state.opens.lock().unwrap_or_else(|error| error.into_inner()).insert(id, target);
@@ -1680,10 +1689,7 @@ INTENT_OPEN = {
             log::error!("Could not open the incoming file {path}: {error}");
         }
 ''',
-    "gridcraft": '''        match std::fs::read(path) {
-            Ok(bytes) => self.saf_inbox.lock().unwrap().push((saf::picker_name(path), bytes)),
-            Err(error) => log::error!("Could not read the incoming file {path}: {error}"),
-        }
+    "gridcraft": '''        self.inner.open_path(path);
 ''',
     "wordcraft": '''        self.saf_state.mirror.track(0, path);
         if let Err(error) = self.inner.open_from_platform(path, None) {
@@ -1918,10 +1924,19 @@ PERSIST_RECIPES = {
     }''',
     },
     "pdfcraft": {
-        # Newer PdfCraft persists through its session/services and has no restore/persist entry
-        # points, so the shell only makes sure the preferences folder exists.
-        "load": '''let _ = dir;''',
-        "save": '''let _ = dir;''',
+        "load": '''let _ = dir;
+    let settings = @UI@::settings::open();
+    inner.apply_settings(settings.get());
+    inner.attach_settings(settings);''',
+        "save": '''let _ = dir;
+    struct NoopStorage;
+    impl eframe::Storage for NoopStorage {
+        fn get_string(&self, _key: &str) -> Option<String> { None }
+        fn set_string(&mut self, _key: &str, _value: String) {}
+        fn flush(&mut self) {}
+    }
+    let mut storage = NoopStorage;
+    eframe::App::save(inner, &mut storage);''',
     },
     "figcraft": {
         "load": '''if let Some(bytes) = persist_read(dir, "state.json") {
@@ -2839,8 +2854,15 @@ icon = "@mipmap/ic_launcher"
             "            return;\n"
             "        }\n"
         )
+        viewport_close_guard = (
+            "        if ctx.input(|i| i.viewport().close_requested()) && !self.inner.close_requested() {\n"
+            "            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);\n"
+            "            self.close_asked = true;\n"
+            "        }\n"
+        )
     else:
         close_guard_code = ""
+        viewport_close_guard = ""
     if has_quit_flag:
         quit_check = (
             "        if !self.closing && self.inner.quit_requested {\n"
@@ -3783,11 +3805,11 @@ impl eframe::App for AndroidShell {{
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {{
 {ctx_store}{intent_logic}{saf_logic_poll}{persist_logic}{staged_logic}        {inner_logic}
 {ime_hide_logic}        self.sync_bar_appearance(ctx);
-{interact_cursor_logic}{quit_check}    }}
+{interact_cursor_logic}{viewport_close_guard}{quit_check}    }}
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {{
         gpu_fallback::mark_ok();
-        system_fonts::install_system_fonts(ui.ctx());
+        {"// PdfCraft manages its own on-demand font stack (`ui_fonts`)." if app == "pdfcraft" else "system_fonts::install_system_fonts(ui.ctx());"}
         {inner_ui}
 {show_file_dialogs_hook}        mobile_text_bar::show_text_bar(ui.ctx());
         if self.back_pending {{
@@ -3845,10 +3867,17 @@ impl eframe::App for AndroidShell {{
         # frame input/UI hooks run and UI panels/tools respond to input.
         "pdfcraft": (
             "            {\n"
+            "                let system = craft::ui::runtime::env::SystemReader::unwatched();\n"
+            "                system.report_theme(if matches!(cc.egui_ctx.theme(), egui::Theme::Dark) {\n"
+            "                    craft::platform::appearance::Theme::Dark\n"
+            "                } else {\n"
+            "                    craft::platform::appearance::Theme::Light\n"
+            "                });\n"
             "                let spec = craft::ui::InstallSpec::new(\n"
             "                    craft::host::target::ShellInfo::default(),\n"
             "                    std::sync::Arc::new(craft::window::system::NoWindows),\n"
-            "                );\n"
+            "                )\n"
+            "                .system(system);\n"
             "                if let Err(e) = craft::ui::shell::embed::install(\n"
             "                    &cc.egui_ctx,\n"
             "                    spec,\n"

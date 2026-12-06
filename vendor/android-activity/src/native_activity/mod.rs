@@ -47,6 +47,68 @@ pub extern "system" fn Java_com_artcraft_ime_ArtCraftIme_wake(
     }
 }
 
+/// Registers `com.artcraft.ime.ArtCraftIme.wake()` via the Activity's
+/// ClassLoader because NativeActivity loads `lib<app>.so` under a different
+/// ClassLoader than the app's DEX classes.
+fn register_ime_natives(env: &mut jni::Env, activity: &JObject) {
+    let loader = match env
+        .call_method(
+            activity,
+            jni::jni_str!("getClassLoader"),
+            jni::jni_sig!("()Ljava/lang/ClassLoader;"),
+            &[],
+        )
+        .and_then(|v| v.l())
+    {
+        Ok(l) => l,
+        Err(err) => {
+            log::warn!("ArtCraftIme register_ime_natives: getClassLoader failed: {err:?}");
+            let _ = env.exception_clear();
+            return;
+        }
+    };
+    let name = match env.new_string("com.artcraft.ime.ArtCraftIme") {
+        Ok(s) => s,
+        Err(_) => {
+            let _ = env.exception_clear();
+            return;
+        }
+    };
+    let cls_obj = match env
+        .call_method(
+            &loader,
+            jni::jni_str!("loadClass"),
+            jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+            &[jni::objects::JValue::Object(&name)],
+        )
+        .and_then(|v| v.l())
+    {
+        Ok(c) => c,
+        Err(_) => {
+            let _ = env.exception_clear();
+            return;
+        }
+    };
+    let cls = match env.cast_local::<jni::objects::JClass>(cls_obj) {
+        Ok(c) => c,
+        Err(_) => {
+            let _ = env.exception_clear();
+            return;
+        }
+    };
+    let method = unsafe {
+        jni::NativeMethod::from_raw_parts(
+            jni::jni_str!("wake"),
+            jni::jni_str!("()V"),
+            Java_com_artcraft_ime_ArtCraftIme_wake as *mut c_void,
+        )
+    };
+    if let Err(err) = unsafe { env.register_native_methods(&cls, &[method]) } {
+        log::warn!("ArtCraftIme register_ime_natives failed: {err:?}");
+        let _ = env.exception_clear();
+    }
+}
+
 /// An interface for saving application state during [MainEvent::SaveState] events
 ///
 /// This interface is only available temporarily while handling a [MainEvent::SaveState] event.
@@ -124,6 +186,7 @@ impl AndroidApp {
             };
 
             let _ = WAKER.set(app.create_waker());
+            register_ime_natives(env, jni_activity);
 
             {
                 let guard = app.inner.write().unwrap();

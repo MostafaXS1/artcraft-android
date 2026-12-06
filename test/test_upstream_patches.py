@@ -754,5 +754,67 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn('view.interfaceScale', gc_opt.read_text())
 
+    def test_deckcraft_wordcraft_effectcraft_v074_patches(self):
+        """Ensure DeckCraft Android fonts, EffectCraft tap-to-apply, and WordCraft narrow export patches apply."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            dc_fontdb = tmp_src / "crates" / "fonts" / "src" / "fontdb.rs"
+            dc_fontdb.parent.mkdir(parents=True, exist_ok=True)
+            dc_fontdb.write_text('        dirs.extend(["/run/host/fonts", "/run/host/local-fonts", "/run/host/user-fonts"].map(Into::into));\n')
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "deckcraft", "DeckCraft"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("/system/fonts", dc_fontdb.read_text())
+            self.assertIn("/storage/emulated/0/Fonts", dc_fontdb.read_text())
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            fx = tmp_src / "crates" / "ui-egui" / "src" / "panels" / "effects_presets.rs"
+            fx.parent.mkdir(parents=True, exist_ok=True)
+            fx.write_text(
+                '    if resp.clicked() {\n'
+                '        nav_click(&ctx, app, id);\n'
+                '    }\n'
+                '    if resp.double_clicked() {\n'
+                '        *apply = Some(Apply::Effect(e.id.to_string()));\n'
+                '    }\n'
+                '    if resp.clicked() {\n'
+                '        nav_click(ui.ctx(), app, id);\n'
+                '    }\n'
+                '    if resp.drag_started() {\n'
+                '        egui::DragAndDrop::set_payload(ui.ctx(), DragPayload::Preset { preset: preset.clone(), name: name.to_string() });\n'
+                '    }\n'
+                '    if resp.double_clicked() {\n'
+                '        *apply = Some(Apply::Preset(preset));\n'
+                '    }\n'
+            )
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            fx_txt = fx.read_text()
+            self.assertIn("if selected {\n            *apply = Some(Apply::Effect(e.id.to_string()));", fx_txt)
+            self.assertIn("if selected {\n            *apply = Some(Apply::Preset(preset.clone()));", fx_txt)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            bs = tmp_src / "crates" / "ui-egui" / "src" / "backstage.rs"
+            pp = tmp_src / "crates" / "ui-egui" / "src" / "print_page.rs"
+            bs.parent.mkdir(parents=True, exist_ok=True)
+            bs.write_text('        let pad = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(40, 0));\n')
+            pp.write_text(
+                '    for &(label, ext) in EXPORT_FORMATS {\n'
+                '        if ui.add(egui::Button::new(egui::RichText::new(tl!(label)).font(medium(13.5))).min_size(vec2(320.0, 34.0))).clicked() {\n'
+                '            app.export_dialog(ext);\n'
+                '        }\n'
+                '        ui.add_space(4.0);\n'
+                '    }\n'
+                '    // Linux and the BSDs (#3535): WordCraft\'s own browser when the system dialog doesn\'t appear.\n'
+                '    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]\n'
+            )
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "wordcraft", "WordCraft"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("if ui.available_width() < 520.0 { 12 } else { 40 }", bs.read_text())
+            pp_txt = pp.read_text()
+            self.assertIn("320.0_f32.min(ui.available_width())", pp_txt)
+            self.assertIn('not(target_os = "android")', pp_txt)
+
 if __name__ == "__main__":
     unittest.main()
