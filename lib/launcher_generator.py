@@ -1933,6 +1933,7 @@ PERSIST_RECIPES = {
     impl eframe::Storage for NoopStorage {
         fn get_string(&self, _key: &str) -> Option<String> { None }
         fn set_string(&mut self, _key: &str, _value: String) {}
+        fn remove_string(&mut self, _key: &str) {}
         fn flush(&mut self) {}
     }
     let mut storage = NoopStorage;
