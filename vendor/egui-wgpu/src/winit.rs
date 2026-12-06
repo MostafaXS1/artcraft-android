@@ -307,6 +307,30 @@ impl Painter {
         Ok(())
     }
 
+    pub async fn set_window_checked(
+        &mut self,
+        viewport_id: ViewportId,
+        window: Arc<winit::window::Window>,
+    ) -> Result<(), crate::WgpuError> {
+        profiling::scope!("Painter::set_window_checked");
+        if self.surfaces.contains_key(&viewport_id) {
+            return Ok(());
+        }
+        let size = window.inner_size();
+        let surface = self.instance.create_surface(window)?;
+        if let Some(render_state) = &self.render_state {
+            let formats = surface.get_capabilities(&render_state.adapter).formats;
+            if !formats.contains(&render_state.target_format) {
+                log::warn!(
+                    "The adapter cannot present this window in {:?}; supported formats: {formats:?}",
+                    render_state.target_format
+                );
+                return Err(crate::WgpuError::NoSurfaceFormatsAvailable);
+            }
+        }
+        self.add_surface(surface, viewport_id, size).await
+    }
+
     /// Updates (or clears) the [`winit::window::Window`] associated with the [`Painter`] without taking ownership of the window.
     ///
     /// Like [`set_window`](Self::set_window) except:
