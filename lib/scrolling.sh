@@ -216,7 +216,7 @@ if app == "wordcraft":
         fixed.append("crates/ui-egui/src/canvas.rs (no keyboard before the first tap)")
 
     # Cleared each frame: a surrender lasts exactly the frame it is made in.
-    if fix(
+    if "surrendered_focus: bool" in (src / "crates/ui-egui/src/canvas.rs").read_text() and fix(
         "crates/ui-egui/src/canvas.rs",
         "    let full = ui.available_rect_before_wrap();\n",
         "    let full = ui.available_rect_before_wrap();\n"
