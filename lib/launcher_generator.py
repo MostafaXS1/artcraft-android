@@ -1640,7 +1640,7 @@ construct = spec.get("construct", "{app}::new(Session::new(), Services::default(
 PERSIST_RECIPES = {
     "wordcraft": {
         "load": '''if let Some(bytes) = persist_read(dir, "ui.json") {
-        if let Some(ui) = @UI@::UiState::from_json(&bytes) {
+        if let Ok(ui) = serde_json::from_slice::<@UI@::prefs::Prefs>(&bytes) {
             inner.apply_prefs(ui);
         }
     }''',
