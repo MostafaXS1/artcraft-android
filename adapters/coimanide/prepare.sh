@@ -1594,41 +1594,6 @@ if "open_termux_explorer" not in fm:
                     self.finish_new_path(&name, true);
                 }"""
 
-    pick_anchor = """    fn pick_bar(&mut self, ui: &mut egui::Ui, out: &mut Vec<Do>) {
-        let Some(pick) = self.pick else { return };
-        let pal = theme::colors();
-"""
-    pick_insert = pick_anchor + """        #[cfg(target_os = "android")]
-        let mut open_termux = false;
-        #[cfg(target_os = "android")]
-        {
-            ui.horizontal(|ui| {
-                if ui.button("Open Termux Folder...").clicked() {
-                    open_termux = true;
-                }
-                if ui.button("Open Termux File...").clicked() {
-                    open_termux = true;
-                }
-            });
-        }
-        #[cfg(target_os = "android")]
-        if open_termux {
-            self.open_termux_explorer();
-            return;
-        }
-"""
-    if pick_anchor in fm:
-        fm = fm.replace(pick_anchor, pick_insert, 1)
-    elif old_pick_bar in fm:
-        fm = fm.replace(old_pick_bar, new_pick_bar, 1)
-    else:
-        raise SystemExit("file_manager.rs missing anchor for pick_bar")
-
-    if old_do_head in fm:
-        fm = fm.replace(old_do_head, new_do_head, 1)
-    else:
-        print("file_manager.rs: file_manager_do anchor not found; keeping upstream Termux behavior")
-
     for label, old, new in [
         ("preview_of", old_preview, new_preview),
         ("View::new", old_view_new, new_view_new),
