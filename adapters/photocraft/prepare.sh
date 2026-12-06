@@ -92,11 +92,11 @@ else:
 root_toml = src / "Cargo.toml"
 if root_toml.is_file() and re.search(r'(?m)^craft\s*=', root_toml.read_text()):
     imp = "use photocraft_engine::preset_store::PresetStoreExt;\n"
-    for rs_path in (src / "crates" / "ui-egui" / "src" / "app.rs", dest / "src" / "lib.rs"):
-        if rs_path.is_file():
-            rs_text = rs_path.read_text()
-            if "PresetStoreExt" not in rs_text:
-                rs_path.write_text(imp + rs_text)
+    app_rs = src / "crates" / "ui-egui" / "src" / "app.rs"
+    if app_rs.is_file():
+        rs_text = app_rs.read_text()
+        if "PresetStoreExt" not in rs_text:
+            app_rs.write_text(imp + rs_text)
 PY
 
 # Apply mobile dialog and popup scaling adaptations to upstream ui-egui crates

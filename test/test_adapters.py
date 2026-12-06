@@ -369,15 +369,15 @@ class TestAdapters(unittest.TestCase):
         self.assertIn('getenv("COIMAN_TERMUX_PTY")', shim_c)
         self.assertIn("bool use_pty = is_terminal ||", shim_c)
 
-    def test_photocraft_targets_stable_v023_apis(self):
-        """Ensure PhotoCraft adapter matches stable v0.23.x APIs (FileDialog, ThemeKind, control_server)."""
+    def test_photocraft_targets_v024_apis(self):
+        """Ensure PhotoCraft adapter matches v0.24.1 APIs (craft::host::Files, ThemeId, SettingsStore)."""
         cargo = (ROOT / "adapters" / "photocraft" / "Cargo.toml").read_text()
-        self.assertNotIn("craft = ", cargo)
+        self.assertIn("craft = ", cargo)
         lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
-        self.assertIn("FileDialogRequest", lib_rs)
-        self.assertIn("ThemeKind::ProLight", lib_rs)
+        self.assertIn("craft::host::Files", lib_rs)
+        self.assertIn("ThemeId::ProLight", lib_rs)
         self.assertIn("mod control_server;", lib_rs)
-        self.assertIn("load_prefs:", lib_rs)
+        self.assertIn("settings,", lib_rs)
         prepare_sh = (ROOT / "adapters" / "photocraft" / "prepare.sh").read_text()
         self.assertIn("control_server.rs", prepare_sh)
 

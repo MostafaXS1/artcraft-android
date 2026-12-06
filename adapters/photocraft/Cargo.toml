@@ -12,9 +12,9 @@ photocraft-engine = { path = "../../crates/engine" }
 photocraft-ui-egui = { path = "../../crates/ui-egui" }
 photocraft-io = { path = "../../crates/io" }
 photocraft-doc = { path = "../../crates/doc" }
-photocraft-codecs = { path = "../../crates/codecs" }
 photocraft-format = { path = "../../crates/format" }
 photocraft-automation = { path = "../../crates/automation" }
+craft = { workspace = true, features = ["ui", "control-agents"] }
 tokio = { version = "1", features = ["rt", "sync", "io-util"] }
 eframe = { workspace = true, features = ["wgpu", "persistence"] }
 egui = { workspace = true }
