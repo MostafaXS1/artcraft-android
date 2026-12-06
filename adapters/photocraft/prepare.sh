@@ -89,8 +89,8 @@ else:
     print(f"photocraft: the control server follows upstream ({upstream.name})")
 
 # v0.24+ moved Session::sync_preset_store() to photocraft_engine::preset_store::PresetStoreExt.
-preset_store_rs = src / "crates" / "engine" / "src" / "preset_store.rs"
-if preset_store_rs.is_file() and "PresetStoreExt" in preset_store_rs.read_text():
+engine_src = src / "crates" / "engine" / "src"
+if engine_src.is_dir() and any("PresetStoreExt" in f.read_text(errors="ignore") for f in engine_src.rglob("*.rs")):
     imp = "use photocraft_engine::preset_store::PresetStoreExt;\n"
     for rs_path in (src / "crates" / "ui-egui" / "src" / "app.rs", dest / "src" / "lib.rs"):
         if rs_path.is_file():
