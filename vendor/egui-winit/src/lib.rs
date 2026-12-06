@@ -2544,6 +2544,16 @@ pub fn create_winit_window_attributes(
     egui_ctx: &egui::Context,
     viewport_builder: ViewportBuilder,
 ) -> winit::window::WindowAttributes {
+    create_winit_window_attributes_with_startup_notify(egui_ctx, viewport_builder, true)
+}
+
+#[doc(hidden)]
+pub fn create_winit_window_attributes_with_startup_notify(
+    egui_ctx: &egui::Context,
+    viewport_builder: ViewportBuilder,
+    startup_notify: bool,
+) -> winit::window::WindowAttributes {
+    let _ = startup_notify;
     profiling::function_scope!();
 
     let ViewportBuilder {
