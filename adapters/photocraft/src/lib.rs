@@ -314,6 +314,8 @@ struct PickerState {
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, craft::host::PendingPick>>,
     answers: Mutex<HashMap<u64, craft::host::Picked>>,
+    /// Bytes for a queued Save pick, written when the chosen path arrives.
+    saves: Mutex<HashMap<u64, Vec<u8>>>,
 }
 
 struct AndroidFiles {
@@ -328,11 +330,25 @@ impl craft::host::Files for AndroidFiles {
     }
 
     fn take_answer(&self, id: craft::host::PickId) -> Option<craft::host::Picked> {
-        self.picker
+        let answer = self
+            .picker
             .answers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(&id.0)
+            .remove(&id.0);
+        let bytes = self
+            .picker
+            .saves
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id.0);
+        if let (Some(craft::host::Picked::Saved { path, .. }), Some(bytes)) = (&answer, bytes) {
+            if let Err(error) = write_mobile(&self.bridge, &path.to_string_lossy(), &bytes) {
+                log::error!("Failed to write saved document {path:?}: {error}");
+                return Some(craft::host::Picked::Failed(error));
+            }
+        }
+        answer
     }
 
     fn forget(&self, id: craft::host::PickId) {
@@ -346,6 +362,33 @@ impl craft::host::Files for AndroidFiles {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id.0);
+        self.picker
+            .saves
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id.0);
+    }
+
+    fn last_folder(&self, _purpose: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn save(&self, request: craft::host::PickRequest, bytes: Vec<u8>) -> craft::host::PickId {
+        let id = self.picker.launch(&self.bridge, request);
+        self.picker
+            .saves
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, bytes);
+        craft::host::PickId(id)
+    }
+
+    fn can_pick(&self) -> bool {
+        true
+    }
+
+    fn browser_saves(&self) -> bool {
+        false
     }
 
     fn pending_pick(&self) -> Option<craft::host::PendingPick> {
@@ -1216,9 +1259,9 @@ impl eframe::App for PhotoCraftAndroidApp {
         if self.inner.session.prefs().interface.appearance_mode == photocraft_engine::prefs::AppearanceMode::Auto {
             let is_light = egui_winit::system_theme::system_theme() == Some(egui::Theme::Light);
             let target_kind = if is_light {
-                photocraft_ui_egui::theme::ThemeId::ProLight
+                photocraft_ui_egui::theme::AppTheme::pro_light()
             } else {
-                photocraft_ui_egui::theme::ThemeId::Pro
+                photocraft_ui_egui::theme::AppTheme::pro()
             };
             if self.inner.ui.theme.is_dark() == is_light {
                 self.inner.set_theme(ctx, target_kind);
@@ -1411,9 +1454,9 @@ fn android_main(android_app: AndroidApp) {
         options,
         Box::new(move |cc| {
             let initial_theme = if egui_winit::system_theme::system_theme() == Some(egui::Theme::Light) {
-                photocraft_ui_egui::theme::ThemeId::ProLight
+                photocraft_ui_egui::theme::AppTheme::pro_light()
             } else {
-                photocraft_ui_egui::theme::ThemeId::Pro
+                photocraft_ui_egui::theme::AppTheme::pro()
             };
             PhotocraftApp::setup_context(&cc.egui_ctx, initial_theme);
             let mut app = PhotocraftApp::new(

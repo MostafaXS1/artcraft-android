@@ -8,7 +8,7 @@ mod mobile_text_bar;
 mod touch_gestures;
 mod mcp_http;
 use solidcraft_engine::Session;
-use solidcraft_ui_egui::{SolveApp, Services};
+use solidcraft_ui_egui::{OpenFilter, SolveApp, Services};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1197,7 +1197,7 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> 
         // Run every SAF wait on a worker thread so the frame loop continues pumping `Suspended` /
         // `Resumed` lifecycle events and tears down/rebuilds the wgpu surface around the picker
         // instead of panicking with `ERROR_NATIVE_WINDOW_IN_USE_KHR` on resume.
-        pick_open: Some(Box::new(move |_exts: &[&str]| {
+        pick_open: Some(Box::new(move |_filters: &[OpenFilter]| {
             let bridge = open_bridge.clone_ref();
             let state = Arc::clone(&open_state);
             run_picker_worker(move || saf_open_paths_worker(&bridge, &state, false).into_iter().next())
