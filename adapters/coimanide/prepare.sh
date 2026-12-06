@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # v0.10.0 changed the workbench/file_manager anchors; optional Termux patches stay non-fatal.
+# Full-matrix verification: all apps build from the current stable tags.
 # Builder adapter for Coiman IDE (https://github.com/ManuelCoimbra/coiman-ide).
 #
 # Coiman is a desktop eframe/egui IDE whose `app` and `ui` modules live in a binary crate, and
