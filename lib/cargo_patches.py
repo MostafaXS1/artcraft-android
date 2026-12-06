@@ -105,13 +105,15 @@ def patch_arboard(root_toml: Path, src_root: Path) -> None:
     )
 
     header = "[patch.crates-io]"
-    if header in s:
-        parts = s.split(header, 1)
-        next_sec = re.search(r"\n\[", parts[1])
-        patch_sec = parts[1][: next_sec.start()] if next_sec else parts[1]
-        rest = parts[1][next_sec.start() :] if next_sec else ""
+    m_header = re.search(r"(?m)^\[patch\.crates-io\]\s*$", s)
+    if m_header:
+        before = s[: m_header.start()]
+        after_header = s[m_header.end() :]
+        next_sec = re.search(r"(?m)^\[", after_header)
+        patch_sec = after_header[: next_sec.start()] if next_sec else after_header
+        rest = after_header[next_sec.start() :] if next_sec else ""
         patch_sec = re.sub(r"^\s*arboard\s*=\s*\{.*?\}\s*(?:#.*)?\n?", "", patch_sec, flags=re.M)
-        s = parts[0] + header + "\n" + entry_path + "\n" + patch_sec.lstrip("\n") + rest
+        s = before + header + "\n" + entry_path + "\n" + patch_sec.lstrip("\n") + rest
     else:
         s = s.rstrip() + "\n\n" + header + "\n" + entry_path + "\n"
 

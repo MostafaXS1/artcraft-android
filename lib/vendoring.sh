@@ -63,17 +63,21 @@ vendor_dependencies() {
     fi
 
     # winit
-    echo "Vendoring the mouse/scroll-aware winit for $TITLE..."
-    mkdir -p "$src_dir/vendor"
-    if [[ -d "$src_dir/vendor/winit/src/platform_impl" ]]; then
-        rm -rf "$src_dir/vendor/winit/src/platform_impl/android"
-        cp -a "$ROOT/vendor/winit/src/platform_impl/android" "$src_dir/vendor/winit/src/platform_impl/android"
+    if [[ "$APP" == "rustgis" ]]; then
+        echo "Skipping builder winit copy for $APP (uses crates.io egui-winit 0.38)"
     else
-        rm -rf "$src_dir/vendor/winit"
-        cp -a "$ROOT/vendor/winit" "$src_dir/vendor/winit"
-    fi
+        echo "Vendoring the mouse/scroll-aware winit for $TITLE..."
+        mkdir -p "$src_dir/vendor"
+        if [[ -d "$src_dir/vendor/winit/src/platform_impl" ]]; then
+            rm -rf "$src_dir/vendor/winit/src/platform_impl/android"
+            cp -a "$ROOT/vendor/winit/src/platform_impl/android" "$src_dir/vendor/winit/src/platform_impl/android"
+        else
+            rm -rf "$src_dir/vendor/winit"
+            cp -a "$ROOT/vendor/winit" "$src_dir/vendor/winit"
+        fi
 
-    python3 "$ROOT/lib/cargo_patches.py" patch-winit-ime "$src_dir"
+        python3 "$ROOT/lib/cargo_patches.py" patch-winit-ime "$src_dir"
+    fi
 
     # egui_dock
     if grep -rqE '\begui_dock\b' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null; then
@@ -89,7 +93,9 @@ vendor_dependencies() {
 
     # accesskit_winit in subcraft
     python3 "$ROOT/lib/cargo_patches.py" patch-subcraft-accesskit "$src_dir"
-    python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" winit "vendor/winit"
+    if [[ "$APP" != "rustgis" ]]; then
+        python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" winit "vendor/winit"
+    fi
 
     # egui-wgpu
     echo "Vendoring the surface-fixing egui-wgpu for $TITLE..."

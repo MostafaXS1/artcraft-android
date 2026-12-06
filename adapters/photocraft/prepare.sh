@@ -39,13 +39,18 @@ if not upstream.is_file():
     if root_toml.is_file() and re.search(r'(?m)^craft\s*=', root_toml.read_text()):
         dest_toml = dest / "Cargo.toml"
         toml_text = dest_toml.read_text()
+        if not (src / "crates" / "codecs").is_dir():
+            toml_text = toml_text.replace(
+                'photocraft-codecs = { path = "../../crates/codecs" }',
+                'photocraft-codecs = { workspace = true }',
+            )
         if not re.search(r'(?m)^craft\s*=', toml_text):
             toml_text = toml_text.replace(
                 "[dependencies]\n",
                 '[dependencies]\ncraft = { workspace = true, features = ["ui", "control-agents"] }\n',
                 1,
             )
-            dest_toml.write_text(toml_text)
+        dest_toml.write_text(toml_text)
         target.write_text(
             """use std::net::TcpListener;
 use std::sync::mpsc::Receiver;
