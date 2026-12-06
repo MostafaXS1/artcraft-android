@@ -2665,7 +2665,7 @@ icon = "@mipmap/ic_launcher"
     # the Activity to hide the keyboard. Only WordCraft carries the flag, so only it gets the
     # block; the other apps keep the keyboard where the platform puts it.
     ime_hide_logic = ""
-    if app == "wordcraft":
+    if app == "wordcraft" and "request_ime_hide" in ui_text:
         ime_hide_logic = (
             "        // The canvas worked out that the user is scrolling or drawing, not editing:\n"
             "        // put the soft keyboard away at once. It is read here, after the frame ran,\n"
