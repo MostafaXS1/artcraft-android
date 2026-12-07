@@ -422,11 +422,13 @@ class TestAdapters(unittest.TestCase):
             checkout = base / "git" / "checkouts" / "craft-libs-abc" / "rev1"
             popup_rs = checkout / "crates" / "ui-widgets" / "src" / "menu" / "popup.rs"
             scroll_rs = checkout / "crates" / "ui-contract" / "src" / "contract" / "body" / "scroll.rs"
+            hooks_rs = checkout / "crates" / "ui-contract" / "src" / "contract" / "items" / "hooks.rs"
             targets_rs = checkout / "crates" / "ui-panels" / "src" / "docking" / "targets.rs"
             divider_rs = checkout / "crates" / "ui-panels" / "src" / "docking" / "divider.rs"
             tool_host_rs = checkout / "crates" / "ui-canvas" / "src" / "canvas" / "tool_host.rs"
             popup_rs.parent.mkdir(parents=True)
             scroll_rs.parent.mkdir(parents=True)
+            hooks_rs.parent.mkdir(parents=True)
             targets_rs.parent.mkdir(parents=True)
             tool_host_rs.parent.mkdir(parents=True)
             popup_rs.write_text("let p = ContainerProps::new().scroll(Scroll::vertical().strips());\n")
@@ -434,6 +436,11 @@ class TestAdapters(unittest.TestCase):
                 "        if let Some(range) = core.scroll_moved(SCROLL_Y) {\n"
                 "            offset.y = range.start;\n"
                 "        }\n"
+            )
+            hooks_rs.write_text(
+                "    if let Some(range) = core.scroll_moved(SCROLL) {\n"
+                "        offset = range.start;\n"
+                "    }\n"
             )
             targets_rs.write_text("            reach: size.hit.target,\n")
             divider_rs.write_text("        divider.bar = divider.bar.intersect(rect);\n")
@@ -451,6 +458,7 @@ class TestAdapters(unittest.TestCase):
             self.assertIn(".scroll(Scroll::vertical())", popup_rs.read_text())
             self.assertNotIn(".strips()", popup_rs.read_text())
             self.assertIn("overlay_of(props).is_some()", scroll_rs.read_text())
+            self.assertIn("craft_behavior::Buttons::PRIMARY", hooks_rs.read_text())
             self.assertIn("reach: size.hit.target.max(24.0),", targets_rs.read_text())
             self.assertNotIn("divider.bar.intersect(rect)", divider_rs.read_text())
             self.assertIn("self.response.context = Some(ContextRequest", tool_host_rs.read_text())

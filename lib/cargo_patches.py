@@ -499,7 +499,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             except Exception:
                 pass
 
-        # 2. Allow single-finger touch/pointer drag-to-scroll inside popup menus.
+        # 2. Allow single-finger touch/pointer drag-to-scroll inside popup menus & overlay lists.
         for scroll_rs in base.glob("craft-libs-*/**/contract/body/scroll.rs"):
             try:
                 scroll_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
@@ -509,19 +509,15 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 if anchor in text and marker not in text:
                     drag_patch = anchor + """        if props.surface == Some(SurfaceKind::Popup) || overlay_of(props).is_some() {
             if let Some(view_rect) = self.last.view.map(rect_of) {
-                let drag = ctx.input(|i| {
-                    if i.pointer.primary_down() {
-                        match (i.pointer.press_origin(), i.pointer.interact_pos()) {
-                            (Some(origin), Some(pos)) => Some((origin, pos, i.pointer.delta())),
-                            _ => None,
+                let pf = crate::runtime::pointer::frame(&ctx);
+                if pf.buttons.contains(craft_behavior::Buttons::PRIMARY)
+                    && (pf.kind == craft_behavior::PointerKind::Touch || ctx.input(|i| i.any_touches()))
+                {
+                    let origin = ctx.input(|i| i.pointer.press_origin());
+                    if let (Some(origin), Some(pos)) = (origin, pf.pos) {
+                        if view_rect.contains(origin) && (pos.y - origin.y).abs() > 6.0 && pf.delta.y != 0.0 {
+                            offset.y -= f64::from(pf.delta.y);
                         }
-                    } else {
-                        None
-                    }
-                });
-                if let Some((origin, pos, delta)) = drag {
-                    if view_rect.contains(origin) && (pos.y - origin.y).abs() > 6.0 && delta.y != 0.0 {
-                        offset.y -= f64::from(delta.y);
                     }
                 }
             }
@@ -529,6 +525,32 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
 """
                     scroll_rs.write_text(text.replace(anchor, drag_patch, 1))
                     print(f"  -> patched craft-ui-contract popup drag-to-scroll in {scroll_rs}")
+            except Exception:
+                pass
+
+        for hooks_rs in base.glob("craft-libs-*/**/contract/items/hooks.rs"):
+            try:
+                hooks_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = hooks_rs.read_text()
+                anchor = "    if let Some(range) = core.scroll_moved(SCROLL) {\n        offset = range.start;\n    }\n"
+                marker = "craft_behavior::Buttons::PRIMARY"
+                if anchor in text and marker not in text:
+                    hooks_patch = anchor + """    if scrolls && !core.memory.is_peek() && !crate::runtime::measure::active(&core.ctx) {
+        let pf = crate::runtime::pointer::frame(&core.ctx);
+        if pf.buttons.contains(craft_behavior::Buttons::PRIMARY)
+            && (pf.kind == craft_behavior::PointerKind::Touch || core.ctx.input(|i| i.any_touches()))
+        {
+            let origin = core.ctx.input(|i| i.pointer.press_origin());
+            if let (Some(origin), Some(pos)) = (origin, pf.pos) {
+                if rect.contains(origin) && (pos.y - origin.y).abs() > 6.0 && pf.delta.y != 0.0 {
+                    offset -= f64::from(pf.delta.y);
+                }
+            }
+        }
+    }
+"""
+                    hooks_rs.write_text(text.replace(anchor, hooks_patch, 1))
+                    print(f"  -> patched craft-ui-contract collection touch drag-to-scroll in {hooks_rs}")
             except Exception:
                 pass
 

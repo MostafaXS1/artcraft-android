@@ -25,6 +25,7 @@ struct GestureState {
     moved: bool,
     was_multi: bool,
     prev_midpoint: Option<Pos2>,
+    primary_down_sent: bool,
 }
 
 static STATE: Mutex<Option<GestureState>> = Mutex::new(None);
@@ -150,11 +151,30 @@ pub fn process_raw_input(ctx: &egui::Context, raw: &mut egui::RawInput) {
     let is_multi_touch = state.fingers.len() >= 2 || state.was_multi;
     if is_multi_touch {
         raw.events.retain(|event| !matches!(event, Event::PointerButton { .. }));
-        if state.fingers.len() == 2 && pan_delta.is_none() {
-            raw.events.push(Event::PointerGone);
+        if state.primary_down_sent {
+            if let Some(pos) = state.prev_midpoint.or_else(|| state.fingers.values().next().map(|f| f.last_pos)) {
+                raw.events.push(Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            state.primary_down_sent = false;
         }
         if let Some(mid) = state.prev_midpoint {
             raw.events.push(Event::PointerMoved(mid));
+        }
+    } else {
+        for event in &raw.events {
+            if let Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                pressed,
+                ..
+            } = event
+            {
+                state.primary_down_sent = *pressed;
+            }
         }
     }
 
