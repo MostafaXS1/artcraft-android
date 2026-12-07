@@ -185,21 +185,36 @@ class TestAppCrashes(unittest.TestCase):
         """WordCraft 0.20 picks through `host.files()`; the default host answers every pick cancelled (#237)."""
         text = (ROOT / "lib" / "launcher_generator.py").read_text()
         wc_section = text.split('    "wordcraft": {\n        "activity"', 1)[1].split('    "effectcraft": {', 1)[0]
-        self.assertIn("impl craft::host::Files for AndroidFiles {", wc_section)
-        self.assertIn(".files(Arc::new(AndroidFiles { bridge, state }))", wc_section)
+        # The recipe an older tree (no `WordApp::with_host`) gets is unchanged: no host code in it.
+        self.assertNotIn("craft::host", wc_section)
+        self.assertIn("RFD_SAF_SETUP", wc_section)
+        host = text.split("WORDCRAFT_HOST_FILES = '''", 1)[1].split("'''", 1)[0]
+        self.assertIn("impl craft::host::Files for AndroidFiles {", host)
+        self.assertIn(".files(Arc::new(AndroidFiles { bridge, state }))", host)
+        # WordCraft's pick ids never meet rfd's (rfd::artcraft_saf counts from 1).
+        self.assertIn("const SAF_HOST_PICKS: u64 = 1 << 48;", host)
+        self.assertIn("let id = SAF_HOST_PICKS + saf_next_id(&self.state);", host)
+        poll = text.split("WORDCRAFT_HOST_FILES_POLL = '''", 1)[1].split("'''", 1)[0]
         # The picker's answers are taken off its queue and handed to the pick that asked...
-        poll = wc_section.split('"poll": \'\'\'', 1)[1]
         self.assertIn("bridge.poll()", poll)
         self.assertIn("saf_lock(&state.answers).insert(id, picked);", poll)
         self.assertIn("craft::host::Picked::Saved {", poll)
-        # ...the chosen document is watched so Save As and later Saves reach it...
-        self.assertIn("state.mirror.track(id, path);", poll)
-        # ...and an rfd dialog started by RFD_SAF_SETUP still gets its answer.
-        self.assertIn("RFD_SAF_SETUP", wc_section)
+        # ...an rfd dialog started by RFD_SAF_SETUP still gets its answer...
+        self.assertIn("if id < SAF_HOST_PICKS {", poll)
         self.assertIn("rfd::artcraft_saf::deliver(id,", poll)
-        # The host is installed only where the source lets the launcher replace it.
-        self.assertIn('if app == "wordcraft" and re.search(r"pub fn with_host\\b", ui_text):', text)
-        self.assertIn("inner = inner.with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state)));", text)
+        # ...a forgotten pick's late answer is dropped before anything is tracked...
+        forgotten = "let Some(pick) = saf_lock(&state.picks).remove(&id) else { continue };"
+        self.assertIn(forgotten, poll)
+        host_part = poll.split(forgotten, 1)[1]
+        self.assertIn("state.mirror.track(id, path);", host_part)
+        # ...and a single-file Open keeps only the first of the picker's paths.
+        self.assertLess(host_part.index("paths.truncate(1);"), host_part.index("state.mirror.track(id, path);"))
+        # The host, its fields and its poll are added only where the source lets the launcher replace the host.
+        guard = text.split('if app == "wordcraft" and re.search(r"pub fn with_host\\b", ui_text):', 1)[1].split("\n\n", 1)[0]
+        self.assertIn("WORDCRAFT_HOST_FILES_FIELDS", guard)
+        self.assertIn("+ WORDCRAFT_HOST_FILES\n", guard)
+        self.assertIn('_wordcraft["poll"] = WORDCRAFT_HOST_FILES_POLL', guard)
+        self.assertIn("inner = inner.with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state)));", guard)
 
     def test_coiman_defaults_home_and_prefix(self):
         text = (ROOT / "adapters" / "coimanide" / "shim" / "termux_shim.c").read_text()

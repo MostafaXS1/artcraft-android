@@ -91,8 +91,11 @@ class TestLauncherGenerator(unittest.TestCase):
             system_fonts_rs = (android_app_dir / "src" / "system_fonts.rs").read_text()
             self.assertIn('std::env::set_var("CRAFT_FONT_STORE", &font_store);', system_fonts_rs)
             # File dialogs go through the Android file service, not the default one that cancels (#237).
-            self.assertIn("impl craft::host::Files for AndroidFiles {", lib_rs)
-            self.assertIn("inner = inner.with_host(saf_host(", lib_rs)
+            if "pub fn with_host" in (tmp_src / "crates" / "ui-egui" / "src" / "app.rs").read_text():
+                self.assertIn("impl craft::host::Files for AndroidFiles {", lib_rs)
+                self.assertIn("inner = inner.with_host(saf_host(", lib_rs)
+            else:
+                self.assertNotIn("AndroidFiles", lib_rs)
 
     def test_launcher_generation_on_figcraft(self):
         figcraft_src = ROOT / "source" / "figcraft"
