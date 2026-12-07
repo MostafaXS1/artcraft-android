@@ -171,6 +171,47 @@ class TestAdapters(unittest.TestCase):
         ):
             self.assertIn(symbol, pc_java, f"Missing {symbol} in PhotoCraftActivity.java")
 
+    def test_bimcraft_keeps_settings_and_recent_files(self):
+        """Verify BIMCraft wires the desktop's settings/recent/templates files beside the favorites (#220)."""
+        lib_rs = (ADAPTERS_DIR / "bimcraft" / "src" / "lib.rs").read_text()
+        prepare_sh = (ADAPTERS_DIR / "bimcraft" / "prepare.sh").read_text()
+
+        self.assertIn("bimcraft_core::favorites::default_path()", lib_rs)
+        self.assertIn("bimcraft_ui_egui::settings::beside", lib_rs)
+        self.assertIn("bimcraft_ui_egui::settings::language_in", lib_rs)
+        self.assertIn("app.use_settings(path);", lib_rs)
+        self.assertIn("app.keep_recent_in(bimcraft_ui_egui::recent::beside(path));", lib_rs)
+        # The settings path must be handed over after the start page is set up, as the desktop does.
+        self.assertLess(lib_rs.index("app.show_start_page();"), lib_rs.index("app.use_settings(path);"))
+        # XDG_CONFIG_HOME (where default_path() looks on Android) must point at persistent storage.
+        self.assertIn('std::env::set_var("XDG_CONFIG_HOME", &config);', lib_rs)
+        # The blank project starts in the interface's language, as on the desktop.
+        self.assertIn('session.execute("new", &serde_json::json!({ "language": language.project().code() }))', lib_rs)
+        self.assertIn("session.reset(model, path);", lib_rs)
+        # A project reopened from Open Recent in a later run must be watched for saves too.
+        self.assertIn("self.state.mirror.track(0, &path.to_string_lossy());", lib_rs)
+
+        # keep_templates_in only exists after v0.12.0: enabled by prepare.sh, guarded on the upstream API.
+        self.assertIn("// ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES ", lib_rs)
+        self.assertNotIn("app.keep_templates_in(", lib_rs)
+        self.assertIn('grep -qs "pub fn keep_templates_in"', prepare_sh)
+        sed = re.search(r"sed -i '(s\|// ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES [^']*)'", prepare_sh)
+        self.assertIsNotNone(sed, "prepare.sh must enable the templates marker with sed")
+        try:
+            gnu_sed = "GNU" in subprocess.run(["sed", "--version"], capture_output=True, text=True).stdout
+        except OSError:
+            gnu_sed = False
+        if not gnu_sed:
+            self.skipTest("GNU sed is not available to run the prepare.sh templates step")
+        out = subprocess.run(
+            ["sed", sed.group(1)], input=lib_rs, capture_output=True, text=True, check=True
+        ).stdout
+        self.assertIn(
+            "                app.keep_templates_in(bimcraft_ui_egui::project_templates::beside(path));\n",
+            out,
+        )
+        self.assertNotIn("ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES", out)
+
     def test_vectorcraft_saf_folder_picker_and_save_export(self):
         """Verify VectorCraft wires PickRequest::Folder and handles SAF save filename suffixes."""
         vc_lib = (ADAPTERS_DIR / "vectorcraft" / "src" / "lib.rs").read_text()

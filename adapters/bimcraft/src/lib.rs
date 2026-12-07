@@ -277,6 +277,8 @@ struct BIMCraftAndroidApp {
     state: Arc<SafState>,
     modifiers: egui::Modifiers,
     intent_warmup: i64,
+    /// The project file last seen open, so a newly opened one is watched for saves.
+    doc_path: Option<PathBuf>,
     _mcp: Option<mcp_http::Endpoint>,
 }
 
@@ -293,6 +295,15 @@ impl eframe::App for BIMCraftAndroidApp {
         }
         watch_incoming(&self.bridge, ctx);
         drain_incoming(&self.bridge, &self.state, &mut self.inner, &mut self.intent_warmup);
+        // A project reopened from Open Recent was staged in an earlier run, so no picker tracked it:
+        // watch it too, so its saves still reach the original document. Tracking starts from the file
+        // as it is now (only later writes are committed); a path with no SAF mapping is a no-op.
+        if self.inner.session.path != self.doc_path {
+            self.doc_path = self.inner.session.path.clone();
+            if let Some(path) = &self.doc_path {
+                self.state.mirror.track(0, &path.to_string_lossy());
+            }
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -455,11 +466,25 @@ fn android_main(android_app: AndroidApp) {
             if device_is_high_density(app_bridge.android_app()) == Some(true) {
                 cc.egui_ctx.set_zoom_factor(0.75);
             }
+            // As the desktop `main` does: the window's settings (language, theme, ribbon, palettes) and the
+            // recent files live beside the favorites, under the XDG_CONFIG_HOME that install_persist_env
+            // points at persistent app storage. Without this they last one session only.
+            let favorites = bimcraft_core::favorites::default_path();
+            let settings = favorites.as_deref().map(bimcraft_ui_egui::settings::beside);
+            let language = settings
+                .as_deref()
+                .and_then(bimcraft_ui_egui::settings::language_in)
+                .unwrap_or_else(bimcraft_ui_egui::lang::from_env);
             let mut session = Session::new();
             #[cfg(feature = "dwg")]
             {
                 session.dwg = bimcraft_dwg::reader();
             }
+            // A blank project starts in the interface's language (its levels named in it), with nothing
+            // to undo and nothing unsaved.
+            let _ = session.execute("new", &serde_json::json!({ "language": language.project().code() }));
+            let (model, path) = ((*session.model).clone(), session.path.clone());
+            session.reset(model, path);
 
             #[cfg(feature = "rvt")]
             let revit_reader: Option<bimcraft_ui_egui::revit::Importer> = Some(std::sync::Arc::new(|path: &Path| {
@@ -470,8 +495,16 @@ fn android_main(android_app: AndroidApp) {
             let revit_reader: Option<bimcraft_ui_egui::revit::Importer> = None;
 
             let mut app = BimApp::new(session);
+            app.lang = language;
             app.revit = revit_reader;
             app.show_start_page();
+            if let Some(path) = settings {
+                app.use_settings(path);
+            }
+            if let Some(path) = &favorites {
+                app.keep_recent_in(bimcraft_ui_egui::recent::beside(path));
+                // ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES (enabled by prepare.sh when upstream has keep_templates_in)
+            }
 
             let _mcp = mcp_http::start_mcp_service(
                 "BIMCraft".to_string(),
@@ -485,6 +518,7 @@ fn android_main(android_app: AndroidApp) {
                 state: Arc::clone(&state),
                 modifiers: egui::Modifiers::default(),
                 intent_warmup: 2,
+                doc_path: None,
                 bridge: app_bridge.clone_ref(),
                 _mcp,
             }))
