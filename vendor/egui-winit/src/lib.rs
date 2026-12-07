@@ -34,8 +34,13 @@ mod safe_area;
 pub mod system_theme;
 #[cfg(not(target_os = "android"))]
 mod system_theme;
+mod recreated_window;
 mod window_settings;
 
+pub use recreated_window::{
+    RecreatedWindowBounds, has_window_state_command, recreated_window_visibility,
+    replacement_window_visibility, take_window_positioning_commands,
+};
 pub use window_settings::{WindowGeometry, WindowSettings};
 
 use raw_window_handle::HasDisplayHandle;
@@ -2621,6 +2626,11 @@ pub fn create_winit_window_attributes_with_startup_notify(
         mouse_passthrough: _, // handled in `apply_viewport_builder_to_window`
         clamp_size_to_monitor_size: _, // Handled in `viewport_builder` in `epi_integration.rs`
         monitor: _, // Handled in `create_window` (needs ActiveEventLoop for monitor handle)
+
+        // Fields that only some egui builds have (storytold/egui's Windows `tool_window`) are
+        // desktop window hints with no meaning on Android: ignore them, so this copy compiles
+        // against both stock egui 0.37 and newer fork revisions.
+        ..
     } = viewport_builder;
 
     let mut window_attributes = winit::window::WindowAttributes::default()

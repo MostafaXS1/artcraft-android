@@ -345,6 +345,21 @@ class TestBuildPatches(unittest.TestCase):
         on_exit = text[text.index("    fn on_exit(&mut self) {"):]
         self.assertIn("        finish_activity(&self.app);\n    }\n}", on_exit)
         self.assertIn('env.call_method(&*activity, jni_str!("finish"), jni_sig!("()V"), &[])?;', text)
+    def test_vendored_egui_stack_builds_with_the_newer_fork_eframe(self):
+        """eframe at storytold/egui 6efc3174 (PhotoCraft 0.24.3, VectorCraft 0.25.3) is built against these copies."""
+        winit = (ROOT / "vendor/egui-winit/src/lib.rs").read_text()
+        # ViewportBuilder fields that only some egui builds have (`tool_window`) must not break the destructure.
+        self.assertIn("        ..\n    } = viewport_builder;", winit)
+        for name in (
+            "RecreatedWindowBounds",
+            "has_window_state_command",
+            "recreated_window_visibility",
+            "replacement_window_visibility",
+            "take_window_positioning_commands",
+        ):
+            self.assertIn(name, winit)
+        wgpu = (ROOT / "vendor/egui-wgpu/src/winit.rs").read_text()
+        self.assertIn("pub fn set_viewport_transparent(", wgpu)
 
     def test_craft_platform_clipboard_is_gated_off_android(self):
         with tempfile.TemporaryDirectory() as tmp:
