@@ -223,6 +223,32 @@ class TestBuildPatches(unittest.TestCase):
             text = (ROOT / rel).read_text()
             self.assertIn("pub fn mouse_motion_needs_repaint(&self) -> bool", text, rel)
 
+    def test_vendored_winit_reports_a_dropped_window_as_destroyed(self):
+        # eframe leaves its event loop after a closed root viewport only on the next window event:
+        # without `Destroyed` on Android, File > Exit waited for another tap (#203).
+        text = (ROOT / "vendor" / "winit" / "src" / "platform_impl" / "android" / "mod.rs").read_text()
+        self.assertIn("impl Drop for Window {\n    fn drop(&mut self) {\n        self.drop_notifier.notify();", text)
+        check = text.index("if self.window_dropped.get_and_reset() && self.window_present {")
+        destroyed = text.index("event: event::WindowEvent::Destroyed,", check)
+        # The close frame drops the window inside `RedrawRequested`, so the report must come after
+        # that dispatch in the same iteration, and before `AboutToWait`.
+        redraw = text.rindex("event: event::WindowEvent::RedrawRequested,", 0, check)
+        about_to_wait = text.index("callback(event::Event::AboutToWait", destroyed)
+        self.assertLess(redraw, check)
+        self.assertLess(destroyed, about_to_wait)
+        # Nothing is reported before the first `InitWindow` (`window_present` starts false), and a
+        # second run of the same event loop starts without a stale drop.
+        self.assertIn("window_present: false,", text)
+        self.assertIn("self.cause = StartCause::Init;\n            // A window dropped as the last run ended", text)
+
+    def test_rustgis_finishes_the_activity_once_eframe_closes(self):
+        # RustGIS runs on crates.io winit, so it ends the Activity itself, from `on_exit` (only a
+        # close its unsaved-changes guard let through gets there), not on `quit_requested`.
+        text = (ROOT / "adapters" / "rustgis" / "src" / "lib.rs").read_text()
+        on_exit = text[text.index("    fn on_exit(&mut self) {"):]
+        self.assertIn("        finish_activity(&self.app);\n    }\n}", on_exit)
+        self.assertIn('env.call_method(&*activity, jni_str!("finish"), jni_sig!("()V"), &[])?;', text)
+
     def test_craft_platform_clipboard_is_gated_off_android(self):
         with tempfile.TemporaryDirectory() as tmp:
             cargo_home = Path(tmp) / "cargo"
