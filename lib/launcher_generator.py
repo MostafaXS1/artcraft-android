@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "85"
+GENERATOR_VERSION = "86"
 
 # A complete adapter supplied by the user wins over auto-detection. This folder is maintained
 # inside the builder, while its contents are copied into this source checkout.
@@ -894,12 +894,6 @@ pub type SafInbox = ();
 pub struct SafState {
     next_id: AtomicU64,
     mirror: saf::SaveMirror,
-    /// WordCraft's picks (`AndroidFiles`) whose system picker has not answered yet, oldest first.
-    picks: std::sync::Mutex<std::collections::BTreeMap<u64, craft::host::PendingPick>>,
-    /// The answers `saf_poll` took off the picker's queue, until WordCraft takes them.
-    answers: std::sync::Mutex<std::collections::HashMap<u64, craft::host::Picked>>,
-    /// The bytes of a `Files::save`, written to its destination once the picker names one.
-    saves: std::sync::Mutex<std::collections::HashMap<u64, Vec<u8>>>,
 }
 
 static LAST_LOADED_FONT_STATE: std::sync::Mutex<Option<Vec<(std::path::PathBuf, u64, u64)>>> = std::sync::Mutex::new(None);
@@ -985,131 +979,6 @@ pub fn saf_new_state() -> Arc<SafState> {
 fn saf_next_id(state: &SafState) -> u64 {
     state.next_id.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }
-
-fn saf_lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|error| error.into_inner())
-}
-
-/// WordCraft's file service (`Host::files`) on Android. WordCraft 0.20 asks for every file through
-/// its host (Open, Save As, Export, Insert Picture, Add Font, Print to PDF) and takes the answer on
-/// a later frame. The host `WordApp::new` builds has craft's `NoPickFiles`, which answers every
-/// pick "cancelled" at once, so none of those dialogs did anything (#237); the desktop app installs
-/// craft-dialogs' service instead. Here a pick starts the system picker and `saf_poll` hands its
-/// answer back.
-struct AndroidFiles {
-    bridge: saf::Bridge,
-    state: Arc<SafState>,
-}
-
-impl AndroidFiles {
-    /// Starts the system picker for `request`; `bytes` are written where a Save picker points.
-    fn start(&self, request: craft::host::PickRequest, bytes: Option<Vec<u8>>) -> craft::host::PickId {
-        let id = saf_next_id(&self.state);
-        let kind = request.kind;
-        // WordCraft always suggests a name with its extension; the picker keeps that extension.
-        let name = match (&request.file_name, &request.suggested_extension) {
-            (Some(name), _) if !name.is_empty() => name.clone(),
-            (_, Some(extension)) => format!("untitled.{extension}"),
-            _ => "untitled".to_owned(),
-        };
-        if let Some(bytes) = bytes {
-            saf_lock(&self.state.saves).insert(id, bytes);
-        }
-        saf_lock(&self.state.picks).insert(id, craft::host::PendingPick { request, sheet: false });
-        let started = match kind {
-            craft::host::PickKind::Save => self.bridge.request_save(id, &name),
-            craft::host::PickKind::Folder => self.bridge.request_folder(id),
-            craft::host::PickKind::OpenMany => self.bridge.request_open(id, true),
-            _ => self.bridge.request_open(id, false),
-        };
-        if let Err(error) = started {
-            log::error!("Could not start the Android file picker: {error}");
-            saf_lock(&self.state.picks).remove(&id);
-            saf_lock(&self.state.saves).remove(&id);
-            saf_lock(&self.state.answers).insert(id, craft::host::Picked::Unavailable(error));
-        }
-        craft::host::PickId(id)
-    }
-}
-
-impl craft::host::Files for AndroidFiles {
-    fn pick(&self, request: craft::host::PickRequest) -> craft::host::PickId {
-        self.start(request, None)
-    }
-
-    fn take_answer(&self, id: craft::host::PickId) -> Option<craft::host::Picked> {
-        saf_lock(&self.state.answers).remove(&id.0)
-    }
-
-    fn forget(&self, id: craft::host::PickId) {
-        saf_lock(&self.state.picks).remove(&id.0);
-        saf_lock(&self.state.saves).remove(&id.0);
-        saf_lock(&self.state.answers).remove(&id.0);
-    }
-
-    fn pending_pick(&self) -> Option<craft::host::PendingPick> {
-        saf_lock(&self.state.picks).values().next().cloned()
-    }
-
-    fn read(&self, path: &std::path::Path) -> Result<Vec<u8>, craft::host::FileError> {
-        std::fs::read(path).map_err(|error| saf_file_error(error, path))
-    }
-
-    fn write(&self, path: &std::path::Path, bytes: &[u8], _intent: craft::host::WriteIntent) -> Result<bool, craft::host::FileError> {
-        saf_write_file(path, bytes).map(|()| false)
-    }
-
-    fn exists(&self, path: &std::path::Path) -> bool {
-        path.exists()
-    }
-
-    fn last_folder(&self, _purpose: &str) -> Option<std::path::PathBuf> {
-        None
-    }
-
-    fn save(&self, request: craft::host::PickRequest, bytes: Vec<u8>) -> craft::host::PickId {
-        self.start(request, Some(bytes))
-    }
-
-    fn can_pick(&self) -> bool {
-        true
-    }
-
-    fn browser_saves(&self) -> bool {
-        false
-    }
-}
-
-fn saf_file_error(error: std::io::Error, path: &std::path::Path) -> craft::host::FileError {
-    match error.kind() {
-        std::io::ErrorKind::NotFound => craft::host::FileError::NotFound(path.to_owned()),
-        std::io::ErrorKind::PermissionDenied => craft::host::FileError::PermissionDenied(path.to_owned()),
-        _ => craft::host::FileError::Other(format!("{}: {error}", path.display())),
-    }
-}
-
-/// Writes `bytes` to `path` through a hidden sibling renamed over it, so the mirror never commits
-/// a half-written file (the sibling shares no stem with `path`).
-fn saf_write_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), craft::host::FileError> {
-    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let temporary = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
-    std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path)).map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
-        saf_file_error(error, path)
-    })
-}
-
-/// The host `WordApp::new` builds (the app, its catalogs, English until the saved language
-/// applies), with the Android file service in place of the one without pickers.
-fn saf_host(bridge: saf::Bridge, state: Arc<SafState>) -> Arc<craft::host::Host> {
-    Arc::new(
-        craft::host::Host::builder(wordcraft_ui_egui::APP)
-            .i18n(wordcraft_ui_egui::i18n::catalogs())
-            .lang(craft::i18n::Lang::EN)
-            .files(Arc::new(AndroidFiles { bridge, state }))
-            .build(),
-    )
-}
 ''',
         "services": '''
 fn saf_services(_bridge: saf::Bridge, _state: Arc<SafState>, _inbox: SafInbox) -> Services {
@@ -1121,62 +990,7 @@ fn saf_services(_bridge: saf::Bridge, _state: Arc<SafState>, _inbox: SafInbox) -
 ''',
         "poll": '''
 fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
-    for _ in 0..16 {
-        let raw = match bridge.poll() {
-            Ok(Some(raw)) => raw,
-            Ok(None) => break,
-            Err(error) => {
-                log::error!("Could not poll the Android file picker: {error}");
-                break;
-            }
-        };
-        let value: serde_json::Value = match serde_json::from_str(&raw) {
-            Ok(value) => value,
-            Err(error) => {
-                log::error!("Ignoring a malformed Android picker result ({error}): {raw}");
-                continue;
-            }
-        };
-        let Some(id) = value.get("id").and_then(serde_json::Value::as_u64) else { continue };
-        let kind = value.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
-        let status = value.get("status").and_then(serde_json::Value::as_str).unwrap_or("error");
-        let paths = if status == "ok" { saf::picker_paths(&value) } else { Vec::new() };
-        // WordCraft writes a chosen save destination itself, and saves an opened document back to
-        // its staged copy: watch both, so every later Save is mirrored to the chosen SAF document.
-        if kind != "folder" {
-            for path in &paths {
-                state.mirror.track(id, path);
-            }
-        }
-        let Some(pick) = saf_lock(&state.picks).remove(&id) else {
-            // Not one of WordCraft's picks: an `rfd` dialog's (see RFD_SAF_SETUP).
-            rfd::artcraft_saf::deliver(id, (status == "ok").then(|| paths.into_iter().map(std::path::PathBuf::from).collect()));
-            continue;
-        };
-        let bytes = saf_lock(&state.saves).remove(&id);
-        let mut picked = match status {
-            "ok" if paths.is_empty() => craft::host::Picked::Cancelled,
-            "ok" if matches!(pick.request.kind, craft::host::PickKind::Save) => {
-                craft::host::Picked::Saved { path: std::path::PathBuf::from(&paths[0]), file_type: None }
-            }
-            "ok" => craft::host::Picked::Paths(paths.into_iter().map(std::path::PathBuf::from).collect()),
-            "cancel" => craft::host::Picked::Cancelled,
-            _ => craft::host::Picked::Failed(
-                value.get("message").and_then(serde_json::Value::as_str).unwrap_or("the Android file picker failed").to_owned(),
-            ),
-        };
-        let failed = match (&picked, bytes) {
-            (craft::host::Picked::Saved { path, .. }, Some(bytes)) => saf_write_file(path, &bytes).err(),
-            _ => None,
-        };
-        if let Some(error) = failed {
-            picked = craft::host::Picked::Failed(error.to_string());
-        }
-        saf_lock(&state.answers).insert(id, picked);
-    }
-    // A picker's answer can come after the app is back on screen: keep polling until it does.
-    let picking = !saf_lock(&state.picks).is_empty();
-    state.mirror.sync(bridge) || picking
+    state.mirror.sync(bridge)
 }
 ''',
     },
@@ -1733,13 +1547,245 @@ else:
         .replace("PICK_CANCELLED", "Ok(Vec::new())")
     )
 
-# WordCraft 0.20 asks for files only through its host's file service, and the host `WordApp::new`
-# builds has none that can pick (see `AndroidFiles` in its recipe): install the Android one, where
-# the source lets the launcher replace the host.
+# WordCraft 0.20 asks for every file (Open, Save As, Export, Insert Picture, Add Font, Print to PDF)
+# through its host's file service and takes the answer on a later frame. The host `WordApp::new`
+# builds has craft's `NoPickFiles`, which answers every pick "cancelled" at once, so none of those
+# dialogs did anything (#237). Where the source lets the launcher replace the host
+# (`WordApp::with_host`), the recipe gains an Android file service and a poll that hands the system
+# picker's answers back to it; an older tree keeps the recipe exactly as it was.
+WORDCRAFT_HOST_FILES_FIELDS = '''    /// WordCraft's picks (`AndroidFiles`) whose system picker has not answered yet, oldest first.
+    picks: std::sync::Mutex<std::collections::BTreeMap<u64, craft::host::PendingPick>>,
+    /// The answers `saf_poll` took off the picker's queue, until WordCraft takes them.
+    answers: std::sync::Mutex<std::collections::HashMap<u64, craft::host::Picked>>,
+    /// The bytes of a `Files::save`, written to its destination once the picker names one.
+    saves: std::sync::Mutex<std::collections::HashMap<u64, Vec<u8>>>,
+'''
+
+WORDCRAFT_HOST_FILES = '''
+/// WordCraft's own picks are numbered from here, apart from the ids of `rfd`'s dialogs
+/// (`rfd::artcraft_saf`, counting from 1) and of the blocking picker (`saf_next_id`), so an answer's
+/// id alone says whose it is.
+const SAF_HOST_PICKS: u64 = 1 << 48;
+
+fn saf_lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// WordCraft's file service (`Host::files`) on Android. WordCraft 0.20 asks for every file through
+/// its host and takes the answer on a later frame; the host `WordApp::new` builds has craft's
+/// `NoPickFiles`, which cancels every pick at once (#237), and the desktop app installs
+/// craft-dialogs' service instead. Here a pick starts the system picker and `saf_poll` hands its
+/// answer back.
+struct AndroidFiles {
+    bridge: saf::Bridge,
+    state: Arc<SafState>,
+}
+
+impl AndroidFiles {
+    /// Starts the system picker for `request`; `bytes` are written where a Save picker points.
+    ///
+    /// A request with `fallback` set asks for the app's own file browser rather than the system
+    /// dialog (WordCraft's `ui.fileBrowser`, for one). That browser is craft-dialogs' `FilePanels`,
+    /// which only the desktop shell runs: answered `Picked::Unavailable`, WordCraft shows a status
+    /// line and cancels, so a fallback request gets the system picker too, the one browser Android
+    /// has.
+    fn start(&self, request: craft::host::PickRequest, bytes: Option<Vec<u8>>) -> craft::host::PickId {
+        let id = SAF_HOST_PICKS + saf_next_id(&self.state);
+        let kind = request.kind;
+        // WordCraft always suggests a name with its extension; the picker keeps that extension.
+        let name = match (&request.file_name, &request.suggested_extension) {
+            (Some(name), _) if !name.is_empty() => name.clone(),
+            (_, Some(extension)) => format!("untitled.{extension}"),
+            _ => "untitled".to_owned(),
+        };
+        if let Some(bytes) = bytes {
+            saf_lock(&self.state.saves).insert(id, bytes);
+        }
+        saf_lock(&self.state.picks).insert(id, craft::host::PendingPick { request, sheet: false });
+        let started = match kind {
+            craft::host::PickKind::Save => self.bridge.request_save(id, &name),
+            craft::host::PickKind::Folder => self.bridge.request_folder(id),
+            craft::host::PickKind::OpenMany => self.bridge.request_open(id, true),
+            _ => self.bridge.request_open(id, false),
+        };
+        if let Err(error) = started {
+            log::error!("Could not start the Android file picker: {error}");
+            saf_lock(&self.state.picks).remove(&id);
+            saf_lock(&self.state.saves).remove(&id);
+            saf_lock(&self.state.answers).insert(id, craft::host::Picked::Unavailable(error));
+        }
+        craft::host::PickId(id)
+    }
+}
+
+impl craft::host::Files for AndroidFiles {
+    fn pick(&self, request: craft::host::PickRequest) -> craft::host::PickId {
+        self.start(request, None)
+    }
+
+    fn take_answer(&self, id: craft::host::PickId) -> Option<craft::host::Picked> {
+        saf_lock(&self.state.answers).remove(&id.0)
+    }
+
+    fn forget(&self, id: craft::host::PickId) {
+        saf_lock(&self.state.picks).remove(&id.0);
+        saf_lock(&self.state.saves).remove(&id.0);
+        saf_lock(&self.state.answers).remove(&id.0);
+    }
+
+    fn pending_pick(&self) -> Option<craft::host::PendingPick> {
+        saf_lock(&self.state.picks).values().next().cloned()
+    }
+
+    fn read(&self, path: &std::path::Path) -> Result<Vec<u8>, craft::host::FileError> {
+        std::fs::read(path).map_err(|error| saf_file_error(error, path))
+    }
+
+    fn write(&self, path: &std::path::Path, bytes: &[u8], _intent: craft::host::WriteIntent) -> Result<bool, craft::host::FileError> {
+        saf_write_file(path, bytes).map(|()| false)
+    }
+
+    fn exists(&self, path: &std::path::Path) -> bool {
+        path.exists()
+    }
+
+    fn last_folder(&self, _purpose: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn save(&self, request: craft::host::PickRequest, bytes: Vec<u8>) -> craft::host::PickId {
+        self.start(request, Some(bytes))
+    }
+
+    fn can_pick(&self) -> bool {
+        true
+    }
+
+    fn browser_saves(&self) -> bool {
+        false
+    }
+}
+
+fn saf_file_error(error: std::io::Error, path: &std::path::Path) -> craft::host::FileError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => craft::host::FileError::NotFound(path.to_owned()),
+        std::io::ErrorKind::PermissionDenied => craft::host::FileError::PermissionDenied(path.to_owned()),
+        _ => craft::host::FileError::Other(format!("{}: {error}", path.display())),
+    }
+}
+
+/// Writes `bytes` to `path` through a hidden sibling renamed over it, so the mirror never commits
+/// a half-written file (the sibling shares no stem with `path`).
+fn saf_write_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), craft::host::FileError> {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let temporary = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
+    std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path)).map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        saf_file_error(error, path)
+    })
+}
+
+/// The host `WordApp::new` builds (the app, its catalogs, English until the saved language
+/// applies), with the Android file service in place of the one without pickers. `WordApp.host` is
+/// `pub(crate)`, so this copies that builder (app.rs:102 in WordCraft 0.20.2): when WordCraft
+/// changes its host, change this to match.
+fn saf_host(bridge: saf::Bridge, state: Arc<SafState>) -> Arc<craft::host::Host> {
+    Arc::new(
+        craft::host::Host::builder(wordcraft_ui_egui::APP)
+            .i18n(wordcraft_ui_egui::i18n::catalogs())
+            .lang(craft::i18n::Lang::EN)
+            .files(Arc::new(AndroidFiles { bridge, state }))
+            .build(),
+    )
+}
+'''
+
+WORDCRAFT_HOST_FILES_POLL = '''
+fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
+    for _ in 0..16 {
+        let raw = match bridge.poll() {
+            Ok(Some(raw)) => raw,
+            Ok(None) => break,
+            Err(error) => {
+                log::error!("Could not poll the Android file picker: {error}");
+                break;
+            }
+        };
+        let value: serde_json::Value = match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(error) => {
+                log::error!("Ignoring a malformed Android picker result ({error}): {raw}");
+                continue;
+            }
+        };
+        let Some(id) = value.get("id").and_then(serde_json::Value::as_u64) else { continue };
+        let kind = value.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
+        let status = value.get("status").and_then(serde_json::Value::as_str).unwrap_or("error");
+        let mut paths = if status == "ok" { saf::picker_paths(&value) } else { Vec::new() };
+        if id < SAF_HOST_PICKS {
+            // An `rfd` dialog's answer (see RFD_SAF_SETUP). The app writes the staged paths itself:
+            // watch them, so every later Save is mirrored to the chosen SAF document.
+            if kind != "folder" {
+                for path in &paths {
+                    state.mirror.track(id, path);
+                }
+            }
+            rfd::artcraft_saf::deliver(id, (status == "ok").then(|| paths.into_iter().map(std::path::PathBuf::from).collect()));
+            continue;
+        }
+        // A pick WordCraft forgot (it stopped waiting) is no longer here: its late answer goes nowhere.
+        let Some(pick) = saf_lock(&state.picks).remove(&id) else { continue };
+        let bytes = saf_lock(&state.saves).remove(&id);
+        // The system picker always lets the user select several files; a single-file Open takes the first.
+        if matches!(pick.request.kind, craft::host::PickKind::Open) {
+            paths.truncate(1);
+        }
+        // WordCraft writes a chosen save destination itself, and saves an opened document back to
+        // its staged copy: watch both, so every later Save is mirrored to the chosen SAF document.
+        if !matches!(pick.request.kind, craft::host::PickKind::Folder) {
+            for path in &paths {
+                state.mirror.track(id, path);
+            }
+        }
+        let mut picked = match status {
+            "ok" if paths.is_empty() => craft::host::Picked::Cancelled,
+            "ok" if matches!(pick.request.kind, craft::host::PickKind::Save) => {
+                craft::host::Picked::Saved { path: std::path::PathBuf::from(&paths[0]), file_type: None }
+            }
+            "ok" => craft::host::Picked::Paths(paths.into_iter().map(std::path::PathBuf::from).collect()),
+            "cancel" => craft::host::Picked::Cancelled,
+            _ => craft::host::Picked::Failed(
+                value.get("message").and_then(serde_json::Value::as_str).unwrap_or("the Android file picker failed").to_owned(),
+            ),
+        };
+        let failed = match (&picked, bytes) {
+            (craft::host::Picked::Saved { path, .. }, Some(bytes)) => saf_write_file(path, &bytes).err(),
+            _ => None,
+        };
+        if let Some(error) = failed {
+            picked = craft::host::Picked::Failed(error.to_string());
+        }
+        saf_lock(&state.answers).insert(id, picked);
+    }
+    // A picker's answer can come after the app is back on screen: keep polling until it does.
+    let picking = !saf_lock(&state.picks).is_empty();
+    state.mirror.sync(bridge) || picking
+}
+'''
+
 if app == "wordcraft" and re.search(r"pub fn with_host\b", ui_text):
-    SAF_RECIPES["wordcraft"]["post_construct"] = (
+    _wordcraft = SAF_RECIPES["wordcraft"]
+    _state_end = "    mirror: saf::SaveMirror,\n}\n"
+    if _wordcraft["state"].count(_state_end) != 1:
+        raise SystemExit("The WordCraft recipe's SafState changed: update WORDCRAFT_HOST_FILES_FIELDS' anchor.")
+    _wordcraft["state"] = (
+        _wordcraft["state"].replace(_state_end, "    mirror: saf::SaveMirror,\n" + WORDCRAFT_HOST_FILES_FIELDS + "}\n")
+        + WORDCRAFT_HOST_FILES
+    )
+    _wordcraft["poll"] = WORDCRAFT_HOST_FILES_POLL
+    _wordcraft["post_construct"] = (
         "    inner = inner.with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state)));\n"
-        + SAF_RECIPES["wordcraft"]["post_construct"]
+        + _wordcraft["post_construct"]
     )
 
 # How the launcher opens a document the system handed it (an ACTION_VIEW/ACTION_SEND intent it is
