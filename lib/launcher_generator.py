@@ -2369,7 +2369,7 @@ has_raw_hook = bool(re.search(r"pub fn raw_input_hook\b", ui_text))
 # so a document with unsaved changes asks first ("Do you want to quit without saving unsaved
 # changes?"); the Android back button runs the very same check, so the app's own prompt appears
 # instead of the app vanishing with unsaved work. Only the apps that have one are asked.
-has_close_guard = bool(re.search(r"pub fn close_requested\b", ui_text))
+has_close_guard = bool(re.search(r"pub fn close_requested\s*\(\s*&(?:mut\s+)?self\b", ui_text))
 # The flag such an app sets once the user answered that prompt ("Don't save", or the save
 # finished). The desktop closes the window when it is set; on Android the activity finishes.
 has_quit_flag = bool(re.search(r"pub quit_requested\b", ui_text))
