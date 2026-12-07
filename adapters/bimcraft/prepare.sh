@@ -11,6 +11,11 @@ DEST="$SRC_ABS/apps/$APP-android"
 mkdir -p "$DEST"
 cp -a "$ADAPTER/." "$DEST/"
 rm -f "$DEST/prepare.sh" "$DEST/README.md"
+# Releases after v0.12.0 keep the user's project templates beside the favorites too (desktop `main`).
+if grep -qs "pub fn keep_templates_in" "$SRC_ABS/crates/ui-egui/src/project_templates.rs" \
+    && grep -qs "^pub mod project_templates;" "$SRC_ABS/crates/ui-egui/src/lib.rs"; then
+    sed -i 's|// ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES .*$|app.keep_templates_in(bimcraft_ui_egui::project_templates::beside(path));|' "$DEST/src/lib.rs"
+fi
 cp -f "$ROOT/templates/android/system_fonts.rs" "$DEST/src/system_fonts.rs"
 cp -f "$ROOT/templates/android/mobile_text_bar.rs" "$DEST/src/mobile_text_bar.rs"
 cp -f "$ROOT/templates/android/touch_gestures.rs" "$DEST/src/touch_gestures.rs"
