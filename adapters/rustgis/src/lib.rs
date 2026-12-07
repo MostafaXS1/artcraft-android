@@ -350,11 +350,37 @@ impl eframe::App for RustGisAndroidApp {
         mobile_text_bar::show_text_bar(ui.ctx());
     }
 
+    /// eframe calls this only once the close went ahead: RustGIS's own guard (in `logic`) cancels
+    /// a close while the project has unsaved changes and asks first. Then the app ends here: this
+    /// adapter runs on crates.io winit, whose Android backend reports nothing when eframe drops
+    /// its window, so eframe's loop would wait for the next touch before it returns (#203).
     fn on_exit(&mut self) {
         self.state.mirror.flush(&self.bridge);
         self.inner.end_exports();
         self.inner.end_autosave();
+        finish_activity(&self.app);
     }
+}
+
+/// Finish the Activity, ending the app; `RustGISActivity.onDestroy` ends the process once it is
+/// finishing. `Activity.finish()` must be called on the Java main thread.
+fn finish_activity(app: &AndroidApp) {
+    use jni::{jni_sig, jni_str, JavaVM, objects::JObject};
+    let app_clone = app.clone();
+    app.run_on_java_main_thread(Box::new(move || {
+        // SAFETY: AndroidApp owns the live VM pointer for the lifetime of the activity.
+        let jvm = unsafe { JavaVM::from_raw(app_clone.vm_as_ptr() as *mut _) };
+        let result = jvm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity_raw = app_clone.activity_as_ptr() as jni::sys::jobject;
+            // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it.
+            let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+            env.call_method(&*activity, jni_str!("finish"), jni_sig!("()V"), &[])?;
+            Ok(())
+        });
+        if let Err(error) = result {
+            log::error!("Could not finish the activity: {error}");
+        }
+    }));
 }
 
 

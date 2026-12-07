@@ -238,6 +238,26 @@ impl RedrawRequester {
     }
 }
 
+/// Tells the event loop that the application dropped a [`Window`], so it can report
+/// `WindowEvent::Destroyed` the way the desktop backends do when a window is dropped.
+///
+/// eframe relies on that event: when its root viewport closes (File > Exit) it drops its window
+/// and leaves the event loop on the next window event. Nothing on Android reported the drop, so
+/// the loop slept on with the app frozen on screen until the next touch.
+#[derive(Clone)]
+struct DropNotifier {
+    flag: SharedFlagSetter,
+    waker: AndroidAppWaker,
+}
+
+impl DropNotifier {
+    fn notify(&self) {
+        if self.flag.set() {
+            self.waker.wake();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct KeyEventExtra {}
 
@@ -245,6 +265,8 @@ pub struct EventLoop<T: 'static> {
     pub(crate) android_app: AndroidApp,
     window_target: event_loop::ActiveEventLoop,
     redraw_flag: SharedFlag,
+    /// Set when the application drops a [`Window`]; see [`DropNotifier`].
+    window_dropped: SharedFlag,
     user_events_sender: mpsc::Sender<T>,
     user_events_receiver: PeekableReceiver<T>, // must wake looper whenever something gets sent
     loop_running: bool,                        // Dispatched `NewEvents<Init>`
@@ -382,6 +404,7 @@ impl<T: 'static> EventLoop<T> {
         android_app.enable_motion_axis(Axis::Vscroll);
         android_app.enable_motion_axis(Axis::Hscroll);
         let redraw_flag = SharedFlag::new();
+        let window_dropped = SharedFlag::new();
 
         Ok(Self {
             android_app: android_app.clone(),
@@ -394,10 +417,15 @@ impl<T: 'static> EventLoop<T> {
                         &redraw_flag,
                         android_app.create_waker(),
                     ),
+                    drop_notifier: DropNotifier {
+                        flag: window_dropped.setter(),
+                        waker: android_app.create_waker(),
+                    },
                 },
                 _marker: PhantomData,
             },
             redraw_flag,
+            window_dropped,
             user_events_sender,
             user_events_receiver: PeekableReceiver::from_recv(user_events_receiver),
             loop_running: false,
@@ -640,6 +668,19 @@ impl<T: 'static> EventLoop<T> {
                 };
                 callback(event, self.window_target());
             }
+        }
+
+        // The application dropped its window in one of the events above (eframe does when its
+        // root viewport closed): report it as the desktop backends do, so a loop waiting for it
+        // ends now. Not before the first `InitWindow` (no window event is sent then), nor while
+        // suspended: eframe drops its window for `Suspended` but keeps running, so there it would
+        // only be noise.
+        if self.window_dropped.get_and_reset() && self.window_present {
+            let event = event::Event::WindowEvent {
+                window_id: window::WindowId(WindowId),
+                event: event::WindowEvent::Destroyed,
+            };
+            callback(event, self.window_target());
         }
 
         // This is always the last event we dispatch before poll again
@@ -2139,6 +2180,8 @@ impl<T: 'static> EventLoop<T> {
             // than once
             self.pending_redraw = false;
             self.cause = StartCause::Init;
+            // A window dropped as the last run ended was reported then (or never needs to be).
+            let _ = self.window_dropped.get_and_reset();
 
             // run the initial loop iteration
             self.single_iteration(None, &mut callback);
@@ -2284,6 +2327,7 @@ pub struct ActiveEventLoop {
     control_flow: Cell<ControlFlow>,
     exit: Cell<bool>,
     redraw_requester: RedrawRequester,
+    drop_notifier: DropNotifier,
 }
 
 impl ActiveEventLoop {
@@ -2408,6 +2452,13 @@ pub struct PlatformSpecificWindowAttributes;
 pub(crate) struct Window {
     app: AndroidApp,
     redraw_requester: RedrawRequester,
+    drop_notifier: DropNotifier,
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        self.drop_notifier.notify();
+    }
 }
 
 impl Window {
@@ -2420,6 +2471,7 @@ impl Window {
         Ok(Self {
             app: el.app.clone(),
             redraw_requester: el.redraw_requester.clone(),
+            drop_notifier: el.drop_notifier.clone(),
         })
     }
 
