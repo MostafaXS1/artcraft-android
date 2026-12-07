@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "053061d820d1b5d1a029e56173d884587eb89348",
-  "head_date": "2026-12-05T22:20:23Z",
-  "commits": 2953,
-  "unattributed_commits": 110,
+  "head": "e4647a53d26f4dc6aaf29d1a46b3f38b7e325ab3",
+  "head_date": "2026-12-06T11:18:51Z",
+  "commits": 2956,
+  "unattributed_commits": 111,
   "contributors": [
     {
       "login": "echelon",
@@ -141,14 +141,14 @@
       "login": "neilcawse",
       "people_entry": false,
       "github_name": null,
-      "prs": 5,
-      "commits": 39,
-      "lines_added": 766,
-      "lines_deleted": 138,
+      "prs": 6,
+      "commits": 40,
+      "lines_added": 989,
+      "lines_deleted": 149,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-07T18:14:23Z",
-      "last_commit": "2026-11-20T20:36:05Z"
+      "last_commit": "2026-12-06T11:08:11Z"
     },
     {
       "login": "marcoarnulfo",
@@ -905,6 +905,19 @@
       "last_commit": "2026-10-22T11:01:23Z"
     },
     {
+      "login": "filforce95",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 2,
+      "commits": 2,
+      "lines_added": 2024,
+      "lines_deleted": 1043,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-04T09:39:19Z",
+      "last_commit": "2026-12-06T11:18:51Z"
+    },
+    {
       "login": "GhostMitra",
       "people_entry": true,
       "github_name": "Debarghaya Mitra",
@@ -1059,19 +1072,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T14:30:12Z",
       "last_commit": "2026-10-09T14:30:12Z"
-    },
-    {
-      "login": "filforce95",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 1,
-      "commits": 1,
-      "lines_added": 1966,
-      "lines_deleted": 1039,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-12-04T09:39:19Z",
-      "last_commit": "2026-12-04T09:39:19Z"
     },
     {
       "login": "hajdukste",
@@ -1418,9 +1418,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 608,
-      "lines_added": 182646,
-      "lines_deleted": 23604
+      "commits": 609,
+      "lines_added": 182704,
+      "lines_deleted": 23608
     },
     {
       "id": "anysphere/cursor",

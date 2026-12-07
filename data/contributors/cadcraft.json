@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/cadcraft",
   "branch": "main",
-  "head": "0fcbe92a4544f78426b80b46c4968b6e72b5a6de",
-  "head_date": "2026-12-04T14:48:35Z",
-  "commits": 3598,
-  "unattributed_commits": 15,
+  "head": "787864e05626985a852640f1b7691b5c9bae40e5",
+  "head_date": "2026-12-04T15:16:10Z",
+  "commits": 3643,
+  "unattributed_commits": 20,
   "contributors": [
     {
       "login": "tanish2k09",
@@ -21,17 +21,30 @@
       "last_commit": "2026-12-02T21:47:13Z"
     },
     {
+      "login": "SBaksa",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 34,
+      "commits": 262,
+      "lines_added": 23880,
+      "lines_deleted": 2008,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-10T16:26:20Z",
+      "last_commit": "2026-12-04T15:16:10Z"
+    },
+    {
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
       "prs": 19,
-      "commits": 242,
-      "lines_added": 83385,
-      "lines_deleted": 11395,
+      "commits": 246,
+      "lines_added": 83407,
+      "lines_deleted": 11398,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-01T12:11:08Z",
-      "last_commit": "2026-12-04T09:51:43Z"
+      "last_commit": "2026-12-04T15:16:10Z"
     },
     {
       "login": "vangel76",
@@ -58,19 +71,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-26T08:43:58Z",
       "last_commit": "2026-12-02T07:05:55Z"
-    },
-    {
-      "login": "SBaksa",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 33,
-      "commits": 227,
-      "lines_added": 20674,
-      "lines_deleted": 1726,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-10T16:26:20Z",
-      "last_commit": "2026-12-01T13:10:53Z"
     },
     {
       "login": "echelon",
@@ -193,10 +193,10 @@
       "login": "Silvertree2010",
       "people_entry": true,
       "github_name": null,
-      "prs": 61,
-      "commits": 64,
-      "lines_added": 2141,
-      "lines_deleted": 161,
+      "prs": 62,
+      "commits": 65,
+      "lines_added": 2230,
+      "lines_deleted": 163,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T08:37:00Z",
@@ -2627,27 +2627,27 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1124,
-      "lines_added": 335438,
-      "lines_deleted": 25559
+      "commits": 1125,
+      "lines_added": 335527,
+      "lines_deleted": 25561
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 97,
-      "lines_added": 13416,
-      "lines_deleted": 1375
+      "commits": 98,
+      "lines_added": 13505,
+      "lines_deleted": 1377
     },
     {
       "id": "anthropic/claude-haiku/5.5",
       "company": "Anthropic",
       "model": "Claude Haiku",
       "version": "5.5",
-      "commits": 56,
-      "lines_added": 1402,
-      "lines_deleted": 133
+      "commits": 57,
+      "lines_added": 1491,
+      "lines_deleted": 135
     },
     {
       "id": "anthropic/claude-fable/5.2",
@@ -2672,7 +2672,7 @@
       "company": "Anthropic",
       "model": "Claude",
       "version": "",
-      "commits": 15,
+      "commits": 16,
       "lines_added": 3134,
       "lines_deleted": 111
     },
@@ -2681,9 +2681,9 @@
       "company": "OpenAI",
       "model": "Codex",
       "version": "",
-      "commits": 5,
-      "lines_added": 1195,
-      "lines_deleted": 48
+      "commits": 9,
+      "lines_added": 1213,
+      "lines_deleted": 103
     },
     {
       "id": "anysphere/cursor",
