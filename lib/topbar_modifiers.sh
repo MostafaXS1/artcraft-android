@@ -200,9 +200,16 @@ if app == "photocraft":
     dialogs_rs = ui_egui_src / "prefs" / "prefs_ui" / "dialogs.rs"
     if custom_rows_rs.is_file() and dialogs_rs.is_file():
         dtext = dialogs_rs.read_text(encoding="utf-8")
+        ptarget = '    let pages: Vec<PageInfo> = StandardPage::ALL.into_iter().map(StandardPage::info).collect();\n'
+        prepl = (
+            '    let mut pages: Vec<PageInfo> = StandardPage::ALL.into_iter().map(StandardPage::info).collect();\n'
+            '    pages.push(PageInfo::new("topbarButtons", "Topbar Buttons"));\n'
+        )
+        if ptarget in dtext and "topbarButtons" not in dtext:
+            dtext = dtext.replace(ptarget, prepl, 1)
         dtarget = '    let doc = doc.pages(pages).rules(rules(app.ctx())).custom_page("cursors");\n'
         drepl = dtarget + '    let doc = doc.custom_page("topbarButtons");\n'
-        if dtarget in dtext and "topbarButtons" not in dtext:
+        if dtarget in dtext and 'custom_page("topbarButtons")' not in dtext:
             dialogs_rs.write_text(dtext.replace(dtarget, drepl, 1), encoding="utf-8")
 
         ctext = custom_rows_rs.read_text(encoding="utf-8")

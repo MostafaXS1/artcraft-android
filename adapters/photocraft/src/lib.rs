@@ -1288,7 +1288,7 @@ impl eframe::App for PhotoCraftAndroidApp {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         mobile_text_bar::process_raw_input(ctx, raw);
-        touch_gestures::process_raw_input(ctx, raw);
+        touch_gestures::process_taps_only(ctx, raw);
         apply_android_modifiers(&mut self.modifiers, raw);
         photocraft_ui_egui::topbar_modifiers::apply_to_raw_input(&self.modifiers, raw);
         // The Shift/Ctrl/Alt buttons stand in for the soft keyboard: with a hardware
