@@ -79,13 +79,22 @@ fi
 cd "$HERE/android"
 
 # Connect builder's signing keystore if available and not explicitly overridden
-if [[ -z "${ARTCRAFT_KEYSTORE:-}" && -f "$ROOT/../keys/artcraft-builder.jks" ]]; then
-    export ARTCRAFT_KEYSTORE="$(cd "$ROOT/.." && pwd)/keys/artcraft-builder.jks"
-    if [[ -f "$ROOT/../keys/.keystore-password" ]]; then
-        export ARTCRAFT_KEYSTORE_PASSWORD="$(<"$ROOT/../keys/.keystore-password")"
-        export ARTCRAFT_KEY_PASSWORD="$ARTCRAFT_KEYSTORE_PASSWORD"
-    fi
+BUILDER_KEYSTORE="$(cd "$ROOT/.." && pwd)/keys/artcraft-builder.jks"
+if [[ -z "${ARTCRAFT_KEYSTORE:-}" && -f "$BUILDER_KEYSTORE" ]]; then
+    export ARTCRAFT_KEYSTORE="$BUILDER_KEYSTORE"
     export ARTCRAFT_KEY_ALIAS="artcraftbuilder"
+fi
+# The builder keystore's password is kept beside it (lib/signing.sh). Use it whenever that keystore
+# is the one in use and no password was given in any variable Gradle reads (app/build.gradle):
+# CI sets ARTCRAFT_KEYSTORE itself, and on a fork without signing secrets the password variables
+# are empty, so Gradle fell back to "android".
+if [[ -z "${ARTCRAFT_KEYSTORE_PASSWORD:-}${ARTCRAFT_KEY_PASSWORD:-}${RELEASE_KEYSTORE_PASSWORD:-}${RELEASE_KEY_PASSWORD:-}" \
+    && -f "$ROOT/../keys/.keystore-password" \
+    && -f "${ARTCRAFT_KEYSTORE:-}" && -f "$BUILDER_KEYSTORE" \
+    && "${ARTCRAFT_KEYSTORE:-}" -ef "$BUILDER_KEYSTORE" ]]; then
+    ARTCRAFT_KEYSTORE_PASSWORD="$(tr -d '\r\n' <"$ROOT/../keys/.keystore-password")"
+    export ARTCRAFT_KEYSTORE_PASSWORD
+    export ARTCRAFT_KEY_PASSWORD="$ARTCRAFT_KEYSTORE_PASSWORD"
 fi
 
 # Set the version for Gradle
