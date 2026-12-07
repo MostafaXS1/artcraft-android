@@ -671,7 +671,7 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
         .fill(bg_fill)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(4))
-        .frame(compact || highlight_t > 0.0);
+        .frame(true);
     if compact {
         btn = btn.min_size(vec2(24.0, 24.0));
     }
@@ -723,7 +723,7 @@ fn render_toggle_button(ui: &mut Ui, label: &str, state: &AtomicBool, compact: b
         .fill(bg_fill)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(4))
-        .frame(active || compact);
+        .frame(true);
     if compact {
         btn = btn.min_size(vec2(24.0, 24.0));
     }

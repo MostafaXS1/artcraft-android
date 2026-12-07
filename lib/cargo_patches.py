@@ -505,9 +505,9 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 scroll_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 text = scroll_rs.read_text()
                 anchor = "        if let Some(range) = core.scroll_moved(SCROLL_Y) {\n            offset.y = range.start;\n        }\n"
-                marker = "props.surface == Some(SurfaceKind::Popup)"
+                marker = "overlay_of(props).is_some()"
                 if anchor in text and marker not in text:
-                    drag_patch = anchor + """        if props.surface == Some(SurfaceKind::Popup) {
+                    drag_patch = anchor + """        if props.surface == Some(SurfaceKind::Popup) || overlay_of(props).is_some() {
             if let Some(view_rect) = self.last.view.map(rect_of) {
                 let drag = ctx.input(|i| {
                     if i.pointer.primary_down() {

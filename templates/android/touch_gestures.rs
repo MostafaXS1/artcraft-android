@@ -150,6 +150,9 @@ pub fn process_raw_input(ctx: &egui::Context, raw: &mut egui::RawInput) {
     let is_multi_touch = state.fingers.len() >= 2 || state.was_multi;
     if is_multi_touch {
         raw.events.retain(|event| !matches!(event, Event::PointerButton { .. }));
+        if state.fingers.len() == 2 && pan_delta.is_none() {
+            raw.events.push(Event::PointerGone);
+        }
         if let Some(mid) = state.prev_midpoint {
             raw.events.push(Event::PointerMoved(mid));
         }
