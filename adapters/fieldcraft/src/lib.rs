@@ -261,6 +261,11 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>) -> fieldcraft_ui_egui
                 _ => None,
             }
         })),
+        // As the desktop `main` does: beside the recovery folder in the per-user data folder, so the
+        // recent files and the preferences outlast the session.
+        recent_path: fieldcraft_io::recovery::default_dir().and_then(|d| d.parent().map(|p| p.join("recent.json"))),
+        prefs: fieldcraft_io::recovery::default_dir()
+            .and_then(|d| d.parent().map(|p| fieldcraft_ui_egui::files::PrefsStore::file(p.join("prefs.json")))),
         ..Default::default()
     }
 }
@@ -272,6 +277,8 @@ struct FieldCraftAndroidApp {
     state: Arc<SafState>,
     modifiers: egui::Modifiers,
     intent_warmup: i64,
+    /// The model file last seen open, so a newly opened one is watched for saves.
+    doc_path: Option<String>,
     _mcp: Option<mcp_http::Endpoint>,
 }
 
@@ -307,6 +314,15 @@ impl eframe::App for FieldCraftAndroidApp {
             }
         }
         self.inner.logic(ctx);
+        // A model reopened from the recent files was staged in an earlier run, so no picker tracked
+        // it: watch it too, so its saves still reach the original document. Tracking starts from the
+        // file as it is now (only later writes are committed); a path with no SAF mapping is a no-op.
+        if self.inner.session.path != self.doc_path {
+            self.doc_path = self.inner.session.path.clone();
+            if let Some(path) = &self.doc_path {
+                self.state.mirror.track(0, path);
+            }
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -445,6 +461,7 @@ fn android_main(android_app: AndroidApp) {
                 state: app_state,
                 modifiers: egui::Modifiers::default(),
                 intent_warmup: 2,
+                doc_path: None,
                 _mcp,
             }))
         }),
