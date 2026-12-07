@@ -1504,6 +1504,113 @@ elif app == "effectcraft":
     ):
         fixed.append("crates/engine/src/render_queue.rs (default export dir to Movies on Android)")
 
+    # 9. Roto Brush / Face Tracking model downloads (#30): upstream runs the system `curl`, which
+    # stock Android does not ship ("downloading needs curl"). Download in-process with ureq there:
+    # the same ureq build (rustls + ring, platform verifier) craft-update already links into the
+    # Android app, so no new crate is built, and lib/vendoring.sh's rustls-platform-verifier copy
+    # checks certificates against Mozilla's roots. Same behaviour as `curl -fsSL --retry 2
+    # --connect-timeout 20 -o <tmp>`, plus read time-outs so a stalled server cannot hold the
+    # model worker forever; the unchanged code after it then verifies size and SHA-256 and writes
+    # the model atomically. Desktop keeps curl.
+    models_rs = "crates/engine/src/analysis/models.rs"
+    curl_download = (
+        '        let out = std::process::Command::new("curl")\n'
+        '            .args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o"])\n'
+        '            .arg(&tmp)\n'
+        '            .arg(m.url)\n'
+        '            .output()\n'
+        '            .map_err(|e| format!("downloading needs curl ({e}); or download {} in a browser and use Install from File", m.url))?;\n'
+        '        if !out.status.success() {\n'
+        '            let _ = std::fs::remove_file(&tmp);\n'
+        '            return Err(format!("download failed: {}", String::from_utf8_lossy(&out.stderr).trim()));\n'
+        '        }\n'
+    )
+    android_download_marker = "// ArtCraft Android: no `curl` on Android"
+    android_download = (
+        f'        {android_download_marker}; download with ureq (rustls) instead.\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        {\n'
+        '            /// One attempt; `Err((retry, why))`. As with `curl --retry 2`, two more tries follow\n'
+        '            /// time-outs, network errors and HTTP 408/429/5xx; other HTTP errors and errors\n'
+        '            /// writing the file fail at once.\n'
+        '            fn fetch(agent: &ureq::Agent, url: &str, to: &Path, max: u64) -> std::result::Result<(), (bool, String)> {\n'
+        '                use std::io::{Read, Write};\n'
+        '                let mut resp = agent.get(url).call().map_err(|e| {\n'
+        '                    let retry = matches!(e, ureq::Error::Timeout(_) | ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::StatusCode(408 | 429 | 500 | 502 | 503 | 504));\n'
+        '                    (retry, e.to_string())\n'
+        '                })?;\n'
+        '                let cannot_write = |e: std::io::Error| (false, format!("cannot write {}: {e}", to.display()));\n'
+        '                let mut file = std::fs::File::create(to).map_err(cannot_write)?;\n'
+        '                let mut body = resp.body_mut().as_reader().take(max);\n'
+        '                let mut buf = vec![0; 1 << 16];\n'
+        '                loop {\n'
+        '                    match body.read(&mut buf) {\n'
+        '                        Ok(0) => return Ok(()),\n'
+        '                        Ok(n) => file.write_all(&buf[..n]).map_err(cannot_write)?,\n'
+        '                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}\n'
+        '                        Err(e) => return Err((true, e.to_string())),\n'
+        '                    }\n'
+        '                }\n'
+        '            }\n'
+        '            let agent = ureq::Agent::config_builder()\n'
+        '                .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())\n'
+        '                .timeout_connect(Some(Duration::from_secs(20)))\n'
+        '                // A server that stops sending fails the try (and is retried) instead of blocking forever.\n'
+        '                .timeout_recv_response(Some(Duration::from_secs(60)))\n'
+        '                .timeout_per_read(Some(Duration::from_secs(30)))\n'
+        '                .build()\n'
+        '                .new_agent();\n'
+        '            // Read at most one byte past the published size: a longer file then fails the size check.\n'
+        '            let mut tries = 0;\n'
+        '            while let Err((retry, why)) = fetch(&agent, m.url, &tmp, m.size + 1) {\n'
+        '                tries += 1;\n'
+        '                if !retry || tries > 2 {\n'
+        '                    let _ = std::fs::remove_file(&tmp);\n'
+        '                    return Err(format!("download failed: {why}; or download {} in a browser and use Install from File", m.url));\n'
+        '                }\n'
+        '                std::thread::sleep(Duration::from_secs(1 << tries));\n'
+        '            }\n'
+        '        }\n'
+        '        #[cfg(not(target_os = "android"))]\n'
+        '        {\n'
+        + "".join("    " + line for line in curl_download.splitlines(True))
+        + '        }\n'
+    )
+    if fix(models_rs, curl_download, android_download):
+        fixed.append(f"{models_rs} (download models without curl on Android)")
+    elif 'Command::new("curl")' in read(models_rs) and android_download_marker not in read(models_rs):
+        print(f"  Note: {title}'s model download changed upstream; skipped the Android no-curl download patch in {models_rs}")
+    # ureq for that code, as its own `[target.'cfg(target_os = "android")'.dependencies.ureq]` table:
+    # valid whether or not the crate already has an Android dependency table. Skipped when an
+    # Android (or every-target) ureq is already declared, and when the result would not parse.
+    engine_toml = "crates/engine/Cargo.toml"
+    engine_text = read(engine_toml)
+    if android_download_marker in read(models_rs) and engine_text:
+        import tomllib
+
+        def android_ureq(manifest: dict) -> bool:
+            tables = [manifest] + [
+                spec for cfg, spec in manifest.get("target", {}).items()
+                if "android" in cfg and not re.search(r'not\(\s*target_os\s*=\s*"android"', cfg)
+            ]
+            return any("ureq" in table.get("dependencies", {}) for table in tables)
+
+        ureq_table = (
+            "\n# ArtCraft Android: model downloads without curl (craft-update's ureq build).\n"
+            "[target.'cfg(target_os = \"android\")'.dependencies.ureq]\n"
+            'version = "3.5"\n'
+            "default-features = false\n"
+            'features = ["rustls-no-provider", "_ring", "gzip", "platform-verifier"]\n'
+        )
+        try:
+            if not android_ureq(tomllib.loads(engine_text)):
+                patched = engine_text.rstrip("\n") + "\n" + ureq_table
+                if android_ureq(tomllib.loads(patched)):
+                    (src / engine_toml).write_text(patched)
+                    fixed.append(f"{engine_toml} (ureq for Android model downloads)")
+        except tomllib.TOMLDecodeError as err:
+            print(f"  Note: could not add ureq to {title}'s {engine_toml} ({err}); the Android model download will not build")
+
 elif app == "filmcraft":
     # 0. Allow unsafe code in workspace for hardware surface interop.
     if fix(
