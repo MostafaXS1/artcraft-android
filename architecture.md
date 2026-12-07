@@ -372,7 +372,7 @@ Complex recipes define how each app integrates SAF:
 - **Services/Hooks**: injected into app (e.g. `Services::pick_open`, `pick_save`, `file_dialog`, `Hooks::file_dialog_async`, `printer`/`print_native`, etc.)
 - **Poll**: `saf_poll()` consumes results, routes to inboxes or triggers commits
 - **Async dialogs**: many apps run pickers on worker threads (to avoid blocking frame loop / ANR on surface loss)
-- **WordCraft** special: async file dialog via worker thread (prevents ANR/surface issues), uses `file_dialog` service, handles both old/new answer types (Option vs Vec), watches saves via `SaveMirror`
+- **WordCraft** special: 0.20+ asks for every file through its host's file service (`host.files().pick`, answer taken on a later frame); the launcher installs `AndroidFiles` with `WordApp::with_host` (the default host answers every pick "cancelled"), `saf_poll` hands the picker's answers to it (and any other id to `rfd::artcraft_saf`), and watches the chosen documents via `SaveMirror`
 - **PDFCraft**: uses vendored rfd Android backend routed through `rfd::artcraft_saf`, `saf_poll` delivers results to rfd
 - **GridCraft/DeckCraft/LightCraft/CADCraft/SoundCraft/EffectCraft/FilmCraft/FigCraft**: various patterns (sync blocking, async workers, Services trait vs struct, etc.)
 - **Intent opening**: apps can register `open_incoming(path)` and watcher thread calls `intentPending()` every ~200ms to wake, polls with `intentPoll()`. Note: shared `SafActivity.java` does NOT define `intentPending()` - adapters (PhotoCraft/VectorCraft/SubCraft) define it; generated launchers rely on it? Generator adds watcher if intent handling configured; missing method causes NoSuchMethodError caught in Rust (logs and stops watcher per comments in codebase)

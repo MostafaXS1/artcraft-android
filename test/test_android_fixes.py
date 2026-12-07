@@ -181,6 +181,26 @@ class TestAppCrashes(unittest.TestCase):
         self.assertIn("RFD_SAF_SETUP", dc_section)
         self.assertIn("RFD_SAF_POLL", dc_section)
 
+    def test_wordcraft_host_files_reach_the_system_picker(self):
+        """WordCraft 0.20 picks through `host.files()`; the default host answers every pick cancelled (#237)."""
+        text = (ROOT / "lib" / "launcher_generator.py").read_text()
+        wc_section = text.split('    "wordcraft": {\n        "activity"', 1)[1].split('    "effectcraft": {', 1)[0]
+        self.assertIn("impl craft::host::Files for AndroidFiles {", wc_section)
+        self.assertIn(".files(Arc::new(AndroidFiles { bridge, state }))", wc_section)
+        # The picker's answers are taken off its queue and handed to the pick that asked...
+        poll = wc_section.split('"poll": \'\'\'', 1)[1]
+        self.assertIn("bridge.poll()", poll)
+        self.assertIn("saf_lock(&state.answers).insert(id, picked);", poll)
+        self.assertIn("craft::host::Picked::Saved {", poll)
+        # ...the chosen document is watched so Save As and later Saves reach it...
+        self.assertIn("state.mirror.track(id, path);", poll)
+        # ...and an rfd dialog started by RFD_SAF_SETUP still gets its answer.
+        self.assertIn("RFD_SAF_SETUP", wc_section)
+        self.assertIn("rfd::artcraft_saf::deliver(id,", poll)
+        # The host is installed only where the source lets the launcher replace it.
+        self.assertIn('if app == "wordcraft" and re.search(r"pub fn with_host\\b", ui_text):', text)
+        self.assertIn("inner = inner.with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state)));", text)
+
     def test_coiman_defaults_home_and_prefix(self):
         text = (ROOT / "adapters" / "coimanide" / "shim" / "termux_shim.c").read_text()
         # The C string literal escapes the quotes: "... export HOME=\"${HOME:-%s}\"\n".
