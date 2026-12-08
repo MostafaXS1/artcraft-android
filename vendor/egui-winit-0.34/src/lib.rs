@@ -303,42 +303,41 @@ impl State {
         #[cfg(target_os = "android")]
         {
             if self.allow_ime {
-                self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
-            }
-            for ev in crate::ime::android::poll_all_ime_events() {
-                if ev == "\x08" {
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Backspace,
-                        physical_key: Some(egui::Key::Backspace),
-                        pressed: true,
-                        repeat: false,
-                        modifiers: self.egui_input.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Backspace,
-                        physical_key: Some(egui::Key::Backspace),
-                        pressed: false,
-                        repeat: false,
-                        modifiers: self.egui_input.modifiers,
-                    });
-                } else if ev == "\n" {
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Enter,
-                        physical_key: Some(egui::Key::Enter),
-                        pressed: true,
-                        repeat: false,
-                        modifiers: self.egui_input.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Enter,
-                        physical_key: Some(egui::Key::Enter),
-                        pressed: false,
-                        repeat: false,
-                        modifiers: self.egui_input.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Text("\n".to_string()));
-                } else {
-                    self.egui_input.events.push(egui::Event::Text(ev));
+                for ev in crate::ime::android::poll_all_ime_events() {
+                    if ev == "\x08" {
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            physical_key: Some(egui::Key::Backspace),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: self.egui_input.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            physical_key: Some(egui::Key::Backspace),
+                            pressed: false,
+                            repeat: false,
+                            modifiers: self.egui_input.modifiers,
+                        });
+                    } else if ev == "\n" {
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Enter,
+                            physical_key: Some(egui::Key::Enter),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: self.egui_input.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Enter,
+                            physical_key: Some(egui::Key::Enter),
+                            pressed: false,
+                            repeat: false,
+                            modifiers: self.egui_input.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Text("\n".to_string()));
+                    } else {
+                        self.egui_input.events.push(egui::Event::Text(ev));
+                    }
                 }
             }
         }

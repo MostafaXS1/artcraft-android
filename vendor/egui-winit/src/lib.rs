@@ -395,42 +395,41 @@ impl State {
         {
             self.egui_input.system_theme = crate::system_theme::system_theme();
             if self.allow_ime {
-                self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
-            }
-            for ev in crate::ime::android::poll_all_ime_events() {
-                if ev == "\x08" {
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Backspace,
-                        physical_key: Some(egui::Key::Backspace),
-                        pressed: true,
-                        repeat: false,
-                        modifiers: self.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Backspace,
-                        physical_key: Some(egui::Key::Backspace),
-                        pressed: false,
-                        repeat: false,
-                        modifiers: self.modifiers,
-                    });
-                } else if ev == "\n" {
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Enter,
-                        physical_key: Some(egui::Key::Enter),
-                        pressed: true,
-                        repeat: false,
-                        modifiers: self.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Enter,
-                        physical_key: Some(egui::Key::Enter),
-                        pressed: false,
-                        repeat: false,
-                        modifiers: self.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Text("\n".to_string()));
-                } else {
-                    self.egui_input.events.push(egui::Event::Text(ev));
+                for ev in crate::ime::android::poll_all_ime_events() {
+                    if ev == "\x08" {
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            physical_key: Some(egui::Key::Backspace),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: self.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            physical_key: Some(egui::Key::Backspace),
+                            pressed: false,
+                            repeat: false,
+                            modifiers: self.modifiers,
+                        });
+                    } else if ev == "\n" {
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Enter,
+                            physical_key: Some(egui::Key::Enter),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: self.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Enter,
+                            physical_key: Some(egui::Key::Enter),
+                            pressed: false,
+                            repeat: false,
+                            modifiers: self.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Text("\n".to_string()));
+                    } else {
+                        self.egui_input.events.push(egui::Event::Text(ev));
+                    }
                 }
             }
         }
@@ -524,6 +523,29 @@ impl State {
                 // `Window::safe_area`, and updated from a new event which is being discussed in
                 // https://github.com/rust-windowing/winit/issues/3911.
                 self.egui_input_mut().safe_area_insets = Some(safe_area::get_safe_area_insets());
+            }
+            _ => {}
+        }
+
+        #[cfg(target_os = "android")]
+        match event {
+            WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::Focused(true)
+            | WindowEvent::Occluded(false) => {
+                crate::safe_area::invalidate_cache();
+                crate::system_theme::invalidate_cache();
+            }
+            WindowEvent::KeyboardInput {
+                event: key_event, ..
+            } if key_event.physical_key
+                == winit::keyboard::PhysicalKey::Unidentified(
+                    winit::keyboard::NativeKeyCode::Android(0),
+                ) =>
+            {
+                // Activity dispatches synthetic KEYCODE_UNKNOWN on config/inset/theme changes.
+                crate::safe_area::invalidate_cache();
+                crate::system_theme::invalidate_cache();
             }
             _ => {}
         }
@@ -1638,20 +1660,19 @@ impl State {
         }
 
         if let Some(ime) = ime {
-            // Android uses GameActivity's native IME (the shell polls the text state); it has no
-            // editable Java view, and toggling `set_ime_allowed` off then on to interrupt a
-            // composition would map to an actual hide followed by a show of the soft keyboard — a
-            // visible flash. Android integrations interrupt composition by replacing the pre-edit
-            // text instead, so skip the toggle on Android.
-            if !cfg!(target_os = "android")
-                && !is_toggling_ime
-                && ime.should_interrupt_composition
-            {
-                // TODO(umajho): use a more proper way to interrupt composition
-                // if `winit` provides one in the future.
+            if !is_toggling_ime && ime.should_interrupt_composition {
+                #[cfg(target_os = "android")]
+                // Clear the Activity's IME shadow buffer and restart input cleanly without
+                // calling `imeHide`/`imeShow` (which would flash the soft keyboard).
+                crate::ime::android::reset_composing();
 
-                window.set_ime_allowed(false);
-                window.set_ime_allowed(true);
+                #[cfg(not(target_os = "android"))]
+                {
+                    // TODO(umajho): use a more proper way to interrupt composition
+                    // if `winit` provides one in the future.
+                    window.set_ime_allowed(false);
+                    window.set_ime_allowed(true);
+                }
             }
 
             if ime.purpose != self.old_ime_purpose {

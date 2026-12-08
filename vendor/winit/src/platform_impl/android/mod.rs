@@ -1009,6 +1009,11 @@ impl<T: 'static> EventLoop<T> {
                     Classification::Pinch => PadGesture::Pinch,
                     _ => PadGesture::None,
                 };
+                if pad_gesture == PadGesture::None
+                    && matches!(motion_event.action(), MotionAction::Down | MotionAction::ButtonPress)
+                {
+                    android_app.reset_ime_composing_if_dirty();
+                }
                 if pad_gesture != PadGesture::None {
                     if self.secondary_pointer_down {
                         self.secondary_pointer_down = false;
@@ -1953,6 +1958,30 @@ impl<T: 'static> EventLoop<T> {
                             _ => event::ElementState::Released,
                         };
 
+                        if state == event::ElementState::Pressed
+                            && !matches!(
+                                keycode,
+                                Keycode::Unknown
+                                    | Keycode::ShiftLeft
+                                    | Keycode::ShiftRight
+                                    | Keycode::CtrlLeft
+                                    | Keycode::CtrlRight
+                                    | Keycode::AltLeft
+                                    | Keycode::AltRight
+                                    | Keycode::MetaLeft
+                                    | Keycode::MetaRight
+                                    | Keycode::CapsLock
+                                    | Keycode::NumLock
+                                    | Keycode::ScrollLock
+                                    | Keycode::Function
+                                    | Keycode::Sym
+                                    | Keycode::SwitchCharset
+                                    | Keycode::LanguageSwitch
+                            )
+                        {
+                            android_app.reset_ime_composing_if_dirty();
+                        }
+
                         let key_char = keycodes::character_map_and_combine_key(
                             android_app,
                             key,
@@ -2114,7 +2143,8 @@ impl<T: 'static> EventLoop<T> {
     {
         let start = Instant::now();
 
-        self.pending_redraw |= self.redraw_flag.get_and_reset();
+        self.pending_redraw |=
+            self.redraw_flag.get_and_reset() || android_activity::take_ime_wake_pending();
 
         timeout =
             if self.running && (self.pending_redraw || self.user_events_receiver.has_incoming()) {
@@ -2138,11 +2168,20 @@ impl<T: 'static> EventLoop<T> {
 
             match poll_event {
                 android_activity::PollEvent::Wake => {
-                    self.pending_redraw = true;
-                    let _ = self.redraw_flag.get_and_reset();
+                    let ime_wake = android_activity::take_ime_wake_pending();
+                    let redraw_requested = self.redraw_flag.get_and_reset();
+                    let has_user_events = self.user_events_receiver.has_incoming();
                     if !self.running {
+                        self.pending_redraw |= ime_wake || redraw_requested;
                         return;
                     }
+                    if !ime_wake && !redraw_requested && !has_user_events && !self.pending_redraw {
+                        // Stale wake left over from a `RedrawRequester::request_redraw()` that
+                        // was already consumed inside the previous `single_iteration()`. Skip
+                        // the redundant back-to-back redraw frame.
+                        return;
+                    }
+                    self.pending_redraw |= ime_wake || redraw_requested;
                 }
                 android_activity::PollEvent::Timeout => {}
                 android_activity::PollEvent::Main(event) => {
@@ -2528,10 +2567,8 @@ impl Window {
     }
 
     pub fn reset_ime_with_request(&self, _request_id: u64) {
-        // On NativeActivity the IME is driven by the system input method framework; asking the
-        // IME to reset its state is done by toggling `set_ime_allowed` off and on again.
-        self.set_ime_allowed(false);
-        self.set_ime_allowed(true);
+        // Clear any stale composing span and shadow buffer without hiding/flashing the keyboard.
+        self.app.reset_ime_composing();
     }
 
     pub fn reset_ime(&self) {
