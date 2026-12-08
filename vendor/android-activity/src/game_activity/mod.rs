@@ -612,6 +612,9 @@ impl AndroidAppInner {
                                 if let Some(cmd) = cmd {
                                     match cmd {
                                         MainEvent::ConfigChanged { .. } => {
+                                            if let Ok(mut guard) = self.key_maps.lock() {
+                                                guard.clear();
+                                            }
                                             self.config.replace(Configuration::clone_from_ptr(
                                                 NonNull::new_unchecked((*(*source).app).config),
                                             ));
@@ -725,6 +728,14 @@ impl AndroidAppInner {
                 ffi::GameActivity_hideSoftInput(activity, flags);
             }
         });
+    }
+
+    pub fn reset_ime_composing(&self) {
+        // GameActivity drives its own native text input state.
+    }
+
+    pub fn reset_ime_composing_if_dirty(&self) {
+        // GameActivity drives its own native text input state.
     }
 
     unsafe extern "C" fn map_input_state_to_text_event_callback(
