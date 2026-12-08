@@ -3,7 +3,7 @@ pub use ios::get_safe_area_insets;
 
 #[cfg(target_os = "android")]
 #[allow(unused_imports)]
-pub use android::{get_safe_area_insets, inset_pixels, top_inset_pixels};
+pub use android::{get_safe_area_insets, inset_pixels, invalidate_cache, top_inset_pixels};
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn get_safe_area_insets() -> egui::SafeAreaInsets {
@@ -14,9 +14,27 @@ pub fn get_safe_area_insets() -> egui::SafeAreaInsets {
 mod android {
     use egui::{epaint::MarginF32, SafeAreaInsets};
     use jni::{jni_sig, jni_str, objects::JObject, JavaVM};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    const INSET_CACHE_TTL: Duration = Duration::from_millis(500);
+    static INSET_CACHE: Mutex<Option<(Instant, MarginF32)>> = Mutex::new(None);
+
+    pub fn invalidate_cache() {
+        if let Ok(mut guard) = INSET_CACHE.lock() {
+            *guard = None;
+        }
+    }
 
     #[expect(unsafe_code)]
     pub fn inset_pixels() -> MarginF32 {
+        if let Ok(guard) = INSET_CACHE.lock() {
+            if let Some((cached_at, cached)) = *guard {
+                if cached_at.elapsed() < INSET_CACHE_TTL {
+                    return cached;
+                }
+            }
+        }
         let activity_raw = crate::android_activity::activity_raw();
         let vm_ptr: Option<*mut jni::sys::JavaVM> = crate::android_activity::vm_raw().or_else(|| {
             let ctx = ndk_context::android_context();
@@ -32,8 +50,10 @@ mod android {
         if activity_raw.is_null() {
             return MarginF32::default();
         }
+        // SAFETY: AndroidApp owns the live JavaVM pointer for the lifetime of the activity.
         let vm = unsafe { JavaVM::from_raw(vm_ptr) };
         let res = vm.attach_current_thread(|env| -> jni::errors::Result<MarginF32> {
+            // SAFETY: AndroidApp retains this unowned global Activity reference.
             let activity = unsafe { env.as_cast_raw::<JObject<'_>>(&activity_raw)? };
             macro_rules! read_inset {
                 ($method:literal) => {
@@ -53,7 +73,11 @@ mod android {
                 bottom: read_inset!("getSafeInsetBottom"),
             })
         });
-        res.unwrap_or_default()
+        let insets = res.unwrap_or_default();
+        if let Ok(mut guard) = INSET_CACHE.lock() {
+            *guard = Some((Instant::now(), insets));
+        }
+        insets
     }
 
     pub fn top_inset_pixels() -> f32 {

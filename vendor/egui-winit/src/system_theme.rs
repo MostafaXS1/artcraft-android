@@ -34,6 +34,21 @@ pub fn theme_from_ui_mode(ui_mode: i32) -> Theme {
     }
 }
 
+#[cfg(target_os = "android")]
+const THEME_CACHE_TTL: std::time::Duration = std::time::Duration::from_millis(500);
+
+#[cfg(target_os = "android")]
+static THEME_CACHE: std::sync::Mutex<Option<(std::time::Instant, Option<Theme>)>> =
+    std::sync::Mutex::new(None);
+
+/// Clear the cached Android system theme so the next frame re-reads `Configuration.uiMode`.
+#[cfg(target_os = "android")]
+pub fn invalidate_cache() {
+    if let Ok(mut guard) = THEME_CACHE.lock() {
+        *guard = None;
+    }
+}
+
 /// The OS's current light/dark theme, read from the Activity's `Configuration`.
 ///
 /// Returns `None` when the value cannot be read (egui then keeps its fallback theme —
@@ -42,6 +57,14 @@ pub fn theme_from_ui_mode(ui_mode: i32) -> Theme {
 #[expect(unsafe_code)]
 pub fn system_theme() -> Option<Theme> {
     use jni::{jni_sig, jni_str, objects::JObject, JavaVM};
+
+    if let Ok(guard) = THEME_CACHE.lock() {
+        if let Some((cached_at, cached)) = *guard {
+            if cached_at.elapsed() < THEME_CACHE_TTL {
+                return cached;
+            }
+        }
+    }
 
     let activity_raw = crate::android_activity::activity_raw();
     let vm_ptr: Option<*mut jni::sys::JavaVM> = crate::android_activity::vm_raw().or_else(|| {
@@ -99,13 +122,17 @@ pub fn system_theme() -> Option<Theme> {
         let ui_mode = env.get_field(&config, jni_str!("uiMode"), jni_sig!("I"))?.i()?;
         Ok(Some(theme_from_ui_mode(ui_mode)))
     });
-    match res {
+    let theme = match res {
         Ok(theme) => theme,
         Err(err) => {
             log::error!("egui-winit Android system theme read failed: {err}");
             None
         }
+    };
+    if let Ok(mut guard) = THEME_CACHE.lock() {
+        *guard = Some((std::time::Instant::now(), theme));
     }
+    theme
 }
 
 #[cfg(test)]

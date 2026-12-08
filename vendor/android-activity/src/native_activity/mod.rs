@@ -36,12 +36,16 @@ pub const LOOPER_ID_INPUT: libc::c_int = 2;
 
 static WAKER: std::sync::OnceLock<crate::waker::AndroidAppWaker> = std::sync::OnceLock::new();
 static LAST_POINTER_WAS_TOUCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static IME_WAKE_REGISTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static IME_MAY_HAVE_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[no_mangle]
 pub extern "system" fn Java_com_artcraft_ime_ArtCraftIme_wake(
     _env: *mut libc::c_void,
     _class: *mut libc::c_void,
 ) {
+    IME_MAY_HAVE_CONTENT.store(true, std::sync::atomic::Ordering::Release);
+    crate::mark_ime_wake_pending();
     if let Some(waker) = WAKER.get() {
         waker.wake();
     }
@@ -106,6 +110,8 @@ fn register_ime_natives(env: &mut jni::Env, activity: &JObject) {
     if let Err(err) = unsafe { env.register_native_methods(&cls, &[method]) } {
         log::warn!("ArtCraftIme register_ime_natives failed: {err:?}");
         let _ = env.exception_clear();
+    } else {
+        IME_WAKE_REGISTERED.store(true, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -341,6 +347,9 @@ impl AndroidAppInner {
                                     glue::AppCmd::GainedFocus => Some(MainEvent::GainedFocus),
                                     glue::AppCmd::LostFocus => Some(MainEvent::LostFocus),
                                     glue::AppCmd::ConfigChanged => {
+                                        if let Ok(mut guard) = self.key_maps.lock() {
+                                            guard.clear();
+                                        }
                                         Some(MainEvent::ConfigChanged {})
                                     }
                                     glue::AppCmd::LowMemory => Some(MainEvent::LowMemory),
@@ -511,6 +520,7 @@ impl AndroidAppInner {
 
     // TODO: move into a trait
     pub fn hide_soft_input(&self, hide_implicit_only: bool) {
+        IME_MAY_HAVE_CONTENT.store(false, std::sync::atomic::Ordering::Release);
         let guard = self.native_activity.mutex.lock().unwrap();
         let na = guard.activity;
         if na.is_null() {
@@ -550,6 +560,39 @@ impl AndroidAppInner {
         if let Err(err) = res {
             error!("Failed to hide soft input: {err:?}");
         }
+    }
+
+    pub fn reset_ime_composing_if_dirty(&self) {
+        if IME_WAKE_REGISTERED.load(std::sync::atomic::Ordering::Acquire)
+            && !IME_MAY_HAVE_CONTENT.swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            return;
+        }
+        self.reset_ime_composing();
+    }
+
+    pub fn reset_ime_composing(&self) {
+        IME_MAY_HAVE_CONTENT.store(false, std::sync::atomic::Ordering::Release);
+        let is_null = self.native_activity.mutex.lock().unwrap().activity.is_null();
+        if is_null {
+            return;
+        }
+        let _ = self
+            .jvm
+            .attach_current_thread(|env| -> jni::errors::Result<()> {
+                match env.call_method(
+                    self.activity.as_ref(),
+                    jni::jni_str!("imeResetComposing"),
+                    jni::jni_sig!("()V"),
+                    &[],
+                ) {
+                    Ok(_) => Ok(()),
+                    Err(_) => {
+                        let _ = env.exception_clear();
+                        Ok(())
+                    }
+                }
+            });
     }
 
     // TODO: move into a trait
