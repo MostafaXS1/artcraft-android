@@ -245,7 +245,13 @@ class TestAppCrashes(unittest.TestCase):
         self.assertIn('LegacyFile { paths: vec![folder.join("ui.json")], parse: legacy_ui_json_slots }', settings)
         self.assertIn('std::env::set_var("WORDCRAFT_LANGUAGE", tag);', settings)
         self.assertIn('jni_str!("android/os/LocaleList")', settings)
-        host = text.split("WORDCRAFT_SETTINGS_HOST = '''", 1)[1].split("'''", 1)[0]
+        # Saving goes through the store, and says whether it reached the disk.
+        self.assertIn("WORDCRAFT_SETTINGS_FROM_FILE.store(report.source == Source::File,", settings)
+        saver = settings.split("fn save_wordcraft_settings(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("store.set(prefs);", saver)
+        self.assertIn("if store.is_read_only() {\n        return false;", saver)
+        self.assertIn("match store.flush() {\n        Ok(()) => true,", saver)
+        host =text.split("WORDCRAFT_SETTINGS_HOST = '''", 1)[1].split("'''", 1)[0]
         self.assertIn(".settings(Arc::new(settings.clone()))", host)
         self.assertIn(".lang(lang.craft_lang())", host)
         self.assertNotIn("Lang::EN", host)
@@ -253,11 +259,18 @@ class TestAppCrashes(unittest.TestCase):
         self.assertIn(".with_settings(word_settings);", applied)
         persist = text.split('if wordcraft_settings:\n    PERSIST_RECIPES["wordcraft"] = {', 1)[1].split("\n\n", 1)[0]
         self.assertNotIn('"ui.json"', persist)
-        self.assertIn("store.flush()", persist)
+        self.assertIn("let _ = save_wordcraft_settings(inner.prefs());", persist)
         self.assertIn('del UI_SCALE_BOOTSTRAP["wordcraft"]', persist)
-        # A phone's 150 % (saved while the size had no effect) goes back to Auto, once.
-        self.assertIn("inner.ui.interface_size.percent() == Some(150)", persist)
-        self.assertIn('persist_write(dir, "wordcraft_interface_size", b"auto");', persist)
+        # Any size saved before #247 (chosen while it had no effect) goes back to Auto, once, and
+        # the marker is written only after that reset is saved.
+        self.assertIn("let before_247 = !WORDCRAFT_SETTINGS_FROM_FILE.load(", persist)
+        self.assertIn("if before_247 && inner.ui.interface_size != @UI@::theme::InterfaceSize::AUTO {", persist)
+        self.assertNotIn("Some(150)", persist)
+        reset = persist.index("saved = save_wordcraft_settings(inner.prefs());")
+        marker = persist.index('if saved {\n            persist_write(dir, "wordcraft_interface_size", b"auto");')
+        self.assertLess(reset, marker)
+        # The density probe's only caller was the bootstrap, so it is left out with it.
+        self.assertIn('platform.index("fn device_is_high_density(", _start)', text)
         self.assertIn('persist_env_call += "    wordcraft_system_language(&android_app);\\n"', text)
         self.assertIn('"settings"] }\\n\'', text.split("    if wordcraft_settings:\n        # `craft::settings`", 1)[1].split("\n\n", 1)[0])
         # The runtime starts from the system's real mode and the saved language's fonts.
