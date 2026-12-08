@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Directories Android keeps its system fonts in, in the order they are preferred.
@@ -328,6 +328,33 @@ fn is_our_face(key: &str, script: &SystemScript) -> bool {
 /// holds, which is exactly what would keep a family born later from ever receiving the fallback).
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// Bitmask of `SYSTEM_SCRIPTS` indices confirmed unavailable on this device (`script_font` returned
+/// `None` and cached it permanently), so the per-frame fast check does not fall through to the slow
+/// allocation path on every frame.
+static UNAVAILABLE_SCRIPTS: AtomicU32 = AtomicU32::new(0);
+
+/// Ensures at most one background user-font-folder refresh thread runs at a time.
+static FONT_REFRESH_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+/// How often the background refresh checks the user's shared `Fonts` directory.
+const USER_FONT_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// With a mouse over the window, every hovered interactive widget must show the pointing hand;
+/// egui only sets the OS pointer icon when `visuals.interact_cursor` names one, and the apps'
+/// own themes never do. Set it once here, where the Android shell knows a pointer exists; an
+/// app theme switch resets it, and the `.is_none()` check puts it back.
+#[allow(dead_code)]
+pub fn ensure_interact_cursor(ctx: &egui::Context) {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        if ctx.style_of(theme).visuals.interact_cursor.is_none() {
+            ctx.all_styles_mut(|style| {
+                style.visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
+            });
+            break;
+        }
+    }
+}
+
 /// Install any missing system fallbacks into every active font family.
 ///
 /// Called from the app's `ui` (inside an egui pass, where fonts exist) each frame: it is one cheap
@@ -343,29 +370,39 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// fresh generation key. Generations share the same borrowed font bytes, and a key no family
 /// references is never rasterized, so this costs no measurable memory.
 pub fn install_system_fonts(ctx: &egui::Context) {
-    // With a mouse over the window, every hovered interactive widget must show the pointing
-    // hand; egui only sets the OS pointer icon when `visuals.interact_cursor` names one, and
-    // the apps' own themes never do. Set it once here, where the Android shell knows a pointer
-    // exists; an app theme switch resets it, and the `.is_none()` check puts it back.
-    for theme in [egui::Theme::Dark, egui::Theme::Light] {
-        if ctx.style_of(theme).visuals.interact_cursor.is_none() {
-            ctx.all_styles_mut(|style| {
-                style.visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
-            });
-            break;
-        }
+    ensure_interact_cursor(ctx);
+    // Keep the user's font links fresh on a background thread so external FUSE `read_dir` calls
+    // never stall active typing or scrolling on the UI thread.
+    refresh_font_links_async();
+
+    // Zero-allocation steady-state fast path: scan the existing font chains from the tail (where
+    // `FontPriority::Lowest` appends our fallbacks) without cloning family lists or building vectors.
+    let unavailable = UNAVAILABLE_SCRIPTS.load(Ordering::Relaxed);
+    let all_covered = ctx.fonts(|view| {
+        let definitions = view.definitions();
+        !definitions.families.is_empty()
+            && definitions.families.values().all(|chain| {
+                SYSTEM_SCRIPTS.iter().enumerate().all(|(idx, script)| {
+                    (idx < 32 && (unavailable & (1u32 << idx)) != 0)
+                        || chain.iter().rev().any(|key| is_our_face(key, script))
+                })
+            })
+    });
+    if all_covered {
+        return;
     }
-    // The user's own font folder can change while the app runs — a font added, or the app granted
-    // "all files access" after it started — so the folders the apps' scanners read are kept in
-    // step here (cheaply; the work happens only when something actually changed).
-    refresh_font_links();
-    // The families bound this pass, and, per script, those whose chain carries none of our faces.
+
+    // Slow path (startup, after `Context::set_fonts`, or when a new named family appears).
     let (families, missing) = ctx.fonts(|view| {
         let definitions = view.definitions();
         let families: Vec<egui::FontFamily> = view.families();
         let missing: Vec<Vec<usize>> = SYSTEM_SCRIPTS
             .iter()
-            .map(|script| {
+            .enumerate()
+            .map(|(idx, script)| {
+                if idx < 32 && (unavailable & (1u32 << idx)) != 0 {
+                    return Vec::new();
+                }
                 families
                     .iter()
                     .enumerate()
@@ -373,7 +410,7 @@ pub fn install_system_fonts(ctx: &egui::Context) {
                         !definitions
                             .families
                             .get(*family)
-                            .is_some_and(|chain| chain.iter().any(|key| is_our_face(key, script)))
+                            .is_some_and(|chain| chain.iter().rev().any(|key| is_our_face(key, script)))
                     })
                     .map(|(index, _)| index)
                     .collect()
@@ -386,11 +423,16 @@ pub fn install_system_fonts(ctx: &egui::Context) {
     }
 
     let mut added = false;
-    for (script, missing) in SYSTEM_SCRIPTS.iter().zip(&missing) {
+    for (idx, (script, missing)) in SYSTEM_SCRIPTS.iter().zip(&missing).enumerate() {
         if missing.is_empty() {
             continue;
         }
-        let Some(data) = script_font(script) else { continue };
+        let Some(data) = script_font(script) else {
+            if idx < 32 {
+                UNAVAILABLE_SCRIPTS.fetch_or(1u32 << idx, Ordering::Relaxed);
+            }
+            continue;
+        };
         // Append as the last fallback, so an app's own faces always win and only glyphs they lack
         // come from the system face.
         let inserts = missing
@@ -730,17 +772,7 @@ fn remember_font_state(state: Vec<UserFontFolder>) {
 ///
 /// Called from [`install_system_fonts`], which every app runs each frame; the check itself is
 /// throttled, and the re-linking only happens when the folder really changed.
-pub fn refresh_font_links() {
-    let Some(targets) = FONT_LINKS.get() else { return };
-    let now = std::time::Instant::now();
-    {
-        let slot = font_link_state().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(last) = slot.as_ref() {
-            if now.duration_since(last.checked) < std::time::Duration::from_secs(2) {
-                return;
-            }
-        }
-    }
+fn refresh_font_links_with_targets(targets: &[PathBuf], now: std::time::Instant) {
     let state = user_font_state();
     {
         let mut slot = font_link_state().lock().unwrap_or_else(|e| e.into_inner());
@@ -763,6 +795,55 @@ pub fn refresh_font_links() {
     }
     report_user_fonts(linked, &state);
     remember_font_state(state);
+}
+
+fn refresh_font_links_async() {
+    let Some(targets) = FONT_LINKS.get() else { return };
+    let now = std::time::Instant::now();
+    {
+        let slot = font_link_state().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(last) = slot.as_ref() {
+            if now.duration_since(last.checked) < USER_FONT_REFRESH_INTERVAL {
+                return;
+            }
+        }
+    }
+    if FONT_REFRESH_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    if std::thread::Builder::new()
+        .name("artcraft-font-links".into())
+        .spawn(move || {
+            struct ResetInFlight;
+            impl Drop for ResetInFlight {
+                fn drop(&mut self) {
+                    FONT_REFRESH_IN_FLIGHT.store(false, Ordering::Release);
+                }
+            }
+            let _guard = ResetInFlight;
+            refresh_font_links_with_targets(targets, std::time::Instant::now());
+        })
+        .is_err()
+    {
+        FONT_REFRESH_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
+
+pub fn refresh_font_links() {
+    let Some(targets) = FONT_LINKS.get() else { return };
+    let now = std::time::Instant::now();
+    {
+        let slot = font_link_state().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(last) = slot.as_ref() {
+            if now.duration_since(last.checked) < std::time::Duration::from_secs(2) {
+                return;
+            }
+        }
+    }
+    refresh_font_links_with_targets(targets, now);
 }
 
 /// Link the device's faces into `dir` under the names a desktop system's fonts are known by, so

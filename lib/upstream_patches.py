@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def read(rel: str) -> str:
     """The text of `rel`, or `""` when the checkout does not have it (a partial fixture)."""
     try:
-        return (src / rel).read_text()
+        return (src / rel).read_text(encoding="utf-8")
     except OSError:
         return ""
 
@@ -33,12 +33,12 @@ def fix(rel: str, old: str, new: str) -> bool:
     """Replace the single `old` in `rel` with `new`, unless it is already gone or already fixed."""
     path = src / rel
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
     except OSError:
         return False
     if old not in text or new in text or text.count(old) != 1:
         return False
-    path.write_text(text.replace(old, new, 1))
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
     return True
 
 
@@ -46,12 +46,12 @@ def fix_all(rel: str, old: str, new: str) -> bool:
     """Replace all occurrences of `old` in `rel` with `new`, unless it is already gone."""
     path = src / rel
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
     except OSError:
         return False
     if old not in text:
         return False
-    path.write_text(text.replace(old, new))
+    path.write_text(text.replace(old, new), encoding="utf-8")
     return True
 
 
@@ -341,6 +341,33 @@ elif app == "gridcraft":
         '}',
     ):
         fixed.append("crates/ui-egui/src/backstage/options.rs (Interface size option)")
+    # Ensure GridCraft discovers Android system fonts, shared storage Fonts folder,
+    # and app-private fonts folders, matching DeckCraft and WordCraft.
+    if fix(
+        "crates/ui-egui/src/fonts.rs",
+        '        } else {\n'
+        '            dirs.extend(["/usr/share/fonts", "/usr/local/share/fonts", "/usr/share/fonts/TTF"].map(Into::into));\n'
+        '            if let Some(h) = &home {\n'
+        '                dirs.push(h.join(".fonts"));\n'
+        '                dirs.push(h.join(".local/share/fonts"));\n'
+        '            }\n'
+        '        }',
+        '        } else {\n'
+        '            dirs.extend(["/usr/share/fonts", "/usr/local/share/fonts", "/usr/share/fonts/TTF", "/system/fonts", "/product/fonts", "/storage/emulated/0/Fonts", "/sdcard/Fonts"].map(Into::into));\n'
+        '            if let Some(store) = std::env::var_os("CRAFT_FONT_STORE").map(PathBuf::from) {\n'
+        '                dirs.push(store);\n'
+        '            }\n'
+        '            if let Some(cfg) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {\n'
+        '                dirs.push(cfg.join("gridcraft/fonts"));\n'
+        '                dirs.push(cfg.join("fonts"));\n'
+        '            }\n'
+        '            if let Some(h) = &home {\n'
+        '                dirs.push(h.join(".fonts"));\n'
+        '                dirs.push(h.join(".local/share/fonts"));\n'
+        '            }\n'
+        '        }',
+    ):
+        fixed.append("crates/ui-egui/src/fonts.rs (Android system and user font directories)")
 
 elif app == "diagramcraft":
     # DiagramCraft's system_dict_dirs() only defines branches for linux, macos, and windows.
@@ -472,7 +499,7 @@ elif app == "wordcraft":
         fixed.append("crates/ui-egui/src/print_page.rs (hide desktop browser on Android)")
 
     # Add a Browse… folder picker button beside Clear in Options › Language › Dictionaries (#142).
-    if (src / "crates/ui-egui/src/file_dialogs.rs").is_file() and "enum FileDialogRequest" in (src / "crates/ui-egui/src/file_dialogs.rs").read_text():
+    if (src / "crates/ui-egui/src/file_dialogs.rs").is_file() and "enum FileDialogRequest" in read("crates/ui-egui/src/file_dialogs.rs"):
         if fix(
             "crates/ui-egui/src/file_dialogs.rs",
             '    Save { name: String, dir: Option<String> },\n}',
@@ -589,6 +616,402 @@ elif app == "wordcraft":
         '    });',
     ):
         fixed.append("crates/ui-egui/src/options.rs (Dictionaries folder Browse button)")
+
+    # WordCraft v0.20+ Android patches:
+    # 1. Two-finger touch panning emits point deltas directly on Android; the 4.0× Wayland
+    #    multiplier makes scrolling 4× too fast on tablets/phones.
+    if fix(
+        "crates/ui-egui/src/scroll.rs",
+        'const NORMAL_TOUCHPAD_FACTOR: f32 = if cfg!(any(target_os = "macos", target_arch = "wasm32")) { 1.0 } else { 4.0 };',
+        'const NORMAL_TOUCHPAD_FACTOR: f32 = if cfg!(any(target_os = "macos", target_os = "android", target_arch = "wasm32")) { 1.0 } else { 4.0 };',
+    ):
+        fixed.append("crates/ui-egui/src/scroll.rs (1.0x Android touch scroll speed)")
+
+    # 2. Default caret glide/fade animation off on Android for snappier physical-keyboard typing
+    #    (still user-toggleable in File > Options > Advanced > Animation).
+    if fix(
+        "crates/ui-egui/src/prefs.rs",
+        "            caret_animation: true,\n",
+        '            caret_animation: !cfg!(target_os = "android"),\n',
+    ):
+        fixed.append("crates/ui-egui/src/prefs.rs (snappier non-gliding caret default on Android)")
+
+    # 3. Render high-DPI tablet caret pages synchronously in the keystroke's own frame instead of
+    #    deferring every keystroke to a background worker thread (which added 1-2 frames of typing
+    #    lag on 2560x1600+ displays like Galaxy Tab S9).
+    if fix(
+        "crates/ui-egui/src/canvas/source.rs",
+        "const SYNC_PIXELS: f32 = 4.0e6;",
+        'const SYNC_PIXELS: f32 = if cfg!(target_os = "android") { 12.0e6 } else { 4.0e6 };',
+    ):
+        fixed.append("crates/ui-egui/src/canvas/source.rs (synchronous high-DPI caret page render on Android)")
+
+    # 4. Hide desktop-only Linux display server option and built-in file browser buttons on Android.
+    if fix(
+        "crates/ui-egui/src/options.rs",
+        '        if cfg!(all(unix, not(target_os = "macos"))) {\n            use crate::DisplayServer;',
+        '        if cfg!(all(unix, not(target_os = "macos"), not(target_os = "android"))) {\n            use crate::DisplayServer;',
+    ):
+        fixed.append("crates/ui-egui/src/options.rs (hide Linux display server on Android)")
+    if fix(
+        "crates/ui-egui/src/backstage/home.rs",
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]\n    if clicked(\n        &Button::new(label("Browse in WordCraft…"))',
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_arch = "wasm32")))]\n    if clicked(\n        &Button::new(label("Browse in WordCraft…"))',
+    ):
+        fixed.append("crates/ui-egui/src/backstage/home.rs (hide desktop Browse in WordCraft on Android)")
+    if fix(
+        "crates/ui-egui/src/backstage/pages.rs",
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]\n    if clicked(&Button::new(label("Browse in WordCraft…")).id_salt("save-as-browse-own").show(ui)) {',
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_arch = "wasm32")))]\n    if clicked(&Button::new(label("Browse in WordCraft…")).id_salt("save-as-browse-own").show(ui)) {',
+    ):
+        fixed.append("crates/ui-egui/src/backstage/pages.rs (hide desktop Save As browser on Android)")
+
+    # 5. Add a native Browse… folder picker button to WordCraft v0.20+ Options folder rows
+    #    (Language > Dictionaries folder and Advanced > User templates).
+    if (src / "crates/ui-egui/src/file_dialogs.rs").is_file() and "use craft::host::{" in read("crates/ui-egui/src/file_dialogs.rs"):
+        if fix(
+            "crates/ui-egui/src/file_dialogs.rs",
+            '    /// Import the picked Word bibliography file (`b:Sources`: Word\'s `Sources.xml`) into the\n'
+            '    /// document through Manage Sources (#2640).\n'
+            '    #[cfg(not(target_arch = "wasm32"))]\n'
+            '    Sources,\n}',
+            '    /// Import the picked Word bibliography file (`b:Sources`: Word\'s `Sources.xml`) into the\n'
+            '    /// document through Manage Sources (#2640).\n'
+            '    #[cfg(not(target_arch = "wasm32"))]\n'
+            '    Sources,\n'
+            '    /// Set a folder option in File > Options (Dictionaries folder, User templates).\n'
+            '    FolderOption { key: &\'static str },\n}',
+        ):
+            fixed.append("crates/ui-egui/src/file_dialogs.rs (AfterPick::FolderOption)")
+        if fix(
+            "crates/ui-egui/src/file_dialogs.rs",
+            '            AfterPick::Recipients => {\n'
+            '                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };\n'
+            '                self.load_recipients(json!({"path": path}))\n'
+            '            }',
+            '            AfterPick::FolderOption { key } => {\n'
+            '                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };\n'
+            '                let mut map = serde_json::Map::new();\n'
+            '                map.insert(key.to_string(), json!(path));\n'
+            '                self.run("file.options", Value::Object(map))\n'
+            '            }\n'
+            '            AfterPick::Recipients => {\n'
+            '                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };\n'
+            '                self.load_recipients(json!({"path": path}))\n'
+            '            }',
+        ):
+            fixed.append("crates/ui-egui/src/file_dialogs.rs (finish_pick FolderOption)")
+        if fix(
+            "crates/ui-egui/src/options.rs",
+            '            let clear = Button::new(tl!("Clear")).enabled(!saved.is_empty()).show(ui).clicked();\n'
+            '            if apply {\n'
+            '                self.set(key, PrefValue::Text(typed));\n'
+            '                changed = true;\n'
+            '            } else if clear {\n'
+            '                self.set(key, PrefValue::Text(String::new()));\n'
+            '                draft.text.clear();\n'
+            '                changed = true;\n'
+            '            }',
+            '            let clear = Button::new(tl!("Clear")).enabled(!saved.is_empty()).show(ui).clicked();\n'
+            '            let browse = Button::new(tl!("Browse…")).show(ui).clicked();\n'
+            '            if apply {\n'
+            '                self.set(key, PrefValue::Text(typed));\n'
+            '                changed = true;\n'
+            '            } else if clear {\n'
+            '                self.set(key, PrefValue::Text(String::new()));\n'
+            '                draft.text.clear();\n'
+            '                changed = true;\n'
+            '            } else if browse {\n'
+            '                let (purpose, option_key) = if key == "advanced.templatesFolder" {\n'
+            '                    ("templates", "userTemplatesFolder")\n'
+            '                } else {\n'
+            '                    ("dictionaries", "dictionariesFolder")\n'
+            '                };\n'
+            '                let _ = self.app.ask_file(\n'
+            '                    craft::host::PickRequest::folder(purpose),\n'
+            '                    crate::file_dialogs::AfterPick::FolderOption { key: option_key },\n'
+            '                );\n'
+            '            }',
+        ):
+            fixed.append("crates/ui-egui/src/options.rs (folder_row Browse button)")
+
+    # 6. Keep craft::font_manager::Catalog::global() (the v0.20+ font dropdown catalog) in sync
+    #    with wordcraft_fonts::FontDb::global(): rescan Catalog when Add Font… / Remove Added Font
+    #    updates FontDb, and relayout + refresh previews when Catalog finishes scanning external
+    #    Android fonts (/storage/emulated/0/Fonts, config/wordcraft/fonts).
+    if fix(
+        "crates/ui-egui/src/app/fonts.rs",
+        "    pub(crate) fn watch_fonts(&mut self, ctx: &egui::Context) {\n"
+        "        let db = wordcraft_fonts::FontDb::global();\n"
+        "        let generation = db.generation();\n"
+        "        if generation == self.font_generation {\n"
+        "            return;\n"
+        "        }\n"
+        "        self.font_generation = generation;\n"
+        "        self.session.relayout();\n"
+        "        self.previews.fonts_changed();\n"
+        "        ctx.request_repaint();\n"
+        "    }",
+        "    pub(crate) fn watch_fonts(&mut self, ctx: &egui::Context) {\n"
+        "        static LAST_CATALOG_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);\n"
+        "        let db = wordcraft_fonts::FontDb::global();\n"
+        "        let generation = db.generation();\n"
+        "        let db_changed = generation != self.font_generation;\n"
+        "        let catalog = craft::font_manager::Catalog::global();\n"
+        "        let cat_gen = if catalog.is_ready() { catalog.generation() } else { 0 };\n"
+        "        let cat_changed = cat_gen != 0 && LAST_CATALOG_GEN.swap(cat_gen, std::sync::atomic::Ordering::AcqRel) != cat_gen;\n"
+        "        if !db_changed && !cat_changed {\n"
+        "            return;\n"
+        "        }\n"
+        "        if db_changed {\n"
+        "            self.font_generation = generation;\n"
+        "            #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "            {\n"
+        "                let cat = std::sync::Arc::clone(catalog);\n"
+        "                let repaint_ctx = ctx.clone();\n"
+        "                let _ = std::thread::Builder::new().name(\"font-catalog-rescan\".into()).spawn(move || {\n"
+        "                    let _ = cat.rescan();\n"
+        "                    repaint_ctx.request_repaint();\n"
+        "                });\n"
+        "            }\n"
+        "        }\n"
+        "        self.session.relayout();\n"
+        "        self.previews.fonts_changed();\n"
+        "        ctx.request_repaint();\n"
+        "    }",
+    ):
+        fixed.append("crates/ui-egui/src/app/fonts.rs (sync Catalog::global() with external and added fonts)")
+
+    # 7. Make Home › Paragraph › Line and Paragraph Spacing toggle its menu labels dynamically
+    #    between "Add Space Before/After Paragraph" and "Remove Space Before/After Paragraph"
+    #    based on the selected paragraphs' resolved spacing (matching Word), check the active
+    #    multiple line spacing, evaluate multi-paragraph selections consistently across both UI
+    #    and engine commands, and include paragraph spacing in ribbon_slot_version so MemoView
+    #    always reflects spacing changes immediately.
+    if fix(
+        "crates/engine/src/cmd/para/format.rs",
+        "pub fn fmt(s: &mut Session, f: &dyn Fn(&mut ParaProps)) -> CmdResult {\n"
+        "    let story = s.sel.focus.story;\n"
+        "    for path in crate::cmd::selected_paths(s) {\n"
+        "        let para = s.doc.para_mut(story, &path)?;\n"
+        "        f(&mut para.props);\n"
+        "        para.touch();\n"
+        "    }\n"
+        "    sel_result(s)\n"
+        "}",
+        "pub fn fmt(s: &mut Session, f: &dyn Fn(&mut ParaProps)) -> CmdResult {\n"
+        "    let story = s.sel.focus.story;\n"
+        "    for path in crate::cmd::selected_paths(s) {\n"
+        "        let para = s.doc.para_mut(story, &path)?;\n"
+        "        f(&mut para.props);\n"
+        "        para.touch();\n"
+        "    }\n"
+        "    sel_result(s)\n"
+        "}\n"
+        "\n"
+        "/// Whether any selected paragraph has resolved space before (including automatic spacing).\n"
+        "pub fn selection_has_space_before(s: &Session) -> bool {\n"
+        "    let story = s.sel.focus.story;\n"
+        "    let paths = crate::cmd::selected_paths(s);\n"
+        "    if paths.is_empty() {\n"
+        "        let r = cur(s);\n"
+        "        return r.space_before > 0.0 || r.before_auto;\n"
+        "    }\n"
+        "    paths.iter().any(|path| {\n"
+        "        s.doc.para(story, path).is_some_and(|p| {\n"
+        "            let r = s.doc.styles.resolve_para(&p.props);\n"
+        "            r.space_before > 0.0 || r.before_auto\n"
+        "        })\n"
+        "    })\n"
+        "}\n"
+        "\n"
+        "/// Whether any selected paragraph has resolved space after (including automatic spacing).\n"
+        "pub fn selection_has_space_after(s: &Session) -> bool {\n"
+        "    let story = s.sel.focus.story;\n"
+        "    let paths = crate::cmd::selected_paths(s);\n"
+        "    if paths.is_empty() {\n"
+        "        let r = cur(s);\n"
+        "        return r.space_after > 0.0 || r.after_auto;\n"
+        "    }\n"
+        "    paths.iter().any(|path| {\n"
+        "        s.doc.para(story, path).is_some_and(|p| {\n"
+        "            let r = s.doc.styles.resolve_para(&p.props);\n"
+        "            r.space_after > 0.0 || r.after_auto\n"
+        "        })\n"
+        "    })\n"
+        "}\n"
+        "\n"
+        "pub(super) fn toggle_space_before(s: &mut Session) -> CmdResult {\n"
+        "    let has = selection_has_space_before(s);\n"
+        "    let target = if has { 0.0 } else { 12.0 };\n"
+        "    let story = s.sel.focus.story;\n"
+        "    for path in crate::cmd::selected_paths(s) {\n"
+        "        let auto = s.doc.para(story, &path).is_some_and(|p| s.doc.styles.resolve_para(&p.props).before_auto);\n"
+        "        let para = s.doc.para_mut(story, &path)?;\n"
+        "        para.props.space_before = Some(target);\n"
+        "        if auto {\n"
+        "            para.props.space_before_auto = Some(false);\n"
+        "        }\n"
+        "        para.touch();\n"
+        "    }\n"
+        "    sel_result(s)\n"
+        "}\n"
+        "\n"
+        "pub(super) fn toggle_space_after(s: &mut Session) -> CmdResult {\n"
+        "    let has = selection_has_space_after(s);\n"
+        "    let target = if has { 0.0 } else { 8.0 };\n"
+        "    let story = s.sel.focus.story;\n"
+        "    for path in crate::cmd::selected_paths(s) {\n"
+        "        let auto = s.doc.para(story, &path).is_some_and(|p| s.doc.styles.resolve_para(&p.props).after_auto);\n"
+        "        let para = s.doc.para_mut(story, &path)?;\n"
+        "        para.props.space_after = Some(target);\n"
+        "        if auto {\n"
+        "            para.props.space_after_auto = Some(false);\n"
+        "        }\n"
+        "        para.touch();\n"
+        "    }\n"
+        "    sel_result(s)\n"
+        "}",
+    ):
+        fixed.append("crates/engine/src/cmd/para/format.rs (selection paragraph spacing toggle helpers)")
+    if fix(
+        "crates/engine/src/cmd/para.rs",
+        "use format::{align, asian_typography, cur, direction, line_spacing, ls, set_align, set_props, tog};\n"
+        "pub use format::{cur as selection_para, fmt, indent, outdent};",
+        "use format::{align, asian_typography, cur, direction, line_spacing, ls, set_align, set_props, tog, toggle_space_after, toggle_space_before};\n"
+        "pub use format::{cur as selection_para, fmt, indent, outdent, selection_has_space_after, selection_has_space_before};",
+    ):
+        fixed.append("crates/engine/src/cmd/para.rs (re-export selection spacing helpers)")
+    if fix(
+        "crates/engine/src/cmd/para.rs",
+        '        CommandSpec::new("para.addSpaceBefore", "Add Space Before Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            let rp = cur(s);\n"
+        "            let has = rp.space_before > 0.0;\n"
+        "            fmt(s, &|p| {\n"
+        "                p.space_before = Some(if has { 0.0 } else { 12.0 });\n"
+        "                if rp.before_auto {\n"
+        "                    p.space_before_auto = Some(false);\n"
+        "                }\n"
+        "            })\n"
+        "        })\n"
+        '        .key("Mod+0"),\n'
+        '        CommandSpec::new("para.removeSpaceAfter", "Remove Space After Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            let rp = cur(s);\n"
+        "            let has = rp.space_after > 0.0;\n"
+        "            fmt(s, &|p| {\n"
+        "                p.space_after = Some(if has { 0.0 } else { 8.0 });\n"
+        "                if rp.after_auto {\n"
+        "                    p.space_after_auto = Some(false);\n"
+        "                }\n"
+        "            })\n"
+        "        }),",
+        '        CommandSpec::new("para.addSpaceBefore", "Add Space Before Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            toggle_space_before(s)\n"
+        "        })\n"
+        '        .key("Mod+0"),\n'
+        '        CommandSpec::new("para.removeSpaceAfter", "Remove Space After Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            toggle_space_after(s)\n"
+        "        }),",
+    ):
+        fixed.append("crates/engine/src/cmd/para.rs (consistent multi-paragraph spacing toggles)")
+    if fix(
+        "crates/ui-egui/src/ribbon/home.rs",
+        "pub(super) fn home(row: &mut RibbonRow<'_>, app: &mut WordApp) {",
+        "/// The Home \u203a Paragraph \u203a Line and Paragraph Spacing menu: marks the current multiple line\n"
+        "/// spacing and switches Add/Remove Space Before/After labels to match the selected paragraphs.\n"
+        "fn line_spacing_menu(ui: &mut Ui, app: &WordApp, rp: Option<&wordcraft_doc::resolve::ResolvedPara>) {\n"
+        "    let line_spacing = rp.map(|r| r.line_spacing);\n"
+        "    for v in [1.0_f64, 1.15, 1.5, 2.0, 2.5, 3.0] {\n"
+        "        let checked = matches!(line_spacing, Some(wordcraft_doc::props::LineSpacing::Multiple(m)) if (f64::from(m) - v).abs() < 0.01);\n"
+        '        MenuItem::command(CommandRef::with_params("para.lineSpacing", json!({"value": v})))\n'
+        '            .label(format!("{v}"))\n'
+        "            .check(checked)\n"
+        "            .show(ui);\n"
+        "    }\n"
+        "    Divider::horizontal().show(ui);\n"
+        "    let before_label = if wordcraft_engine::cmd::para::selection_has_space_before(&app.session) {\n"
+        '        "Remove Space Before Paragraph"\n'
+        "    } else {\n"
+        '        "Add Space Before Paragraph"\n'
+        "    };\n"
+        "    let after_label = if wordcraft_engine::cmd::para::selection_has_space_after(&app.session) {\n"
+        '        "Remove Space After Paragraph"\n'
+        "    } else {\n"
+        '        "Add Space After Paragraph"\n'
+        "    };\n"
+        "    for (label, id) in [\n"
+        '        (before_label, "para.addSpaceBefore"),\n'
+        '        (after_label, "para.removeSpaceAfter"),\n'
+        '        ("Line Spacing Options\u2026", "para.dialog"),\n'
+        "    ] {\n"
+        "        MenuItem::command(CommandRef::new(id)).label(tl!(label).to_string()).show(ui);\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "pub(super) fn home(row: &mut RibbonRow<'_>, app: &mut WordApp) {",
+    ):
+        fixed.append("crates/ui-egui/src/ribbon/home.rs (line_spacing_menu helper)")
+    if fix(
+        "crates/ui-egui/src/ribbon/home.rs",
+        '                    menu_button(ui, face, tl!("Line and Paragraph Spacing").to_string(), Some("para.lineSpacing"), |ui, _| {\n'
+        "                        for v in [1.0, 1.15, 1.5, 2.0, 2.5, 3.0] {\n"
+        '                            MenuItem::command(CommandRef::with_params("para.lineSpacing", json!({"value": v}))).label(format!("{v}")).show(ui);\n'
+        "                        }\n"
+        "                        Divider::horizontal().show(ui);\n"
+        "                        for (label, id) in [\n"
+        '                            ("Add Space Before Paragraph", "para.addSpaceBefore"),\n'
+        '                            ("Remove Space After Paragraph", "para.removeSpaceAfter"),\n'
+        '                            ("Line Spacing Options\u2026", "para.dialog"),\n'
+        "                        ] {\n"
+        "                            MenuItem::command(CommandRef::new(id)).label(tl!(label).to_string()).show(ui);\n"
+        "                        }\n"
+        "                    });",
+        '                    menu_button(ui, face, tl!("Line and Paragraph Spacing").to_string(), Some("para.lineSpacing"), |ui, _| {\n'
+        "                        line_spacing_menu(ui, app, rp.as_ref());\n"
+        "                    });",
+    ):
+        fixed.append("crates/ui-egui/src/ribbon/home.rs (dynamic Add/Remove Space Before/After menu labels)")
+    if fix(
+        "crates/ui-egui/src/chrome.rs",
+        "            if let Some(p) = self.session.doc.para_at(&self.session.sel.focus) {\n"
+        "                p.props.align.hash(&mut h);\n"
+        "                p.props.bidi.hash(&mut h);\n"
+        "                p.props.numbering.is_some().hash(&mut h);\n"
+        "                if let Some(n) = &p.props.numbering {\n"
+        "                    (n.num, n.level).hash(&mut h);\n"
+        "                }\n"
+        "            }",
+        "            if let Some(p) = self.session.doc.para_at(&self.session.sel.focus) {\n"
+        "                p.props.align.hash(&mut h);\n"
+        "                p.props.bidi.hash(&mut h);\n"
+        "                p.props.numbering.is_some().hash(&mut h);\n"
+        "                if let Some(n) = &p.props.numbering {\n"
+        "                    (n.num, n.level).hash(&mut h);\n"
+        "                }\n"
+        "                p.props.space_before.map(f32::to_bits).hash(&mut h);\n"
+        "                p.props.space_after.map(f32::to_bits).hash(&mut h);\n"
+        "                p.props.space_before_auto.hash(&mut h);\n"
+        "                p.props.space_after_auto.hash(&mut h);\n"
+        "                p.props.line_spacing.map(line_spacing_bits).hash(&mut h);\n"
+        "            }",
+    ):
+        fixed.append("crates/ui-egui/src/chrome.rs (hash paragraph spacing in ribbon_slot_version)")
+    if fix(
+        "crates/ui-egui/src/chrome.rs",
+        "/// Hashes a cached `format::state` JSON value without allocating.\n"
+        "fn hash_json_value(",
+        "fn line_spacing_bits(ls: wordcraft_doc::props::LineSpacing) -> (u8, u32) {\n"
+        "    match ls {\n"
+        "        wordcraft_doc::props::LineSpacing::Multiple(v) => (0, v.to_bits()),\n"
+        "        wordcraft_doc::props::LineSpacing::AtLeast(v) => (1, v.to_bits()),\n"
+        "        wordcraft_doc::props::LineSpacing::Exactly(v) => (2, v.to_bits()),\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "/// Hashes a cached `format::state` JSON value without allocating.\n"
+        "fn hash_json_value(",
+    ):
+        fixed.append("crates/ui-egui/src/chrome.rs (line_spacing_bits helper)")
 
 elif app == "lightcraft":
     # Interactive slider / curve performance on Android:
@@ -767,6 +1190,61 @@ elif app == "deckcraft":
         '        }',
     ):
         fixed.append("crates/fonts/src/fontdb.rs (Android system and user font directories)")
+    # On single-viewport Android, `ctx.show_viewport_immediate("deckcraft_presenter", ...)` embeds
+    # Presenter View as an `egui::Window` (Order::Middle) inside the root viewport. `handle_clicks`
+    # runs before `presenter_window` and only skipped the bottom bar, so tapping `◀ Previous` first
+    # advanced the audience slide (+1) and then Presenter View went back (-1), leaving the slide
+    # unchanged (and `Next ▶` skipped 2 slides). Treat any pointer over a non-Background layer as a
+    # control hit so taps inside Presenter View never bleed through to the audience slide.
+    if fix(
+        "crates/ui-egui/src/show/zoom.rs",
+        "    pub(super) fn reading_bar_hit(&self, ctx: &egui::Context) -> bool {\n"
+        "        // Clicks on the on-screen controls must not also advance.\n"
+        "        ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| {\n"
+        "            let r = ctx.content_rect();\n"
+        "            (self.reading && p.y > r.max.y - 34.0) || (!self.reading && tool_bar_rect(r).expand(8.0).contains(p))\n"
+        "        })\n"
+        "    }",
+        "    pub(super) fn reading_bar_hit(&self, ctx: &egui::Context) -> bool {\n"
+        "        // Clicks on the on-screen controls or an embedded Presenter View window must not also advance.\n"
+        "        ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| {\n"
+        "            let r = ctx.content_rect();\n"
+        "            ctx.layer_id_at(p).is_some_and(|l| l.order != egui::Order::Background)\n"
+        "                || (self.reading && p.y > r.max.y - 34.0)\n"
+        "                || (!self.reading && tool_bar_rect(r).expand(8.0).contains(p))\n"
+        "        })\n"
+        "    }",
+    ):
+        fixed.append("crates/ui-egui/src/show/zoom.rs (ignore embedded Presenter View clicks on audience slide)")
+    if fix(
+        "crates/ui-egui/src/show/ui.rs",
+        "    if secondary && !show.ended && !show.grid && show.zoom.is_none() && !show.zoom_arm {\n"
+        "        out.actions.push(show.state.prev(doc));\n"
+        "    }",
+        "    if secondary && !show.ended && !show.grid && show.zoom.is_none() && !show.zoom_arm && !show.reading_bar_hit(ctx) {\n"
+        "        out.actions.push(show.state.prev(doc));\n"
+        "    }",
+    ):
+        fixed.append("crates/ui-egui/src/show/ui.rs (ignore secondary clicks over Presenter View/controls)")
+    # Presenter View has a dark background; its A- and A+ speaker-notes font-size buttons used
+    # default light-theme buttons (dark text on dark fill). Style them to match the other buttons.
+    if fix(
+        "crates/ui-egui/src/show/presenter.rs",
+        '                    if ui.button("A-").clicked() {\n'
+        "                        show.nudge_notes(-NOTES_STEP);\n"
+        "                    }\n"
+        '                    ui.label(egui::RichText::new(format!("{}", show.notes_px as i32)).size(13.0).color(Color32::from_gray(200)));\n'
+        '                    if ui.button("A+").clicked() {',
+        '                    let note_btn = |ui: &mut Ui, s: &str| {\n'
+        "                        ui.add(egui::Button::new(egui::RichText::new(s).size(13.0).color(Color32::WHITE)).fill(Color32::from_gray(60)))\n"
+        "                    };\n"
+        '                    if note_btn(ui, "A-").clicked() {\n'
+        "                        show.nudge_notes(-NOTES_STEP);\n"
+        "                    }\n"
+        '                    ui.label(egui::RichText::new(format!("{}", show.notes_px as i32)).size(13.0).color(Color32::from_gray(200)));\n'
+        '                    if note_btn(ui, "A+").clicked() {',
+    ):
+        fixed.append("crates/ui-egui/src/show/presenter.rs (high-contrast A-/A+ notes buttons)")
 
 elif app == "effectcraft":
     # Allow touch devices to apply effects and animation presets by tapping an already-selected row (#231).
