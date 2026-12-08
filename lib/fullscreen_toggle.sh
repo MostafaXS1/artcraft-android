@@ -127,9 +127,38 @@ elif app == "gridcraft":
 elif app == "deckcraft":
     try_replace(
         "crates/ui-egui/src/backstage/info.rs",
-        "                .response\n                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, \"Appearance\"));\n        });",
-        "                .response\n                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, \"Appearance\"));\n            ui.add_space(6.0);\n            crate::android_fullscreen::ui(ui);\n        });",
+        ".widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, \"Appearance\"));",
+        ".widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, \"Appearance\"));\n            ui.add_space(6.0);\n            crate::android_fullscreen::ui(ui);",
     )
+elif app == "wordcraft":
+    options_rs = src / "crates/ui-egui/src/options.rs"
+    if options_rs.is_file():
+        opt_text = options_rs.read_text(encoding="utf-8", errors="ignore")
+        if "android_fullscreen::ui" not in opt_text and 'RowSpec::new("general.defaultApp"' in opt_text:
+            old_row = (
+                '                        RowSpec::new("general.defaultApp", "", RowKind::CustomRows)\n'
+                '                            .keywords(tl!("Make WordCraft the default for Word documents…"))\n'
+                "                            .visible(can_default),"
+            )
+            new_row = (
+                '                        RowSpec::new("general.fullscreen", "", RowKind::CustomRows)\n'
+                '                            .keywords(tl!("Fullscreen Immersive Mode")),\n'
+                '                        RowSpec::new("general.defaultApp", "", RowKind::CustomRows)\n'
+                '                            .keywords(tl!("Make WordCraft the default for Word documents…"))\n'
+                "                            .visible(can_default),"
+            )
+            old_arm = '            "general.defaultApp" => default_app_row(self.app, ui),'
+            new_arm = (
+                '            "general.fullscreen" => {\n'
+                "                crate::android_fullscreen::ui(ui);\n"
+                "                false\n"
+                "            }\n"
+                '            "general.defaultApp" => default_app_row(self.app, ui),'
+            )
+            if old_row in opt_text and old_arm in opt_text:
+                opt_text = opt_text.replace(old_row, new_row, 1).replace(old_arm, new_arm, 1)
+                options_rs.write_text(opt_text, encoding="utf-8")
+                injected.append("crates/ui-egui/src/options.rs")
 elif app == "tracedraw":
     try_replace(
         "apps/tracedraw/src/ui/options.rs",

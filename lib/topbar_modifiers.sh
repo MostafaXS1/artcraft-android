@@ -574,29 +574,29 @@ elif app == "wordcraft":
             ribbon_rs.write_text(text, encoding="utf-8")
             print(f"  Integrated topbar modifiers and responsive scrollable ribbon tabs into {title}")
 
-    # v0.20.2 replaced the custom ribbon strip with craft::menu::Ribbon: the old plan/token
-    # anchors above no longer exist, so the buttons go in the title bar's trailing controls
-    # (the same slot the other title-bar apps use) instead. Skipped when the ribbon above
-    # already rendered them.
-    title_rs = ui_egui_src / "chrome" / "title_bar.rs"
-    ribbon_now = (ui_egui_src / "ribbon.rs").read_text(encoding="utf-8") if (ui_egui_src / "ribbon.rs").is_file() else ""
-    if title_rs.is_file() and "render_topbar_modifiers" not in ribbon_now:
-        ttext = title_rs.read_text(encoding="utf-8")
-        t_old = "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
-        t_new = (
+    # WordCraft v0.20+ uses craft::ui::shell::TitleBar in chrome/title_bar.rs instead of the
+    # legacy custom ribbon strip. Render touch modifier buttons in trailing() (hidden automatically
+    # when a hardware keyboard is attached) and bypass MemoView caching only while visible.
+    title_bar_rs = ui_egui_src / "chrome" / "title_bar.rs"
+    if title_bar_rs.is_file():
+        tb_text = title_bar_rs.read_text(encoding="utf-8")
+        tb_target = "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
+        tb_repl = (
             "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n"
-            "    let search_rect = super::search::show(app, ui, step >= 2);\n"
-            "    let mut rects = vec![search_rect];\n"
-            "    let mods_before_x = ui.cursor().min.x;\n"
-            "    crate::topbar_modifiers::render_topbar_modifiers(ui);\n"
-            "    rects.push(egui::Rect::from_min_max(\n"
-            "        egui::pos2(ui.min_rect().min.x.min(mods_before_x), search_rect.min.y),\n"
-            "        egui::pos2(ui.min_rect().max.x.max(mods_before_x), search_rect.max.y),\n"
-            "    ));"
+            "    crate::topbar_modifiers::render_topbar_modifiers_for(ui, step >= 1);\n"
+            "    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
         )
-        if "render_topbar_modifiers" not in ttext and t_old in ttext:
-            title_rs.write_text(ttext.replace(t_old, t_new, 1), encoding="utf-8")
-            print(f"  Integrated topbar modifiers into the WordCraft title bar ({title})")
+        if tb_target in tb_text and "render_topbar_modifiers_for" not in tb_text:
+            title_bar_rs.write_text(tb_text.replace(tb_target, tb_repl, 1), encoding="utf-8")
+            print(f"  Integrated topbar modifiers into v0.20 title_bar.rs for {title}")
+
+    chrome_rs = ui_egui_src / "chrome.rs"
+    if chrome_rs.is_file():
+        ch_text = chrome_rs.read_text(encoding="utf-8")
+        ch_target = "        if self.chrome.undo || self.chrome.undo_closing.is_some() || self.chrome.search || self.keytips_active {"
+        ch_repl = "        if self.chrome.undo || self.chrome.undo_closing.is_some() || self.chrome.search || self.keytips_active || crate::topbar_modifiers::modifier_bar_width_compact() > 0.0 {"
+        if ch_target in ch_text and "modifier_bar_width_compact" not in ch_text:
+            chrome_rs.write_text(ch_text.replace(ch_target, ch_repl, 1), encoding="utf-8")
 
     # Settings UI under File > Options > General > Interface
     options_rs = ui_egui_src / "options.rs"
@@ -616,8 +616,20 @@ elif app == "wordcraft":
         else:
             t_def = '                        custom("general.defaultApp", tl!("Make WordCraft the default for Word documents…")).visible(can_default),'
             r_def = t_def + '\n                        custom("general.topbarButtons", tl!("Topbar Buttons")),'
+            t_def_v20 = (
+                '                        RowSpec::new("general.defaultApp", "", RowKind::CustomRows)\n'
+                '                            .keywords(tl!("Make WordCraft the default for Word documents…"))\n'
+                '                            .visible(can_default),'
+            )
+            r_def_v20 = (
+                t_def_v20
+                + '\n                        RowSpec::new("general.topbarButtons", tl!("Topbar Buttons"), RowKind::Custom),'
+            )
             if t_def in otext and '"general.topbarButtons"' not in otext:
                 otext = otext.replace(t_def, r_def, 1)
+                changed_o = True
+            elif t_def_v20 in otext and '"general.topbarButtons"' not in otext:
+                otext = otext.replace(t_def_v20, r_def_v20, 1)
                 changed_o = True
             t_row = '            "general.defaultApp" => default_app_row(self.app, ui),'
             r_row = t_row + '\n            "general.topbarButtons" => { crate::topbar_modifiers::settings_ui(ui); false }'
