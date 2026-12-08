@@ -1818,6 +1818,11 @@ WORDCRAFT_SETTINGS = '''
 static WORDCRAFT_SETTINGS: std::sync::OnceLock<craft::settings::SharedSettings<wordcraft_ui_egui::prefs::Prefs>> =
     std::sync::OnceLock::new();
 
+/// Whether the store read its settings from its own `config.toml`. Until that file is saved the
+/// settings are the ones from before #247: imported from an earlier launcher's `ui.json`, or the
+/// defaults.
+static WORDCRAFT_SETTINGS_FROM_FILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The settings store, opened where the desktop app opens it (apps/wordcraft/src/prefs.rs): in
 /// WordCraft's settings folder, `$XDG_CONFIG_HOME/wordcraft`, which `install_persist_env` puts in
 /// the app's own storage.
@@ -1851,7 +1856,28 @@ fn open_wordcraft_settings(launcher_dir: Option<std::path::PathBuf>) -> craft::s
     if report.has_problems() {
         log::warn!("WordCraft settings: {report:?}");
     }
+    WORDCRAFT_SETTINGS_FROM_FILE.store(report.source == Source::File, std::sync::atomic::Ordering::Relaxed);
     SharedSettings::new(store)
+}
+
+/// Hands the store the app's settings and saves them now. False when they are not saved: a
+/// read-only store, a failed write, or no store.
+fn save_wordcraft_settings(prefs: wordcraft_ui_egui::prefs::Prefs) -> bool {
+    let Some(settings) = WORDCRAFT_SETTINGS.get() else {
+        return false;
+    };
+    let mut store = settings.lock();
+    store.set(prefs);
+    if store.is_read_only() {
+        return false;
+    }
+    match store.flush() {
+        Ok(()) => true,
+        Err(error) => {
+            log::warn!("saving settings: {error}");
+            false
+        }
+    }
 }
 
 /// The interface language the settings hold, or the system's for Automatic.
@@ -1940,6 +1966,15 @@ if wordcraft_settings:
     _wordcraft["state"] = _wordcraft["state"].replace(_old_host, WORDCRAFT_SETTINGS_HOST) + WORDCRAFT_SETTINGS
     _wordcraft["post_construct"] = _wordcraft["post_construct"].replace(
         _with_host,
+        "    // Set up as the desktop app sets WordCraft up (apps/wordcraft/src/main.rs), less what\n"
+        "    // Android has no use for or the launcher cannot reach, on purpose:\n"
+        "    // - `embed::logic` (the root window's close path) and `embed::before_ui` (handing the runtime\n"
+        "    //   the native window, fitting it to its monitor): the window is the Activity's, and the\n"
+        "    //   shell's own Back and close handling asks the app and ends the Activity.\n"
+        "    // - `prefs::load_user_dictionary`: it is in the desktop app's crate, not in\n"
+        "    //   wordcraft-ui-egui, so the custom dictionary file is not read.\n"
+        "    // - `settings_loaded(report)`: the app is built before egui's context exists, so the\n"
+        "    //   store's load report goes to the log (`open_wordcraft_settings`), not to the notices.\n"
         "    let word_settings = wordcraft_settings(&android_app);\n"
         "    inner = inner\n"
         "        .with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state), &word_settings))\n"
@@ -2314,30 +2349,35 @@ PERSIST_AFTER_LOAD = {
 # each frame, so the launcher only flushes the store when Android may stop the app. The `ui.json`
 # earlier launchers wrote is left alone, for the store's one-time import.
 #
-# The interface size reaches the screen now. It never did before, and the high-density bootstrap
-# saved 150 % for a phone: WordCraft's sizes are absolute (150 % is 1.5 screen pixels per point),
-# while Auto, which every phone has been drawing at, is the screen's own density (about 2.6-3.5),
-# so 150 % would draw the interface at about half the size it has always had. The bootstrap is
-# dropped for WordCraft, and a 150 % it saved goes back to Auto, once.
+# The interface size reaches the screen now. It never did before, so a size saved before #247 was
+# chosen without being seen, and the high-density bootstrap saved 150 % for a phone: WordCraft's
+# sizes are absolute (150 % is 1.5 screen pixels per point), while Auto, which every phone has been
+# drawing at, is the screen's own density (about 2.6-3.5), so 150 % would draw the interface at
+# about half the size it has always had. The bootstrap is dropped for WordCraft, and a size from
+# before #247 (settings not read from WordCraft's own config.toml) goes back to Auto, once. The
+# `wordcraft_interface_size` marker is written only once that reset is saved, so a launch that
+# ends before the store's first save, or a store that cannot save, resets the imported size again;
+# a size chosen after the fix is read from config.toml and kept.
 if wordcraft_settings:
     PERSIST_RECIPES["wordcraft"] = {
-        "load": '''// Until #247 the interface size had no effect, and a phone had 150 % saved for it.
+        "load": '''    // Until #247 no interface size reached the screen, so a size saved before it was chosen
+    // without being seen (a phone had 150 % saved for it). Such a size, one not read from
+    // WordCraft's own config.toml, goes back to Auto once. The marker is written only when that is
+    // saved, so a launch that ends first, or a store that cannot save, resets it again next time.
     if !dir.join("wordcraft_interface_size").exists() {
-        persist_write(dir, "wordcraft_interface_size", b"auto");
-        let scaled = std::fs::read_to_string(dir.join("device_class")).is_ok_and(|class| class.trim() == "scaled");
-        if scaled && inner.ui.interface_size.percent() == Some(150) {
+        let before_247 = !WORDCRAFT_SETTINGS_FROM_FILE.load(std::sync::atomic::Ordering::Relaxed);
+        let mut saved = true;
+        if before_247 && inner.ui.interface_size != @UI@::theme::InterfaceSize::AUTO {
             inner.ui.interface_size = @UI@::theme::InterfaceSize::AUTO;
+            saved = save_wordcraft_settings(inner.prefs());
+        }
+        if saved {
+            persist_write(dir, "wordcraft_interface_size", b"auto");
         }
     }''',
         "save": '''// The store keeps its own folder (WordCraft's settings folder).
     let _ = dir;
-    if let Some(settings) = WORDCRAFT_SETTINGS.get() {
-        let mut store = settings.lock();
-        store.set(inner.prefs());
-        if !store.is_read_only() && let Err(error) = store.flush() {
-            log::warn!("saving settings: {error}");
-        }
-    }
+    let _ = save_wordcraft_settings(inner.prefs());
     if inner.autosaves() && inner.session.dirty {
         let _ = inner.run("file.save", serde_json::json!({}));
     }''',
@@ -3715,6 +3755,12 @@ fn android_clipboard_set_html(app: &AndroidApp, text: &str, html: &str) -> bool 
     })
 }
 '''.replace("MARKER_PLACEHOLDER", shell_marker)
+    if wordcraft_settings:
+        # The UI-scale bootstrap is `device_is_high_density`'s only caller, and WordCraft no longer
+        # has one (see PERSIST_RECIPES), so the function is left out rather than left unused.
+        _start = platform.index("/// Ask the Activity whether the screen is dense enough")
+        _end = platform.index("\n}\n", platform.index("fn device_is_high_density(", _start)) + 3
+        platform = platform[:_start] + platform[_end:].lstrip("\n")
 
     # CADCraft's file-format hooks. The engine stays I/O-agnostic on purpose: the *host* installs
     # them — the desktop app does (see apps/cadcraft/src/main.rs), and the launcher now does too.
