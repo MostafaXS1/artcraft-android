@@ -3,8 +3,11 @@
 //! Copied without changes from storytold/egui's egui-winit (rev 6efc3174, the revision PhotoCraft
 //! 0.24.3 and craft-libs pin), minus its unit tests. eframe at that revision calls these
 //! functions, and the builder points eframe's egui-winit at this vendored copy, so without them
-//! eframe does not compile. eframe never recreates the single Android window, so on Android
-//! this is only API surface; it compiles against stock egui 0.37 as well.
+//! eframe does not compile. eframe never recreates the single Android window: on Android it
+//! still calls update_pending_bounds and replacement_window_visibility for each batch of viewport
+//! commands, and take_window_positioning_commands / has_window_state_command on a window shown
+//! after its first paint, but with no window to replace these only inspect the commands or do
+//! nothing. It compiles against stock egui 0.37 as well.
 
 use egui::{Pos2, Vec2, ViewportBuilder, ViewportCommand, ViewportInfo};
 use raw_window_handle::HasDisplayHandle as _;
