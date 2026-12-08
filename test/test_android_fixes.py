@@ -172,7 +172,7 @@ class TestAppCrashes(unittest.TestCase):
 
     def test_designcraft_uses_rfd_dialogs_and_no_download_service(self):
         text = (ROOT / "lib" / "launcher_generator.py").read_text()
-        self.assertIn('rfd_dep = \'rfd = "0.17"\\n\' if re.search(r"\\brfd::", ui_text) or app in ("pdfcraft", "wordcraft", "materialcraft", "texturecraft", "designcraft")', text)
+        self.assertIn('rfd_dep = \'rfd = "0.17"\\n\' if re.search(r"\\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft", "designcraft")', text)
         self.assertIn('self.inner.show_file_dialogs(Some(&*frame));', text)
         # Ensure browser-download bypass (`download: Some(...)` / `open_async: Some(...)`) is removed from DesignCraft's SAF recipe.
         dc_section = text.split('"designcraft": {', 1)[1].split('"deckcraft": {', 1)[0]
@@ -349,6 +349,102 @@ class TestBuildPatches(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(offer.read_text(), before)
+
+    def test_craft_font_catalog_discovers_android_fonts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cargo_home = Path(tmp) / "cargo"
+            env_rs = cargo_home / "git" / "checkouts" / "craft-libs-abc" / "476e89c" / "crates" / "font-catalog" / "src" / "env.rs"
+            env_rs.parent.mkdir(parents=True)
+            env_rs.write_text(
+                'impl Os {\n'
+                '    pub fn current() -> Self {\n'
+                '        if cfg!(target_arch = "wasm32") || cfg!(target_os = "android") || cfg!(target_os = "ios") {\n'
+                '            Self::None\n'
+                '        } else {\n'
+                '            Self::Unix\n'
+                '        }\n'
+                '    }\n'
+                '}\n'
+                'pub fn font_dirs(env: &FontEnv) -> Vec<PathBuf> {\n'
+                '    match env.os {\n'
+                '        Os::Unix => {\n'
+                '            dirs.extend(\n'
+                '                ["/usr/share/fonts", "/usr/local/share/fonts", "/run/host/fonts", "/run/host/local-fonts", "/run/host/user-fonts"]\n'
+                '                    .map(|d| env.rooted(d)),\n'
+                '            );\n'
+                '        }\n'
+                '    }\n'
+                '}\n'
+            )
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            text = env_rs.read_text()
+            self.assertIn('if cfg!(target_arch = "wasm32") || cfg!(target_os = "ios") {', text)
+            self.assertNotIn('|| cfg!(target_os = "android") ||', text)
+            self.assertIn('"/storage/emulated/0/Fonts"', text)
+            self.assertIn('cfg.join("wordcraft/fonts")', text)
+            # Idempotent: a second run leaves the file unchanged.
+            before = text
+            result2 = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result2.returncode, 0, result2.stderr)
+            self.assertEqual(env_rs.read_text(), before)
+
+    def test_patch_craft_libs_keeps_tab_in_document_canvas_editor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cargo_home = Path(tmp) / "cargo"
+            canvas_mod = (
+                cargo_home
+                / "git"
+                / "checkouts"
+                / "craft-libs-abc123"
+                / "rev1"
+                / "crates"
+                / "ui-canvas"
+                / "src"
+                / "canvas"
+                / "mod.rs"
+            )
+            canvas_mod.parent.mkdir(parents=True)
+            canvas_mod.write_text(
+                "    fn keys(&self) -> KeyUse {\n"
+                "        let keys = match self.editor {\n"
+                "            Some(_) => {\n"
+                "                let keys = KeyUse::of(Input::Editor).with_chrome_key(true).with_moves().with_inactive(self.inactive_edits);\n"
+                "                if self.editor_command_keys { keys.with_command_keys() } else { keys }\n"
+                "            }\n"
+                "            None => Self::KEYS,\n"
+                "        };\n"
+                "        keys\n"
+                "    }\n"
+            )
+
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            patched = canvas_mod.read_text()
+            self.assertIn(
+                "KeyUse::of(Input::Editor).with_chrome_key(true).with_keep(crate::runtime::focus::KeepKeys::Tab).with_moves().with_inactive(self.inactive_edits)",
+                patched,
+            )
+            # Idempotent on second run.
+            result2 = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result2.returncode, 0, result2.stderr)
+            self.assertEqual(canvas_mod.read_text(), patched)
 
 
     def test_ffmpeg_downloads_retry_transient_errors(self):
