@@ -93,9 +93,32 @@ class TestLauncherGenerator(unittest.TestCase):
             # File dialogs go through the Android file service, not the default one that cancels (#237).
             if "pub fn with_host" in (tmp_src / "crates" / "ui-egui" / "src" / "app.rs").read_text():
                 self.assertIn("impl craft::host::Files for AndroidFiles {", lib_rs)
-                self.assertIn("inner = inner.with_host(saf_host(", lib_rs)
+                self.assertIn(".with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state)", lib_rs)
             else:
                 self.assertNotIn("AndroidFiles", lib_rs)
+            # The interface theme and language reach the runtime, and the settings live in
+            # WordCraft's own store (#247), where the source has the entry points for it.
+            ui_text = "\n".join(
+                p.read_text(errors="replace") for p in (tmp_src / "crates" / "ui-egui" / "src").rglob("*.rs")
+            )
+            entry_points = (
+                "pub fn with_settings", "pub fn frame_input", "pub fn legacy_ui_json_slots", "pub fn lang_from_tag",
+                '"WORDCRAFT_LANGUAGE"',
+            )
+            if "pub fn with_host" in ui_text and all(entry in ui_text for entry in entry_points):
+                self.assertIn("craft::ui::shell::embed::before_input(ctx, |out| {", lib_rs)
+                self.assertIn("let input = self.inner.frame_input(out);", lib_rs)
+                self.assertIn(".with_settings(word_settings);", lib_rs)
+                self.assertIn("wordcraft_system_language(&android_app);", lib_rs)
+                self.assertIn("&wordcraft_ui_egui::ui_fonts(wordcraft_lang()),", lib_rs)
+                self.assertIn("store.flush()", lib_rs)
+                self.assertNotIn('persist_write(dir, "ui.json"', lib_rs)
+                self.assertNotIn("let _ = (ctx, raw);", lib_rs)
+                cargo_toml = (android_app_dir / "Cargo.toml").read_text()
+                self.assertIn('features = ["ui", "window", "platform", "settings"]', cargo_toml)
+            else:
+                self.assertNotIn("embed::before_input", lib_rs)
+                self.assertNotIn("with_settings", lib_rs)
 
     def test_launcher_generation_on_figcraft(self):
         figcraft_src = ROOT / "source" / "figcraft"

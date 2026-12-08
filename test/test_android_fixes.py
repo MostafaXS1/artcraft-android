@@ -216,6 +216,55 @@ class TestAppCrashes(unittest.TestCase):
         self.assertIn('_wordcraft["poll"] = WORDCRAFT_HOST_FILES_POLL', guard)
         self.assertIn("inner = inner.with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state)));", guard)
 
+    def test_wordcraft_applies_its_theme_language_and_settings(self):
+        """WordCraft's Interface theme and language reach the craft runtime, as on the desktop (#247)."""
+        text = (ROOT / "lib" / "launcher_generator.py").read_text()
+        # Only a tree with every entry point the launcher calls gets the new code; any other keeps
+        # the recipe it had.
+        gate = text.split("wordcraft_settings = (\n", 1)[1].split("\n)\n", 1)[0]
+        self.assertIn('app == "wordcraft"', gate)
+        for entry in ("with_host", "with_settings", "frame_input", "legacy_ui_json_slots", "lang_from_tag"):
+            self.assertIn(f'r"pub fn {entry}\\b"', gate)
+        self.assertIn("r'\"WORDCRAFT_LANGUAGE\"'", gate)
+        # Every frame starts with WordCraft's input, which carries the theme and binds the language.
+        frame = text.split("    if wordcraft_settings:\n        inner_hook = ", 1)[1].split("\n    # The Android back button", 1)[0]
+        self.assertIn('"self.before_input(ctx, raw);"', frame)
+        self.assertIn("craft::ui::shell::embed::before_input(ctx, |out| {", frame)
+        self.assertIn("let input = self.inner.frame_input(out);", frame)
+        # Android's light/dark mode reaches the runtime as the desktop's integration reports it...
+        self.assertIn("raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));", frame)
+        # ...and egui (so the system bars) follows the theme the runtime draws.
+        self.assertIn("craft::theme::ModeChoice::Dark => egui::Theme::Dark,", frame)
+        self.assertIn("ctx.set_theme(drawn);", frame)
+        # The settings live in WordCraft's own store, where the desktop keeps them, and a launcher's
+        # old ui.json is imported once rather than overwritten.
+        settings = text.split("WORDCRAFT_SETTINGS = '''", 1)[1].split("'''", 1)[0]
+        self.assertIn("wordcraft_control_key::settings_dir()", settings)
+        self.assertIn("OpenOptions::new(Location::Dir(dir)).legacy(legacy)", settings)
+        self.assertIn("for folder in launcher_dir.iter().chain(std::iter::once(&dir))", settings)
+        self.assertIn('LegacyFile { paths: vec![folder.join("ui.json")], parse: legacy_ui_json_slots }', settings)
+        self.assertIn('std::env::set_var("WORDCRAFT_LANGUAGE", tag);', settings)
+        self.assertIn('jni_str!("android/os/LocaleList")', settings)
+        host = text.split("WORDCRAFT_SETTINGS_HOST = '''", 1)[1].split("'''", 1)[0]
+        self.assertIn(".settings(Arc::new(settings.clone()))", host)
+        self.assertIn(".lang(lang.craft_lang())", host)
+        self.assertNotIn("Lang::EN", host)
+        applied = text.split("if wordcraft_settings:\n    _wordcraft = SAF_RECIPES", 1)[1].split("\n\n", 1)[0]
+        self.assertIn(".with_settings(word_settings);", applied)
+        persist = text.split('if wordcraft_settings:\n    PERSIST_RECIPES["wordcraft"] = {', 1)[1].split("\n\n", 1)[0]
+        self.assertNotIn('"ui.json"', persist)
+        self.assertIn("store.flush()", persist)
+        self.assertIn('del UI_SCALE_BOOTSTRAP["wordcraft"]', persist)
+        # A phone's 150 % (saved while the size had no effect) goes back to Auto, once.
+        self.assertIn("inner.ui.interface_size.percent() == Some(150)", persist)
+        self.assertIn('persist_write(dir, "wordcraft_interface_size", b"auto");', persist)
+        self.assertIn('persist_env_call += "    wordcraft_system_language(&android_app);\\n"', text)
+        self.assertIn('"settings"] }\\n\'', text.split("    if wordcraft_settings:\n        # `craft::settings`", 1)[1].split("\n\n", 1)[0])
+        # The runtime starts from the system's real mode and the saved language's fonts.
+        install = text.split("    if wordcraft_settings:\n        # The system reader starts", 1)[1].split("    theme_line = (", 1)[0]
+        self.assertIn('"system.report_theme(if dark_mode {",', install)
+        self.assertIn('"&wordcraft_ui_egui::ui_fonts(wordcraft_lang()),",', install)
+
     def test_coiman_defaults_home_and_prefix(self):
         text = (ROOT / "adapters" / "coimanide" / "shim" / "termux_shim.c").read_text()
         # The C string literal escapes the quotes: "... export HOME=\"${HOME:-%s}\"\n".

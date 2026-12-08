@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "86"
+GENERATOR_VERSION = "87"
 
 # A complete adapter supplied by the user wins over auto-detection. This folder is maintained
 # inside the builder, while its contents are copied into this source checkout.
@@ -1788,6 +1788,164 @@ if app == "wordcraft" and re.search(r"pub fn with_host\b", ui_text):
         + _wordcraft["post_construct"]
     )
 
+# WordCraft 0.20 keeps its preferences in craft's settings store and draws through the craft UI
+# runtime. The desktop app opens the store (apps/wordcraft/src/prefs.rs), gives it to the app
+# (`WordApp::with_settings`) and to the host, installs the interface fonts for the saved language,
+# and starts every frame with `embed::before_input(ctx, |out| app.frame_input(out))`: the frame's
+# root values (interface theme, interface size, direction), its command states and its host, with
+# the interface language bound. The launcher did none of that, so the runtime drew every frame
+# with its fallback root (light, English): File › Options › General › Interface theme and
+# Interface language were saved and had no effect (#247). Where the source has those entry points
+# the launcher does what the desktop does; an older tree keeps the recipe it had.
+wordcraft_settings = (
+    app == "wordcraft"
+    and all(
+        re.search(pattern, ui_text)
+        for pattern in (
+            r"pub fn with_host\b",
+            r"pub fn with_settings\b",
+            r"pub fn frame_input\b",
+            r"pub fn legacy_ui_json_slots\b",
+            r"pub fn lang_from_tag\b",
+            r'"WORDCRAFT_LANGUAGE"',
+        )
+    )
+)
+
+WORDCRAFT_SETTINGS = '''
+/// WordCraft's settings store (`config.toml`), opened once. The app saves through it
+/// (`WordApp::with_settings`) and its host reads the sections it keeps from it.
+static WORDCRAFT_SETTINGS: std::sync::OnceLock<craft::settings::SharedSettings<wordcraft_ui_egui::prefs::Prefs>> =
+    std::sync::OnceLock::new();
+
+/// The settings store, opened where the desktop app opens it (apps/wordcraft/src/prefs.rs): in
+/// WordCraft's settings folder, `$XDG_CONFIG_HOME/wordcraft`, which `install_persist_env` puts in
+/// the app's own storage.
+fn wordcraft_settings(app: &AndroidApp) -> craft::settings::SharedSettings<wordcraft_ui_egui::prefs::Prefs> {
+    WORDCRAFT_SETTINGS.get_or_init(|| open_wordcraft_settings(persist_dir(app))).clone()
+}
+
+/// Opens the store in WordCraft's settings folder (in memory without one). With no `config.toml`
+/// yet, the `ui.json` earlier launchers wrote in `launcher_dir` is imported once, so an update keeps
+/// the user's settings; failing that, WordCraft's own older `ui.json`. Neither file is changed.
+fn open_wordcraft_settings(launcher_dir: Option<std::path::PathBuf>) -> craft::settings::SharedSettings<wordcraft_ui_egui::prefs::Prefs> {
+    use craft::settings::{LegacyFile, Location, OpenOptions, SettingsStore, SharedSettings, Source};
+    use wordcraft_ui_egui::prefs::{Prefs, legacy_ui_json_slots};
+    let (store, report) = match wordcraft_control_key::settings_dir() {
+        Some(dir) => {
+            let mut legacy = Vec::new();
+            for folder in launcher_dir.iter().chain(std::iter::once(&dir)) {
+                legacy.push(LegacyFile { paths: vec![folder.join("ui.json")], parse: legacy_ui_json_slots });
+            }
+            SettingsStore::<Prefs>::open_with(OpenOptions::new(Location::Dir(dir)).legacy(legacy))
+        }
+        None => SettingsStore::<Prefs>::open_with(OpenOptions::new(Location::Memory)),
+    };
+    match store.path() {
+        Some(path) => log::info!("WordCraft settings: {}", path.display()),
+        None => log::warn!("WordCraft settings: no settings folder, nothing is saved"),
+    }
+    if let Source::Legacy(path) = &report.source {
+        log::info!("WordCraft settings: imported {}", path.display());
+    }
+    if report.has_problems() {
+        log::warn!("WordCraft settings: {report:?}");
+    }
+    SharedSettings::new(store)
+}
+
+/// The interface language the settings hold, or the system's for Automatic.
+fn wordcraft_lang() -> wordcraft_ui_egui::i18n::Lang {
+    let pref = WORDCRAFT_SETTINGS.get().map(|settings| settings.lock().get().language.clone()).unwrap_or_default();
+    wordcraft_ui_egui::i18n::Lang::from_pref(&pref)
+}
+
+/// Android's preferred languages in the user's order (Settings › System › Languages), as BCP 47 tags.
+fn android_locale_tags(app: &AndroidApp) -> Vec<String> {
+    // SAFETY: AndroidApp owns the live VM pointer for the lifetime of the activity.
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) };
+    let tags = vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+        let list = env
+            .call_static_method(jni_str!("android/os/LocaleList"), jni_str!("getDefault"), jni_sig!("()Landroid/os/LocaleList;"), &[])?
+            .l()?;
+        if list.is_null() {
+            return Ok(String::new());
+        }
+        let tags = env.call_method(&list, jni_str!("toLanguageTags"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+        if tags.is_null() {
+            return Ok(String::new());
+        }
+        let tags = JString::cast_local(env, tags)?;
+        Ok(tags.try_to_string(env)?)
+    });
+    match tags {
+        Ok(tags) => tags.split(',').map(str::trim).filter(|tag| !tag.is_empty()).map(str::to_owned).collect(),
+        Err(error) => {
+            log::warn!("Could not read the system languages: {error}");
+            Vec::new()
+        }
+    }
+}
+
+/// Automatic, the default interface language, follows the system's preferred languages in order, as
+/// on the desktop: the first one WordCraft has a catalog for. WordCraft reads `WORDCRAFT_LANGUAGE`
+/// before the locale crate, which sees only Android's first language (`LANG`), so that language
+/// goes there. Runs before anything asks WordCraft for the system language (it is read once).
+#[allow(unused_unsafe)]
+fn wordcraft_system_language(app: &AndroidApp) {
+    if std::env::var_os("WORDCRAFT_LANGUAGE").is_some() {
+        return;
+    }
+    let tags = android_locale_tags(app);
+    let Some(tag) = tags.iter().find(|tag| wordcraft_ui_egui::i18n::lang_from_tag(tag).is_some()) else {
+        log::info!("WordCraft has no catalog for the system languages {tags:?}");
+        return;
+    };
+    log::info!("System languages {tags:?}: WordCraft's Automatic language is {tag}");
+    // SAFETY: `android_main` runs this before the app starts any thread that reads the environment.
+    unsafe {
+        std::env::set_var("WORDCRAFT_LANGUAGE", tag);
+    }
+}
+'''
+
+WORDCRAFT_SETTINGS_HOST = '''/// The host the desktop app builds (apps/wordcraft/src/main.rs): the app, its catalogs, the
+/// settings store for the sections it keeps and the saved interface language, with the Android
+/// file service in place of craft-dialogs'. `WordApp.host` is `pub(crate)`: when WordCraft changes
+/// its host, change this to match.
+fn saf_host(
+    bridge: saf::Bridge,
+    state: Arc<SafState>,
+    settings: &craft::settings::SharedSettings<wordcraft_ui_egui::prefs::Prefs>,
+) -> Arc<craft::host::Host> {
+    let lang = wordcraft_ui_egui::i18n::Lang::from_pref(&settings.lock().get().language);
+    Arc::new(
+        craft::host::Host::builder(wordcraft_ui_egui::APP)
+            .i18n(wordcraft_ui_egui::i18n::catalogs())
+            .files(Arc::new(AndroidFiles { bridge, state }))
+            .settings(Arc::new(settings.clone()))
+            .lang(lang.craft_lang())
+            .build(),
+    )
+}
+'''
+
+if wordcraft_settings:
+    _wordcraft = SAF_RECIPES["wordcraft"]
+    _host_start = "/// The host `WordApp::new` builds"
+    _old_host = WORDCRAFT_HOST_FILES[WORDCRAFT_HOST_FILES.index(_host_start):]
+    _with_host = "    inner = inner.with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state)));\n"
+    if _wordcraft["state"].count(_old_host) != 1 or _wordcraft["post_construct"].count(_with_host) != 1:
+        raise SystemExit("The WordCraft host recipe changed: update WORDCRAFT_SETTINGS_HOST's anchors.")
+    _wordcraft["state"] = _wordcraft["state"].replace(_old_host, WORDCRAFT_SETTINGS_HOST) + WORDCRAFT_SETTINGS
+    _wordcraft["post_construct"] = _wordcraft["post_construct"].replace(
+        _with_host,
+        "    let word_settings = wordcraft_settings(&android_app);\n"
+        "    inner = inner\n"
+        "        .with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state), &word_settings))\n"
+        "        .with_settings(word_settings);\n",
+    )
+
 # How the launcher opens a document the system handed it (an ACTION_VIEW/ACTION_SEND intent it is
 # registered for), once per staged file. Each entry is the body of the shell's `open_incoming`, so it
 # can use `self.inner`, `self.saf_inbox` and the `saf` bridge helpers. Apps with an import inbox
@@ -2150,6 +2308,41 @@ PERSIST_AFTER_LOAD = {
     "gridcraft": "            inner.open_backstage(@UI@::backstage::Page::Home);\n",
     "deckcraft": "            inner.open_backstage(@UI@::backstage::Page::Home);\n",
 }
+
+# WordCraft with its own settings store (see `wordcraft_settings`): `WordApp::with_settings` has
+# applied the settings before the shell loads anything, and the app saves them through the store
+# each frame, so the launcher only flushes the store when Android may stop the app. The `ui.json`
+# earlier launchers wrote is left alone, for the store's one-time import.
+#
+# The interface size reaches the screen now. It never did before, and the high-density bootstrap
+# saved 150 % for a phone: WordCraft's sizes are absolute (150 % is 1.5 screen pixels per point),
+# while Auto, which every phone has been drawing at, is the screen's own density (about 2.6-3.5),
+# so 150 % would draw the interface at about half the size it has always had. The bootstrap is
+# dropped for WordCraft, and a 150 % it saved goes back to Auto, once.
+if wordcraft_settings:
+    PERSIST_RECIPES["wordcraft"] = {
+        "load": '''// Until #247 the interface size had no effect, and a phone had 150 % saved for it.
+    if !dir.join("wordcraft_interface_size").exists() {
+        persist_write(dir, "wordcraft_interface_size", b"auto");
+        let scaled = std::fs::read_to_string(dir.join("device_class")).is_ok_and(|class| class.trim() == "scaled");
+        if scaled && inner.ui.interface_size.percent() == Some(150) {
+            inner.ui.interface_size = @UI@::theme::InterfaceSize::AUTO;
+        }
+    }''',
+        "save": '''// The store keeps its own folder (WordCraft's settings folder).
+    let _ = dir;
+    if let Some(settings) = WORDCRAFT_SETTINGS.get() {
+        let mut store = settings.lock();
+        store.set(inner.prefs());
+        if !store.is_read_only() && let Err(error) = store.flush() {
+            log::warn!("saving settings: {error}");
+        }
+    }
+    if inner.autosaves() && inner.session.dirty {
+        let _ = inner.run("file.save", serde_json::json!({}));
+    }''',
+    }
+    del UI_SCALE_BOOTSTRAP["wordcraft"]
 
 # Shared Rust helpers the recipes above call (single braces: not interpolated as format fields).
 PERSIST_SUPPORT = r'''
@@ -2532,6 +2725,9 @@ fn persist_save(inner: &mut {app_type}, dir: &std::path::Path) {{
 
     persist_on_exit = PERSIST_ON_EXIT_GLOW if eframe_has_glow else PERSIST_ON_EXIT
     persist_env_call = "    install_persist_env(&android_app);\n"
+    if wordcraft_settings:
+        # Before anything reads WordCraft's system language (see WORDCRAFT_SETTINGS).
+        persist_env_call += "    wordcraft_system_language(&android_app);\n"
 else:
     persist_support = ""
     persist_fields = ""
@@ -2694,6 +2890,9 @@ try:
     # `cadcraft-io` crate to install them.
     io_dep = 'cadcraft-io = { path = "../../crates/io" }\n' if app == "cadcraft" else ''
     craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n' if app in ("pdfcraft", "wordcraft") else ''
+    if wordcraft_settings:
+        # `craft::settings`: WordCraft's settings store (see WORDCRAFT_SETTINGS).
+        craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform", "settings"] }\n'
     wordcraft_dep = 'wordcraft-fonts = { workspace = true }\nwordcraft-control-key = { workspace = true }\n' if app == "wordcraft" else ''
     figcraft_dep = 'figcraft-text = { workspace = true }\n' if app == "figcraft" else ''
     platform_dep = (
@@ -2954,6 +3153,50 @@ icon = "@mipmap/ic_launcher"
                 inner_hook = "self.inner.raw_input_hook(ctx, raw);"
         else:
             inner_hook = "let _ = (ctx, raw);"
+
+    # WordCraft's frame input (see `wordcraft_settings`), handed over last in the shell's
+    # `raw_input_hook`, as the desktop app does in its own.
+    frame_input_fields = ""
+    frame_input_init = ""
+    frame_input_methods = ""
+    if wordcraft_settings:
+        inner_hook = "self.before_input(ctx, raw);"
+        frame_input_fields = "\n    system_theme: Option<egui::Theme>,\n    drawn_theme: Option<egui::Theme>,"
+        frame_input_init = ", system_theme: None, drawn_theme: None"
+        frame_input_methods = '''
+    /// Hand WordCraft what the craft runtime gathered since the last frame and give the frame
+    /// WordCraft's input, as the desktop app does before every frame (`embed::before_input` with
+    /// `WordApp::frame_input`): the root values (interface theme, interface size, direction), the
+    /// command states and the host, with the interface language bound. Without it the runtime drew
+    /// every frame with its fallback root, light and English, whatever the settings held (#247).
+    fn before_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Android's light or dark mode reaches the runtime's system reader the way the desktop
+        // integration reports it (`Event::SystemTheme`), so "Use system setting" follows it, a
+        // change while the app runs included. The vendored egui-winit only fills `system_theme`.
+        if raw.system_theme.is_some() && raw.system_theme != self.system_theme {
+            self.system_theme = raw.system_theme;
+            raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));
+        }
+        let system = self.system_theme;
+        let mut drawn = egui::Theme::Light;
+        craft::ui::shell::embed::before_input(ctx, |out| {
+            let input = self.inner.frame_input(out);
+            // As the runtime resolves it (`RootEnv::resolved_for`): System is the OS's, else light.
+            drawn = match input.root.mode {
+                craft::theme::ModeChoice::Dark => egui::Theme::Dark,
+                craft::theme::ModeChoice::Light => egui::Theme::Light,
+                _ => system.unwrap_or(egui::Theme::Light),
+            };
+            input
+        });
+        // egui's own light or dark choice follows the theme the runtime draws, so the system bars
+        // (`sync_bar_appearance`) and the shell's own egui overlays match the interface.
+        if self.drawn_theme != Some(drawn) {
+            self.drawn_theme = Some(drawn);
+            ctx.set_theme(drawn);
+        }
+    }
+'''
 
     # The Android back button asks the app before it leaves, so an app with unsaved work opens
     # its own "quit without saving?" prompt instead of the app disappearing. The check is the
@@ -3778,7 +4021,7 @@ static ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
     back_pending: bool,
     closing: bool,
     close_asked: bool,
-    _mcp: Option<mcp_http::Endpoint>,{saf_fields}{intent_field}{persist_fields}{staged_fields}
+    _mcp: Option<mcp_http::Endpoint>,{saf_fields}{intent_field}{persist_fields}{staged_fields}{frame_input_fields}
 }}
 
 impl AndroidShell {{
@@ -3792,9 +4035,9 @@ impl AndroidShell {{
         mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));
         let app_clip_set = app.clone();
         mobile_text_bar::set_clipboard_setter(move |text| android_clipboard_set(&app_clip_set, text));
-{app_clipboard_init}        {persist_new_body}Self {{ inner, app, modifiers: egui::Modifiers::default(), fullscreen_applied: false, probe: InputProbe::default(), bars_theme: None, back_pending: false, closing: false, close_asked: false, _mcp{saf_new_init}{intent_init}{persist_new_init}{staged_new_init} }}
+{app_clipboard_init}        {persist_new_body}Self {{ inner, app, modifiers: egui::Modifiers::default(), fullscreen_applied: false, probe: InputProbe::default(), bars_theme: None, back_pending: false, closing: false, close_asked: false, _mcp{saf_new_init}{intent_init}{persist_new_init}{staged_new_init}{frame_input_init} }}
     }}
-{saf_poll_method}{intent_method}{persist_methods}{staged_methods}
+{saf_poll_method}{intent_method}{persist_methods}{staged_methods}{frame_input_methods}
     /// Keep the system-bar icon contrast on the app's active theme: egui's light/dark choice is
     /// compared every frame and only a flip reaches Java (`apply_bar_appearance`), where the
     /// edge-to-edge bars get dark icons over a light canvas and light icons over a dark one.
@@ -4015,6 +4258,24 @@ impl eframe::App for AndroidShell {{
             }
 """,
     }.get(app, "")
+    if wordcraft_settings:
+        # The system reader starts from the mode the Activity's configuration reports (egui has no
+        # system theme before the first frame; the shell's `before_input` reports later changes),
+        # and the interface fonts are the saved language's, as the desktop app installs them.
+        _replacements = (
+            (
+                "system.report_theme(if matches!(cc.egui_ctx.theme(), egui::Theme::Dark) {",
+                "system.report_theme(if dark_mode {",
+            ),
+            (
+                "&wordcraft_ui_egui::ui_fonts(wordcraft_ui_egui::i18n::Lang::EN),",
+                "&wordcraft_ui_egui::ui_fonts(wordcraft_lang()),",
+            ),
+        )
+        for _old, _new in _replacements:
+            if create_hook.count(_old) != 1:
+                raise SystemExit("WordCraft's runtime install changed: update the #247 replacements.")
+            create_hook = create_hook.replace(_old, _new)
     theme_line = (
         "            cc.egui_ctx.set_theme(egui::ThemePreference::System);\n"
     )
