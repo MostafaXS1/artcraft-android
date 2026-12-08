@@ -574,6 +574,30 @@ elif app == "wordcraft":
             ribbon_rs.write_text(text, encoding="utf-8")
             print(f"  Integrated topbar modifiers and responsive scrollable ribbon tabs into {title}")
 
+    # v0.20.2 replaced the custom ribbon strip with craft::menu::Ribbon: the old plan/token
+    # anchors above no longer exist, so the buttons go in the title bar's trailing controls
+    # (the same slot the other title-bar apps use) instead. Skipped when the ribbon above
+    # already rendered them.
+    title_rs = ui_egui_src / "chrome" / "title_bar.rs"
+    ribbon_now = (ui_egui_src / "ribbon.rs").read_text(encoding="utf-8") if (ui_egui_src / "ribbon.rs").is_file() else ""
+    if title_rs.is_file() and "render_topbar_modifiers" not in ribbon_now:
+        ttext = title_rs.read_text(encoding="utf-8")
+        t_old = "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
+        t_new = (
+            "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n"
+            "    let search_rect = super::search::show(app, ui, step >= 2);\n"
+            "    let mut rects = vec![search_rect];\n"
+            "    let mods_before_x = ui.cursor().min.x;\n"
+            "    crate::topbar_modifiers::render_topbar_modifiers(ui);\n"
+            "    rects.push(egui::Rect::from_min_max(\n"
+            "        egui::pos2(ui.min_rect().min.x.min(mods_before_x), search_rect.min.y),\n"
+            "        egui::pos2(ui.min_rect().max.x.max(mods_before_x), search_rect.max.y),\n"
+            "    ));"
+        )
+        if "render_topbar_modifiers" not in ttext and t_old in ttext:
+            title_rs.write_text(ttext.replace(t_old, t_new, 1), encoding="utf-8")
+            print(f"  Integrated topbar modifiers into the WordCraft title bar ({title})")
+
     # Settings UI under File > Options > General > Interface
     options_rs = ui_egui_src / "options.rs"
     if options_rs.is_file():

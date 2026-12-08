@@ -388,9 +388,6 @@ impl State {
         #[cfg(target_os = "android")]
         {
             self.egui_input.system_theme = crate::system_theme::system_theme();
-            if self.allow_ime {
-                self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
-            }
             for ev in crate::ime::android::poll_all_ime_events() {
                 if ev == "\x08" {
                     self.egui_input.events.push(egui::Event::Key {
@@ -1172,7 +1169,10 @@ impl State {
                 if self.hold_may_fire(&hold) {
                     self.fire_hold_to_right_click();
                 } else {
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    let remaining = HoldToRightClick::HOLD_DURATION_MS
+                        .saturating_sub(hold.start_time.elapsed().as_millis() as u64)
+                        .max(16);
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(remaining));
                 }
             }
         }
@@ -1283,7 +1283,7 @@ impl State {
                         false,
                     ));
                     self.on_cursor_moved(window, touch.location);
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(HoldToRightClick::HOLD_DURATION_MS));
                 }
                 winit::event::TouchPhase::Moved => {
                     // Move the pointer to where the finger is now, then commit the press

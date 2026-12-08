@@ -6,7 +6,7 @@
 
 use egui::{Event, Key, Modifiers, Pos2, TouchPhase, Vec2};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const TAP_MAX_DURATION: Duration = Duration::from_millis(350);
@@ -260,7 +260,7 @@ pub fn process_taps_only(ctx: &egui::Context, raw: &mut egui::RawInput) {
         moved_too_far: bool,
     }
     static TAP_STATE: OnceLock<Mutex<TapState>> = OnceLock::new();
-    let mut state = TAP_STATE.get_or_init(|| Mutex::new(TapState::default())).lock().unwrap();
+    let mut state = TAP_STATE.get_or_init(|| Mutex::new(TapState::default())).lock().unwrap_or_else(|e| e.into_inner());
     let mut pending_tap: usize = 0;
 
     for event in &raw.events {

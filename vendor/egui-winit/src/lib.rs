@@ -394,9 +394,6 @@ impl State {
         #[cfg(target_os = "android")]
         {
             self.egui_input.system_theme = crate::system_theme::system_theme();
-            if self.allow_ime {
-                self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
-            }
             for ev in crate::ime::android::poll_all_ime_events() {
                 if ev == "\x08" {
                     self.egui_input.events.push(egui::Event::Key {
