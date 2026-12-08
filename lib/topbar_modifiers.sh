@@ -574,21 +574,29 @@ elif app == "wordcraft":
             ribbon_rs.write_text(text, encoding="utf-8")
             print(f"  Integrated topbar modifiers and responsive scrollable ribbon tabs into {title}")
 
-    # WordCraft v0.20+ uses craft::ui::shell::TitleBar in chrome/title_bar.rs instead of the
-    # legacy custom ribbon strip. Render touch modifier buttons in trailing() (hidden automatically
-    # when a hardware keyboard is attached) and bypass MemoView caching only while visible.
-    title_bar_rs = ui_egui_src / "chrome" / "title_bar.rs"
-    if title_bar_rs.is_file():
-        tb_text = title_bar_rs.read_text(encoding="utf-8")
-        tb_target = "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
-        tb_repl = (
+    # v0.20.2 replaced the custom ribbon strip with craft::menu::Ribbon: the old plan/token
+    # anchors above no longer exist, so the buttons go in the title bar's trailing controls
+    # (the same slot the other title-bar apps use) instead. Skipped when the ribbon above
+    # already rendered them.
+    title_rs = ui_egui_src / "chrome" / "title_bar.rs"
+    ribbon_now = (ui_egui_src / "ribbon.rs").read_text(encoding="utf-8") if (ui_egui_src / "ribbon.rs").is_file() else ""
+    if title_rs.is_file() and "render_topbar_modifiers" not in ribbon_now:
+        ttext = title_rs.read_text(encoding="utf-8")
+        t_old = "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
+        t_new = (
             "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n"
-            "    crate::topbar_modifiers::render_topbar_modifiers_for(ui, step >= 1);\n"
-            "    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
+            "    let search_rect = super::search::show(app, ui, step >= 2);\n"
+            "    let mut rects = vec![search_rect];\n"
+            "    let mods_before_x = ui.cursor().min.x;\n"
+            "    crate::topbar_modifiers::render_topbar_modifiers(ui);\n"
+            "    rects.push(egui::Rect::from_min_max(\n"
+            "        egui::pos2(ui.min_rect().min.x.min(mods_before_x), search_rect.min.y),\n"
+            "        egui::pos2(ui.min_rect().max.x.max(mods_before_x), search_rect.max.y),\n"
+            "    ));"
         )
-        if tb_target in tb_text and "render_topbar_modifiers_for" not in tb_text:
-            title_bar_rs.write_text(tb_text.replace(tb_target, tb_repl, 1), encoding="utf-8")
-            print(f"  Integrated topbar modifiers into v0.20 title_bar.rs for {title}")
+        if "render_topbar_modifiers" not in ttext and t_old in ttext:
+            title_rs.write_text(ttext.replace(t_old, t_new, 1), encoding="utf-8")
+            print(f"  Integrated topbar modifiers into the WordCraft title bar ({title})")
 
     chrome_rs = ui_egui_src / "chrome.rs"
     if chrome_rs.is_file():

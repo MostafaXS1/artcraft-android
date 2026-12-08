@@ -399,42 +399,40 @@ impl State {
         #[cfg(target_os = "android")]
         {
             self.egui_input.system_theme = crate::system_theme::system_theme();
-            if self.allow_ime {
-                for ev in crate::ime::android::poll_all_ime_events() {
-                    if ev == "\x08" {
-                        self.egui_input.events.push(egui::Event::Key {
-                            key: egui::Key::Backspace,
-                            physical_key: Some(egui::Key::Backspace),
-                            pressed: true,
-                            repeat: false,
-                            modifiers: self.modifiers,
-                        });
-                        self.egui_input.events.push(egui::Event::Key {
-                            key: egui::Key::Backspace,
-                            physical_key: Some(egui::Key::Backspace),
-                            pressed: false,
-                            repeat: false,
-                            modifiers: self.modifiers,
-                        });
-                    } else if ev == "\n" {
-                        self.egui_input.events.push(egui::Event::Key {
-                            key: egui::Key::Enter,
-                            physical_key: Some(egui::Key::Enter),
-                            pressed: true,
-                            repeat: false,
-                            modifiers: self.modifiers,
-                        });
-                        self.egui_input.events.push(egui::Event::Key {
-                            key: egui::Key::Enter,
-                            physical_key: Some(egui::Key::Enter),
-                            pressed: false,
-                            repeat: false,
-                            modifiers: self.modifiers,
-                        });
-                        self.egui_input.events.push(egui::Event::Text("\n".to_string()));
-                    } else {
-                        self.egui_input.events.push(egui::Event::Text(ev));
-                    }
+            for ev in crate::ime::android::poll_all_ime_events() {
+                if ev == "\x08" {
+                    self.egui_input.events.push(egui::Event::Key {
+                        key: egui::Key::Backspace,
+                        physical_key: Some(egui::Key::Backspace),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: self.modifiers,
+                    });
+                    self.egui_input.events.push(egui::Event::Key {
+                        key: egui::Key::Backspace,
+                        physical_key: Some(egui::Key::Backspace),
+                        pressed: false,
+                        repeat: false,
+                        modifiers: self.modifiers,
+                    });
+                } else if ev == "\n" {
+                    self.egui_input.events.push(egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: Some(egui::Key::Enter),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: self.modifiers,
+                    });
+                    self.egui_input.events.push(egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: Some(egui::Key::Enter),
+                        pressed: false,
+                        repeat: false,
+                        modifiers: self.modifiers,
+                    });
+                    self.egui_input.events.push(egui::Event::Text("\n".to_string()));
+                } else {
+                    self.egui_input.events.push(egui::Event::Text(ev));
                 }
             }
         }

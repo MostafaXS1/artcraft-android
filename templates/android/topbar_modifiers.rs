@@ -367,7 +367,7 @@ pub fn modifier_bar_width_compact() -> f32 {
     if count == 0 {
         0.0
     } else {
-        24.0 * count as f32 + 3.0 * (count.saturating_sub(1)) as f32 + 8.0
+        36.0 * count as f32 + 3.0 * (count.saturating_sub(1)) as f32 + 8.0
     }
 }
 
@@ -683,7 +683,7 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
         ui.ctx()
             .data_mut(|d| d.insert_temp(anim_id, (down_now, next_flash_until)));
         if down_now != was_down || clicked_now || now < next_flash_until {
-            ui.ctx().request_repaint();
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
 
@@ -701,7 +701,7 @@ fn paint_topbar_button(
     let font_id = egui::TextStyle::Button.resolve(ui.style());
     let galley = ui.painter().layout_no_wrap(label.to_string(), font_id.clone(), fg_color);
     let pad = if compact { vec2(5.0, 3.0) } else { vec2(8.0, 4.0) };
-    let min_size = if compact { vec2(26.0, 24.0) } else { vec2(32.0, 24.0) };
+    let min_size = if compact { vec2(36.0, 32.0) } else { vec2(40.0, 32.0) };
     let size = (galley.size() + pad * 2.0).max(min_size);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {

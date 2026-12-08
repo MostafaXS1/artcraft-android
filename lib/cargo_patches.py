@@ -508,20 +508,33 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 marker = "craft_touch_scroll"
                 if anchor in text and marker not in text:
                     drag_patch = anchor + """        if let Some(view_rect) = self.last.view.map(|at| self.shown_view(scroll, rect_of(at))) {
-            let events = ctx.input(|i| i.events.clone());
-            let thumb_pressed = core.part_if_declared(SCROLL_Y).is_some_and(|p| p.pressed())
-                || core.part_if_declared(SCROLL_X).is_some_and(|p| p.pressed());
-            let mut active_touches = 0usize;
-            let mut has_touch_ev = false;
-            for ev in &events {
-                if let egui::Event::Touch { phase, .. } = ev {
-                    has_touch_ev = true;
-                    if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) {
-                        active_touches += 1;
+            let frame_nr = ctx.cumulative_pass_nr();
+            let cache_key = egui::Id::unique("craft_touch_scroll_cache");
+            let touches: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = match ctx.data(|d| d.get_temp::<(u64, Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)>)>(cache_key)) {
+                Some((f, v)) if f == frame_nr => v,
+                _ => {
+                    let v: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = ctx.input(|i| {
+                        i.events
+                            .iter()
+                            .filter_map(|ev| match ev {
+                                egui::Event::Touch { id, phase, pos, .. } => Some((*id, *phase, *pos)),
+                                _ => None,
+                            })
+                            .collect()
+                    });
+                    ctx.data_mut(|d| d.insert_temp(cache_key, (frame_nr, v.clone())));
+                    v
+                }
+            };
+            if !touches.is_empty() {
+                let thumb_pressed = core.part_if_declared(SCROLL_Y).is_some_and(|p| p.pressed())
+                    || core.part_if_declared(SCROLL_X).is_some_and(|p| p.pressed());
+                let mut seen: Vec<egui::TouchId> = Vec::new();
+                for (id, phase, _) in &touches {
+                    if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) && !seen.contains(id) {
+                        seen.push(*id);
                     }
                 }
-            }
-            if has_touch_ev {
                 #[derive(Clone, Copy, Default)]
                 struct TouchScrollState {
                     id: Option<egui::TouchId>,
@@ -531,19 +544,18 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 }
                 let key = egui::Id::unique((core.id, "craft_touch_scroll"));
                 let claim_key = egui::Id::unique("craft_touch_scroll_claim");
-                let frame_nr = ctx.cumulative_pass_nr();
                 let claimed_by_child = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(claim_key))
                     .is_some_and(|(f, owner)| f == frame_nr && owner != core.id);
-                let multi = active_touches > 1 || ctx.input(|i| i.multi_touch().is_some());
+                let multi = seen.len() > 1 || ctx.input(|i| i.multi_touch().is_some());
                 let mut st = ctx.data(|d| d.get_temp::<TouchScrollState>(key)).unwrap_or_default();
                 let view_size = view_rect.size();
                 let can_v = scroll.vertical_on() && self.last_extent.1 > view_size.y + 0.5;
                 let can_h = scroll.horizontal_on() && self.last_extent.0 > view_size.x + 0.5;
-                if multi || thumb_pressed || ctx.dragged_id().is_some() || claimed_by_child {
+                if multi || thumb_pressed || claimed_by_child {
                     st = TouchScrollState::default();
                 } else if can_v || can_h {
-                    for ev in &events {
-                        let egui::Event::Touch { id, phase, pos, .. } = *ev else { continue };
+                    for (id, phase, pos) in &touches {
+                        let (id, phase, pos) = (*id, *phase, *pos);
                         match phase {
                             egui::TouchPhase::Start => {
                                 if view_rect.contains(pos) {
@@ -560,15 +572,20 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                                         st.scrolling = true;
                                     }
                                     if st.scrolling {
+                                        let mut applied = false;
                                         if can_v && delta.y != 0.0 {
                                             offset.y -= f64::from(delta.y);
+                                            applied = true;
                                         }
                                         if can_h && delta.x != 0.0 {
                                             offset.x -= f64::from(delta.x);
+                                            applied = true;
                                         }
-                                        crate::runtime::pointer::cancel_press(&ctx, craft_behavior::PressCancel::Gesture);
-                                        ctx.stop_dragging();
-                                        ctx.data_mut(|d| d.insert_temp(claim_key, (frame_nr, core.id)));
+                                        if applied {
+                                            crate::runtime::pointer::cancel_press(&ctx, craft_behavior::PressCancel::Gesture);
+                                            ctx.stop_dragging();
+                                            ctx.data_mut(|d| d.insert_temp(claim_key, (frame_nr, core.id)));
+                                        }
                                     }
                                     st.last = pos;
                                 }
@@ -602,18 +619,25 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 marker = "craft_touch_scroll"
                 if anchor in text and marker not in text:
                     hooks_patch = anchor + """    if scrolls && maximum > 0.5 && !core.memory.is_peek() && !crate::runtime::measure::active(&core.ctx) {
-        let events = core.ctx.input(|i| i.events.clone());
-        let mut active_touches = 0usize;
-        let mut has_touch_ev = false;
-        for ev in &events {
-            if let egui::Event::Touch { phase, .. } = ev {
-                has_touch_ev = true;
-                if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) {
-                    active_touches += 1;
-                }
+        let frame_nr = core.ctx.cumulative_pass_nr();
+        let cache_key = egui::Id::unique("craft_touch_scroll_cache");
+        let touches: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = match core.ctx.data(|d| d.get_temp::<(u64, Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)>)>(cache_key)) {
+            Some((f, v)) if f == frame_nr => v,
+            _ => {
+                let v: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = core.ctx.input(|i| {
+                    i.events
+                        .iter()
+                        .filter_map(|ev| match ev {
+                            egui::Event::Touch { id, phase, pos, .. } => Some((*id, *phase, *pos)),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                core.ctx.data_mut(|d| d.insert_temp(cache_key, (frame_nr, v.clone())));
+                v
             }
-        }
-        if has_touch_ev {
+        };
+        if !touches.is_empty() {
             #[derive(Clone, Copy, Default)]
             struct TouchScrollState {
                 id: Option<egui::TouchId>,
@@ -623,16 +647,21 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             }
             let key = egui::Id::unique((core.id, "craft_touch_scroll"));
             let claim_key = egui::Id::unique("craft_touch_scroll_claim");
-            let frame_nr = core.ctx.cumulative_pass_nr();
             let claimed_by_child = core.ctx.data(|d| d.get_temp::<(u64, egui::Id)>(claim_key))
                 .is_some_and(|(f, owner)| f == frame_nr && owner != core.id);
-            let multi = active_touches > 1 || core.ctx.input(|i| i.multi_touch().is_some());
+            let mut seen: Vec<egui::TouchId> = Vec::new();
+            for (id, phase, _) in &touches {
+                if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) && !seen.contains(id) {
+                    seen.push(*id);
+                }
+            }
+            let multi = seen.len() > 1 || core.ctx.input(|i| i.multi_touch().is_some());
             let mut st = core.ctx.data(|d| d.get_temp::<TouchScrollState>(key)).unwrap_or_default();
-            if multi || core.ctx.dragged_id().is_some() || claimed_by_child {
+            if multi || claimed_by_child {
                 st = TouchScrollState::default();
             } else {
-                for ev in &events {
-                    let egui::Event::Touch { id, phase, pos, .. } = *ev else { continue };
+                for (id, phase, pos) in &touches {
+                    let (id, phase, pos) = (*id, *phase, *pos);
                     match phase {
                         egui::TouchPhase::Start => {
                             if rect.contains(pos) {
@@ -648,10 +677,10 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                                 if st.scrolling {
                                     if dy != 0.0 {
                                         offset -= f64::from(dy);
+                                        crate::runtime::pointer::cancel_press(&core.ctx, craft_behavior::PressCancel::Gesture);
+                                        core.ctx.stop_dragging();
+                                        core.ctx.data_mut(|d| d.insert_temp(claim_key, (frame_nr, core.id)));
                                     }
-                                    crate::runtime::pointer::cancel_press(&core.ctx, craft_behavior::PressCancel::Gesture);
-                                    core.ctx.stop_dragging();
-                                    core.ctx.data_mut(|d| d.insert_temp(claim_key, (frame_nr, core.id)));
                                 }
                                 st.last = pos;
                             }

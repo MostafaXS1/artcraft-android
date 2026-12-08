@@ -4975,6 +4975,19 @@ fn install_cadcraft_io() {
         else ""
     )
 
+    # craft-libs CONTRACT apps recognise multi-touch (pinch/pan) themselves from the touch
+    # events; the builder's raw wheel injection and pointer suppression would double-drive
+    # their canvas and cancel their drags. They only need the 2/3-finger tap undo/redo taps.
+    # MaterialCraft is the plain-egui generated app and keeps the full gesture translation.
+    touch_hook = (
+        "touch_gestures::process_taps_only(ctx, raw);"
+        if app in (
+            "cadcraft", "deckcraft", "designcraft", "effectcraft", "figcraft", "filmcraft",
+            "gridcraft", "lightcraft", "pdfcraft", "soundcraft", "texturecraft", "wordcraft",
+        )
+        else "touch_gestures::process_raw_input(ctx, raw);"
+    )
+
     topbar_modifier_hook = ""
     if app in ("designcraft", "wordcraft", "gridcraft", "deckcraft"):
         # The Shift/Ctrl/Alt buttons stand in for the soft keyboard: with a hardware keyboard
@@ -5324,7 +5337,7 @@ impl eframe::App for AndroidShell {{
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {{
         mobile_text_bar::process_raw_input(ctx, raw);
-        touch_gestures::process_raw_input(ctx, raw);
+        {touch_hook}
         self.probe.observe(raw);
         self.refresh_fullscreen(raw);
         apply_android_modifiers(&mut self.modifiers, raw);
