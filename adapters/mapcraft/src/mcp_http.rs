@@ -299,7 +299,7 @@ pub fn start_mcp_service(app_name: String, app_version: String, ready: Ready) ->
     };
     match Endpoint::start(addr, token.clone(), make.clone(), ready.clone()) {
         Ok(ep) => {
-            log::info!("MCP server listening on {}:{} with token: {}", addr.ip(), ep.port(), token);
+            log::info!("MCP server listening on {}:{}", addr.ip(), ep.port());
             Some(ep)
         }
         Err(e) => {
@@ -307,7 +307,7 @@ pub fn start_mcp_service(app_name: String, app_version: String, ready: Ready) ->
             let fallback_addr = SocketAddr::new(host, 0);
             match Endpoint::start(fallback_addr, token.clone(), make, ready) {
                 Ok(ep) => {
-                    log::info!("MCP server listening on {}:{} with token: {}", fallback_addr.ip(), ep.port(), token);
+                    log::info!("MCP server listening on {}:{}", fallback_addr.ip(), ep.port());
                     Some(ep)
                 }
                 Err(err) => {
