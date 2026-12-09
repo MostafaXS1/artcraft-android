@@ -637,9 +637,9 @@ public final class __CLASS__ extends NativeActivity {
      */
     public boolean isHighDensityDevice() {
         try {
-            return getResources().getConfiguration().smallestScreenWidthDp < 600;
+            return getResources().getDisplayMetrics().densityDpi < 600;
         } catch (Throwable error) {
-            Log.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
+            Log.w(TAG, "Could not read screen density; leaving UI scale at Auto", error);
             return false;
         }
     }

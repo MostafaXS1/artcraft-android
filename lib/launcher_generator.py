@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "92"
+GENERATOR_VERSION = "93"
 
 # A complete adapter supplied by the user wins over auto-detection. This folder is maintained
 # inside the builder, while its contents are copied into this source checkout.
@@ -3188,7 +3188,6 @@ if wordcraft_settings:
         let _ = inner.run("file.save", serde_json::json!({}));
     }''',
     }
-    del UI_SCALE_BOOTSTRAP["wordcraft"]
 
 # Shared Rust helpers the recipes above call (single braces: not interpolated as format fields).
 PERSIST_SUPPORT = r'''
@@ -4691,12 +4690,6 @@ fn android_clipboard_set_html(app: &AndroidApp, text: &str, html: &str) -> bool 
     })
 }
 '''.replace("MARKER_PLACEHOLDER", shell_marker)
-    if wordcraft_settings:
-        # The UI-scale bootstrap is `device_is_high_density`'s only caller, and WordCraft no longer
-        # has one (see PERSIST_RECIPES), so the function is left out rather than left unused.
-        _start = platform.index("/// Ask the Activity whether the screen is dense enough")
-        _end = platform.index("\n}\n", platform.index("fn device_is_high_density(", _start)) + 3
-        platform = platform[:_start] + platform[_end:].lstrip("\n")
 
     # CADCraft's file-format hooks. The engine stays I/O-agnostic on purpose: the *host* installs
     # them — the desktop app does (see apps/cadcraft/src/main.rs), and the launcher now does too.

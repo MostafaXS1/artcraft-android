@@ -192,9 +192,13 @@ class TestLauncherGenerator(unittest.TestCase):
         self.assertIn("if saved {", load)
         self.assertIn("!WORDCRAFT_SETTINGS_FROM_FILE.load(", load)
         self.assertIn("WORDCRAFT_SETTINGS_FROM_FILE.store(report.source == Source::File,", lib_rs)
-        # No UI-scale bootstrap, and so no density probe left unused.
-        self.assertNotIn("device_scale_first_time(dir)", lib_rs)
-        self.assertNotIn("fn device_is_high_density", lib_rs)
+        # First run on a <600dpi screen gets the 150 % bootstrap scale (saved through the store).
+        self.assertIn("device_scale_first_time(dir)", lib_rs)
+        self.assertIn("fn device_is_high_density", lib_rs)
+        self.assertIn(
+            "inner.ui.interface_size = wordcraft_ui_egui::theme::InterfaceSize::from_percent(150.0)",
+            lib_rs,
+        )
 
         # Without the entry points, the launcher is the one from before #247.
         with tempfile.TemporaryDirectory() as tmp_dir:

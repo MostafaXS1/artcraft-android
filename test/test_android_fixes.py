@@ -286,7 +286,7 @@ class TestAppCrashes(unittest.TestCase):
         persist = text.split('if wordcraft_settings:\n    PERSIST_RECIPES["wordcraft"] = {', 1)[1].split("\n\n", 1)[0]
         self.assertNotIn('"ui.json"', persist)
         self.assertIn("let _ = save_wordcraft_settings(inner.prefs());", persist)
-        self.assertIn('del UI_SCALE_BOOTSTRAP["wordcraft"]', persist)
+        self.assertIn('"wordcraft": \'\'\'inner.ui.interface_size = @UI@::theme::InterfaceSize::from_percent(150.0)', text)
         # Any size saved before #247 (chosen while it had no effect) goes back to Auto, once, and
         # the marker is written only after that reset is saved.
         self.assertIn("let before_247 = !WORDCRAFT_SETTINGS_FROM_FILE.load(", persist)
@@ -295,8 +295,8 @@ class TestAppCrashes(unittest.TestCase):
         reset = persist.index("saved = save_wordcraft_settings(inner.prefs());")
         marker = persist.index('if saved {\n            persist_write(dir, "wordcraft_interface_size", b"auto");')
         self.assertLess(reset, marker)
-        # The density probe's only caller was the bootstrap, so it is left out with it.
-        self.assertIn('platform.index("fn device_is_high_density(", _start)', text)
+        # The density probe stays: the restored bootstrap is its caller.
+        self.assertNotIn('platform.index("fn device_is_high_density(", _start)', text)
         self.assertIn('persist_env_call += "    wordcraft_system_language(&android_app);\\n"', text)
         self.assertIn('"settings"] }\\n\'', text.split("    elif wordcraft_settings:\n        # `craft::settings`", 1)[1].split("\n\n", 1)[0])
         # The runtime starts from the system's real mode and the saved language's fonts.
