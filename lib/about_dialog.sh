@@ -359,6 +359,7 @@ elif app == "filmcraft":
 
 elif app == "photocraft":
     dialogs_rs = src / "crates" / "ui-egui" / "src" / "dialogs.rs"
+    credits_rs = src / "crates" / "ui-egui" / "src" / "dialogs" / "credits.rs"
     target = """\
     match tab {
         "contributors" => crate::credits::contributors_ui(app, ui),
@@ -379,11 +380,49 @@ elif app == "photocraft":
             ui.add_space(8.0);
             ui.separator();
             ui.add_space(8.0);"""
-    patched = patch_file(dialogs_rs, target, replacement)
+    if dialogs_rs.is_file() and target in dialogs_rs.read_text(encoding="utf-8"):
+        patched = patch_file(dialogs_rs, target, replacement)
 
-    fr_target = "pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {\n"
-    fr_repl = 'pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {\n    if app.ui.dialogs.is_empty() && is_first_run("photocraft") {\n        app.ui.open_dialog(crate::state::DialogKind::About, Default::default());\n    }\n'
-    inject_first_run(dialogs_rs, fr_target, fr_repl)
+        fr_target = "pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {\n"
+        fr_repl = 'pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {\n    if app.ui.dialogs.is_empty() && is_first_run("photocraft") {\n        app.ui.open_dialog(crate::state::DialogKind::About, Default::default());\n    }\n'
+        inject_first_run(dialogs_rs, fr_target, fr_repl)
+    elif credits_rs.is_file():
+        # PhotoCraft v0.24+ renders About through HostedAbout populated from dialogs/credits.rs
+        # (about_info_for), opened via credits::open_about from the dialogs::run pass.
+        c_content = credits_rs.read_text(encoding="utf-8")
+        c_changed = False
+        if MARKER not in c_content:
+            old_blurb = 'tl!("PhotoCraft — an open-source, native image editor written in Rust.")'
+            new_blurb = (
+                f'format!(\n            "You are using an unofficial android port of {title}\n\n'
+                f'{DISCLAIMER_P1}\n\n'
+                f'{DISCLAIMER_P2}\n\n{{}}",\n            tl!("PhotoCraft — an open-source, native image editor written in Rust."),\n        )'
+            )
+            if old_blurb in c_content:
+                c_content = c_content.replace(old_blurb, new_blurb, 1)
+                c_changed = True
+            old_links = (
+                "    let mut links = vec![\n"
+                '        AboutLink::new(tl!("PhotoCraft website"), crate::links::APP_PAGE),'
+            )
+            new_links = (
+                "    let mut links = vec![\n"
+                f'        AboutLink::new("{DISCLAIMER_LINK_TEXT}".to_string(), "{DISCLAIMER_URL}"),\n'
+                '        AboutLink::new(tl!("PhotoCraft website"), crate::links::APP_PAGE),'
+            )
+            if old_links in c_content:
+                c_content = c_content.replace(old_links, new_links, 1)
+                c_changed = True
+            if c_changed:
+                credits_rs.write_text(c_content, encoding="utf-8")
+                print(f"  Applied unofficial disclaimer to {title} in {credits_rs.relative_to(src)}")
+                patched = True
+        elif MARKER in c_content:
+            patched = True
+
+        fr_target = "pub fn run(app: &mut PhotocraftApp, ui: &mut egui::Ui) {\n"
+        fr_repl = 'pub fn run(app: &mut PhotocraftApp, ui: &mut egui::Ui) {\n    if app.framework.dialogs.open_dialogs().is_empty() && is_first_run("photocraft") {\n        let _ = crate::credits::open_about(app, Default::default());\n    }\n'
+        inject_first_run(dialogs_rs, fr_target, fr_repl)
 
 elif app == "effectcraft":
     dialogs_rs = src / "crates" / "ui-egui" / "src" / "panels" / "dialogs.rs"
