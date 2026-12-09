@@ -624,7 +624,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 anchor = "    if let Some(range) = core.scroll_moved(SCROLL) {\n        offset = range.start;\n    }\n"
                 marker = "craft_touch_scroll"
                 if anchor in text and marker not in text:
-                    hooks_patch = anchor + """    if scrolls && maximum > 0.5 && !core.memory.is_peek() && !crate::runtime::measure::active(&core.ctx) {
+                    hooks_patch = anchor + """    if scrolls && !core.memory.is_peek() && !crate::runtime::measure::active(&core.ctx) {
         let frame_nr = core.ctx.cumulative_pass_nr();
         let cache_key = egui::Id::unique("craft_touch_scroll_cache");
         let touches: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = match core.ctx.data(|d| d.get_temp::<(u64, Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)>)>(cache_key)) {
