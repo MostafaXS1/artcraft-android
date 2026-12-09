@@ -574,11 +574,119 @@ elif app == "wordcraft":
             ribbon_rs.write_text(text, encoding="utf-8")
             print(f"  Integrated topbar modifiers and responsive scrollable ribbon tabs into {title}")
 
-    # WordCraft v0.20+ draws its title bar via craft::ui::shell::TitleBar (chrome/title_bar.rs)
-    # and its tab row via the craft shell bars, so there is no legacy ribbon strip to patch:
-    # the generated shell renders the modifier buttons itself as an overlay at the right end
-    # of the tab row (see launcher_generator's wordcraft_topbar_overlay), where they were
-    # before the title-bar placement.
+    # WordCraft v0.20+ draws its title bar via craft::ui::shell::TitleBar and its tab row
+    # (File/Home/Insert…) via craft::menu::Ribbon, so there is no legacy ribbon strip to patch.
+    # Replace the strip's drawn tabs with a horizontally scrollable row of tab names (as the old
+    # strip scrolled) and pin the modifier buttons at its end, clear of the tabs. The strip's
+    # trailing buttons (Comments, Editing, Share) keep the row's rect after the last end item.
+    ribbon_rs = ui_egui_src / "ribbon.rs"
+    if ribbon_rs.is_file():
+        text = ribbon_rs.read_text(encoding="utf-8")
+        if "let out = Ribbon::new(" in text:
+            text = text.replace("let out = Ribbon::new(", "let mut out = Ribbon::new(", 1)
+        anchor = "    if !ui.is_sizing_pass() {\n        app.chrome.ribbon_context_menu = context_open.get();\n    }\n"
+        insert = (
+            "    // ArtCraft: draw the touch tab row over the native strip: the tabs scroll sideways\n"
+            "    // and the modifier buttons sit pinned at the row's end, clear of the tabs.\n"
+            "    if !ui.is_sizing_pass() && let Some(strip) = out.tabs {\n"
+            "        let ends_left = out\n"
+            "            .controls\n"
+            "            .as_ref()\n"
+            "            .and_then(|record| {\n"
+            "                record\n"
+            "                    .elements\n"
+            "                    .iter()\n"
+            "                    .filter(|element| element.part.is_some_and(|part| part.key.name() == \"end\"))\n"
+            "                    .map(|element| element.rect.left())\n"
+            "                    .reduce(f32::min)\n"
+            "            })\n"
+            "            .unwrap_or(strip.right());\n"
+            "        let current = app.ui.tab.clone();\n"
+            "        if let Some(tab) = artcraft_tab_row(ui, &names, &current, strip, ends_left) {\n"
+            "            out.picked = Some(tab);\n"
+            "        }\n"
+            "    }\n"
+        )
+        helper_anchor = "\n/// The groups of the built-in tab `tab`.\n"
+        helper = (
+            "\n/// ArtCraft: the touch tab row. The native strip's tabs are covered by a row of tab\n"
+            "/// names that scrolls sideways when they do not fit, with the keyboard-modifier buttons\n"
+            "/// pinned at its end, clear of the tabs; the strip's trailing buttons (Comments, Editing,\n"
+            "/// Share) stay as the strip drew them after `ends_left`.\n"
+            "fn artcraft_tab_row(\n"
+            "    ui: &mut Ui,\n"
+            "    names: &[(String, bool)],\n"
+            "    current: &str,\n"
+            "    strip: egui::Rect,\n"
+            "    ends_left: f32,\n"
+            ") -> Option<String> {\n"
+            "    // With no end items drawn (a width too narrow for them) the whole strip is ours.\n"
+            "    let ends_left = ends_left.clamp(strip.left(), strip.right());\n"
+            "    let cover = egui::Rect::from_min_max(strip.min, egui::pos2(ends_left, strip.max.y));\n"
+            "    ui.painter().rect_filled(cover, 0.0, ui.visuals().panel_fill);\n"
+            "    // The old strip's buttons were icon-only glyphs; keep them icons so the tabs keep the room.\n"
+            "    let mod_w = crate::topbar_modifiers::modifier_bar_width_compact();\n"
+            "    let gap = if mod_w > 0.0 { 6.0 } else { 0.0 };\n"
+            "    let tabs_right = (cover.right() - mod_w - gap).max(cover.left());\n"
+            "    // Take presses and drags across the whole row, so the native tabs drawn beneath it\n"
+            "    // never take the taps meant for the scrolling labels or the pinned buttons.\n"
+            "    ui.interact(cover, ui.scope_id().with(\"artcraft_tab_row_bg\"), egui::Sense::click_and_drag());\n"
+            "    let mut picked = None;\n"
+            "    let inner = egui::Rect::from_min_max(\n"
+            "        egui::pos2(cover.left(), cover.top() + 1.0),\n"
+            "        egui::pos2(tabs_right, cover.bottom() - 3.0),\n"
+            "    );\n"
+            "    if inner.width() > 1.0 {\n"
+            "        ui.scope_builder(\n"
+            "            egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)),\n"
+            "            |ui| {\n"
+            "                egui::ScrollArea::horizontal()\n"
+            "                    .id_salt(\"artcraft_wordcraft_tabs\")\n"
+            "                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)\n"
+            "                    .auto_shrink([false, false])\n"
+            "                    .show(ui, |ui| {\n"
+            "                        ui.horizontal(|ui| {\n"
+            "                            ui.spacing_mut().item_spacing.x = 9.0;\n"
+            "                            let font = egui::TextStyle::Button.resolve(ui.style());\n"
+            "                            for (name, custom) in names {\n"
+            "                                let selected = name == current;\n"
+            "                                let label = if *custom { name.clone() } else { crate::tl!(name.as_str()).to_string() };\n"
+            "                                let text = egui::RichText::new(label).size(font.size).color(if selected {\n"
+            "                                    ui.visuals().strong_text_color()\n"
+            "                                } else {\n"
+            "                                    ui.visuals().text_color()\n"
+            "                                });\n"
+            "                                let response = ui.add(egui::Label::new(text).selectable(false).sense(egui::Sense::click()));\n"
+            "                                if selected {\n"
+            "                                    let accent = ui.visuals().selection.bg_fill;\n"
+            "                                    let y = response.rect.bottom() + 1.0;\n"
+            "                                    ui.painter().line_segment(\n"
+            "                                        [egui::pos2(response.rect.left(), y), egui::pos2(response.rect.right(), y)],\n"
+            "                                        egui::Stroke::new(2.0, accent),\n"
+            "                                    );\n"
+            "                                }\n"
+            "                                if response.clicked() && !selected {\n"
+            "                                    picked = Some(name.clone());\n"
+            "                                }\n"
+            "                            }\n"
+            "                        });\n"
+            "                    });\n"
+            "            },\n"
+            "        );\n"
+            "    }\n"
+            "    if mod_w > 0.0 {\n"
+            "        let pos = egui::pos2(cover.right() - mod_w - 4.0, cover.center().y - 13.0);\n"
+            "        crate::topbar_modifiers::render_topbar_modifiers_at_for(ui, pos, true);\n"
+            "    }\n"
+            "    picked\n"
+            "}\n"
+        )
+        if anchor in text and "fn artcraft_tab_row(" not in text:
+            text = text.replace(anchor, insert + anchor, 1)
+            if helper_anchor in text:
+                text = text.replace(helper_anchor, helper + helper_anchor, 1)
+            ribbon_rs.write_text(text, encoding="utf-8")
+            print(f"  Added the scrollable ArtCraft tab row with pinned modifier buttons to {title}")
 
     # Settings UI under File > Options > General > Interface
     options_rs = ui_egui_src / "options.rs"

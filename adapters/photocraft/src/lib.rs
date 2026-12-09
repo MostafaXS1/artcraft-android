@@ -1459,7 +1459,12 @@ fn android_main(android_app: AndroidApp) {
                 photocraft_ui_egui::theme::AppTheme::pro()
             };
             PhotocraftApp::setup_context(&cc.egui_ctx, initial_theme);
-            let mut app = PhotocraftApp::new(
+            // The app must run on eframe's context: `new` would give it a context of its own, and
+            // every `app.ctx()` read (the tool host's gesture, pointer and frame services) would
+            // then see an empty context — the Type tool lost its press on release, and with it no
+            // text was ever created on touch. The desktop app builds itself the same way.
+            let mut app = PhotocraftApp::with_context(
+                cc.egui_ctx.clone(),
                 Session::new(),
                 services(
                     app_bridge.clone_for_services(),
