@@ -212,6 +212,21 @@ class TestAdapters(unittest.TestCase):
         )
         self.assertNotIn("ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES", out)
 
+    def test_transit_keeps_prefs_between_runs(self):
+        """Verify Transit loads its UiState prefs at startup and saves them periodically/on exit."""
+        lib_rs = (ADAPTERS_DIR / "transit" / "src" / "lib.rs").read_text()
+
+        # Startup: saved prefs replace the default UiState, autosave mirrors the desktop wiring.
+        self.assertIn("if let Some(ui) = transit_load_prefs(&dir) {", lib_rs)
+        self.assertIn("app.ui = ui;", lib_rs)
+        self.assertIn('app.autosave_dir = Some(dir.join("Autosave"));', lib_rs)
+        self.assertIn("app.apply_middle_c();", lib_rs)
+        # Saving: periodic poll in logic() and a final save in on_exit(), before shutdown.
+        self.assertEqual(lib_rs.count("transit_save_prefs(&dir, &self.inner.ui);"), 2)
+        self.assertLess(lib_rs.index("transit_save_prefs(&dir, &self.inner.ui);"), lib_rs.index("self.inner.shut_down();"))
+        # The prefs folder is the persistent XDG config dir the adapter installs at startup.
+        self.assertIn('std::env::set_var("XDG_CONFIG_HOME", &config);', lib_rs)
+        self.assertIn('var_os("XDG_CONFIG_HOME")', lib_rs)
     def test_vectorcraft_saf_folder_picker_and_save_export(self):
         """Verify VectorCraft wires PickRequest::Folder and handles SAF save filename suffixes."""
         vc_lib = (ADAPTERS_DIR / "vectorcraft" / "src" / "lib.rs").read_text()
