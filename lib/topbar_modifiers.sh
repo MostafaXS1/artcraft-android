@@ -583,7 +583,7 @@ elif app == "wordcraft":
         tb_target = "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
         tb_repl = (
             "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n"
-            "    crate::topbar_modifiers::render_topbar_modifiers_for(ui, step >= 1);\n"
+            "    crate::topbar_modifiers::render_topbar_modifiers_for(ui, step >= 1 || crate::topbar_modifiers::is_compact(ui.ctx()));\n"
             "    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
         )
         if tb_target in tb_text and "render_topbar_modifiers_for" not in tb_text:

@@ -394,10 +394,26 @@ pub fn update_tight_measured(
         .data(|d| d.get_temp::<f32>(w_key))
         .unwrap_or_else(|| measured_left_w.unwrap_or(0.0));
     let mod_full = modifier_bar_width_full();
-    let tight = mod_full > 0.0 && left_w > 0.0 && (left_w + right_reserved_w + mod_full + 12.0 > bar_width);
+    // Hysteresis: enter tight when the full bar overflows, leave only with slack to
+    // spare. Without it the form flips frame-to-frame near the threshold (the left
+    // width is measured from a layout the buttons themselves just changed), making
+    // the buttons disappear/reappear while resizing.
+    let needed = left_w + right_reserved_w + mod_full + 12.0;
     let key = egui::Id::new(("topbar_mod_tight", id));
-    let prev = ctx.data(|d| d.get_temp::<bool>(key));
-    if prev != Some(tight) {
+    let prev = ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    let tight = if prev {
+        needed > bar_width - 32.0
+    } else {
+        needed > bar_width
+    };
+    if mod_full <= 0.0 || left_w <= 0.0 {
+        let key0 = egui::Id::new(("topbar_mod_tight", id));
+        if ctx.data(|d| d.get_temp::<bool>(key0)) != Some(false) {
+            ctx.data_mut(|d| d.insert_temp(key0, false));
+        }
+        return false;
+    }
+    if prev != tight {
         ctx.data_mut(|d| d.insert_temp(key, tight));
         ctx.request_repaint();
     }
