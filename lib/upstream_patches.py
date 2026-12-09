@@ -278,8 +278,9 @@ if app == "photocraft":
         "crates/ui-egui/src/canvas/tools/mod.rs",
         '    after_run(app, &mut tools, host, &response);\n',
         '    if response.gesture.is_some() {\n'
-        '        let g = match response.gesture { Some(GesturePhase::Begin) => 1, Some(GesturePhase::Update) => 2, Some(GesturePhase::Commit) => 3, Some(GesturePhase::Cancel) => 4, None => 0 };\n'
-        '        log::info!("TYPEAFTER host=({},{:?}) pass_id={:?} canvas_id={:?} g={} in_pass={} in_canvas={}", host.idx, host.window, out.id, host.canvas_id(), g, ToolHost::in_gesture(&ctx, out.id), ToolHost::in_gesture(&ctx, host.canvas_id()));\n'
+        '        let active = app.session.active_index();\n'
+        '        let primary_id = active.map(|idx| CanvasHost::primary(app, idx).canvas_id());\n'
+        '        log::info!("TYPEAFTER host=({},{:?}) pass_id={:?} canvas_id={:?} active={:?} primary_id={:?} g={:?} in_pass={} in_canvas={}", host.idx, host.window, out.id, host.canvas_id(), active, primary_id, response.gesture, ToolHost::in_gesture(&ctx, out.id), ToolHost::in_gesture(&ctx, host.canvas_id()));\n'
         '    }\n'
         '    after_run(app, &mut tools, host, &response);\n',
     ):
