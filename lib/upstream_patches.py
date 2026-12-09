@@ -276,19 +276,14 @@ if app == "photocraft":
         fixed.append("crates/ui-egui/src/tools/type_tool/pointer.rs (diag drain)")
     if fix(
         "crates/ui-egui/src/canvas/tools/mod.rs",
-        'pub(crate) fn run(app: &mut PhotocraftApp, ui: &egui::Ui, host: CanvasHost, out: &ToolPass, shown: BodyShown) -> ToolHostResponse {\n'
-        '    let ctx = ui.ctx().clone();\n'
-        '    let primary = host.is_primary(app);\n',
-        'pub(crate) fn run(app: &mut PhotocraftApp, ui: &egui::Ui, host: CanvasHost, out: &ToolPass, shown: BodyShown) -> ToolHostResponse {\n'
-        '    let ctx = ui.ctx().clone();\n'
-        '    let primary = host.is_primary(app);\n'
-        '    let press = out.press.phase.is_press();\n'
-        '    let release = matches!(out.press.phase, craft::behavior::PressPhase::Release { .. });\n'
-        '    if press || release {\n'
-        '        log::info!("TYPERUN host=({},{:?}) primary={} press={} release={}", host.idx, host.window, primary, press, release);\n'
-        '    }\n',
+        '    after_run(app, &mut tools, host, &response);\n',
+        '    if response.gesture.is_some() {\n'
+        '        let g = match response.gesture { Some(GesturePhase::Begin) => 1, Some(GesturePhase::Update) => 2, Some(GesturePhase::Commit) => 3, Some(GesturePhase::Cancel) => 4, None => 0 };\n'
+        '        log::info!("TYPEAFTER host=({},{:?}) pass_id={:?} canvas_id={:?} g={} in_pass={} in_canvas={}", host.idx, host.window, out.id, host.canvas_id(), g, ToolHost::in_gesture(&ctx, out.id), ToolHost::in_gesture(&ctx, host.canvas_id()));\n'
+        '    }\n'
+        '    after_run(app, &mut tools, host, &response);\n',
     ):
-        fixed.append("crates/ui-egui/src/canvas/tools/mod.rs (diag run)")
+        fixed.append("crates/ui-egui/src/canvas/tools/mod.rs (diag after_run)")
     if fix(
         "crates/ui-egui/src/tools/type_tool/pointer.rs",
         '    app.session.type_tool_working_layer = true;\n'
