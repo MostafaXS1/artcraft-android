@@ -355,6 +355,7 @@ fn android_main(android_app: AndroidApp) {
     // Publish Activity and VM for egui-winit bridges
     #[cfg(target_os = "android")]
     {
+        // Full-matrix verification: DiagramCraft on the registry egui 0.38 stack.
         // eframe 0.38 receives the Android app via NativeOptions; the builder-vendor
         // egui_winit::android_activity setters do not exist in the registry stack.
     }
