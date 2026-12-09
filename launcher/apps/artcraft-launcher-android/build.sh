@@ -101,7 +101,21 @@ fi
 export APP_VERSION="${VERSION}"
 export RELEASE_BUILD="${RELEASE_BUILD}"
 
-./gradlew assembleRelease --no-daemon
+# Transient plugin-repository/network failures (Maven Central 429s, plugin portal
+# hiccups) fail the whole Gradle build on the first attempt; retry like lib/packaging.sh.
+gradle_attempt=1
+while :; do
+    if ./gradlew assembleRelease --no-daemon; then
+        break
+    fi
+    if [[ $gradle_attempt -ge 3 ]]; then
+        echo "error: Gradle assembleRelease failed after $gradle_attempt attempts" >&2
+        exit 1
+    fi
+    echo "Gradle assembleRelease failed (attempt $gradle_attempt/3); retrying in 15s..." >&2
+    sleep 15
+    gradle_attempt=$((gradle_attempt + 1))
+done
 
 # ---- 3. Copy APK to target/android -----------------------------------------
 
