@@ -158,6 +158,7 @@ impl Painter {
         }
     }
 
+    // Full-matrix verification with the ported transparency API.
     /// Sets whether the surface of `viewport_id` has a transparent backbuffer; `None` takes the
     /// painter's own setting (the `support_transparent_backbuffer` given to [`Self::new`]).
     ///
