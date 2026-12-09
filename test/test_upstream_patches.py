@@ -980,5 +980,88 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(models.read_text(), changed)
             self.assertEqual(engine_toml.read_text(), engine_toml_text)
 
+    def test_effectcraft_plugin_library_download_without_curl_patch(self):
+        """EffectCraft downloads plug-ins in-process on Android, keeping the host allowlist checks."""
+        library_curl = (
+            '            let out = std::process::Command::new("curl")\n'
+            '                .args([\n'
+            '                    "-q",\n'
+            '                    "--globoff",\n'
+            '                    "-fsSL",\n'
+            '                    "--proto",\n'
+            '                    "=https",\n'
+            '                    "--proto-redir",\n'
+            '                    "=https",\n'
+            '                    "--max-redirs",\n'
+            '                    "5",\n'
+            '                    "-w",\n'
+            '                    "%{url_effective}",\n'
+            '                    "--retry",\n'
+            '                    "2",\n'
+            '                    "--connect-timeout",\n'
+            '                    "20",\n'
+            '                    "--max-time",\n'
+            '                    "900",\n'
+            '                ])\n'
+            '                .args(["--max-filesize", &max.to_string(), "-o"])\n'
+            '                .arg(&tmp)\n'
+            '                .arg(url)\n'
+            '                .output()\n'
+            '                .map_err(|e| format!("downloading needs curl ({e})"))?;\n'
+            "            // The size is checked before reading: `--max-filesize` can't stop a stream of unknown length.\n"
+            '            let too_big = std::fs::metadata(&tmp).is_ok_and(|m| m.len() > max);\n'
+            '            let bytes = if too_big {\n'
+            '                Err(format!("the download is larger than {} MB", max >> 20))\n'
+            '            } else if out.status.success() {\n'
+            '                // Redirects are followed, so check where the download ended up.\n'
+            '                let end = String::from_utf8_lossy(&out.stdout).trim().to_string();\n'
+            '                match source(&end, None) {\n'
+            '                    Ok(Source::Https(_)) => std::fs::read(&tmp).map_err(|e| format!("cannot read the download: {e}")),\n'
+            '                    _ => Err(format!("`{url}` redirected to `{end}`, which isn\'t on GitHub")),\n'
+            '                }\n'
+            '            } else {\n'
+            '                Err(format!("download failed: {}", String::from_utf8_lossy(&out.stderr).trim()))\n'
+            '            };\n'
+        )
+        library_text = (
+            'fn fetch(url: &str, tmp: &Path, max: u64) -> Result<Vec<u8>, String> {\n'
+            + library_curl
+            + '            let _ = std::fs::remove_file(&tmp);\n'
+            + '}\n'
+        )
+        engine_toml_text = (
+            '[target.\'cfg(not(target_arch = "wasm32"))\'.dependencies]\n'
+            'effectcraft-sam2 = { workspace = true }\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            library = tmp_src / "crates" / "engine" / "src" / "system" / "library.rs"
+            engine_toml = tmp_src / "crates" / "engine" / "Cargo.toml"
+            library.parent.mkdir(parents=True, exist_ok=True)
+            library.write_text(library_text)
+            engine_toml.write_text(engine_toml_text)
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("download plug-ins without curl on Android", res.stdout)
+            txt = library.read_text()
+            # Android fetches with ureq (https-only, capped reads); desktop keeps curl, cfg-gated.
+            self.assertIn("download plug-ins with ureq (rustls) instead.", txt)
+            self.assertIn(".https_only(true)", txt)
+            self.assertIn(".max_redirects(5)", txt)
+            self.assertIn(".timeout_global(Some(std::time::Duration::from_secs(900)))", txt)
+            self.assertIn("fetch(&agent, url, &tmp, max + 1)", txt)
+            self.assertIn("resp.uri().to_string()", txt)
+            self.assertIn("Ok(Source::Https(_)) => std::fs::read(&tmp).map_err(|e| format!(\"cannot read the download: {e}\")),", txt)
+            self.assertEqual(txt.count('Command::new("curl")'), 1)
+            self.assertIn('#[cfg(not(target_os = "android"))]\n        let bytes = {\n                let out = std::process::Command::new("curl")\n', txt)
+            # The Android ureq dependency table is added even when models.rs is absent.
+            self.assertIn("[target.'cfg(target_os = \"android\")'.dependencies.ureq]", engine_toml.read_text())
+            # Idempotent on re-run.
+            res2 = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertEqual(res2.stdout.strip(), "")
+            self.assertEqual(library.read_text(), txt)
+
 if __name__ == "__main__":
     unittest.main()
