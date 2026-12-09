@@ -269,15 +269,15 @@ pub fn start_mcp_service(app_name: String, app_version: String, ready: Ready) ->
     let host: IpAddr = std::env::var("MCP_BIND_HOST")
         .ok()
         .and_then(|h| h.parse().ok())
-        .unwrap_or_else(|| IpAddr::from([0, 0, 0, 0]));
+        .unwrap_or_else(|| IpAddr::from([127, 0, 0, 1]));
     let addr = SocketAddr::new(host, 27880);
     let token = match std::env::var("MCP_TOKEN") {
         Ok(t) if !t.trim().is_empty() => t,
-        _ => "artcraft".to_string(),
+        _ => new_token()?,
     };
     match Endpoint::start(addr, token.clone(), make.clone(), ready.clone()) {
         Ok(ep) => {
-            log::info!("MCP server listening on {}:{} with token: {}", addr.ip(), ep.port(), token);
+            log::info!("MCP server listening on {}:{}", addr.ip(), ep.port());
             Some(ep)
         }
         Err(e) => {
@@ -285,7 +285,7 @@ pub fn start_mcp_service(app_name: String, app_version: String, ready: Ready) ->
             let fallback_addr = SocketAddr::new(host, 0);
             match Endpoint::start(fallback_addr, token.clone(), make, ready) {
                 Ok(ep) => {
-                    log::info!("MCP server listening on {}:{} with token: {}", fallback_addr.ip(), ep.port(), token);
+                    log::info!("MCP server listening on {}:{}", fallback_addr.ip(), ep.port());
                     Some(ep)
                 }
                 Err(err) => {
@@ -481,10 +481,7 @@ fn read_request(reader: &mut impl BufRead, shared: &Shared) -> Result<Request, R
     }
     if request.method != "OPTIONS" && request.method != "GET" {
         let bearer = request.header("authorization").and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")));
-        let is_valid = bearer.is_some_and(|b| {
-            let b = b.trim();
-            same(b, &shared.token) || same(b, "artcraft")
-        });
+        let is_valid = !shared.token.is_empty() && bearer.is_some_and(|b| same(b.trim(), &shared.token));
         if !is_valid {
             shared.activity.lock().unwrap_or_else(PoisonError::into_inner).refused += 1;
             let mut reply = Reply::error(401, "a valid access token is needed: copy the command from the app's Settings › MCP server again");
@@ -655,10 +652,6 @@ fn start_session(shared: &Shared) -> Option<Session> {
 
 fn write_reply(w: &mut impl Write, reply: &Reply) -> std::io::Result<()> {
     let mut head = format!("HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n", reply.status, reason(reply.status), reply.body.len());
-    head.push_str("Access-Control-Allow-Origin: *\r\n");
-    head.push_str("Access-Control-Allow-Methods: POST, GET, DELETE, OPTIONS\r\n");
-    head.push_str("Access-Control-Allow-Headers: Authorization, Content-Type, Mcp-Session-Id\r\n");
-    head.push_str("Access-Control-Expose-Headers: Mcp-Session-Id\r\n");
     if !reply.body.is_empty() {
         head.push_str("Content-Type: application/json\r\n");
     }
