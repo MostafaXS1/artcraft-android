@@ -1735,7 +1735,7 @@ impl eframe::App for AndroidShell {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         mobile_text_bar::process_raw_input(ctx, raw);
-        touch_gestures::process_raw_input(ctx, raw);
+        touch_gestures::process_taps_only(ctx, raw); // native pinch/pan via winit PanGesture; builder layer only adds tap undo/redo
         self.probe.observe(raw);
         self.refresh_fullscreen(raw);
         apply_android_modifiers(&mut self.modifiers, raw);

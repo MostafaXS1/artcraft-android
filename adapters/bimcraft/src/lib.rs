@@ -297,7 +297,7 @@ impl eframe::App for BIMCraftAndroidApp {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         mobile_text_bar::process_raw_input(ctx, raw_input);
-        touch_gestures::process_raw_input(ctx, raw_input);
+        touch_gestures::process_taps_only(ctx, raw_input); // native pinch/pan via winit PanGesture; builder layer only adds tap undo/redo
         ensure_screen_rect(&self.app, ctx, raw_input);
         apply_android_modifiers(&mut self.modifiers, raw_input);
         self.inner.raw_input_hook(ctx, raw_input);
