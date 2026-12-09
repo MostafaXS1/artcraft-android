@@ -355,8 +355,8 @@ fn android_main(android_app: AndroidApp) {
     // Publish Activity and VM for egui-winit bridges
     #[cfg(target_os = "android")]
     {
-        egui_winit::android_activity::set_activity(android_app.activity_as_ptr());
-        egui_winit::android_activity::set_vm(android_app.vm_as_ptr());
+        // eframe 0.38 receives the Android app via NativeOptions; the builder-vendor
+        // egui_winit::android_activity setters do not exist in the registry stack.
     }
 
     let bridge = saf::Bridge::new(&android_app);
