@@ -483,35 +483,37 @@ pub fn render_topbar_modifiers_for(ui: &mut Ui, compact: bool) {
     let mask = enabled_mask();
     let rtl = ui.layout().prefer_right_to_left();
 
-    if compact {
-        ui.spacing_mut().item_spacing.x = 3.0;
-        ui.spacing_mut().button_padding = vec2(0.0, 0.0);
-        ui.add_space(2.0);
-    } else {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.spacing_mut().button_padding = vec2(6.0, 3.0);
-        ui.add_space(4.0);
-    }
+    ui.horizontal_centered(|ui| {
+        if compact {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.spacing_mut().button_padding = vec2(0.0, 0.0);
+            ui.add_space(2.0);
+        } else {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().button_padding = vec2(6.0, 3.0);
+            ui.add_space(4.0);
+        }
 
-    if rtl {
-        for spec in BUTTONS.iter().rev() {
-            if (mask & spec.bit) != 0 {
-                render_spec_button(ui, spec, compact);
+        if rtl {
+            for spec in BUTTONS.iter().rev() {
+                if (mask & spec.bit) != 0 {
+                    render_spec_button(ui, spec, compact);
+                }
+            }
+        } else {
+            for spec in &BUTTONS {
+                if (mask & spec.bit) != 0 {
+                    render_spec_button(ui, spec, compact);
+                }
             }
         }
-    } else {
-        for spec in &BUTTONS {
-            if (mask & spec.bit) != 0 {
-                render_spec_button(ui, spec, compact);
-            }
-        }
-    }
 
-    if compact {
-        ui.add_space(2.0);
-    } else {
-        ui.add_space(4.0);
-    }
+        if compact {
+            ui.add_space(2.0);
+        } else {
+            ui.add_space(4.0);
+        }
+    });
 }
 
 /// Renders enabled topbar buttons inline, auto-detecting compact mode from available width.
@@ -666,17 +668,7 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
         (base_bg, base_fg, base_stroke)
     };
 
-    let text = WidgetText::from(label).color(fg_color);
-    let mut btn = egui::Button::new(text)
-        .fill(bg_fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(4))
-        .frame(compact || highlight_t > 0.0);
-    if compact {
-        btn = btn.min_size(vec2(24.0, 24.0));
-    }
-
-    let resp = ui.add(btn);
+    let resp = paint_topbar_button(ui, label, bg_fill, fg_color, stroke, compact);
     let down_now = resp.is_pointer_button_down_on();
     let clicked_now = resp.clicked();
     let next_flash_until = if clicked_now {
@@ -698,37 +690,46 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
     resp
 }
 
+fn paint_topbar_button(
+    ui: &mut Ui,
+    label: &str,
+    bg_fill: Color32,
+    fg_color: Color32,
+    stroke: Stroke,
+    compact: bool,
+) -> Response {
+    let font_id = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id.clone(), fg_color);
+    let pad = if compact { vec2(5.0, 3.0) } else { vec2(8.0, 4.0) };
+    let min_size = if compact { vec2(26.0, 24.0) } else { vec2(32.0, 24.0) };
+    let size = (galley.size() + pad * 2.0).max(min_size);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let radius = CornerRadius::same(4);
+        ui.painter().rect_filled(rect, radius, bg_fill);
+        if stroke != Stroke::NONE {
+            ui.painter().rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+        }
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font_id, fg_color);
+    }
+    resp
+}
+
 fn render_toggle_button(ui: &mut Ui, label: &str, state: &AtomicBool, compact: bool) -> Response {
     let active = state.load(Ordering::Relaxed);
     let visuals = ui.visuals().clone();
 
     let (bg_fill, fg_color, stroke) = if active {
-        (visuals.selection.bg_fill, Color32::WHITE, Stroke::NONE)
-    } else if compact {
-        (
-            visuals.widgets.inactive.weak_bg_fill,
-            visuals.widgets.inactive.fg_stroke.color,
-            Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color),
-        )
+        (Color32::from_rgb(56, 132, 244), Color32::WHITE, Stroke::NONE)
     } else {
         (
-            Color32::TRANSPARENT,
-            visuals.widgets.inactive.fg_stroke.color,
-            Stroke::NONE,
+            Color32::from_rgba_unmultiplied(128, 128, 128, 28),
+            visuals.text_color(),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(160, 160, 160, 100)),
         )
     };
 
-    let text = WidgetText::from(label).color(fg_color);
-    let mut btn = egui::Button::new(text)
-        .fill(bg_fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(4))
-        .frame(active || compact);
-    if compact {
-        btn = btn.min_size(vec2(24.0, 24.0));
-    }
-
-    let resp = ui.add(btn);
+    let resp = paint_topbar_button(ui, label, bg_fill, fg_color, stroke, compact);
     if resp.clicked() {
         let new_state = !active;
         state.store(new_state, Ordering::Relaxed);

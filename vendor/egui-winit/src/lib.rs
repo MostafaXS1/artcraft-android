@@ -110,7 +110,7 @@ struct HoldToRightClick {
 
 impl HoldToRightClick {
     const HOLD_DURATION_MS: u64 = 500;
-    const SLOP_PX: f64 = 40.0; // allowable movement in physical pixels
+    const SLOP_PX: f64 = 64.0; // allowable movement in physical pixels
 
     fn new(
         touch_id: u64,
@@ -1159,7 +1159,10 @@ impl State {
                 if self.hold_may_fire(&hold) {
                     self.fire_hold_to_right_click();
                 } else {
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    let remaining = HoldToRightClick::HOLD_DURATION_MS
+                        .saturating_sub(hold.start_time.elapsed().as_millis() as u64)
+                        .max(16);
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(remaining));
                 }
             }
         }
@@ -1308,7 +1311,7 @@ impl State {
                             touch.location,
                             true,
                         ));
-                        self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                        self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(HoldToRightClick::HOLD_DURATION_MS));
                     } else {
                         // A single finger does not press the pointer straight away. The press
                         // waits until the gesture is known to be a drag (the finger moved) or a
@@ -1330,7 +1333,7 @@ impl State {
                             false,
                         ));
                         self.on_cursor_moved(window, touch.location);
-                        self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                        self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(HoldToRightClick::HOLD_DURATION_MS));
                     }
                 }
                 winit::event::TouchPhase::Moved => {

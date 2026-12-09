@@ -422,11 +422,13 @@ class TestAdapters(unittest.TestCase):
             checkout = base / "git" / "checkouts" / "craft-libs-abc" / "rev1"
             popup_rs = checkout / "crates" / "ui-widgets" / "src" / "menu" / "popup.rs"
             scroll_rs = checkout / "crates" / "ui-contract" / "src" / "contract" / "body" / "scroll.rs"
+            hooks_rs = checkout / "crates" / "ui-contract" / "src" / "contract" / "items" / "hooks.rs"
             targets_rs = checkout / "crates" / "ui-panels" / "src" / "docking" / "targets.rs"
             divider_rs = checkout / "crates" / "ui-panels" / "src" / "docking" / "divider.rs"
             tool_host_rs = checkout / "crates" / "ui-canvas" / "src" / "canvas" / "tool_host.rs"
             popup_rs.parent.mkdir(parents=True)
             scroll_rs.parent.mkdir(parents=True)
+            hooks_rs.parent.mkdir(parents=True)
             targets_rs.parent.mkdir(parents=True)
             tool_host_rs.parent.mkdir(parents=True)
             popup_rs.write_text("let p = ContainerProps::new().scroll(Scroll::vertical().strips());\n")
@@ -435,9 +437,17 @@ class TestAdapters(unittest.TestCase):
                 "            offset.y = range.start;\n"
                 "        }\n"
             )
+            hooks_rs.write_text(
+                "    if let Some(range) = core.scroll_moved(SCROLL) {\n"
+                "        offset = range.start;\n"
+                "    }\n"
+            )
             targets_rs.write_text("            reach: size.hit.target,\n")
             divider_rs.write_text("        divider.bar = divider.bar.intersect(rect);\n")
             tool_host_rs.write_text(
+                "        if let Some(at) = press.context {\n"
+                "            self.response.context = Some(ContextRequest { at, mods: press.mods, momentary: self.momentary, source: ContextSource::Pointer });\n"
+                "        }\n"
                 "            PressPhase::Down { start, .. } => {\n"
                 "                self.state.spent = false;\n"
                 "                self.begin(press_pointer(start, start.origin, start.time, press, self.kind));\n"
@@ -446,14 +456,34 @@ class TestAdapters(unittest.TestCase):
                 "            PressPhase::Held { start, .. } => {\n"
                 "                self.every_move(start, press);\n"
                 "            }\n"
+                "            PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. } => {\n"
             )
             cargo_patches.patch_craft_libs(cargo_home=base)
             self.assertIn(".scroll(Scroll::vertical())", popup_rs.read_text())
             self.assertNotIn(".strips()", popup_rs.read_text())
-            self.assertIn("props.surface == Some(SurfaceKind::Popup)", scroll_rs.read_text())
+            self.assertIn("craft_touch_scroll", scroll_rs.read_text())
+            self.assertIn("craft_touch_scroll", hooks_rs.read_text())
             self.assertIn("reach: size.hit.target.max(24.0),", targets_rs.read_text())
             self.assertNotIn("divider.bar.intersect(rect)", divider_rs.read_text())
-            self.assertIn("self.response.context = Some(ContextRequest", tool_host_rs.read_text())
+            self.assertIn("PressPhase::DragStart", tool_host_rs.read_text())
+    def test_photocraft_starts_gpu_compositor_and_checks_rw_permissions(self):
+        """Ensure PhotoCraft starts the GPU compositor asynchronously and checks both R/W storage permissions."""
+        lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
+        set_idx = lib_rs.find("app.set_wgpu(rs);")
+        self.assertNotEqual(set_idx, -1, "adapters/photocraft/src/lib.rs must call app.set_wgpu(rs)")
+        start_idx = lib_rs.find("app.start_compositor(&cc.egui_ctx);", set_idx)
+        self.assertNotEqual(
+            start_idx,
+            -1,
+            "adapters/photocraft/src/lib.rs must call app.start_compositor(&cc.egui_ctx) after app.set_wgpu(rs)",
+        )
+
+        activity_java = (
+            ROOT / "adapters" / "photocraft" / "java" / "com" / "artcraft" / "photocraft" / "PhotoCraftActivity.java"
+        ).read_text()
+        self.assertIn("boolean hasRead = checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)", activity_java)
+        self.assertIn("boolean hasWrite = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)", activity_java)
+        self.assertIn("if (hasRead && hasWrite) return;", activity_java)
 
 if __name__ == "__main__":
     unittest.main()
