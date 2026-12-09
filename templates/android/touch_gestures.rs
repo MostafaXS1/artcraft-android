@@ -25,6 +25,7 @@ struct GestureState {
     moved: bool,
     was_multi: bool,
     prev_midpoint: Option<Pos2>,
+    primary_down_sent: bool,
 }
 
 static STATE: Mutex<Option<GestureState>> = Mutex::new(None);
@@ -150,8 +151,30 @@ pub fn process_raw_input(ctx: &egui::Context, raw: &mut egui::RawInput) {
     let is_multi_touch = state.fingers.len() >= 2 || state.was_multi;
     if is_multi_touch {
         raw.events.retain(|event| !matches!(event, Event::PointerButton { .. }));
+        if state.primary_down_sent {
+            if let Some(pos) = state.prev_midpoint.or_else(|| state.fingers.values().next().map(|f| f.last_pos)) {
+                raw.events.push(Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            state.primary_down_sent = false;
+        }
         if let Some(mid) = state.prev_midpoint {
             raw.events.push(Event::PointerMoved(mid));
+        }
+    } else {
+        for event in &raw.events {
+            if let Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                pressed,
+                ..
+            } = event
+            {
+                state.primary_down_sent = *pressed;
+            }
         }
     }
 
@@ -222,5 +245,87 @@ pub fn process_raw_input(ctx: &egui::Context, raw: &mut egui::RawInput) {
             }
             _ => {}
         }
+    }
+}
+
+/// Lightweight gesture hook for `craft-libs` apps (e.g. PhotoCraft) that already handle
+/// native 2-finger pinch/pan/zoom/rotate via `multi_touch` but still want 2-finger tap Undo
+/// and 3-finger tap Redo without injecting `MouseWheel` or `PointerButton` events.
+pub fn process_taps_only(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    #[derive(Default)]
+    struct TapState {
+        down: std::collections::HashMap<egui::TouchId, Pos2>,
+        max_fingers: usize,
+        start_time: Option<Instant>,
+        moved_too_far: bool,
+    }
+    static TAP_STATE: OnceLock<Mutex<TapState>> = OnceLock::new();
+    let mut state = TAP_STATE.get_or_init(|| Mutex::new(TapState::default())).lock().unwrap();
+    let mut pending_tap: usize = 0;
+
+    for event in &raw.events {
+        if let Event::Touch { id, phase, pos, .. } = *event {
+            match phase {
+                egui::TouchPhase::Start => {
+                    if state.down.is_empty() {
+                        state.max_fingers = 0;
+                        state.start_time = Some(Instant::now());
+                        state.moved_too_far = false;
+                    }
+                    state.down.insert(id, pos);
+                    state.max_fingers = state.max_fingers.max(state.down.len());
+                }
+                egui::TouchPhase::Move => {
+                    if let Some(&start_pos) = state.down.get(&id) {
+                        if start_pos.distance(pos) > 15.0 {
+                            state.moved_too_far = true;
+                        }
+                    }
+                }
+                egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                    state.down.remove(&id);
+                    if phase == egui::TouchPhase::Cancel {
+                        state.moved_too_far = true;
+                    }
+                    if state.down.is_empty() {
+                        if let Some(t0) = state.start_time.take() {
+                            if !state.moved_too_far
+                                && t0.elapsed() <= Duration::from_millis(280)
+                                && (state.max_fingers == 2 || state.max_fingers == 3)
+                            {
+                                pending_tap = state.max_fingers;
+                            }
+                        }
+                        state.max_fingers = 0;
+                        state.moved_too_far = false;
+                    }
+                }
+            }
+        }
+    }
+
+    if pending_tap == 2 || pending_tap == 3 {
+        let mods = Modifiers {
+            alt: false,
+            ctrl: true,
+            shift: pending_tap == 3,
+            mac_cmd: false,
+            command: true,
+        };
+        raw.events.push(Event::Key {
+            key: Key::Z,
+            physical_key: Some(Key::Z),
+            pressed: true,
+            repeat: false,
+            modifiers: mods,
+        });
+        raw.events.push(Event::Key {
+            key: Key::Z,
+            physical_key: Some(Key::Z),
+            pressed: false,
+            repeat: false,
+            modifiers: mods,
+        });
+        ctx.request_repaint();
     }
 }

@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/designcraft",
   "branch": "main",
-  "head": "4a5e9218db501dd73e190808c2d6a20947680612",
-  "head_date": "2026-12-06T16:08:59Z",
-  "commits": 6515,
-  "unattributed_commits": 186,
+  "head": "7c24d9ee3d40d0087d606b9fe04f8401c0561eda",
+  "head_date": "2026-12-07T13:53:22Z",
+  "commits": 6551,
+  "unattributed_commits": 198,
   "contributors": [
     {
       "login": "aiongg",
@@ -77,13 +77,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 17,
-      "commits": 198,
+      "commits": 205,
       "lines_added": 9349,
       "lines_deleted": 1216,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-20T08:57:09Z",
-      "last_commit": "2026-12-06T07:30:54Z"
+      "last_commit": "2026-12-07T13:53:22Z"
     },
     {
       "login": "skylartaylor",
@@ -115,23 +115,23 @@
       "login": "seanth",
       "people_entry": false,
       "github_name": null,
-      "prs": 17,
-      "commits": 103,
+      "prs": 19,
+      "commits": 107,
       "lines_added": 3949,
       "lines_deleted": 606,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T18:45:56Z",
-      "last_commit": "2026-12-04T05:11:22Z"
+      "last_commit": "2026-12-06T22:41:51Z"
     },
     {
       "login": "Silvertree2010",
       "people_entry": false,
       "github_name": null,
-      "prs": 92,
-      "commits": 95,
-      "lines_added": 3781,
-      "lines_deleted": 585,
+      "prs": 93,
+      "commits": 96,
+      "lines_added": 3819,
+      "lines_deleted": 593,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-14T19:17:09Z",
@@ -167,14 +167,14 @@
       "login": "AlPaka1234",
       "people_entry": true,
       "github_name": null,
-      "prs": 26,
-      "commits": 65,
-      "lines_added": 11763,
-      "lines_deleted": 1434,
+      "prs": 28,
+      "commits": 67,
+      "lines_added": 11978,
+      "lines_deleted": 1478,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-13T19:33:05Z",
-      "last_commit": "2026-12-06T16:08:59Z"
+      "last_commit": "2026-12-07T12:52:54Z"
     },
     {
       "login": "macrobi",
@@ -333,6 +333,19 @@
       "last_commit": "2026-11-04T01:58:37Z"
     },
     {
+      "login": "ZIDAN44",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 16,
+      "commits": 24,
+      "lines_added": 1122,
+      "lines_deleted": 113,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-30T15:36:32Z",
+      "last_commit": "2026-12-05T15:01:54Z"
+    },
+    {
       "login": "CameronGilroy",
       "people_entry": false,
       "github_name": null,
@@ -344,19 +357,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-05T06:15:59Z",
       "last_commit": "2026-10-07T10:22:06Z"
-    },
-    {
-      "login": "ZIDAN44",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 15,
-      "commits": 23,
-      "lines_added": 1100,
-      "lines_deleted": 99,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-30T15:36:32Z",
-      "last_commit": "2026-12-04T15:19:51Z"
     },
     {
       "login": "Zaxaerith",
@@ -658,6 +658,19 @@
       "last_commit": "2026-11-12T10:27:55Z"
     },
     {
+      "login": "tareq-halaby",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 2,
+      "commits": 9,
+      "lines_added": 142,
+      "lines_deleted": 41,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-30T11:00:47Z",
+      "last_commit": "2026-12-04T08:17:15Z"
+    },
+    {
       "login": "TrevorBrown-dev",
       "people_entry": false,
       "github_name": null,
@@ -775,19 +788,6 @@
       "last_commit": "2026-11-13T16:54:42Z"
     },
     {
-      "login": "tareq-halaby",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 1,
-      "commits": 6,
-      "lines_added": 131,
-      "lines_deleted": 29,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-30T11:00:47Z",
-      "last_commit": "2026-10-30T13:31:53Z"
-    },
-    {
       "login": "Terra854",
       "people_entry": false,
       "github_name": null,
@@ -799,6 +799,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-12-01T13:45:53Z",
       "last_commit": "2026-12-01T22:32:02Z"
+    },
+    {
+      "login": "Ap3pp3rs94",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 5,
+      "lines_added": 148,
+      "lines_deleted": 19,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-25T06:53:54Z",
+      "last_commit": "2026-11-25T17:04:29Z"
     },
     {
       "login": "kubuntugamer",
@@ -1269,6 +1282,19 @@
       "last_commit": "2026-10-06T20:13:06Z"
     },
     {
+      "login": "Huyvux12",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 2,
+      "commits": 2,
+      "lines_added": 301,
+      "lines_deleted": 11,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-05T04:13:27Z",
+      "last_commit": "2026-12-05T15:28:33Z"
+    },
+    {
       "login": "kler",
       "people_entry": false,
       "github_name": null,
@@ -1670,19 +1696,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-29T01:07:42Z",
       "last_commit": "2026-10-29T01:07:42Z"
-    },
-    {
-      "login": "Huyvux12",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 1,
-      "commits": 1,
-      "lines_added": 295,
-      "lines_deleted": 10,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-12-05T04:13:27Z",
-      "last_commit": "2026-12-05T04:13:27Z"
     },
     {
       "login": "hvfrancesco",
@@ -2138,9 +2151,9 @@
       "company": "Anthropic",
       "model": "Claude",
       "version": "",
-      "commits": 85,
-      "lines_added": 3703,
-      "lines_deleted": 506
+      "commits": 93,
+      "lines_added": 3940,
+      "lines_deleted": 515
     },
     {
       "id": "anthropic/claude-haiku/5.5",

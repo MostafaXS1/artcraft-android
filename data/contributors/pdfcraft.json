@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/pdfcraft",
   "branch": "main",
-  "head": "1c13cd68e97bca1b777a2c3c4c1f345999f141a5",
-  "head_date": "2026-12-06T19:22:34Z",
-  "commits": 8409,
+  "head": "a9aadfd146e2bdf661f8c63dd8c540ac97b4de32",
+  "head_date": "2026-12-07T18:25:05Z",
+  "commits": 8420,
   "unattributed_commits": 26,
   "contributors": [
     {
@@ -37,14 +37,14 @@
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 108,
-      "commits": 862,
-      "lines_added": 96075,
-      "lines_deleted": 112709,
+      "prs": 109,
+      "commits": 866,
+      "lines_added": 96079,
+      "lines_deleted": 112713,
       "binary_added": 1,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T22:25:25Z",
-      "last_commit": "2026-12-06T08:59:10Z"
+      "last_commit": "2026-12-07T15:05:04Z"
     },
     {
       "login": "echelon",
@@ -1009,6 +1009,19 @@
       "last_commit": "2026-10-11T18:36:41Z"
     },
     {
+      "login": "Terra854",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 4,
+      "commits": 10,
+      "lines_added": 1624,
+      "lines_deleted": 26,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-02T02:51:45Z",
+      "last_commit": "2026-12-07T18:25:05Z"
+    },
+    {
       "login": "ysrdevs",
       "people_entry": false,
       "github_name": null,
@@ -1917,19 +1930,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-10T12:19:45Z",
       "last_commit": "2026-10-10T21:01:08Z"
-    },
-    {
-      "login": "Terra854",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 3,
-      "commits": 4,
-      "lines_added": 1570,
-      "lines_deleted": 21,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-12-04T06:36:33Z",
-      "last_commit": "2026-12-04T15:13:04Z"
     },
     {
       "login": "zachshallbetter",
@@ -4660,6 +4660,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-12-04T06:53:23Z",
       "last_commit": "2026-12-04T06:53:23Z"
+    },
+    {
+      "login": "RickiNano",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 3,
+      "lines_deleted": 3,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-04T19:32:09Z",
+      "last_commit": "2026-12-04T19:32:09Z"
     },
     {
       "login": "roopeshor",
