@@ -339,7 +339,7 @@ Module `saf`. Shared by generated launchers and SubCraft adapter copies it inlin
 Installs system fonts from `/system/fonts`, `/product/fonts` as lowest priority in egui font families (checked each frame). Links fonts to user locations in **internal** storage: `$HOME/.fonts`, `$HOME/.local/share/fonts`, `$XDG_DATA_HOME/fonts` with minimal `fonts.conf`. Internal storage needed because external refuses symlink. Discovers user fonts from `/storage/emulated/0/Fonts`, `/sdcard/Fonts` or subdirs (needs MANAGE_EXTERNAL_STORAGE). Maintains links every few seconds, handles migration from old single-link setup. Also provides `install_font_env(app)` to set `HOME`/`XDG_DATA_HOME` to internal dir and env vars.
 
 ### `templates/android/UpdateCheck.java`
-Checks GitHub latest release vs baked `__BUILDER_VERSION__`, shows notification once per version after 5s delay. Uses `INTERNET` permission.
+Checks GitHub latest release vs baked `__BUILDER_VERSION__`, shows notification after 5s delay (once per version, unless snoozed for 3 days via "Remind me in 3 days"). Uses `INTERNET` permission.
 
 ### `templates/android/font_import.rs` (File › Add Font File… / Add Font Folder…)
 Shared UI-side module copied into each app's UI crate by `lib/font_import.sh`. It owns the pending
@@ -467,7 +467,7 @@ For apps with `recent_paths`/`open_paths` in recipes:
 
 - `UpdateCheck.java` checks GitHub releases API after 5s delay
 - Compares baked `BUILDER_VERSION` with latest release tag/version
-- Notifies once per version if newer
+- Notifies once per version if newer, unless snoozed for 3 days via "Remind me in 3 days"
 - Needs `INTERNET` permission
 
 ---

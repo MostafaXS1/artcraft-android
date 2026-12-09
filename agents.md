@@ -660,7 +660,7 @@ public class UpdateCheck {
     public static void start(Activity activity) {
         // Baked builder version: __BUILDER_VERSION__
         // Checks GitHub API after 5s delay
-        // Notifies once per version if newer
+        // Notifies once per version if newer (or again after a 3-day snooze)
     }
 }
 ```
@@ -945,7 +945,7 @@ Location: `files/media/`
 - Runs 5 seconds after launch in background thread
 - Checks `https://api.github.com/repos/MostafaXS1/artcraft-android/releases/latest`
 - Compares baked `BUILDER_VERSION` with latest release tag
-- Shows notification once per version if newer
+- Shows notification once per version if newer, unless snoozed for 3 days via "Remind me in 3 days"
 - Links to `UPDATE_PAGE_URL`
 - Fails silently (no network, rate limit, etc.)
 - Needs `INTERNET` permission
@@ -1818,7 +1818,7 @@ Compares tag name with baked BUILDER_VERSION.
 ### 45.3 Behavior
 - Runs in background thread after 5s delay
 - Silent failure on network errors
-- Notifies once per version
+- Notifies once per version, unless snoozed for 3 days via "Remind me in 3 days"
 - Links to releases page
 
 ## 46. Icon Generation Details
