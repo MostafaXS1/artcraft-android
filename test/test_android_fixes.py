@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Android platform fixes (signing, SAF, associations, export folders)."""
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -278,6 +279,40 @@ class TestSafCommitAndMirror(unittest.TestCase):
             )
             self.assertIn("fos.getChannel().truncate(0)", text, path)
             self.assertIn("fd.sync()", text, path)
+
+    @staticmethod
+    def _method(text, signature):
+        start = text.index(signature)
+        end = text.index("\n    }\n", start)
+        return text[start:end]
+
+    def test_sibling_writes_only_resolve_to_save_targets(self):
+        """A sidecar beside an opened document (RAW Develop's photo.xmp beside photo.CR2) must
+        never be committed into it; only a Save target may take a sibling write."""
+        java_files = [
+            ROOT / "templates" / "android" / "SafActivity.java",
+            ROOT / "adapters" / "photocraft" / "java" / "com" / "artcraft" / "photocraft" / "PhotoCraftActivity.java",
+        ]
+        for path in java_files:
+            text = path.read_text()
+            sibling = self._method(text, "private String uriForSibling(String path)")
+            self.assertIn("if (!all.containsKey(SAVE_TARGET_KEY + staged)) continue;", sibling, path)
+            self.assertLess(
+                sibling.index("SAVE_TARGET_KEY + staged"),
+                sibling.index("if (staged.equals(stem)) return uriText;"),
+                f"the save-target check must come before any match in {path}",
+            )
+            remember = self._method(text, "private void rememberUri(File path, Uri uri, boolean saveTarget)")
+            self.assertIn("edit.putBoolean(SAVE_TARGET_KEY + path.getAbsolutePath(), true)", remember, path)
+            self.assertIn("edit.remove(SAVE_TARGET_KEY + path.getAbsolutePath())", remember, path)
+            self.assertIn("rememberUri(path, uri, false);", self._method(text, "private void rememberUri(File path, Uri uri)"), path)
+            # Exactly one mapping is a save target: the Save picker's result.
+            self.assertEqual(text.count(", true);\n                enqueueSave(id, stage.getAbsolutePath());"), 1, path)
+            self.assertEqual(len(re.findall(r"rememberUri\([^)]*, true\)", text)), 1, path)
+        # PhotoCraft never rewrites the extension of a picked save path, so it keeps no
+        # different-extension fallback at all.
+        photocraft = self._method(java_files[1].read_text(), "private String uriForSibling(String path)")
+        self.assertNotIn("stagedStem(staged).equals(stem)", photocraft)
 
     def test_save_mirrors_have_settle_flush_and_family(self):
         rust_files = [

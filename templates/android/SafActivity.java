@@ -96,6 +96,8 @@ public final class __CLASS__ extends NativeActivity {
     private static final int REQ_FOLDER = 0x5046;
     private static final int REQ_PERMISSIONS = 0x5045;
     private static final String PREFS = "__PACKAGE___saf_uri_map";
+    /** Marks a {@code uri:} entry whose document the Save picker created (key: this prefix + staged path). */
+    private static final String SAVE_TARGET_KEY = "save:";
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
     /**
      * Font import results (File &gt; Add Font File… / Add Font Folder…). They have their own queue
@@ -1460,7 +1462,7 @@ public final class __CLASS__ extends NativeActivity {
                 Uri target = renameDocument(uri, name);
                 if (!target.equals(uri)) persistPermission(target, data);
                 File stage = newStageFile(name, target);
-                rememberUri(stage, target);
+                rememberUri(stage, target, true);
                 enqueueSave(id, stage.getAbsolutePath());
             } catch (Exception e) {
                 enqueueError(id, kind, e.toString());
@@ -1505,8 +1507,9 @@ public final class __CLASS__ extends NativeActivity {
      *
      * <p>The app may write a sibling of the staged path it was handed — GridCraft appends or
      * replaces the extension after the picker returns, so "Book" becomes "Book.xlsx". The exact
-     * path has no mapping then; fall back to the staged path in the same folder with the same
-     * stem, which is what the user actually chose.</p>
+     * path has no mapping then; fall back to the Save target in the same folder with the same
+     * stem, which is what the user actually chose. A document that was opened, not saved, is
+     * never the fallback (see {@link #uriForSibling}).</p>
      *
      * <p>0B saves are prevented by flushing the output stream and ensuring the staged file is
      * fully written before commit. The commit streams the entire file to SAF, so a partial write
@@ -1616,14 +1619,21 @@ public final class __CLASS__ extends NativeActivity {
         return parent == null ? stem : new File(parent, stem).getAbsolutePath();
     }
 
-    /** The remembered URI of a staged path whose extension the app rewrote, if there is one. */
+    /**
+     * The remembered URI of a Save target whose extension the app added or rewrote, if there is
+     * one. Only documents the Save picker created qualify: a file of another type beside a document
+     * that was opened (a sidecar, an export the app writes next to it) is never pushed into it, so
+     * an opened document is only ever written back from its own exact path.
+     */
     private String uriForSibling(String path) {
         String stem = stagedStem(path);
         String fallback = null;
         try {
-            for (Map.Entry<String, ?> entry : getSharedPreferences(PREFS, MODE_PRIVATE).getAll().entrySet()) {
+            Map<String, ?> all = getSharedPreferences(PREFS, MODE_PRIVATE).getAll();
+            for (Map.Entry<String, ?> entry : all.entrySet()) {
                 if (!entry.getKey().startsWith("uri:") || !(entry.getValue() instanceof String uriText)) continue;
                 String staged = entry.getKey().substring("uri:".length());
+                if (!all.containsKey(SAVE_TARGET_KEY + staged)) continue;
                 if (staged.equals(stem)) return uriText;
                 if (fallback == null && stagedStem(staged).equals(stem)) fallback = uriText;
             }
@@ -1767,12 +1777,25 @@ public final class __CLASS__ extends NativeActivity {
         }
     }
 
+    /** Remember the document a staged copy was opened from (see {@link #rememberUri(File, Uri, boolean)}). */
     private void rememberUri(File path, Uri uri) {
+        rememberUri(path, uri, false);
+    }
+
+    /**
+     * Map a staged path to its SAF document. {@code saveTarget} marks the document the Save picker
+     * created, the only kind {@link #uriForSibling} may resolve a sibling write to; mapping a path
+     * as opened clears the mark it may have kept from an earlier save.
+     */
+    private void rememberUri(File path, Uri uri, boolean saveTarget) {
         if (uri == null || !"content".equalsIgnoreCase(uri.getScheme())) {
             Log.w(TAG, "Refusing to remember non-content URI for path: " + path + ", uri: " + uri);
             return;
         }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString()).commit();
+        SharedPreferences.Editor edit = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString());
+        if (saveTarget) edit.putBoolean(SAVE_TARGET_KEY + path.getAbsolutePath(), true);
+        else edit.remove(SAVE_TARGET_KEY + path.getAbsolutePath());
+        edit.commit();
     }
 
     private void copyUriToFile(Uri uri, File destination) throws Exception {
