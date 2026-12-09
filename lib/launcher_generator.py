@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "90"
+GENERATOR_VERSION = "91"
 
 # A complete adapter supplied by the user wins over auto-detection. This folder is maintained
 # inside the builder, while its contents are copied into this source checkout.
@@ -4287,6 +4287,16 @@ icon = "@mipmap/ic_launcher"
     # its own "quit without saving?" prompt instead of the app disappearing. The check is the
     # desktop's own (`close_requested`), and the flag the app sets once the user answered it
     # (`quit_requested`) ends the app. Apps without either close as they are.
+    # Without a close_requested() guard the app may still field the desktop window-close
+    # path itself (craft embed CloseDecision, File > Exit dirty checks, on_exit): send a
+    # real viewport Close and let that machinery (plus quit_check/Destroyed) end the app,
+    # instead of finishing the Activity behind its back (#251).
+    close_finish_code = (
+        "        self.closing = true;\n"
+        "        finish_activity(&self.app);\n"
+        if has_close_guard
+        else "        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);\n"
+    )
     if has_close_guard:
         close_guard_code = (
             "        if !self.inner.close_requested() {\n"
@@ -5261,14 +5271,12 @@ impl AndroidShell {{
     /// app. `close_requested` is the desktop's own check — the desktop runs it when its window
     /// closes — so the app opens the same "Do you want to quit without saving unsaved changes?"
     /// prompt it shows on the desktop instead of vanishing with unsaved work.
-    fn request_close(&mut self) {{
+    fn request_close(&mut self, ctx: &egui::Context) {{
         if self.closing {{
             return;
         }}
         log::info!("Android: the app asked to close");
-{close_guard_code}        self.closing = true;
-        finish_activity(&self.app);
-    }}
+{close_guard_code}{close_finish_code}    }}
 
     /// Emit egui `Copy`/`Cut`/`Paste` events for Ctrl/Cmd+C/X/V key presses.
     ///
@@ -5329,7 +5337,7 @@ impl eframe::App for AndroidShell {{
                     // dismissed); don't ask it again straight away.
                     self.close_asked = false;
                 }} else {{
-                    self.request_close();
+                    self.request_close(ui.ctx());
                 }}
             }}
         }}

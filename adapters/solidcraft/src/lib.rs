@@ -1645,13 +1645,14 @@ impl AndroidShell {
     /// app. `close_requested` is the desktop's own check — the desktop runs it when its window
     /// closes — so the app opens the same "Do you want to quit without saving unsaved changes?"
     /// prompt it shows on the desktop instead of vanishing with unsaved work.
-    fn request_close(&mut self) {
+    fn request_close(&mut self, ctx: &egui::Context) {
         if self.closing {
             return;
         }
         log::info!("Android: the app asked to close");
-        self.closing = true;
-        finish_activity(&self.app);
+        // SolidCraft fields the desktop window-close path itself (dirty checks, on_exit):
+        // send a real viewport Close and let it decide, instead of finishing behind its back.
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
     }
 
     /// Emit egui `Copy`/`Cut`/`Paste` events for Ctrl/Cmd+C/X/V key presses.
@@ -1727,7 +1728,7 @@ impl eframe::App for AndroidShell {
                     // dismissed); don't ask it again straight away.
                     self.close_asked = false;
                 } else {
-                    self.request_close();
+                    self.request_close(ui.ctx());
                 }
             }
         }
