@@ -82,7 +82,7 @@ build_native_library() {
     cargo fetch --manifest-path "$ANDROID_DIR/Cargo.toml" || true
 
     echo "  -> patching wgpu for Adreno Vulkan swapchain support across the suite"
-    python3 "$ROOT/lib/cargo_patches.py" patch-wgpu-registry
+    python3 "$ROOT/lib/cargo_patches.py" patch-wgpu-registry "${CARGO_HOME:-}" "$APP"
 
     # craft-platform compiles its Wayland/X11 clipboard backend on every Unix target, Android
     # included, and that backend needs the Linux-only wl_clipboard_rs crate. Route Android to

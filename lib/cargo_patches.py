@@ -816,8 +816,13 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 pass
 
 
-def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
-    """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support."""
+def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) -> None:
+    """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support.
+
+    `app` gates the egui-winit 0.38 patch (step 4): RustGIS builds against upstream
+    winit (no ImeResetCompleted variant), so the patch is reversed there instead of
+    applied -- this also repairs a registry cache poisoned by an earlier app's patch.
+    """
     if cargo_home is None:
         cargo_home = Path(os.environ.get("CARGO_HOME", os.path.expanduser("~/.cargo")))
     search_dirs = [cargo_home / "registry" / "src", Path.home() / ".cargo" / "registry" / "src"]
@@ -891,13 +896,11 @@ def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
 
         # 4. Patch egui-winit 0.38 exhaustive WindowEvent matches for the builder winit's
         # ImeResetCompleted variant (added by patch-winit-ime; upstream 0.38.0 predates it).
+        # RustGIS uses upstream winit without that variant: reverse the patch there.
         for p in base.glob("**/egui-winit-0.38.0/src/lib.rs"):
             try:
                 p.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 txt = p.read_text()
-                if "ImeResetCompleted" in txt:
-                    continue
-                changed = False
                 old_tail = """                EventResponse {
                     repaint: true,
                     consumed: self.egui_ctx.egui_wants_pointer_input(),
@@ -921,11 +924,26 @@ def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
     }
 
     #[cfg(not(target_os = "windows"))]"""
+                old_desc = '        WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",\n    }\n}'
+                new_desc = '        WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",\n        WindowEvent::ImeResetCompleted { .. } => "WindowEvent::ImeResetCompleted",\n    }\n}'
+                if app == "rustgis":
+                    changed = False
+                    if new_tail in txt:
+                        txt = txt.replace(new_tail, old_tail, 1)
+                        changed = True
+                    if new_desc in txt:
+                        txt = txt.replace(new_desc, old_desc, 1)
+                        changed = True
+                    if changed:
+                        p.write_text(txt)
+                        print(f"  -> reverted egui-winit 0.38 ImeResetCompleted arms for {app} in {p.name}")
+                    continue
+                if "ImeResetCompleted" in txt:
+                    continue
+                changed = False
                 if old_tail in txt:
                     txt = txt.replace(old_tail, new_tail, 1)
                     changed = True
-                old_desc = '        WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",\n    }\n}'
-                new_desc = '        WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",\n        WindowEvent::ImeResetCompleted { .. } => "WindowEvent::ImeResetCompleted",\n    }\n}'
                 if old_desc in txt:
                     txt = txt.replace(old_desc, new_desc, 1)
                     changed = True
@@ -1047,7 +1065,10 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit("Usage: strip-winit-wayland <src_root>")
         strip_winit_wayland(Path(argv[1]))
     elif cmd == "patch-wgpu-registry":
-        patch_wgpu_registry(Path(argv[1]) if len(argv) > 1 else None)
+        patch_wgpu_registry(
+            Path(argv[1]) if len(argv) > 1 and argv[1] else None,
+            argv[2] if len(argv) > 2 else None,
+        )
     elif cmd == "patch-craft-libs":
         patch_craft_libs(Path(argv[1]) if len(argv) > 1 else None)
     elif cmd == "install-updater":
