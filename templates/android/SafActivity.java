@@ -1620,27 +1620,59 @@ public final class __CLASS__ extends NativeActivity {
     }
 
     /**
-     * The remembered URI of a Save target whose extension the app added or rewrote, if there is
-     * one. Only documents the Save picker created qualify: a file of another type beside a document
-     * that was opened (a sidecar, an export the app writes next to it) is never pushed into it, so
-     * an opened document is only ever written back from its own exact path.
+     * The SAF document a write to an unmapped staged {@code path} belongs to, or {@code null}.
+     * Only a document the Save picker created in the same folder qualifies (a Save target, see
+     * {@link #rememberUri(File, Uri, boolean)}): first one whose whole name the write extends
+     * ("Book" written as "Book.xlsx"), else the one Save target sharing its stem when the app replaced the
+     * extension (several such targets leave it unresolved). Nothing is resolved while a document that
+     * was opened shares the name in that folder: an opened document is only ever written back
+     * from its own exact path, and a file of another type beside it (PhotoCraft's RAW Develop
+     * writes {@code photo.xmp} beside an opened {@code photo.CR2}) is pushed neither into it nor
+     * into an older save of the same name. A skipped write is logged.
      */
     private String uriForSibling(String path) {
+        File target = new File(path);
+        File targetParent = target.getParentFile();
+        String targetName = target.getName();
         String stem = stagedStem(path);
-        String fallback = null;
+        String extended = null;
+        int extendedLength = -1;
+        String replaced = null;
+        int replacedCount = 0;
+        String opened = null;
         try {
             Map<String, ?> all = getSharedPreferences(PREFS, MODE_PRIVATE).getAll();
             for (Map.Entry<String, ?> entry : all.entrySet()) {
                 if (!entry.getKey().startsWith("uri:") || !(entry.getValue() instanceof String uriText)) continue;
                 String staged = entry.getKey().substring("uri:".length());
-                if (!all.containsKey(SAVE_TARGET_KEY + staged)) continue;
-                if (staged.equals(stem)) return uriText;
-                if (fallback == null && stagedStem(staged).equals(stem)) fallback = uriText;
+                File stagedFile = new File(staged);
+                File stagedParent = stagedFile.getParentFile();
+                if (targetParent == null ? stagedParent != null : !targetParent.equals(stagedParent)) continue;
+                boolean extendsName = targetName.startsWith(stagedFile.getName() + ".");
+                if (!extendsName && !stagedStem(staged).equals(stem)) continue;
+                if (!all.containsKey(SAVE_TARGET_KEY + staged)) {
+                    opened = staged;
+                } else if (extendsName) {
+                    if (stagedFile.getName().length() > extendedLength) {
+                        extended = uriText;
+                        extendedLength = stagedFile.getName().length();
+                    }
+                } else {
+                    replaced = uriText;
+                    replacedCount++;
+                }
             }
         } catch (Exception e) {
             Log.w(TAG, "Could not look up a staged document", e);
         }
-        return fallback;
+        if (extended != null && opened == null) return extended;
+        if (opened != null) {
+            Log.w(TAG, "Not writing " + path + " into a document: " + opened + " beside it was opened, not saved there");
+            return null;
+        }
+        if (replacedCount == 1) return replaced;
+        if (replacedCount > 1) Log.w(TAG, "Not writing " + path + " into a document: several saved documents share its name");
+        return null;
     }
 
     /**

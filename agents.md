@@ -613,7 +613,7 @@ pub enum PickAnswer {
 ```
 
 **SaveMirror:**
-Tracks staged save paths by ID, watches for writes, calls `commit()` to mirror to SAF URI. Scans periodically (~200ms) to detect writes. A file that appears *beside* the staged path after the pick (the app adds or replaces the extension then: GridCraft's "Book" becomes "Book.xlsx") is the app's write and is committed as well — it is adopted with an "unseen" baseline, so it is committed even when the app had already finished writing it (otherwise the document the user chose stays 0 B). A sibling that already existed when the pick happened keeps its own stamp and is never pushed into the new document. The Java side resolves a sibling only to a document the Save picker created (`save:` mark beside its `uri:` mapping): a same-stem file beside an *opened* document (PhotoCraft RAW Develop writing `photo.xmp` beside `photo.CR2`) is never committed into it, so an opened document is written back only from its exact staged path.
+Tracks staged save paths by ID, watches for writes, calls `commit()` to mirror to SAF URI. Scans periodically (~200ms) to detect writes. A file that appears *beside* the staged path after the pick (the app adds or replaces the extension then: GridCraft's "Book" becomes "Book.xlsx") is the app's write and is committed as well — it is adopted with an "unseen" baseline, so it is committed even when the app had already finished writing it (otherwise the document the user chose stays 0 B). A sibling that already existed when the pick happened keeps its own stamp and is never pushed into the new document. The Java side resolves a sibling only to a document the Save picker created (`save:` mark beside its `uri:` mapping): a same-stem file beside an *opened* document (PhotoCraft RAW Develop writing `photo.xmp` beside `photo.CR2`) is never committed into it or into an older save of the same name, so an opened document is written back only from its exact staged path. A sibling resolves only within the same folder, not at all while an opened document shares its name there, and a different-extension sibling only when exactly one Save target has that stem; a skipped write is logged (`Log.w`, "Not writing ..."). The same rule is in every adapter Activity copy.
 
 **JSON Protocol:** Results passed as JSON strings over JNI queue.
 
@@ -708,7 +708,7 @@ Needs `INTERNET` permission. Compares against `https://api.github.com/repos/Most
 
 **safCommit logic:**
 1. Look up URI by exact path in SharedPreferences
-2. If not found, try `uriForSibling()` - match by stem (handles extension changes), only against Save targets (`save:` mark set by the save branch), never against opened documents
+2. If not found, try `uriForSibling()` - match by stem (handles extension changes), only against Save targets (`save:` mark set by the save branch), in the same folder, never while an opened document shares the name (logged with `Log.w`)
 3. Open output stream to SAF URI (`"wt"` or `"w"`)
 4. Copy staged file bytes to SAF URI
 5. Return `"OK"` or error
