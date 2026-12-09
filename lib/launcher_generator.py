@@ -182,6 +182,22 @@ has_craft_framework = (
     and bool(re.search(r"\bpub\s+mod\s+framework\b", ui_root))
     and bool(re.search(r"\bpub\s+fn\s+before_input\b", ui_text))
 )
+
+wordcraft_settings = (
+    app == "wordcraft"
+    and all(
+        re.search(pattern, ui_text)
+        for pattern in (
+            r"pub fn with_host\b",
+            r"pub fn with_settings\b",
+            r"pub fn frame_input\b",
+            r"pub fn legacy_ui_json_slots\b",
+            r"pub fn lang_from_tag\b",
+            r'"WORDCRAFT_LANGUAGE"',
+        )
+    )
+)
+wordcraft_islahi_recipe = wordcraft_v20 and not wordcraft_settings
 has_ime_pass_hooks = bool(re.search(r"\bpub\s+(?:use\s+[^;]*::|fn\s+)install_ime_pass_hooks\b", ui_text))
 has_close_path = bool(re.search(r"\bpub\s+fn\s+close_path\b", ui_text))
 has_deckcraft_recovery = (
@@ -1150,6 +1166,7 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, inbox: SafInbox) -> S
     }
 }
 ''',
+        "setup": RFD_SAF_SETUP + "    let platform_services = saf_services(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state), saf_inbox.clone());\n",
         "poll": '''
 fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
     // Picker answers are consumed by the dialog's worker thread (`wait_answer_worker`), never here:
@@ -1694,7 +1711,7 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> 
     },
 }
 
-if wordcraft_v20:
+if wordcraft_islahi_recipe:
     SAF_RECIPES["wordcraft"] = {
         "activity": "WordCraftActivity",
         "imports": (
@@ -2699,7 +2716,7 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
 }
 '''
 
-if app == "wordcraft" and re.search(r"pub fn with_host\b", ui_text):
+if app == "wordcraft" and not wordcraft_islahi_recipe and re.search(r"pub fn with_host\b", ui_text):
     _wordcraft = SAF_RECIPES["wordcraft"]
     _state_end = "    mirror: saf::SaveMirror,\n}\n"
     if _wordcraft["state"].count(_state_end) != 1:
@@ -2723,20 +2740,6 @@ if app == "wordcraft" and re.search(r"pub fn with_host\b", ui_text):
 # with its fallback root (light, English): File › Options › General › Interface theme and
 # Interface language were saved and had no effect (#247). Where the source has those entry points
 # the launcher does what the desktop does; an older tree keeps the recipe it had.
-wordcraft_settings = (
-    app == "wordcraft"
-    and all(
-        re.search(pattern, ui_text)
-        for pattern in (
-            r"pub fn with_host\b",
-            r"pub fn with_settings\b",
-            r"pub fn frame_input\b",
-            r"pub fn legacy_ui_json_slots\b",
-            r"pub fn lang_from_tag\b",
-            r'"WORDCRAFT_LANGUAGE"',
-        )
-    )
-)
 
 WORDCRAFT_SETTINGS = '''
 /// WordCraft's settings store (`config.toml`), opened once. The app saves through it
@@ -3641,7 +3644,7 @@ STAGED_SWEEP_METHODS = r'''
 '''
 
 _persist = PERSIST_RECIPES.get(app)
-if wordcraft_v20:
+if wordcraft_islahi_recipe:
     _persist = {
         "load": '''let _ = (inner, dir);''',
         "save": '''let _ = dir;
@@ -3723,7 +3726,7 @@ fn persist_save(inner: &mut {app_type}, dir: &std::path::Path) {{
     persist_logic = "        self.persist_tick();\n"
     persist_hook = PERSIST_HOOK
     if app == "wordcraft":
-        if wordcraft_v20:
+        if wordcraft_islahi_recipe:
             persist_hook += """        if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(true))) {
             load_wordcraft_user_fonts_with_ctx(&self.app, Some(ctx));
         }
@@ -3755,7 +3758,7 @@ fn persist_save(inner: &mut {app_type}, dir: &std::path::Path) {{
     if app == "pdfcraft":
         eframe_has_glow = True
 
-    if wordcraft_v20:
+    if wordcraft_islahi_recipe:
         persist_on_exit = (
             "\n    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {\n"
             "        if let Some(spool) = WORDCRAFT_SPOOL.lock().unwrap_or_else(|e| e.into_inner()).clone() {\n"
@@ -3942,16 +3945,16 @@ try:
     io_dep = 'cadcraft-io = { path = "../../crates/io" }\n' if app == "cadcraft" else ''
     if app == "pdfcraft":
         craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n'
-    elif wordcraft_v20:
+    elif wordcraft_settings:
+        # `craft::settings`: WordCraft's settings store (see WORDCRAFT_SETTINGS).
+        craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform", "settings"] }\n'
+    elif wordcraft_islahi_recipe:
         craft_dep = 'craft = { workspace = true, features = ["ui", "ui-app", "font-manager", "print", "settings", "window", "platform-appearance", "platform-clipboard"] }\n'
     elif app == "wordcraft":
         craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n'
-        if wordcraft_settings:
-            # `craft::settings`: WordCraft's settings store (see WORDCRAFT_SETTINGS).
-            craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform", "settings"] }\n'
     else:
         craft_dep = ''
-    if wordcraft_v20:
+    if wordcraft_islahi_recipe:
         wordcraft_dep = (
             'wordcraft-fonts = { workspace = true }\n'
             'wordcraft-control-key = { workspace = true }\n'
@@ -4198,7 +4201,7 @@ icon = "@mipmap/ic_launcher"
     else:
         if app == "cadcraft" or (has_craft_framework and has_close_path):
             inner_logic = "let _ = frame;\n        self.inner.logic(ctx);\n        self.inner.close_path(ctx);"
-        elif wordcraft_v20:
+        elif wordcraft_islahi_recipe:
             inner_logic = (
                 "let _ = frame;\n"
                 "        self.inner.logic(ctx);\n"
@@ -4217,11 +4220,11 @@ icon = "@mipmap/ic_launcher"
             inner_ui = "cadcraft_ui_egui::framework::before_ui(ui.ctx(), frame);\n        self.inner.ui(ui);"
         elif has_craft_framework:
             inner_ui = f"{ui_ident}::framework::before_ui(ui.ctx(), &*frame);\n        self.inner.ui(ui);"
-        elif wordcraft_v20:
+        elif wordcraft_islahi_recipe:
             inner_ui = "craft::ui::shell::embed::before_ui(ui.ctx(), frame);\n        self.inner.ui(ui);"
         else:
             inner_ui = "let _ = frame;\n        self.inner.ui(ui);"
-        if wordcraft_v20:
+        if wordcraft_islahi_recipe:
             inner_hook = (
                 "let _ = raw;\n"
                 "        craft::ui::shell::embed::before_input(ctx, |out| self.inner.frame_input(out));"
@@ -4295,7 +4298,7 @@ icon = "@mipmap/ic_launcher"
         )
         viewport_close_guard = (
             ""
-            if wordcraft_v20
+            if wordcraft_islahi_recipe
             else (
                 "        if ctx.input(|i| i.viewport().close_requested()) && !self.inner.close_requested() {\n"
                 "            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);\n"
@@ -4984,7 +4987,7 @@ fn install_cadcraft_io() {
         )
 
     app_clipboard_init = ""
-    if app == "wordcraft" and not wordcraft_v20:
+    if app == "wordcraft" and not wordcraft_islahi_recipe:
         app_clipboard_init = """        let app_clip_text = app.clone();
         inner.services.clipboard_text = Some(Box::new({
             let app = app_clip_text.clone();
@@ -5092,7 +5095,7 @@ fn install_cadcraft_io() {
 
     clipboard_shortcut_hook = (
         "        // WordCraft v0.20+ routes Ctrl+C/X/V through craft::ui keymap + WordCraftAndroidClipboard.\n"
-        if wordcraft_v20
+        if wordcraft_islahi_recipe
         else "        self.handle_clipboard_shortcuts(raw);\n"
     )
     shell = f'''
@@ -5367,6 +5370,28 @@ impl eframe::App for AndroidShell {{
         ),
         # PdfCraft's craft-ui runtime must be installed before PdfCraftApp::new(&cc.egui_ctx) so
         # frame input/UI hooks run and UI panels/tools respond to input.
+        "wordcraft": (
+            "            {\n"
+            "                let system = craft::ui::runtime::env::SystemReader::unwatched();\n"
+            "                system.report_theme(if matches!(cc.egui_ctx.theme(), egui::Theme::Dark) {\n"
+            "                    craft::platform::appearance::Theme::Dark\n"
+            "                } else {\n"
+            "                    craft::platform::appearance::Theme::Light\n"
+            "                });\n"
+            "                let spec = craft::ui::InstallSpec::new(\n"
+            "                    craft::host::target::ShellInfo::default(),\n"
+            "                    std::sync::Arc::new(craft::window::system::NoWindows),\n"
+            "                )\n"
+            "                .system(system);\n"
+            "                if let Err(e) = craft::ui::shell::embed::install(\n"
+            "                    &cc.egui_ctx,\n"
+            "                    spec,\n"
+            "                    &wordcraft_ui_egui::ui_fonts(wordcraft_ui_egui::i18n::Lang::EN),\n"
+            "                ) {\n"
+            "                    log::error!(\"WordCraft runtime install failed: {e}\");\n"
+            "                }\n"
+            "            }\n"
+        ) if not wordcraft_islahi_recipe else "",
         "pdfcraft": (
             "            {\n"
             "                let system = craft::ui::runtime::env::SystemReader::unwatched();\n"

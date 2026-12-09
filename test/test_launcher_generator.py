@@ -85,7 +85,7 @@ class TestLauncherGenerator(unittest.TestCase):
             self.assertIn("if inner.autosaves() && inner.session.dirty", lib_rs)
             self.assertNotIn("if inner.session.dirty && inner.session.path.is_some()", lib_rs)
             self.assertIn("self.saf_state.mirror.track(0, path);", lib_rs)
-            self.assertIn('self.inner.run("file.open", serde_json::json!({"path": path}))', lib_rs)
+            self.assertIn('self.inner.open_from_platform(path, None)', lib_rs)
             self.assertNotIn("saf::picker_name(path)", lib_rs)
 
             system_fonts_rs = (android_app_dir / "src" / "system_fonts.rs").read_text()
