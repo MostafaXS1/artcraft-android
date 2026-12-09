@@ -97,17 +97,23 @@ if app == "photocraft":
     # `detect_physical_memory` in engine/memory.rs gates `/proc/meminfo` on `target_os = "linux"`,
     # returning `None` on Android and causing `gpu_canvas` to assume 16 GB RAM (4 GB GPU budgets),
     # which can OOM mobile devices when opening/importing images. Read `/proc/meminfo` on Android too.
-    if fix_all(
-        "crates/engine/src/memory.rs",
-        '#[cfg(target_os = "linux")]',
-        '#[cfg(any(target_os = "linux", target_os = "android"))]',
-    ):
+    # v0.24+ moved the engine crate to `crates/engine-core`, so try both locations; fix_all on a
+    # missing path is a no-op.
+    mem_applied = False
+    for mem_rel in ("crates/engine/src/memory.rs", "crates/engine-core/src/memory.rs"):
+        if fix_all(
+            mem_rel,
+            '#[cfg(target_os = "linux")]',
+            '#[cfg(any(target_os = "linux", target_os = "android"))]',
+        ):
+            mem_applied = True
+        fix_all(
+            mem_rel,
+            '#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "freebsd", windows)))]',
+            '#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android", target_os = "freebsd", windows)))]',
+        )
+    if mem_applied:
         fixed.append("crates/engine/src/memory.rs (Android physical_memory)")
-    fix_all(
-        "crates/engine/src/memory.rs",
-        '#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "freebsd", windows)))]',
-        '#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android", target_os = "freebsd", windows)))]',
-    )
     # If `GpuCanvas::composite` falls back to synchronous compositor creation (e.g. before
     # `start_compositor` finishes or without it), guard `try_new_with_format` with `catch_unwind`
     # just like `compositor_build.rs` does so a mobile GPU driver panic cannot crash the app.

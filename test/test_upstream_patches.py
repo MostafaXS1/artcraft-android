@@ -819,8 +819,9 @@ class TestUpstreamPatches(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_src = Path(tmp_dir)
             mem_rs = tmp_src / "crates" / "engine" / "src" / "memory.rs"
+            mem_core_rs = tmp_src / "crates" / "engine-core" / "src" / "memory.rs"
             gpu_canvas_rs = tmp_src / "crates" / "ui-egui" / "src" / "canvas" / "gpu_canvas.rs"
-            for f in (mem_rs, gpu_canvas_rs):
+            for f in (mem_rs, mem_core_rs, gpu_canvas_rs):
                 f.parent.mkdir(parents=True, exist_ok=True)
 
             mem_rs.write_text(
@@ -835,6 +836,8 @@ class TestUpstreamPatches(unittest.TestCase):
                 '    }\n'
                 '}\n'
             )
+            # v0.24+ moved the engine crate to engine-core; the same patch must apply there too.
+            mem_core_rs.write_text(mem_rs.read_text())
             gpu_canvas_rs.write_text(
                 '        let mut comp = match res.compositor.take() {\n'
                 '            Some(c) => c,\n'
@@ -858,6 +861,9 @@ class TestUpstreamPatches(unittest.TestCase):
             mem_patched = mem_rs.read_text()
             self.assertIn('#[cfg(any(target_os = "linux", target_os = "android"))]', mem_patched)
             self.assertIn('#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android", target_os = "freebsd", windows)))]', mem_patched)
+            mem_core_patched = mem_core_rs.read_text()
+            self.assertIn('#[cfg(any(target_os = "linux", target_os = "android"))]', mem_core_patched)
+            self.assertIn('#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android", target_os = "freebsd", windows)))]', mem_core_patched)
 
             gpu_patched = gpu_canvas_rs.read_text()
             self.assertIn("std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {", gpu_patched)
