@@ -222,6 +222,58 @@ if app == "photocraft":
         '        self.session.sync_preset_store();\n',
     ):
         fixed.append("crates/ui-egui/src/app.rs (flush_persistence)")
+    # TEMP DIAGNOSTIC (remove once Type tool tap/drag is root-caused): log the Type tool's
+    # press action, release intake and type.create outcome to logcat (tag com.artcraft.photocraft).
+    if fix(
+        "crates/ui-egui/src/tools/type_tool/pointer.rs",
+        '    fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<\'_>) -> ToolAction {\n'
+        '        let Some(space) = cx.space() else { return ToolAction::Ignored };\n',
+        '    fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<\'_>) -> ToolAction {\n'
+        '        log::info!("TYPEPRESS entry pos=({:.1},{:.1}) began={}", pointer.pos.x, pointer.pos.y, self.state.began_with_session);\n'
+        '        let Some(space) = cx.space() else { log::info!("TYPEPRESS no-space"); return ToolAction::Ignored };\n',
+    ):
+        fixed.append("crates/ui-egui/src/tools/type_tool/pointer.rs (diag press entry)")
+    if fix(
+        "crates/ui-egui/src/tools/type_tool/pointer.rs",
+        '        let action = self.scope.with_app(|app| press_at(app, &ctx, at.x, at.y, pointer.mods));\n'
+        '        self.state.press = (action == ToolAction::Claimed).then_some(at);\n',
+        '        let action = self.scope.with_app(|app| press_at(app, &ctx, at.x, at.y, pointer.mods));\n'
+        '        log::info!("TYPEPRESS action claimed={} at=({:.1},{:.1})", action == ToolAction::Claimed, at.x, at.y);\n'
+        '        self.state.press = (action == ToolAction::Claimed).then_some(at);\n',
+    ):
+        fixed.append("crates/ui-egui/src/tools/type_tool/pointer.rs (diag press action)")
+    if fix(
+        "crates/ui-egui/src/tools/type_tool/pointer.rs",
+        '    fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<\'_>) {\n'
+        '        let Some(start) = self.state.press.take() else { return };\n',
+        '    fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<\'_>) {\n'
+        '        log::info!("TYPERELEASE entry press={:?}", self.state.press);\n'
+        '        let Some(start) = self.state.press.take() else { log::info!("TYPERELEASE no-press"); return };\n'
+        '        log::info!("TYPERELEASE taken start=({:.1},{:.1})", start.x, start.y);\n',
+    ):
+        fixed.append("crates/ui-egui/src/tools/type_tool/pointer.rs (diag release)")
+    if fix(
+        "crates/ui-egui/src/tools/type_tool/pointer.rs",
+        '    fn cancel(&mut self, _reason: CancelReason, _cx: &mut ToolContext<\'_>) {\n',
+        '    fn cancel(&mut self, _reason: CancelReason, _cx: &mut ToolContext<\'_>) {\n'
+        '        log::info!("TYPECANCEL press={:?}", self.state.press);\n',
+    ):
+        fixed.append("crates/ui-egui/src/tools/type_tool/pointer.rs (diag cancel)")
+    if fix(
+        "crates/ui-egui/src/tools/type_tool/pointer.rs",
+        '    app.session.type_tool_working_layer = true;\n'
+        '    let made = app.run("type.create", p);\n'
+        '    app.session.type_tool_working_layer = false;\n'
+        '    let v = made?;\n',
+        '    app.session.type_tool_working_layer = true;\n'
+        '    log::info!("TYPECREATE params={p}");\n'
+        '    let made = app.run("type.create", p);\n'
+        '    app.session.type_tool_working_layer = false;\n'
+        '    log::info!("TYPECREATE result ok={} err={:?}", made.is_ok(), made.as_ref().err().cloned());\n'
+        '    let v = made?;\n',
+    ):
+        fixed.append("crates/ui-egui/src/tools/type_tool/pointer.rs (diag type.create)")
+
 
     # Quick Export writes via engine atomic_write on disk, bypassing Services::write / Android SAF
     # commit. Route the exported bytes through app.services.write so SAF content:// documents get
