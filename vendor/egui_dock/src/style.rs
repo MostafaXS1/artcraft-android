@@ -164,7 +164,8 @@ pub struct SeparatorStyle {
     pub width: f32,
 
     /// Extra width added to the "logical thickness" of the rectangle so it's
-    /// easier to grab. By `Default` it's `4.0`.
+    /// easier to grab. The builder default is `40.0` (a finger-sized ~41pt
+    /// grab zone in total) instead of upstream's mouse-sized default.
     pub extra_interact_width: f32,
 
     /// Limit for the allowed area for the separator offset. By `Default` it's `175.0`.
@@ -468,7 +469,7 @@ impl Default for SeparatorStyle {
     fn default() -> Self {
         Self {
             width: 1.0,
-            extra_interact_width: 2.0,
+            extra_interact_width: 40.0,
             extra: 175.0,
             color_idle: Color32::BLACK,
             color_hovered: Color32::GRAY,
