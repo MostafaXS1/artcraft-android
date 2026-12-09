@@ -78,6 +78,10 @@ pub fn pixels_per_point(egui_ctx: &egui::Context, window: &Window) -> f32 {
 struct PendingPointerDown {
     touch_id: u64,
     location: winit::dpi::PhysicalPosition<f64>,
+    /// Frames (`take_egui_input` calls) this press has been pending. A press is
+    /// committed once it ages one frame (see `take_egui_input`), so a tap's press
+    /// and release land in different passes like a desktop mouse's.
+    frames: u32,
 }
 
 /// Movement (in physical pixels) that turns a finger that stayed still into a drag.
@@ -431,6 +435,20 @@ impl State {
             }
         }
         self.check_hold_to_right_click_timer(window);
+        // Commit a still-pending press once it has aged a frame with the finger
+        // still down (see the main vendored copy): otherwise a tap's press and
+        // release land in one batch and craft's per-pass press machine strands
+        // the owed Release (toolbar/text taps dead, drags fine).
+        let aged = match &mut self.pending_pointer_down {
+            Some(pending) => {
+                pending.frames += 1;
+                pending.frames >= 2
+            }
+            None => false,
+        };
+        if aged && self.gesture_touch_ids.len() <= 1 {
+            self.commit_pending_pointer_down(window);
+        }
 
         // On Windows, a minimized window will have 0 width and height.
         // See: https://github.com/rust-windowing/winit/issues/208
@@ -1219,10 +1237,11 @@ impl State {
                 if self.hold_may_fire(&hold) {
                     self.fire_hold_to_right_click(window);
                 } else {
-                    let remaining = HoldToRightClick::HOLD_DURATION_MS
-                        .saturating_sub(hold.start_time.elapsed().as_millis() as u64)
-                        .max(16);
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(remaining));
+                    // Poll while the finger is down: Android may never wake the
+                    // looper for a single 500ms repaint_after, which would strand
+                    // both the hold-to-right-click timer and craft's owed Release
+                    // pass (text creation, long-press menus) until the next touch.
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 }
             }
         }
@@ -1324,6 +1343,7 @@ impl State {
                     self.pending_pointer_down = Some(PendingPointerDown {
                         touch_id: touch.id,
                         location: touch.location,
+                        frames: 0,
                     });
                     // The hold is timed from the touch-down, so a long press is
                     // HOLD_DURATION_MS of holding.
@@ -1333,7 +1353,7 @@ impl State {
                         false,
                     ));
                     self.on_cursor_moved(window, touch.location);
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(HoldToRightClick::HOLD_DURATION_MS));
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 }
                 winit::event::TouchPhase::Moved => {
                     // Move the pointer to where the finger is now, then commit the press
