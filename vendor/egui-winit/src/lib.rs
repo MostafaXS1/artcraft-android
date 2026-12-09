@@ -80,6 +80,10 @@ pub fn pixels_per_point(egui_ctx: &egui::Context, window: &Window) -> f32 {
 struct PendingPointerDown {
     touch_id: u64,
     location: winit::dpi::PhysicalPosition<f64>,
+    /// Frames (`take_egui_input` calls) this press has been pending. A press is
+    /// committed once it ages one frame (see `take_egui_input`), so a tap's press
+    /// and release land in different passes like a desktop mouse's.
+    frames: u32,
 }
 
 /// Movement (in physical pixels) that turns a finger that stayed still into a drag.
@@ -438,6 +442,26 @@ impl State {
         }
         self.check_pending_pointer_down(window);
         self.check_hold_to_right_click_timer(window);
+        // Commit a still-pending press once it has aged a frame with the finger
+        // still down. Without this a tap's press+release are synthesized in one
+        // batch (on release), and craft's press machine — one phase per pass —
+        // reports only Down that pass with the Release (and its click) owed to a
+        // follow-up pass that may never be scheduled on Android: toolbar buttons,
+        // text-tool clicks and canvas dots from taps never activate, while drags
+        // (press committed on move) work. Committing after one frame keeps the
+        // deferral's wins (a second finger in the first frame still cancels via
+        // `check_pending_pointer_down`, and a hold still fires before this in the
+        // take order above) while letting a tap span two passes like a mouse.
+        let aged = match &mut self.pending_pointer_down {
+            Some(pending) => {
+                pending.frames += 1;
+                pending.frames >= 2
+            }
+            None => false,
+        };
+        if aged && !self.gesture_was_multi_finger && self.gesture_touch_ids.len() <= 1 {
+            self.commit_pending_pointer_down(window);
+        }
 
         // On Windows, a minimized window will have 0 width and height.
         // See: https://github.com/rust-windowing/winit/issues/208
@@ -1394,6 +1418,7 @@ impl State {
                         self.pending_pointer_down = Some(PendingPointerDown {
                             touch_id: touch.id,
                             location: touch.location,
+                            frames: 0,
                         });
                         // The hold is timed from the touch-down, so a long press is
                         // HOLD_DURATION_MS of holding.
