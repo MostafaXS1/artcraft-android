@@ -446,7 +446,7 @@ impl State {
             }
             None => false,
         };
-        if aged && self.gesture_touch_ids.len() <= 1 {
+        if aged && self.hold_to_right_click.is_none() && self.gesture_touch_ids.len() <= 1 {
             self.commit_pending_pointer_down(window);
         }
 
@@ -1086,7 +1086,7 @@ impl State {
                 } else {
                     self.any_pointer_button_down = false;
 
-                    self.egui_input.events.push(egui::Event::PointerGone);
+                    self.pending_pointer_gone = true;
 
                     self.egui_input.events.push(egui::Event::Touch {
                         device_id: egui::TouchDeviceId(0),
@@ -1155,47 +1155,11 @@ impl State {
         }
     }
 
-    fn fire_hold_to_right_click(&mut self, window: &Window) {
-        if self.pending_pointer_down.is_some() {
-            // Held still: no primary press was ever sent, so a lone secondary press reaches
-            // no canvas tool. Commit the primary press first (anchored at the touch origin
-            // by press_origin_repin), then emit the right press beside the still-open
-            // primary one. The commit consumes the hold; the primary stays down until the
-            // finger lifts, so do not release it here.
-            self.hold_to_right_click = None;
-            self.commit_pending_pointer_down(window);
-            if self.pointer_touch_id.is_some() {
-                self.on_mouse_button_input(
-                    winit::event::ElementState::Pressed,
-                    winit::event::MouseButton::Right,
-                );
-                self.on_mouse_button_input(
-                    winit::event::ElementState::Released,
-                    winit::event::MouseButton::Right,
-                );
-                self.egui_ctx.request_repaint();
-            }
-            return;
-        }
+    fn fire_hold_to_right_click(&mut self, _window: &Window) {
         if let Some(ref mut hold) = self.hold_to_right_click {
             if !hold.fired {
                 hold.fired = true;
-                // A hold is a right-click and never a left-click.
-                //
-                // A finger's primary press is only sent once the finger moves (see
-                // `pending_pointer_down`), so a finger that stays still has no press to
-                // cancel: drop the pending press and send no primary release at all. Nothing
-                // under the finger is activated — not the widget, not a drag, not a stroke.
                 self.pending_pointer_down = None;
-                if self.pointer_touch_id.is_some() {
-                    // A press that was already sent: release it so it does not stay down. The
-                    // hold only fires once that press is too old to become a click, so this
-                    // release cannot activate anything either.
-                    self.on_mouse_button_input(
-                        winit::event::ElementState::Released,
-                        winit::event::MouseButton::Left,
-                    );
-                }
                 // Emit Right button Pressed and Released at current pointer position
                 self.on_mouse_button_input(
                     winit::event::ElementState::Pressed,
@@ -1418,11 +1382,8 @@ impl State {
                     // take_egui_input): same-batch Gone kills its click in craft's
                     // per-pass press machine.
                     self.pointer_pos_in_points = None;
-                    if tapped {
-                        self.pending_pointer_gone = true;
-                    } else {
-                        self.egui_input.events.push(egui::Event::PointerGone);
-                    }
+                    self.pending_pointer_gone = true;
+                    self.egui_ctx.request_repaint();
                 }
                 winit::event::TouchPhase::Cancelled => {
                     self.press_origin_repin = None;
