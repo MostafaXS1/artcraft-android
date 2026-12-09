@@ -729,14 +729,19 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             try:
                 divider_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 text = divider_rs.read_text()
-                if "divider.bar = divider.bar.intersect(rect);" in text:
+                # Keep the bar inside the column (the upstream intersect) and clamp
+                # its reach to half the column width: with the 44pt reach above and
+                # no intersect, the bar spanned the whole ~22pt tools strip and ate
+                # every toolbar press (toolbar taps dead, keyboard shortcuts fine).
+                anchor = "    pub(crate) fn column_edge(rect: Rect, edge: DockEdge, (least, most): (f32, f32), reach: f32) -> Self {\n"
+                if anchor in text and "column reach clamped" not in text:
                     text = text.replace(
-                        "divider.bar = divider.bar.intersect(rect);",
-                        "// keep full touch reach across column edge",
+                        anchor,
+                        anchor + "        let reach = reach.min((rect.width() * 0.5).max(6.0)); // column reach clamped\n",
                         1,
                     )
                     divider_rs.write_text(text)
-                    print(f"  -> patched craft-ui-panels column_edge bar in {divider_rs}")
+                    print(f"  -> patched craft-ui-panels column_edge reach clamp in {divider_rs}")
             except Exception:
                 pass
 
