@@ -463,9 +463,10 @@ class TestAdapters(unittest.TestCase):
             self.assertNotIn(".strips()", popup_rs.read_text())
             self.assertIn("craft_touch_scroll", scroll_rs.read_text())
             self.assertIn("craft_touch_scroll", hooks_rs.read_text())
-            self.assertIn("reach: size.hit.target.max(24.0),", targets_rs.read_text())
+            self.assertIn("reach: size.hit.target.max(44.0),", targets_rs.read_text())
             self.assertNotIn("divider.bar.intersect(rect)", divider_rs.read_text())
             self.assertIn("PressPhase::DragStart", tool_host_rs.read_text())
+            self.assertNotIn("pos.distance(start.origin)", tool_host_rs.read_text())
 
 if __name__ == "__main__":
     unittest.main()

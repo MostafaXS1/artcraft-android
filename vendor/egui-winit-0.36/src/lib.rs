@@ -425,7 +425,7 @@ impl State {
                 }
             }
         }
-        self.check_hold_to_right_click_timer();
+        self.check_hold_to_right_click_timer(window);
 
         // On Windows, a minimized window will have 0 width and height.
         // See: https://github.com/rust-windowing/winit/issues/208
@@ -1108,7 +1108,28 @@ impl State {
         }
     }
 
-    fn fire_hold_to_right_click(&mut self) {
+    fn fire_hold_to_right_click(&mut self, window: &Window) {
+        if self.pending_pointer_down.is_some() {
+            // Held still: no primary press was ever sent, so a lone secondary press reaches
+            // no canvas tool. Commit the primary press first (anchored at the touch origin
+            // by press_origin_repin), then emit the right press beside the still-open
+            // primary one. The commit consumes the hold; the primary stays down until the
+            // finger lifts, so do not release it here.
+            self.hold_to_right_click = None;
+            self.commit_pending_pointer_down(window);
+            if self.pointer_touch_id.is_some() {
+                self.on_mouse_button_input(
+                    winit::event::ElementState::Pressed,
+                    winit::event::MouseButton::Right,
+                );
+                self.on_mouse_button_input(
+                    winit::event::ElementState::Released,
+                    winit::event::MouseButton::Right,
+                );
+                self.egui_ctx.request_repaint();
+            }
+            return;
+        }
         if let Some(ref mut hold) = self.hold_to_right_click {
             if !hold.fired {
                 hold.fired = true;
@@ -1163,11 +1184,11 @@ impl State {
         true
     }
 
-    fn check_hold_to_right_click_timer(&mut self) {
+    fn check_hold_to_right_click_timer(&mut self, window: &Window) {
         if let Some(hold) = self.hold_to_right_click {
             if !hold.fired {
                 if self.hold_may_fire(&hold) {
-                    self.fire_hold_to_right_click();
+                    self.fire_hold_to_right_click(window);
                 } else {
                     let remaining = HoldToRightClick::HOLD_DURATION_MS
                         .saturating_sub(hold.start_time.elapsed().as_millis() as u64)
@@ -1303,7 +1324,7 @@ impl State {
                     // Check hold-to-right-click: fire right-click if hold duration exceeded
                     if let Some(hold) = self.hold_to_right_click {
                         if hold.should_fire(touch.location) && self.hold_may_fire(&hold) {
-                            self.fire_hold_to_right_click();
+                            self.fire_hold_to_right_click(window);
                         } else if hold.is_cancelled(touch.location) {
                             self.hold_to_right_click = None;
                         }

@@ -717,8 +717,9 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             try:
                 targets_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 text = targets_rs.read_text()
-                if "reach: size.hit.target," in text:
-                    text = text.replace("reach: size.hit.target,", "reach: size.hit.target.max(24.0),", 1)
+                reach_re = re.compile(r"(?m)^(\s*)reach: size\.hit\.target,$")
+                text, reach_n = reach_re.subn(r"\1reach: size.hit.target.max(44.0),", text, count=1)
+                if reach_n:
                     targets_rs.write_text(text)
                     print(f"  -> patched craft-ui-panels divider reach in {targets_rs}")
             except Exception:
@@ -792,23 +793,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     self.every_move(start, press);
                 }
             }
-            PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. } => {
-                if !self.state.spent
-                    && start.button == PointerButton::Primary
-                    && self.time - start.time >= 0.5
-                    && pos.distance(start.origin) <= 16.0
-                    && self.ctx.input(|i| i.any_touches())
-                {
-                    self.cancel(CancelReason::HostChanged);
-                    self.state.spent = true;
-                    self.response.context = Some(ContextRequest {
-                        at: start.origin,
-                        mods: press.mods,
-                        momentary: self.momentary,
-                        source: ContextSource::Pointer,
-                    });
-                    return;
-                }"""
+            PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. } => {"""
                 if old_held in text:
                     tool_host_rs.write_text(text.replace(old_held, new_held, 1))
                     print(f"  -> patched craft-ui-canvas touch long-press context menu in {tool_host_rs}")
