@@ -197,7 +197,8 @@ wordcraft_settings = (
         )
     )
 )
-wordcraft_islahi_recipe = wordcraft_v20 and not wordcraft_settings
+wordcraft_file_dialog_api = bool(re.search(r"FileDialogRequest", ui_text))
+wordcraft_islahi_recipe = wordcraft_v20 and (not wordcraft_settings or not wordcraft_file_dialog_api)
 has_ime_pass_hooks = bool(re.search(r"\bpub\s+(?:use\s+[^;]*::|fn\s+)install_ime_pass_hooks\b", ui_text))
 has_close_path = bool(re.search(r"\bpub\s+fn\s+close_path\b", ui_text))
 has_deckcraft_recovery = (
@@ -2885,7 +2886,7 @@ fn saf_host(
 }
 '''
 
-if wordcraft_settings:
+if wordcraft_settings and not wordcraft_islahi_recipe:
     _wordcraft = SAF_RECIPES["wordcraft"]
     _host_start = "/// The host `WordApp::new` builds"
     _old_host = WORDCRAFT_HOST_FILES[WORDCRAFT_HOST_FILES.index(_host_start):]
@@ -3287,7 +3288,7 @@ PERSIST_AFTER_LOAD = {
 # `wordcraft_interface_size` marker is written only once that reset is saved, so a launch that
 # ends before the store's first save, or a store that cannot save, resets the imported size again;
 # a size chosen after the fix is read from config.toml and kept.
-if wordcraft_settings:
+if wordcraft_settings and not wordcraft_islahi_recipe:
     PERSIST_RECIPES["wordcraft"] = {
         "load": '''    // Until #247 no interface size reached the screen, so a size saved before it was chosen
     // without being seen (a phone had 150 % saved for it). Such a size, one not read from
@@ -3779,7 +3780,7 @@ fn persist_save(inner: &mut {app_type}, dir: &std::path::Path) {{
     else:
         persist_on_exit = PERSIST_ON_EXIT_GLOW if eframe_has_glow else PERSIST_ON_EXIT
     persist_env_call = "    install_persist_env(&android_app);\n"
-    if wordcraft_settings:
+    if wordcraft_settings and not wordcraft_islahi_recipe:
         # Before anything reads WordCraft's system language (see WORDCRAFT_SETTINGS).
         persist_env_call += "    wordcraft_system_language(&android_app);\n"
 else:
@@ -3907,7 +3908,7 @@ try:
     # The SAF bridge for rfd-driven apps (pdfcraft) calls `rfd::artcraft_saf` from the launcher, so
     # the launcher needs rfd as a direct dependency. The app's workspace patches it to the vendored
     # Android copy (see below), which carries the artcraft_saf module.
-    rfd_dep = 'rfd = "0.17"\n' if re.search(r"\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft", "designcraft") else ''
+    rfd_dep = 'rfd = "0.17"\n' if re.search(r"\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft", "designcraft") or (app == "wordcraft" and not wordcraft_islahi_recipe) else ''
     # Audio output on Android comes from the platform layer: the launcher compiles the app's own
     # desktop cpal module (copied in below, next to `mod audio;`) and injects it into the app, so
     # the launcher needs cpal as a direct dependency. Only these apps ship such a module; the third
@@ -3945,11 +3946,11 @@ try:
     io_dep = 'cadcraft-io = { path = "../../crates/io" }\n' if app == "cadcraft" else ''
     if app == "pdfcraft":
         craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n'
+    elif wordcraft_islahi_recipe:
+        craft_dep = 'craft = { workspace = true, features = ["ui", "ui-app", "font-manager", "print", "settings", "window", "platform-appearance", "platform-clipboard"] }\n'
     elif wordcraft_settings:
         # `craft::settings`: WordCraft's settings store (see WORDCRAFT_SETTINGS).
         craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform", "settings"] }\n'
-    elif wordcraft_islahi_recipe:
-        craft_dep = 'craft = { workspace = true, features = ["ui", "ui-app", "font-manager", "print", "settings", "window", "platform-appearance", "platform-clipboard"] }\n'
     elif app == "wordcraft":
         craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n'
     else:
@@ -4244,7 +4245,7 @@ icon = "@mipmap/ic_launcher"
     frame_input_fields = ""
     frame_input_init = ""
     frame_input_methods = ""
-    if wordcraft_settings:
+    if wordcraft_settings and not wordcraft_islahi_recipe:
         inner_hook = "self.before_input(ctx, raw);"
         frame_input_fields = "\n    system_theme: Option<egui::Theme>,\n    drawn_theme: Option<egui::Theme>,"
         frame_input_init = ", system_theme: None, drawn_theme: None"
@@ -4804,7 +4805,7 @@ fn android_clipboard_set_html(app: &AndroidApp, text: &str, html: &str) -> bool 
     })
 }
 '''.replace("MARKER_PLACEHOLDER", shell_marker)
-    if wordcraft_settings:
+    if wordcraft_settings and not wordcraft_islahi_recipe:
         # The UI-scale bootstrap is `device_is_high_density`'s only caller, and WordCraft no longer
         # has one (see PERSIST_RECIPES), so the function is left out rather than left unused.
         _start = platform.index("/// Ask the Activity whether the screen is dense enough")
@@ -5437,7 +5438,7 @@ impl eframe::App for AndroidShell {{
             }
 """,
     }.get(app, "")
-    if wordcraft_settings:
+    if wordcraft_settings and not wordcraft_islahi_recipe:
         # The system reader starts from the mode the Activity's configuration reports (egui has no
         # system theme before the first frame; the shell's `before_input` reports later changes),
         # and the interface fonts are the saved language's, as the desktop app installs them.

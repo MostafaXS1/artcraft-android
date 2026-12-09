@@ -166,6 +166,7 @@ class TestLauncherGenerator(unittest.TestCase):
             "}\n"
             "pub fn legacy_ui_json_slots() {}\n"
             "pub fn lang_from_tag() {}\n"
+            "pub struct FileDialogRequest;\n"
             'const LANGUAGE: &str = "WORDCRAFT_LANGUAGE";\n'
         )
         with tempfile.TemporaryDirectory() as tmp_dir:
