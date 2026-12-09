@@ -199,6 +199,14 @@ wordcraft_settings = (
 )
 wordcraft_file_dialog_api = bool(re.search(r"FileDialogRequest", ui_text))
 wordcraft_islahi_recipe = wordcraft_v20 and (not wordcraft_settings or not wordcraft_file_dialog_api)
+wordcraft_blank_pub = app == "wordcraft" and bool(
+    re.search(
+        r"pub fn blank_document",
+        (src / "crates" / "engine" / "src" / "session" / "query.rs").read_text(errors="replace")
+        if (src / "crates" / "engine" / "src" / "session" / "query.rs").is_file()
+        else "",
+    )
+)
 has_ime_pass_hooks = bool(re.search(r"\bpub\s+(?:use\s+[^;]*::|fn\s+)install_ime_pass_hooks\b", ui_text))
 has_close_path = bool(re.search(r"\bpub\s+fn\s+close_path\b", ui_text))
 has_deckcraft_recovery = (
@@ -2718,6 +2726,19 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
     state.mirror.sync(bridge) || picking
 }
 '''
+
+if wordcraft_islahi_recipe and not wordcraft_blank_pub:
+    # WordCraft 0.21 made blank_document pub(crate) (crates/engine/src/session/query.rs); its
+    # desktop app now starts from doc::Document::new() and creates blank documents through
+    # Session::normal_document. Emit those forms on trees without the old public API.
+    _wc = SAF_RECIPES["wordcraft"]
+    for _key in ("services", "construct_expr", "state", "post_construct"):
+        if _key in _wc:
+            _wc[_key] = (
+                _wc[_key]
+                .replace("wordcraft_engine::blank_document(&region)", "wordcraft_engine::doc::Document::new()")
+                .replace("inner.session.blank_document()", "inner.session.normal_document()")
+            )
 
 if app == "wordcraft" and not wordcraft_islahi_recipe and re.search(r"pub fn with_host\b", ui_text):
     _wordcraft = SAF_RECIPES["wordcraft"]
