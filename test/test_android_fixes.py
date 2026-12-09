@@ -210,7 +210,7 @@ class TestAppCrashes(unittest.TestCase):
         # ...and a single-file Open keeps only the first of the picker's paths.
         self.assertLess(host_part.index("paths.truncate(1);"), host_part.index("state.mirror.track(id, path);"))
         # The host, its fields and its poll are added only where the source lets the launcher replace the host.
-        guard = text.split('if app == "wordcraft" and re.search(r"pub fn with_host\\b", ui_text):', 1)[1].split("\n\n", 1)[0]
+        guard = text.split('if app == "wordcraft" and not wordcraft_islahi_recipe and re.search(r"pub fn with_host\\b", ui_text):', 1)[1].split("\n\n", 1)[0]
         self.assertIn("WORDCRAFT_HOST_FILES_FIELDS", guard)
         self.assertIn("+ WORDCRAFT_HOST_FILES\n", guard)
         self.assertIn('_wordcraft["poll"] = WORDCRAFT_HOST_FILES_POLL', guard)
@@ -272,7 +272,7 @@ class TestAppCrashes(unittest.TestCase):
         # The density probe's only caller was the bootstrap, so it is left out with it.
         self.assertIn('platform.index("fn device_is_high_density(", _start)', text)
         self.assertIn('persist_env_call += "    wordcraft_system_language(&android_app);\\n"', text)
-        self.assertIn('"settings"] }\\n\'', text.split("    if wordcraft_settings:\n        # `craft::settings`", 1)[1].split("\n\n", 1)[0])
+        self.assertIn('"settings"] }\\n\'', text.split("    elif wordcraft_settings:\n        # `craft::settings`", 1)[1].split("\n\n", 1)[0])
         # The runtime starts from the system's real mode and the saved language's fonts.
         install = text.split("    if wordcraft_settings:\n        # The system reader starts", 1)[1].split("    theme_line = (", 1)[0]
         self.assertIn('"system.report_theme(if dark_mode {",', install)
