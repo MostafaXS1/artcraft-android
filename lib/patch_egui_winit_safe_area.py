@@ -60,10 +60,9 @@ def main() -> None:
                 )
             });
 
-        #[cfg(target_os = "android")]
-        {
-            self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(safe_insets_points));
-        }"""
+        // No `safe_area_insets` report on Android: `screen_rect` above is already
+        // inset, and egui would subtract the insets a second time for
+        // `content_rect` (one bar height too low in windowed mode, #236)."""
 
     if old_block in txt:
         txt = txt.replace(old_block, new_block, 1)

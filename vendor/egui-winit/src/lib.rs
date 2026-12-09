@@ -470,10 +470,16 @@ impl State {
                 )
             });
 
-        #[cfg(target_os = "android")]
-        {
-            self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(safe_insets_points));
-        }
+        // Android insets are applied exactly once, above, by insetting `screen_rect`
+        // itself. Do not also report them as `safe_area_insets`: egui subtracts those
+        // from `screen_rect` again for `content_rect`, so every `content_rect`
+        // consumer (floating windows/areas constrained to it, modals, popups, the
+        // background area, the craft runtime root) sat one status/caption-bar height
+        // lower than the panel UI in non-fullscreen windows — taps landed one bar
+        // height off (#236). Upstream egui-winit leaves `screen_rect` full-size and
+        // reports only `safe_area_insets`, which works there because its root `Ui`
+        // follows `content_rect`; eframe's `run_ui` root follows `viewport_rect`
+        // (= `screen_rect`), so the single application has to happen here.
 
         // Tell egui which viewport is now active:
         self.egui_input.viewport_id = self.viewport_id;
