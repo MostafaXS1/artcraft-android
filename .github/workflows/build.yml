@@ -210,7 +210,7 @@ jobs:
           df -h
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
@@ -234,7 +234,7 @@ jobs:
           fi
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
 
@@ -244,13 +244,14 @@ jobs:
           pip install --upgrade pillow
 
       - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: "v0.9.0"
 
       - name: Cache sccache compiler artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
+          lookup-only: true
           path: ~/.cache/sccache
           key: sccache-${{ runner.os }}-${{ matrix.app }}-${{ github.sha }}
           restore-keys: |
@@ -258,7 +259,7 @@ jobs:
             sccache-${{ runner.os }}-
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -269,8 +270,9 @@ jobs:
           sudo ln -s "$JAVA_HOME" /opt/jdk/temurin-21
 
       - name: Cache Gradle wrapper & dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
+          lookup-only: true
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
@@ -280,13 +282,14 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: aarch64-linux-android
 
       - name: Cache Cargo registry & Git dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
+          lookup-only: true
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
@@ -325,6 +328,7 @@ jobs:
       - name: Build ${{ matrix.app }} APK
         timeout-minutes: 55
         env:
+          APP_NAME: ${{ matrix.app }}
           BUILD_MODE: ${{ inputs.mode || 'release' }}
           BUILD_SOURCE: ${{ inputs.source_version || 'stable' }}
           RUSTC_WRAPPER: sccache
@@ -340,15 +344,17 @@ jobs:
           mkdir -p logs output
           rm -f output/*.apk output/*.tmp
           set -o pipefail
-          BUILD_LOG="logs/${{ matrix.app }}-build.log"
+          BUILD_LOG="logs/$APP_NAME-build.log"
           if [ "$BUILD_MODE" = "debug" ]; then
-            bash build-debug.sh -${{ matrix.app }} 2>&1 | tee "$BUILD_LOG"
+            bash build-debug.sh -$APP_NAME 2>&1 | tee "$BUILD_LOG"
           else
-            bash build.sh -${{ matrix.app }} 2>&1 | tee "$BUILD_LOG"
+            bash build.sh -$APP_NAME 2>&1 | tee "$BUILD_LOG"
           fi
           sccache --show-stats || true
 
       - name: Verify built APK integrity
+        env:
+          APP_NAME: ${{ matrix.app }}
         run: |
           count=0
           for apk in output/*.apk; do
@@ -356,22 +362,22 @@ jobs:
             count=$((count + 1))
             size=$(stat -c%s "$apk" 2>/dev/null || echo 0)
             if [ "$size" -lt 1000000 ]; then
-              echo "::error::APK $apk is empty or too small ($size bytes)" | tee -a "logs/${{ matrix.app }}-build.log" >&2
+              echo "::error::APK $apk is empty or too small ($size bytes)" | tee -a "logs/$APP_NAME-build.log" >&2
               exit 1
             fi
             if ! unzip -tq "$apk" >/dev/null 2>&1; then
-              echo "::error::APK $apk is corrupted (failed zip integrity test)" | tee -a "logs/${{ matrix.app }}-build.log" >&2
+              echo "::error::APK $apk is corrupted (failed zip integrity test)" | tee -a "logs/$APP_NAME-build.log" >&2
               exit 1
             fi
             echo "Verified valid APK: $apk ($(( size / 1048576 )) MB)"
           done
           if [ "$count" -eq 0 ]; then
-            echo "::error::No APK found in output/" | tee -a "logs/${{ matrix.app }}-build.log" >&2
+            echo "::error::No APK found in output/" | tee -a "logs/$APP_NAME-build.log" >&2
             exit 1
           fi
 
       - name: Upload ${{ matrix.app }} APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.app }}-apk
           path: output/*.apk
@@ -379,20 +385,22 @@ jobs:
 
       - name: Prepare build logs on failure
         if: failure()
+        env:
+          APP_NAME: ${{ matrix.app }}
         run: |
           mkdir -p logs
           if [ -z "$(find logs -maxdepth 1 -type f -name '*.log' 2>/dev/null)" ]; then
-            echo "Build failed for ${{ matrix.app }} before log output could be written." > "logs/${{ matrix.app }}-build.log"
+            echo "Build failed for $APP_NAME before log output could be written." > "logs/$APP_NAME-build.log"
           fi
           log_count=$(find logs -maxdepth 1 -type f -name '*.log' | wc -l)
           if [ "$log_count" -gt 1 ]; then
-            echo "Multiple logs ($log_count) found for ${{ matrix.app }}. Zipping into ${{ matrix.app }}-logs.zip..."
-            (cd logs && zip -q "${{ matrix.app }}-logs.zip" *.log)
+            echo "Multiple logs ($log_count) found for $APP_NAME. Zipping into $APP_NAME-logs.zip..."
+            (cd logs && zip -q "$APP_NAME-logs.zip" *.log)
           fi
 
       - name: Upload build log on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.app }}-build-log
           path: |
@@ -404,9 +412,11 @@ jobs:
       # of the build log there. It is the fastest way to see a compile error from the run page.
       - name: Report build log on failure
         if: failure()
+        env:
+          APP_NAME: ${{ matrix.app }}
         run: |
           {
-            echo "### Build log (tail) — ${{ matrix.app }}"
+            echo "### Build log (tail) — $APP_NAME"
             echo '```text'
             tail -n 150 logs/*.log 2>/dev/null || echo "no build log was written"
             echo '```'
@@ -420,7 +430,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -445,7 +455,7 @@ jobs:
           fi
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: aarch64-linux-android
 
@@ -453,27 +463,29 @@ jobs:
         run: cargo install cargo-ndk
 
       - name: Cache cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
+          lookup-only: true
           path: |
             ~/.cargo/registry
             ~/.cargo/git
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Cache cargo target
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
+          lookup-only: true
           path: target
           key: ${{ runner.os }}-cargo-target-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: 17
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
@@ -508,9 +520,11 @@ jobs:
           ./build.sh
 
       - name: Copy APK to output folder
+        env:
+          RELEASE_BUILD_INPUT: ${{ github.event.inputs.release_build || '0' }}
         run: |
           VERSION=$(grep '^version' ./launcher/Cargo.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
-          RELEASE_BUILD="${{ github.event.inputs.release_build || '0' }}"
+          RELEASE_BUILD="$RELEASE_BUILD_INPUT"
           if [[ "$RELEASE_BUILD" -gt 0 ]]; then
             APK_VERSION="${VERSION}-${RELEASE_BUILD}"
           else
@@ -522,7 +536,7 @@ jobs:
           echo "APK_VERSION=${APK_VERSION}" >> $GITHUB_ENV
 
       - name: Upload Launcher APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: artcraft-launcher-apk
           path: ./output/Artcraft-launcher.apk
@@ -537,10 +551,10 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
 
@@ -549,7 +563,7 @@ jobs:
           python3 test/check_releases.py --verbose
 
       - name: Download all APK artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         continue-on-error: true
         with:
           path: all-apks
@@ -622,14 +636,14 @@ jobs:
 
       - name: Upload all APKs combined artifact
         if: steps.check_apks.outputs.has_apks == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: artcraft-all-apks
           path: all-apks/*.apk
 
       - name: Create Release on Tag Push (v* tags)
         if: startsWith(github.ref, 'refs/tags/v') && steps.check_apks.outputs.has_apks == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: all-apks/*.apk
           draft: false
@@ -638,7 +652,7 @@ jobs:
 
       - name: Create Release on Tag Push (android-v* tags)
         if: startsWith(github.ref, 'refs/tags/android-v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: all-apks/Artcraft-launcher.apk
           draft: false
@@ -677,7 +691,7 @@ jobs:
 
       - name: Download all failed build logs
         if: always()
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         continue-on-error: true
         with:
           path: all-build-logs
@@ -710,14 +724,14 @@ jobs:
 
       - name: Upload failed build logs zip
         if: always() && steps.package_logs.outputs.has_logs == 'true' && steps.package_logs.outputs.zip_created == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: failed-build-logs
           path: failed-build-logs.zip
 
       - name: Upload single failed build log
         if: always() && steps.package_logs.outputs.has_logs == 'true' && steps.package_logs.outputs.zip_created != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: failed-build-log
           path: all-build-logs/*.log

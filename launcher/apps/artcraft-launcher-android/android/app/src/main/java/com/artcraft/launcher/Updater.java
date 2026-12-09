@@ -319,7 +319,14 @@ final class Updater {
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                    if (confirm != null) {
+                    // Only ever re-dispatch the system installer's own confirmation intent:
+                    // explicit, for a package-installer component, never an implicit intent
+                    // another app could have supplied through the broadcast.
+                    if (confirm != null
+                            && confirm.getComponent() != null
+                            && ("com.android.packageinstaller".equals(confirm.getComponent().getPackageName())
+                                    || confirm.getComponent().getPackageName().contains("packageinstaller")
+                                    || confirm.getComponent().getPackageName().contains("packageviewer"))) {
                         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         context.startActivity(confirm);
                     }
@@ -629,7 +636,14 @@ final class Updater {
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                    if (confirm != null) {
+                    // Only ever re-dispatch the system installer's own confirmation intent:
+                    // explicit, for a package-installer component, never an implicit intent
+                    // another app could have supplied through the broadcast.
+                    if (confirm != null
+                            && confirm.getComponent() != null
+                            && ("com.android.packageinstaller".equals(confirm.getComponent().getPackageName())
+                                    || confirm.getComponent().getPackageName().contains("packageinstaller")
+                                    || confirm.getComponent().getPackageName().contains("packageviewer"))) {
                         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         context.startActivity(confirm);
                     }
