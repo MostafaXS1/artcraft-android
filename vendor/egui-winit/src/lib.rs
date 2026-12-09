@@ -2874,6 +2874,7 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
 
 // --- Ported from upstream egui-winit (storytold/egui c4550042) for eframe window-recreation APIs.
 // The builder vendor predates these; Android is single-window, but eframe references them unconditionally.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RecreatedWindowBounds {
     pub inner_size: Option<PhysicalSize<u32>>,
     pub outer_position: Option<PhysicalPosition<i32>>,
