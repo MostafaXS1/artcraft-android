@@ -73,6 +73,7 @@ fn install_persist_env(app: &AndroidApp) -> Option<PathBuf> {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        std::env::set_var("XDG_DATA_HOME", &base);
     }
     log::info!("settings directory: {}", config.display());
     log::info!("autosave directory: {}", autosave.display());

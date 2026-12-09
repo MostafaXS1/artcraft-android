@@ -80,6 +80,7 @@ fn install_persist_env(app: &AndroidApp) {
         std::env::set_var("PAINTCRAFT_CONFIG_DIR", &config);
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        std::env::set_var("XDG_DATA_HOME", &base);
     }
 }
 
