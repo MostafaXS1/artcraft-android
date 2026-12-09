@@ -4059,6 +4059,26 @@ icon = "@mipmap/ic_launcher"
     # which patches WordCraft's canvas); the shell reads it here, after the frame ran, and tells
     # the Activity to hide the keyboard. Only WordCraft carries the flag, so only it gets the
     # block; the other apps keep the keyboard where the platform puts it.
+    # TEMP DIAGNOSTIC (remove once the document view's idle repaint is root-caused): print
+    # each distinct reason egui asked for a repaint, so `adb logcat` names the file and line
+    # that keeps WordCraft drawing while a document sits open and nothing happens.
+    repaint_diag = ""
+    if app == "wordcraft":
+        repaint_diag = (
+            "        {{\n"
+            "            static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =\n"
+            "                std::sync::OnceLock::new();\n"
+            "            let seen = SEEN.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));\n"
+            "            let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());\n"
+            "            for cause in ctx.repaint_causes() {{\n"
+            "                let cause = cause.to_string();\n"
+            "                if seen.insert(cause.clone()) {{\n"
+            "                    log::info!(\"REPAINT cause: {{cause}}\");\n"
+            "                }}\n"
+            "            }}\n"
+            "        }}\n"
+        )
+
     ime_hide_logic = ""
     if app == "wordcraft" and "request_ime_hide" in ui_text:
         ime_hide_logic = (
@@ -5200,7 +5220,7 @@ impl Drop for AndroidShell {{
 impl eframe::App for AndroidShell {{
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {{
 {ctx_store}{intent_logic}{saf_logic_poll}{persist_logic}{staged_logic}        {inner_logic}
-{ime_hide_logic}        self.sync_bar_appearance(ctx);
+{repaint_diag}{ime_hide_logic}        self.sync_bar_appearance(ctx);
 {interact_cursor_logic}{viewport_close_guard}{quit_check}    }}
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {{

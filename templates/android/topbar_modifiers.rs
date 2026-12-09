@@ -496,6 +496,16 @@ pub fn render_topbar_modifiers_for(ui: &mut Ui, compact: bool) {
         return;
     }
     ensure_modifier_fonts(ui.ctx());
+    // A rotation (or any window resize) reaches the first pass before the title bar has
+    // remeasured its trailing room, so the buttons can be laid out against the previous width
+    // and end up past the window's edge. Ask one more pass so they are placed for the new size;
+    // the apps idle otherwise and the wrong layout would stick until the next touch.
+    let size = ui.ctx().content_rect().size();
+    let size_id = egui::Id::unique("artcraft_topbar_row_size");
+    if ui.ctx().data(|d| d.get_temp::<egui::Vec2>(size_id)) != Some(size) {
+        ui.ctx().data_mut(|d| d.insert_temp(size_id, size));
+        ui.ctx().request_repaint();
+    }
     let mask = enabled_mask();
     let rtl = ui.layout().prefer_right_to_left();
 
@@ -633,14 +643,12 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
     let visuals = ui.visuals().clone();
     let anim_id = egui::Id::new(("topbar_action_highlight", bit));
     let now = ui.input(|i| i.time);
-    let (was_down, flash_until) = ui
-        .ctx()
-        .data(|d| d.get_temp::<(bool, f64)>(anim_id))
-        .unwrap_or((false, 0.0));
+    // A tap fires the action once and flashes briefly: it is never a key held down, so the
+    // highlight must not outlive the press (a release that misses the widget used to leave
+    // Undo/Redo lit and keep asking for frames).
+    let flash_until = ui.ctx().data(|d| d.get_temp::<f64>(anim_id)).unwrap_or(0.0);
 
-    let highlight_t = if was_down {
-        1.0
-    } else if now < flash_until {
+    let highlight_t = if now < flash_until {
         let rem = (flash_until - now) as f32;
         // Hold full active highlight briefly, then fade smoothly back to resting style.
         (rem / 0.12).clamp(0.0, 1.0)
@@ -680,26 +688,16 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
     };
 
     let resp = paint_topbar_button(ui, label, bg_fill, fg_color, stroke, compact);
-    let down_now = resp.is_pointer_button_down_on();
-    let clicked_now = resp.clicked();
-    let next_flash_until = if clicked_now {
-        (now + 0.12).max(flash_until)
-    } else if now >= flash_until {
-        0.0
-    } else {
-        flash_until
-    };
-
-    if down_now != was_down || next_flash_until != flash_until || now < next_flash_until || down_now {
+    if resp.clicked() {
+        let next_flash_until = (now + 0.12).max(flash_until);
+        ui.ctx().data_mut(|d| d.insert_temp(anim_id, next_flash_until));
+        // Schedule the fade steps (and the expiry frame): time-driven, so the flash always
+        // ends even when no further input arrives.
+        let remaining_ms = ((next_flash_until - now) * 1000.0) as u64;
         ui.ctx()
-            .data_mut(|d| d.insert_temp(anim_id, (down_now, next_flash_until)));
-        // Schedule the next fade step (or the expiry frame) instead of relying on
-        // another event to repaint: without it the highlight can stick on screen.
-        let remaining_ms = if next_flash_until > now {
-            ((next_flash_until - now) * 1000.0) as u64
-        } else {
-            16
-        };
+            .request_repaint_after(std::time::Duration::from_millis(remaining_ms.min(16).max(1)));
+    } else if now < flash_until {
+        let remaining_ms = ((flash_until - now) * 1000.0) as u64;
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(remaining_ms.min(16).max(1)));
     }
