@@ -506,8 +506,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 text = scroll_rs.read_text()
                 anchor = "        if let Some(range) = core.scroll_moved(SCROLL_Y) {\n            offset.y = range.start;\n        }\n"
                 marker = "craft_touch_scroll"
-                if anchor in text and marker not in text:
-                    drag_patch = anchor + """        if let Some(view_rect) = self.last.view.map(|at| self.shown_view(scroll, rect_of(at))) {
+                if marker not in text:
+                    drag_body = """        if let Some(view_rect) = self.last.view.map(|at| self.shown_view(scroll, rect_of(at))) {
             let frame_nr = ctx.cumulative_pass_nr();
             let cache_key = egui::Id::unique("craft_touch_scroll_cache");
             let touches: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = match ctx.data(|d| d.get_temp::<(u64, Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)>)>(cache_key)) {
@@ -582,7 +582,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                                             applied = true;
                                         }
                                         if applied {
-                                            crate::runtime::pointer::cancel_press(&ctx, craft_behavior::PressCancel::Gesture);
+                                            crate::runtime::pointer::cancel_press(&ctx, craft_behavior::PressCancel::Host);
                                             ctx.stop_dragging();
                                             ctx.data_mut(|d| d.insert_temp(claim_key, (frame_nr, core.id)));
                                         }
@@ -593,7 +593,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                             egui::TouchPhase::End | egui::TouchPhase::Cancel => {
                                 if st.id == Some(id) {
                                     if st.scrolling {
-                                        crate::runtime::pointer::cancel_press(&ctx, craft_behavior::PressCancel::Gesture);
+                                        crate::runtime::pointer::cancel_press(&ctx, craft_behavior::PressCancel::Host);
                                         ctx.stop_dragging();
                                     }
                                     st = TouchScrollState::default();
@@ -606,8 +606,14 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             }
         }
 """
-                    scroll_rs.write_text(text.replace(anchor, drag_patch, 1))
-                    print(f"  -> patched craft-ui-contract touch drag-to-scroll in {scroll_rs}")
+                    alt_anchor = "        if let Some(range) = cx.scroll_moved(SCROLL_Y) {\n            offset.y = range.start;\n        }\n"
+                    if anchor in text:
+                        scroll_rs.write_text(text.replace(anchor, anchor + drag_body, 1))
+                        print(f"  -> patched craft-ui-contract touch drag-to-scroll in {scroll_rs}")
+                    elif alt_anchor in text:
+                        alt_body = drag_body.replace("core.id", "cx.core.id").replace("core.part_if_declared", "cx.core.part_if_declared")
+                        scroll_rs.write_text(text.replace(alt_anchor, alt_anchor + alt_body, 1))
+                        print(f"  -> patched craft-ui-contract touch drag-to-scroll (cx anchor) in {scroll_rs}")
             except Exception:
                 pass
 
@@ -677,7 +683,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                                 if st.scrolling {
                                     if dy != 0.0 {
                                         offset -= f64::from(dy);
-                                        crate::runtime::pointer::cancel_press(&core.ctx, craft_behavior::PressCancel::Gesture);
+                                        crate::runtime::pointer::cancel_press(&core.ctx, craft_behavior::PressCancel::Host);
                                         core.ctx.stop_dragging();
                                         core.ctx.data_mut(|d| d.insert_temp(claim_key, (frame_nr, core.id)));
                                     }
@@ -688,7 +694,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                         egui::TouchPhase::End | egui::TouchPhase::Cancel => {
                             if st.id == Some(id) {
                                 if st.scrolling {
-                                    crate::runtime::pointer::cancel_press(&core.ctx, craft_behavior::PressCancel::Gesture);
+                                    crate::runtime::pointer::cancel_press(&core.ctx, craft_behavior::PressCancel::Host);
                                     core.ctx.stop_dragging();
                                 }
                                 st = TouchScrollState::default();
