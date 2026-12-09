@@ -13,6 +13,32 @@ sys.path.insert(0, str(ROOT / "lib"))
 import file_associations  # noqa: E402
 
 
+class TestWindowInsets(unittest.TestCase):
+    def test_android_insets_applied_once_in_egui_winit(self):
+        # #236: screen_rect is pre-inset on Android; also reporting safe_area_insets
+        # made egui subtract them again for content_rect, shifting every
+        # content_rect consumer one bar height below the panel UI in windowed mode.
+        for rel in (
+            "vendor/egui-winit/src/lib.rs",
+            "vendor/egui-winit-0.36/src/lib.rs",
+            "vendor/egui-winit-0.34/src/lib.rs",
+        ):
+            text = (ROOT / rel).read_text()
+            self.assertIn(
+                "Pos2::new(safe_insets_points.left, safe_insets_points.top)", text, rel
+            )
+            self.assertNotIn(
+                "self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(safe_insets_points))",
+                text,
+                rel,
+            )
+        patch = (ROOT / "lib" / "patch_egui_winit_safe_area.py").read_text()
+        self.assertNotIn(
+            "self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(safe_insets_points))",
+            patch,
+        )
+
+
 class TestSigning(unittest.TestCase):
     def test_signing_validates_the_key_before_building(self):
         text = (ROOT / "lib" / "signing.sh").read_text()
