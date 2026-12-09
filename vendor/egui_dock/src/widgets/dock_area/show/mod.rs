@@ -458,6 +458,26 @@ impl<Tab> DockArea<'_, Tab> {
         let style = fade_style.unwrap_or_else(|| self.style.as_ref().unwrap());
         let pixels_per_point = ui.ctx().pixels_per_point();
 
+        // Clamp the grab expansion so it cannot swallow a narrow neighbouring
+        // dock: the tools strip is only ~22pt wide, and a symmetric 41pt grab
+        // zone covered it entirely — its buttons never saw a press (the
+        // separator is drawn above the bodies). Cap each side at a quarter of
+        // that side's dock, so the grab stays finger-sized against wide areas
+        // (the canvas) and thin against narrow ones (the tools strip).
+        let extra = style.separator.extra_interact_width * 0.5;
+        let vertical = self.dock_state[path.surface][path.node].is_vertical();
+        let child_dim = |p: NodePath| {
+            self.dock_state[p].rect().map_or(f32::INFINITY, |r| {
+                if vertical {
+                    r.height()
+                } else {
+                    r.width()
+                }
+            })
+        };
+        let expand_before = extra.min(child_dim(path.left_node()) * 0.25);
+        let expand_after = extra.min(child_dim(path.right_node()) * 0.25);
+
         duplicate! {
             [
                 orientation   dim_point  dim_size;
@@ -472,9 +492,9 @@ impl<Tab> DockArea<'_, Tab> {
                 separator.min.dim_point = midpoint - style.separator.width * 0.5;
                 separator.max.dim_point = midpoint + style.separator.width * 0.5;
 
-                let mut expand = Vec2::ZERO;
-                expand.dim_point += style.separator.extra_interact_width / 2.0;
-                let interact_rect = separator.expand2(expand);
+                let mut interact_rect = separator;
+                interact_rect.min.dim_point -= expand_before;
+                interact_rect.max.dim_point += expand_after;
 
                 let response = ui.allocate_rect(interact_rect, Sense::click_and_drag())
                     .on_hover_and_drag_cursor(paste!{ CursorIcon::[<Resize orientation>]});
