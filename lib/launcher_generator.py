@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "93"
+GENERATOR_VERSION = "94"
 
 # A complete adapter supplied by the user wins over auto-detection. This folder is maintained
 # inside the builder, while its contents are copied into this source checkout.
@@ -2865,6 +2865,15 @@ ui_ident = ui_pkg.replace("-", "_")
 construct = spec.get("construct", "{app}::new(Session::new(), Services::default())").format(
     app=app_type, engine=engine_ident, ui=ui_ident
 )
+if app == "wordcraft":
+    # WordCraft 0.21 dropped the public `wordcraft_engine::blank_document` (it is
+    # `pub(crate)` now); the desktop app opens `wordcraft_engine::doc::Document::new()`.
+    _engine_lib = (engine_manifest.parent / "src" / "lib.rs").read_text(errors="replace")
+    if "blank_document" not in _engine_lib:
+        construct = construct.replace(
+            f"{engine_ident}::blank_document(&{engine_ident}::Region::default())",
+            f"{engine_ident}::doc::Document::new()",
+        )
 
 # ---- Saving on Android: settings, preferences and the recent-files list ----------------------
 # The desktop apps load and save these in `apps/<app>/src/main.rs` (a per-user config folder via
