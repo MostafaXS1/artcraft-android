@@ -960,6 +960,52 @@ def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
             except Exception:
                 pass
 
+        # 4. Patch egui-winit 0.38 exhaustive WindowEvent matches for the builder winit's
+        # ImeResetCompleted variant (added by patch-winit-ime; upstream 0.38.0 predates it).
+        for p in base.glob("**/egui-winit-0.38.0/src/lib.rs"):
+            try:
+                p.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                txt = p.read_text()
+                if "ImeResetCompleted" in txt:
+                    continue
+                changed = False
+                old_tail = """                EventResponse {
+                    repaint: true,
+                    consumed: self.egui_ctx.egui_wants_pointer_input(),
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]"""
+                new_tail = """                EventResponse {
+                    repaint: true,
+                    consumed: self.egui_ctx.egui_wants_pointer_input(),
+                }
+            }
+
+            WindowEvent::ImeResetCompleted { .. } => EventResponse {
+                repaint: false,
+                consumed: false,
+            },
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]"""
+                if old_tail in txt:
+                    txt = txt.replace(old_tail, new_tail, 1)
+                    changed = True
+                old_desc = '        WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",\n    }\n}'
+                new_desc = '        WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",\n        WindowEvent::ImeResetCompleted { .. } => "WindowEvent::ImeResetCompleted",\n    }\n}'
+                if old_desc in txt:
+                    txt = txt.replace(old_desc, new_desc, 1)
+                    changed = True
+                if changed:
+                    p.write_text(txt)
+                    print(f"  -> patched egui-winit 0.38 ImeResetCompleted arms in {p.name}")
+            except Exception:
+                pass
+
 
 
 
