@@ -574,29 +574,11 @@ elif app == "wordcraft":
             ribbon_rs.write_text(text, encoding="utf-8")
             print(f"  Integrated topbar modifiers and responsive scrollable ribbon tabs into {title}")
 
-    # WordCraft v0.20+ uses craft::ui::shell::TitleBar in chrome/title_bar.rs instead of the
-    # legacy custom ribbon strip. Render touch modifier buttons in trailing() (hidden automatically
-    # when a hardware keyboard is attached) and bypass MemoView caching only while visible.
-    title_bar_rs = ui_egui_src / "chrome" / "title_bar.rs"
-    if title_bar_rs.is_file():
-        tb_text = title_bar_rs.read_text(encoding="utf-8")
-        tb_target = "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
-        tb_repl = (
-            "fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {\n"
-            "    crate::topbar_modifiers::render_topbar_modifiers_for(ui, step >= 1 || crate::topbar_modifiers::is_compact(ui.ctx()));\n"
-            "    let mut rects = vec![super::search::show(app, ui, step >= 2)];"
-        )
-        if tb_target in tb_text and "render_topbar_modifiers_for" not in tb_text:
-            title_bar_rs.write_text(tb_text.replace(tb_target, tb_repl, 1), encoding="utf-8")
-            print(f"  Integrated topbar modifiers into v0.20 title_bar.rs for {title}")
-
-    chrome_rs = ui_egui_src / "chrome.rs"
-    if chrome_rs.is_file():
-        ch_text = chrome_rs.read_text(encoding="utf-8")
-        ch_target = "        if self.chrome.undo || self.chrome.undo_closing.is_some() || self.chrome.search || self.keytips_active {"
-        ch_repl = "        if self.chrome.undo || self.chrome.undo_closing.is_some() || self.chrome.search || self.keytips_active || crate::topbar_modifiers::modifier_bar_width_compact() > 0.0 {"
-        if ch_target in ch_text and "modifier_bar_width_compact" not in ch_text:
-            chrome_rs.write_text(ch_text.replace(ch_target, ch_repl, 1), encoding="utf-8")
+    # WordCraft v0.20+ draws its title bar via craft::ui::shell::TitleBar (chrome/title_bar.rs)
+    # and its tab row via the craft shell bars, so there is no legacy ribbon strip to patch:
+    # the generated shell renders the modifier buttons itself as an overlay at the right end
+    # of the tab row (see launcher_generator's wordcraft_topbar_overlay), where they were
+    # before the title-bar placement.
 
     # Settings UI under File > Options > General > Interface
     options_rs = ui_egui_src / "options.rs"

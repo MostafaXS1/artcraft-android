@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "94"
+GENERATOR_VERSION = "95"
 
 # A complete adapter supplied by the user wins over auto-detection. This folder is maintained
 # inside the builder, while its contents are copied into this source checkout.
@@ -4864,6 +4864,27 @@ fn install_cadcraft_io() {
         else ""
     )
 
+    # WordCraft's modifier buttons live at the right end of the File/Home/Insert tab row
+    # (their pre-0.20 placement), not in the title bar: render them as a fixed overlay
+    # there from the shell, after the app's own ui() has drawn the tab row beneath.
+    wordcraft_topbar_overlay = (
+        "        {\n"
+        "            let ctx = ui.ctx().clone();\n"
+        "            let w = wordcraft_ui_egui::topbar_modifiers::modifier_bar_width(&ctx);\n"
+        "            if w > 0.0 {\n"
+        "                let rect = ctx.content_rect();\n"
+        "                let pos = egui::Pos2::new(rect.right() - w, rect.top() + 30.0);\n"
+        "                wordcraft_ui_egui::topbar_modifiers::render_topbar_modifiers_at_for(\n"
+        "                    ui,\n"
+        "                    pos,\n"
+        "                    wordcraft_ui_egui::topbar_modifiers::is_compact(&ctx),\n"
+        "                );\n"
+        "            }\n"
+        "        }\n"
+        if wordcraft_settings
+        else ""
+    )
+
     # craft-libs CONTRACT apps recognise multi-touch (pinch/pan) themselves from the touch
     # events; the builder's raw wheel injection and pointer suppression would double-drive
     # their canvas and cancel their drags. They only need the 2/3-finger tap undo/redo taps.
@@ -5204,7 +5225,7 @@ impl eframe::App for AndroidShell {{
         gpu_fallback::mark_ok();
         {font_ui_line}
         {inner_ui}
-{show_file_dialogs_hook}        mobile_text_bar::show_text_bar(ui.ctx());
+{wordcraft_topbar_overlay}{show_file_dialogs_hook}        mobile_text_bar::show_text_bar(ui.ctx());
         if self.back_pending {{
             self.back_pending = false;
             // A back press was mapped onto Escape. If the app consumed that Escape (a dialog
