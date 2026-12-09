@@ -229,6 +229,8 @@ pub struct State {
     /// hit whatever lies under the finger now instead of the pressed widget. The pointer is
     /// pinned back here once, just before the input is handed to egui.
     press_origin_repin: Option<winit::dpi::PhysicalPosition<f64>>,
+    /// A synthesized tap's `PointerGone` held back a frame (see `take_egui_input`).
+    pending_pointer_gone: bool,
     gesture_was_multi_finger: bool,
 
     clipboard_shortcuts: bool,
@@ -287,6 +289,7 @@ impl State {
             hold_to_right_click: None,
             pending_pointer_down: None,
             press_origin_repin: None,
+            pending_pointer_gone: false,
             gesture_was_multi_finger: false,
             clipboard_shortcuts: true,
 
@@ -495,6 +498,24 @@ impl State {
         // event, so a burst of moves that arrived after the press cannot move the hit test
         // off the widget the finger actually pressed (a panel divider, a slider, a
         // scrollbar). The drag's own delta starts from the next frame's moves.
+        // Flush a tap's deferred `PointerGone` (set in `on_touch`): same-batch Gone
+        // marks the press as having left the window, which cancels its click in
+        // craft's per-pass press machine (toolbar/canvas taps dead, drags fine).
+        // Hold it while a touch is down or a new press is queued this frame, so it
+        // lands only after the owed Release pass has reported.
+        if self.pending_pointer_gone
+            && self.pointer_touch_id.is_none()
+            && self.pending_pointer_down.is_none()
+            && !self
+                .egui_input
+                .events
+                .iter()
+                .any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
+        {
+            self.pending_pointer_gone = false;
+            self.egui_input.events.push(egui::Event::PointerGone);
+        }
+
         if let Some(pos) = self.press_origin_repin.take() {
             self.on_cursor_moved(window, pos);
         }
@@ -1430,7 +1451,9 @@ impl State {
                             self.pointer_touch_id = None;
                         }
                         self.pointer_pos_in_points = None;
-                        self.egui_input.events.push(egui::Event::PointerGone);
+                        // Defer the Gone (see take_egui_input) instead of pushing it
+                        // into this tap's own batch.
+                        self.pending_pointer_gone = true;
                     } else {
                         let was_hold_fired = self.hold_to_right_click.as_ref().map_or(false, |h| h.fired);
                         self.hold_to_right_click = None;
