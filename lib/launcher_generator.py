@@ -1736,6 +1736,7 @@ pub struct SafState {
 }
 
 static WORDCRAFT_SETTINGS: Mutex<Option<craft::settings::SharedSettings<wordcraft_ui_egui::prefs::Prefs>>> = Mutex::new(None);
+static WORDCRAFT_SETTINGS_FROM_FILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WORDCRAFT_SPOOL: Mutex<Option<craft::print::spool::Spool>> = Mutex::new(None);
 static LAST_LOADED_FONT_STATE: Mutex<Option<Vec<(PathBuf, u64, u64)>>> = Mutex::new(None);
 
@@ -2196,7 +2197,7 @@ fn open_wordcraft_settings(
     craft::settings::SharedSettings<wordcraft_ui_egui::prefs::Prefs>,
     craft::settings::LoadReport,
 ) {
-    use craft::settings::{LegacyFile, Location, OpenOptions, SettingsStore, SharedSettings};
+    use craft::settings::{LegacyFile, Location, OpenOptions, SettingsStore, SharedSettings, Source};
     let dir = wordcraft_control_key::settings_dir().or_else(|| persist_dir(app));
     let mut options = match &dir {
         Some(dir) => OpenOptions::new(Location::Dir(dir.clone())),
@@ -2219,6 +2220,7 @@ fn open_wordcraft_settings(
         }]);
     }
     let (store, report) = SettingsStore::<wordcraft_ui_egui::prefs::Prefs>::open_with(options);
+    WORDCRAFT_SETTINGS_FROM_FILE.store(report.source == Source::File, std::sync::atomic::Ordering::Relaxed);
     if report.has_problems() {
         log::warn!("WordCraft preferences: {report:?}");
     }
@@ -3314,6 +3316,9 @@ if wordcraft_settings and not wordcraft_islahi_recipe:
     }
     del UI_SCALE_BOOTSTRAP["wordcraft"]
 
+if wordcraft_islahi_recipe:
+    UI_SCALE_BOOTSTRAP.pop("wordcraft", None)
+
 # Shared Rust helpers the recipes above call (single braces: not interpolated as format fields).
 PERSIST_SUPPORT = r'''
 fn migrate_dir_contents(src: &std::path::Path, dst: &std::path::Path) {
@@ -3647,7 +3652,22 @@ STAGED_SWEEP_METHODS = r'''
 _persist = PERSIST_RECIPES.get(app)
 if wordcraft_islahi_recipe:
     _persist = {
-        "load": '''let _ = (inner, dir);''',
+        "load": '''if !dir.join("wordcraft_interface_size").exists() {
+        let before_247 = !WORDCRAFT_SETTINGS_FROM_FILE.load(std::sync::atomic::Ordering::Relaxed);
+        let mut saved = true;
+        if before_247 && inner.ui.interface_size != @UI@::theme::InterfaceSize::AUTO {
+            inner.ui.interface_size = @UI@::theme::InterfaceSize::AUTO;
+            saved = false;
+            if let Some(settings) = WORDCRAFT_SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                let mut store = settings.lock();
+                store.set(inner.prefs());
+                saved = store.flush().is_ok();
+            }
+        }
+        if saved {
+            persist_write(dir, "wordcraft_interface_size", b"auto");
+        }
+    }''',
         "save": '''let _ = dir;
     if let Some(settings) = WORDCRAFT_SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         let current = inner.prefs();
@@ -4805,7 +4825,7 @@ fn android_clipboard_set_html(app: &AndroidApp, text: &str, html: &str) -> bool 
     })
 }
 '''.replace("MARKER_PLACEHOLDER", shell_marker)
-    if wordcraft_settings and not wordcraft_islahi_recipe:
+    if wordcraft_v20:
         # The UI-scale bootstrap is `device_is_high_density`'s only caller, and WordCraft no longer
         # has one (see PERSIST_RECIPES), so the function is left out rather than left unused.
         _start = platform.index("/// Ask the Activity whether the screen is dense enough")
