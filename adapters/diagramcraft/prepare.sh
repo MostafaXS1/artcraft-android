@@ -26,7 +26,11 @@ egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "6d518fc79
 egui_system_font_provider = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 eframe = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 '''
-if "https://github.com/storytold/egui.git" not in s:
+dc_ui_toml = (p.parent / "crates" / "dc-ui" / "Cargo.toml").read_text() if (p.parent / "crates" / "dc-ui" / "Cargo.toml").is_file() else ""
+upstream_038 = 'eframe = { version = "0.38' in dc_ui_toml
+if upstream_038:
+    print("DiagramCraft upstream is on egui/eframe 0.38; skipping storytold 0.37 fork patches (registry 0.38 stack is used)")
+elif "https://github.com/storytold/egui.git" not in s:
     header = "[patch.crates-io]"
     s = (s.replace(header, header + "\n" + entries.strip(), 1) if header in s
          else s.rstrip() + "\n\n" + header + "\n" + entries.strip() + "\n")

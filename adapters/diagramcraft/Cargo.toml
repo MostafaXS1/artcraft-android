@@ -11,9 +11,9 @@ crate-type = ["cdylib"]
 vsdx = { path = "../../crates/vsdx" }
 dc-core = { path = "../../crates/dc-core" }
 dc-ui = { path = "../../crates/dc-ui" }
-eframe = { version = "0.37", features = ["wgpu", "persistence"] }
-egui = "0.37"
-egui-winit = { version = "0.37", features = ["android-native-activity", "clipboard", "links"] }
+eframe = { version = "0.38", features = ["wgpu", "persistence"] }
+egui = "0.38"
+egui-winit = { version = "0.38", features = ["android-native-activity", "clipboard", "links"] }
 image = "0.25"
 log = "0.4"
 rfd = "0.17"
