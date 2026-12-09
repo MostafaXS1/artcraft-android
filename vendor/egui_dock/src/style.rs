@@ -164,6 +164,7 @@ pub struct SeparatorStyle {
     pub width: f32,
 
     /// Extra width added to the "logical thickness" of the rectangle so it's
+    /// Full-matrix verification with the widened finger grab zone.
     /// easier to grab. The builder default is `40.0` (a finger-sized ~41pt
     /// grab zone in total) instead of upstream's mouse-sized default.
     pub extra_interact_width: f32,
