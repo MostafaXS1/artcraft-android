@@ -261,6 +261,36 @@ if app == "photocraft":
         fixed.append("crates/ui-egui/src/tools/type_tool/pointer.rs (diag cancel)")
     if fix(
         "crates/ui-egui/src/tools/type_tool/pointer.rs",
+        'pub(crate) fn drain(app: &mut PhotocraftApp, state: &mut TypeState, _response: &ToolHostResponse) {\n'
+        '    state.began_with_session = false;\n'
+        '    if !crate::canvas::tools::in_gesture(app) {\n',
+        'pub(crate) fn drain(app: &mut PhotocraftApp, state: &mut TypeState, _response: &ToolHostResponse) {\n'
+        '    let in_gesture = crate::canvas::tools::in_gesture(app);\n'
+        '    if state.press.is_some() || in_gesture {\n'
+        '        let primary = app.session.active_index().map(|idx| crate::canvas::document_display::CanvasHost::primary(app, idx));\n'
+        '        log::info!("TYPEDRAIN press={} in_gesture={} primary={:?}", state.press.is_some(), in_gesture, primary);\n'
+        '    }\n'
+        '    state.began_with_session = false;\n'
+        '    if !in_gesture {\n',
+    ):
+        fixed.append("crates/ui-egui/src/tools/type_tool/pointer.rs (diag drain)")
+    if fix(
+        "crates/ui-egui/src/canvas/tools/mod.rs",
+        'pub(crate) fn run(app: &mut PhotocraftApp, ui: &egui::Ui, host: CanvasHost, out: &ToolPass, shown: BodyShown) -> ToolHostResponse {\n'
+        '    let ctx = ui.ctx().clone();\n'
+        '    let primary = host.is_primary(app);\n',
+        'pub(crate) fn run(app: &mut PhotocraftApp, ui: &egui::Ui, host: CanvasHost, out: &ToolPass, shown: BodyShown) -> ToolHostResponse {\n'
+        '    let ctx = ui.ctx().clone();\n'
+        '    let primary = host.is_primary(app);\n'
+        '    let press = out.press.phase.is_press();\n'
+        '    let release = matches!(out.press.phase, craft::behavior::PressPhase::Release { .. });\n'
+        '    if press || release {\n'
+        '        log::info!("TYPERUN host=({},{:?}) primary={} press={} release={}", host.idx, host.window, primary, press, release);\n'
+        '    }\n',
+    ):
+        fixed.append("crates/ui-egui/src/canvas/tools/mod.rs (diag run)")
+    if fix(
+        "crates/ui-egui/src/tools/type_tool/pointer.rs",
         '    app.session.type_tool_working_layer = true;\n'
         '    let made = app.run("type.create", p);\n'
         '    app.session.type_tool_working_layer = false;\n'
