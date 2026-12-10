@@ -257,8 +257,12 @@ if re.search(r"#\[derive\(Clone\)\]\s*\npub struct Bridge", old) and not re.sear
     text = text.replace("pub struct Bridge", "#[derive(Clone)]\npub struct Bridge", 1)
 if "pub fn android_app" not in text:
     text = text.replace("impl Bridge {", "impl Bridge {\n    pub fn android_app(&self) -> &AndroidApp {\n        &self.app\n    }\n", 1)
-dst.write_text(text)
-print(f"  -> synced {dst.name} from the SAF bridge template")
+custom = sorted(set(re.findall(r'pub fn (\w+)', old)) - set(re.findall(r'pub fn (\w+)', text)) - {"android_app"})
+if custom:
+    print(f"  -> keeping {dst.name}: adapter-specific bridge methods {custom} not in template")
+else:
+    dst.write_text(text)
+    print(f"  -> synced {dst.name} from the SAF bridge template")
 PY
         fi
         if [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "ferrite" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then

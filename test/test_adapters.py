@@ -256,6 +256,7 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("synced $saf_cls.java from the SAF template", build_common)
         self.assertIn("templates/android/saf_bridge.rs", build_common)
         self.assertIn("synced {dst.name} from the SAF bridge template", build_common)
+        self.assertIn("adapter-specific bridge methods", build_common)
         for app in ("anicraft", "earthcraft", "ferrite", "fieldcraft", "mapcraft", "papercraft", "pcbcraft", "pixelcraft", "prowave", "rustgis", "solidcraft", "transit"):
             self.assertIn(f'*" {app} "*', build_common)
         # Customized Activities are not overwritten by the template sync.
