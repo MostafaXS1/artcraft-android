@@ -5826,6 +5826,9 @@ impl cadcraft_mcp::Backend for UiControlBackend {
     }
     fn has_ui(&self) -> bool { true }
     fn describe(&self) -> String { "CADCraft Android Live UI".to_string() }
+    fn agent_folders(&mut self) -> Result<serde_json::Value, String> {
+        Ok(cadcraft_mcp::live::folders_reply(&Default::default(), false))
+    }
 }
 struct SuiteMcpServer(cadcraft_mcp::Server);
 unsafe impl Send for SuiteMcpServer {}

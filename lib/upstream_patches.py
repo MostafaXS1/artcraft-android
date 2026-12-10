@@ -3201,6 +3201,14 @@ elif app == "filmcraft":
 elif app == "vectorcraft":
     if fix("crates/render/src/images.rs", '#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]'):
         fixed.append("crates/render/src/images.rs (Android meminfo)")
+    # nusb 0.2.9 keeps its Android usbfs backend private: `nusb::list_devices()` is compiled only
+    # for Linux, macOS, Windows and wasm, so vectorcraft-cut's Android cfg failed to build. Treat
+    # Android like the systems without a USB backend (serial, network and file ports still work)
+    # until nusb exports device listing there.
+    if fix_all("crates/cut/src/device.rs", 'target_os = "android", ', ""):
+        fixed.append("crates/cut/src/device.rs (USB cutter discovery needs nusb list_devices, absent on Android)")
+    if fix_all("crates/cut/Cargo.toml", 'target_os = "android", ', ""):
+        fixed.append("crates/cut/Cargo.toml (no nusb on Android)")
     # The Android MCP bridge names the control request type; the UI crate only imports it
     # privately, so re-export it for the shell.
     if fix(

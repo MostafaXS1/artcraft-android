@@ -44,6 +44,15 @@ vendor_dependencies() {
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" trash "vendor/trash"
     fi
 
+    # display-info
+    if grep -qE '^name = "display-info"' "$src_dir/Cargo.lock" 2>/dev/null; then
+        echo "Vendoring an Android-compatible display-info for $TITLE (no desktop Wayland/X11 linkage)..."
+        mkdir -p "$src_dir/vendor"
+        rm -rf "$src_dir/vendor/display-info"
+        cp -a "$ROOT/vendor/display-info" "$src_dir/vendor/display-info"
+        python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" display-info "vendor/display-info"
+    fi
+
     # arboard
     if grep -rqE '\barboard\b' "$src_dir"/crates "$src_dir"/apps "$src_dir"/src "$src_dir"/Cargo.lock "$src_dir"/Cargo.toml 2>/dev/null; then
         echo "Vendoring an Android-compatible arboard for $TITLE (clipboard access becomes a no-op)..."
