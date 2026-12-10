@@ -1634,6 +1634,7 @@ elif app == "effectcraft":
         '            /// One attempt; `Err((retry, why))` and, on success, the final URL after redirects.\n'
         '            fn fetch(agent: &ureq::Agent, url: &str, to: &Path, max: u64) -> std::result::Result<String, (bool, String)> {\n'
         '                use std::io::{Read, Write};\n'
+        '                use ureq::ResponseExt as _;\n'
         '                let mut resp = agent.get(url).call().map_err(|e| {\n'
         '                    let retry = matches!(e, ureq::Error::Timeout(_) | ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::StatusCode(408 | 429 | 500 | 502 | 503 | 504));\n'
         '                    (retry, e.to_string())\n'

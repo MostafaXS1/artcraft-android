@@ -1052,6 +1052,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn(".timeout_global(Some(std::time::Duration::from_secs(900)))", txt)
             self.assertIn("fetch(&agent, url, &tmp, max + 1)", txt)
             self.assertIn("resp.get_uri().to_string()", txt)
+            self.assertIn("use ureq::ResponseExt as _;", txt)
             self.assertIn("Ok(Source::Https(_)) => std::fs::read(&tmp).map_err(|e| format!(\"cannot read the download: {e}\")),", txt)
             self.assertEqual(txt.count('Command::new("curl")'), 1)
             self.assertIn('#[cfg(not(target_os = "android"))]\n        let bytes = {\n                let out = std::process::Command::new("curl")\n', txt)
