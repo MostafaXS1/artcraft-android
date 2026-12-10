@@ -613,7 +613,21 @@ pub fn render_topbar_modifiers_pinned(ui: &mut Ui, compact: bool) {
     let bar = ui.max_rect();
     let right = ui.ctx().content_rect().right();
     let pos = Pos2::new(right - w - 8.0, bar.center().y - 13.0);
-    render_topbar_modifiers_at_for(ui, pos, compact);
+    let rect = Rect::from_min_size(pos, vec2(w, 26.0));
+    // A Ui of its own, not a child of the bar's slot: a child is measured into the bar's
+    // layout, and the buttons placed against the window edge would make the slot claim most
+    // of the bar - the menu bar then collapses to its "..." overflow though there is room.
+    // This one paints and interacts on the same layer without being part of the bar's layout.
+    let mut buttons = Ui::new(
+        ui.ctx().clone(),
+        ui.scope_id().with(("artcraft_pinned_modifiers", compact, w.to_bits())),
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::right_to_left(egui::Align::Center))
+            .layer_id(ui.layer_id()),
+    );
+    buttons.set_clip_rect(ui.ctx().content_rect());
+    render_topbar_modifiers_for(&mut buttons, compact);
 }
 
 /// Settings panel UI allowing the user to toggle each of the 11 topbar buttons.
