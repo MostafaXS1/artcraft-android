@@ -524,12 +524,13 @@ fn android_main(android_app: AndroidApp) {
                 })),
                 overtaken_prefs: Some(Box::new(rustgis_engine::prefs::take_overtaken)),
                 load_access_pref: Some(Box::new(|key: &str| {
-                    rustgis_engine::prefs::pending(key).or_else(|| {
-                        rustgis_engine::prefs::read()
-                            .ok()
-                            .and_then(|m| m.get(key))
-                            .map(|v| v.as_str().unwrap_or_default().to_owned())
-                    })
+                    if let Some(value) = rustgis_engine::prefs::pending(key) {
+                        return Some(value);
+                    }
+                    match rustgis_engine::prefs::read() {
+                        Ok(m) => m.get(key).map(|v| v.as_str().unwrap_or_default().to_owned()),
+                        Err(_) => Some("ask".to_string()),
+                    }
                 })),
                 ..Default::default()
             };
