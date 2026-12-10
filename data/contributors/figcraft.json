@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/figcraft",
   "branch": "main",
-  "head": "c891f03dd36cc1258f8d5a08349753004e3ffbb8",
-  "head_date": "2026-12-09T01:36:24Z",
-  "commits": 6902,
+  "head": "585cc46886161219db1b2bbcc9efec39e7522596",
+  "head_date": "2026-12-09T18:23:13Z",
+  "commits": 6938,
   "unattributed_commits": 18,
   "contributors": [
     {
       "login": "bflatastic",
       "people_entry": false,
       "github_name": null,
-      "prs": 737,
-      "commits": 3828,
-      "lines_added": 479298,
-      "lines_deleted": 148594,
+      "prs": 772,
+      "commits": 3863,
+      "lines_added": 495333,
+      "lines_deleted": 150372,
       "binary_added": 24,
       "binary_deleted": 2,
       "first_commit": "2026-10-09T19:05:58Z",
-      "last_commit": "2026-12-09T01:36:24Z"
+      "last_commit": "2026-12-09T18:23:13Z"
     },
     {
       "login": "TrevorBrown-dev",
@@ -37,14 +37,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 153,
-      "commits": 258,
-      "lines_added": 27682,
-      "lines_deleted": 16653,
+      "prs": 154,
+      "commits": 259,
+      "lines_added": 28111,
+      "lines_deleted": 16893,
       "binary_added": 11,
       "binary_deleted": 0,
       "first_commit": "2026-10-15T23:53:22Z",
-      "last_commit": "2026-12-04T14:28:14Z"
+      "last_commit": "2026-12-09T15:56:19Z"
     },
     {
       "login": "Silvertree2010",

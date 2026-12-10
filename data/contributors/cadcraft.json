@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/cadcraft",
   "branch": "main",
-  "head": "6619368abd3045339157d25056e0b72b2cc75cc3",
-  "head_date": "2026-12-08T19:47:01Z",
-  "commits": 3854,
+  "head": "0b6038459a7fa79de5ce661bf2a6ca02dd21beb3",
+  "head_date": "2026-12-09T09:24:02Z",
+  "commits": 3865,
   "unattributed_commits": 22,
   "contributors": [
     {
@@ -24,14 +24,14 @@
       "login": "2ez4gcx",
       "people_entry": true,
       "github_name": null,
-      "prs": 107,
-      "commits": 306,
-      "lines_added": 34145,
-      "lines_deleted": 3565,
+      "prs": 109,
+      "commits": 317,
+      "lines_added": 35551,
+      "lines_deleted": 3695,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-26T08:43:58Z",
-      "last_commit": "2026-12-08T19:47:01Z"
+      "last_commit": "2026-12-09T09:24:02Z"
     },
     {
       "login": "SBaksa",
@@ -2705,9 +2705,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1191,
-      "lines_added": 340300,
-      "lines_deleted": 26615
+      "commits": 1201,
+      "lines_added": 341706,
+      "lines_deleted": 26745
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
