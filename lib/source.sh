@@ -26,7 +26,13 @@ resolve_latest_stable_tag() {
         local effective_url
         effective_url="$(curl -sIL -o /dev/null -w '%{url_effective}' --connect-timeout 5 --max-time 10 "$latest_url" 2>/dev/null || true)"
         if [[ "$effective_url" =~ /releases/tag/([^/?#]+) ]]; then
-            tag="${BASH_REMATCH[1]}"
+            local candidate="${BASH_REMATCH[1]}"
+            # A project can mark an unfinished build as its latest release (BIMCraft did
+            # with v1.0.0-pre.1): a stable build must not follow it. Fall through to the
+            # tag list, which already leaves pre-releases out.
+            if [[ ! "${candidate,,}" =~ -(pre|alpha|beta|rc|nightly|dev|snapshot)([.-]|$) ]]; then
+                tag="$candidate"
+            fi
         fi
     fi
 

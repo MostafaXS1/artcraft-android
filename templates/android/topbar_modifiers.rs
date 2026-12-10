@@ -501,7 +501,7 @@ pub fn render_topbar_modifiers_for(ui: &mut Ui, compact: bool) {
     // and end up past the window's edge. Ask one more pass so they are placed for the new size;
     // the apps idle otherwise and the wrong layout would stick until the next touch.
     let size = ui.ctx().content_rect().size();
-    let size_id = egui::Id::unique("artcraft_topbar_row_size");
+    let size_id = egui::Id::new("artcraft_topbar_row_size");
     if ui.ctx().data(|d| d.get_temp::<egui::Vec2>(size_id)) != Some(size) {
         ui.ctx().data_mut(|d| d.insert_temp(size_id, size));
         ui.ctx().request_repaint();
