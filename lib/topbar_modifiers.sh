@@ -896,6 +896,21 @@ elif app == "deckcraft":
         crate::topbar_modifiers::render_topbar_modifiers_at_for(ui, egui::pos2(ui.max_rect().max.x - mod_w - 8.0, y - 1.0), compact_mod);"""
             text = text[:start_i] + compact_tabs_block + text[end_i:]
             changed = True
+        # The ribbon sizes its galleries from the spare room they leave; a gallery that changes
+        # that room a little every pass makes the row ask for a pass every frame, so the app
+        # draws at 60 fps while nothing happens (DeckCraft sat at 77 % of a core on Android).
+        # A delayed pass still settles the galleries, a few times a second instead of sixty.
+        old_moved = "        if moved {\n            ui.ctx().request_repaint();\n        }\n"
+        new_moved = (
+            "        if moved {\n"
+            "            // The galleries size themselves from the spare room they leave; without a\n"
+            "            // delay two layouts that feed each other repaint every frame.\n"
+            "            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));\n"
+            "        }\n"
+        )
+        if old_moved in text and "two layouts that feed each other" not in text:
+            text = text.replace(old_moved, new_moved, 1)
+            changed = True
         if changed:
             ribbon_rs.write_text(text, encoding="utf-8")
             print(f"  Integrated topbar modifiers and responsive scrollable ribbon tabs into {title}")
