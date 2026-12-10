@@ -197,7 +197,16 @@ wordcraft_settings = (
         )
     )
 )
-wordcraft_islahi_recipe = wordcraft_v20 and not wordcraft_settings
+wordcraft_file_dialog_api = bool(re.search(r"FileDialogRequest", ui_text))
+wordcraft_islahi_recipe = wordcraft_v20 and (not wordcraft_settings or not wordcraft_file_dialog_api)
+wordcraft_blank_pub = app == "wordcraft" and bool(
+    re.search(
+        r"pub fn blank_document",
+        (src / "crates" / "engine" / "src" / "session" / "query.rs").read_text(errors="replace")
+        if (src / "crates" / "engine" / "src" / "session" / "query.rs").is_file()
+        else "",
+    )
+)
 has_ime_pass_hooks = bool(re.search(r"\bpub\s+(?:use\s+[^;]*::|fn\s+)install_ime_pass_hooks\b", ui_text))
 has_close_path = bool(re.search(r"\bpub\s+fn\s+close_path\b", ui_text))
 has_deckcraft_recovery = (
@@ -940,7 +949,7 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
         "post_construct": """    load_wordcraft_user_fonts(&android_app);
 """,
         "state": '''
-pub type SafInbox = ();
+pub type SafInbox = wordcraft_ui_egui::Inbox;
 
 #[derive(Default)]
 pub struct SafState {
@@ -1025,6 +1034,60 @@ pub fn load_wordcraft_user_fonts(app: &AndroidApp) {
     wordcraft_engine::packs::use_font_store(true);
 }
 
+/// Show WordCraft's native file dialog without blocking the frame loop (#94, #511). WordCraft has
+/// an asynchronous dialog API (`Services::file_dialog`) that exists for exactly this: the pick runs
+/// on a worker thread and the app picks the answer up on a later frame (`poll_file_dialog`).
+///
+/// Blocking the frame thread instead is what broke Save As / Open / Export on Android: the frame
+/// thread *is* the event-loop pump, so while it was parked the app never received Android's
+/// `Suspended` lifecycle event and its wgpu surface was never torn down. On resume Android hands
+/// over a new `ANativeWindow`, and recreating the surface for a window that still had a live
+/// `VkSurfaceKHR` aborted the process with `AndroidSurface failed: ERROR_NATIVE_WINDOW_IN_USE_KHR`.
+fn saf_file_dialog(
+    bridge: saf::Bridge,
+    state: Arc<SafState>,
+    request: wordcraft_ui_egui::FileDialogRequest,
+) -> std::sync::mpsc::Receiver<wordcraft_ui_egui::FileDialogAnswer> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let id = saf_next_id(&state);
+        let is_folder = matches!(&request, wordcraft_ui_egui::FileDialogRequest::Folder { .. });
+        let answer = if is_folder {
+            bridge.pick_folder_blocking_worker(id, saf::PICK_TIMEOUT)
+        } else {
+            let save_name = match &request {
+                // `..` and not a field list: the request has gained fields over time (the
+                // folder the picker starts in, `dir`), and the launcher only cares about the
+                // name, so it must not break when the source adds another one.
+                wordcraft_ui_egui::FileDialogRequest::Save { name, .. } => Some(name.as_str()),
+                // Every other request is an open; the catch-all keeps this working whether the
+                // source has one open variant or several (`Open`, `OpenMany`).
+                _ => None,
+            };
+            bridge.pick_blocking_worker(id, save_name, saf::PICK_TIMEOUT)
+        };
+        let answer = match answer {
+            Ok(saf::PickAnswer::Paths(paths)) => {
+                // WordCraft's file API is path-based: it writes the document itself, so watch the
+                // staged destination and mirror any writes to the chosen SAF document later.
+                if !is_folder {
+                    for path in &paths {
+                        state.mirror.track(id, path);
+                    }
+                }
+                PICKED_PATHS
+            }
+            Ok(saf::PickAnswer::Cancelled) => PICK_CANCELLED,
+            Err(error) => {
+                log::error!("Android file picker: {error}");
+                Err(error)
+            }
+        };
+        let _ = tx.send(answer);
+    });
+    rx
+}
+
 pub fn saf_new_state() -> Arc<SafState> {
     wordcraft_engine::packs::use_font_store(true);
     Arc::new(SafState::default())
@@ -1035,9 +1098,81 @@ fn saf_next_id(state: &SafState) -> u64 {
 }
 ''',
         "services": '''
-fn saf_services(_bridge: saf::Bridge, _state: Arc<SafState>, _inbox: SafInbox) -> Services {
+fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, inbox: SafInbox) -> Services {
+    let print_bridge = bridge.clone_ref();
+    let dialog_bridge = bridge.clone_ref();
+    let dialog_state = Arc::clone(&state);
     Services {
+        // Open / Save As / Export go through `ask_file`, which prefers this asynchronous dialog
+        // (see `saf_file_dialog`): the pick runs off the frame thread, so the event loop keeps
+        // pumping Android's lifecycle and the renderer swaps its surface safely around the picker.
+        // A synchronous `pick_open`/`pick_save` here would park the frame thread and crash on a
+        // surface that was never torn down (`ERROR_NATIVE_WINDOW_IN_USE_KHR`).
+        file_dialog: Some(Box::new(move |request: wordcraft_ui_egui::FileDialogRequest| {
+            saf_file_dialog(dialog_bridge.clone_ref(), Arc::clone(&dialog_state), request)
+        })),
+        // NOTE: no `open_async`. Every dialog — Open, Insert/Change Picture, Add Font, recipients,
+        // Save As, Export, Print-to-PDF — goes through `file_dialog` above, so the app knows what
+        // each picked file is for (`AfterPick`) and there is exactly one place that consumes picker
+        // answers (the dialog's worker thread). `open_async` would answer through `inbox` instead,
+        // competing with the worker for the same answer queue.
+        //
+        // NOTE: no `download` service. `download` is the browser's save mechanism: when it is set,
+        // `file.save`/`file.saveAs`/`file.exportPdf`/`file.exportPng` ignore the picked path and
+        // ask a second save dialog for the bytes, so exporting opened the picker twice (the first
+        // destination stayed empty). Android saves like the desktop does — the engine writes to the
+        // picked path and `SaveMirror` commits that staged file to the chosen SAF document — so the
+        // path-based `file_dialog` above does the whole job with one dialog.
+        // Android keeps printer choice inside the system print dialog: it reaches every printer
+        // the device knows (Wi-Fi, network, cloud print services), not just ones an in-app list
+        // could discover itself. Offer exactly that one entry — named and defaulted so File >
+        // Print's auto-selection settles on it and enables submission — and the dialog the
+        // submit opens does the real printer/paper/duplex/color/page-range picking.
+        printers: Some(Box::new(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = tx.send(vec![wordcraft_ui_egui::printing::Printer {
+                name: "Android print system".to_owned(),
+                label: "Android print system".to_owned(),
+                default: true,
+            }]);
+            rx
+        })),
+        // The document arrives as a PDF WordCraft already collated (range and settings baked
+        // in), so handing it straight to the system spooler is the whole job; Java answers
+        // inside the same call, letting us report success or the reason for failure right
+        // where the desktop spooler would have.
+        print_native: Some(Box::new(move |bytes: Vec<u8>, settings: wordcraft_ui_egui::printing::Settings, _collate: bool, _options: Vec<(String, String)>| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let duplex_debug = format!("{:?}", settings.duplex).to_lowercase();
+            let duplex_str = if duplex_debug.contains("long") {
+                "long_edge"
+            } else if duplex_debug.contains("short") {
+                "short_edge"
+            } else if duplex_debug.contains("off") {
+                "off"
+            } else {
+                "default"
+            };
+            let options = serde_json::json!({
+                "duplex": duplex_str,
+                "grayscale": settings.grayscale,
+                "copies": settings.copies,
+            }).to_string();
+            let receipt = print_bridge
+                .print_document_with_options("WordCraft", &bytes, &options)
+                .and_then(|answer| {
+                    if answer == "OK" {
+                        // Empty receipt renders as the clean "Print job submitted." message.
+                        Ok(String::new())
+                    } else {
+                        Err(answer)
+                    }
+                });
+            let _ = tx.send(receipt);
+            rx
+        })),
         templates_dir: wordcraft_control_key::settings_dir().map(|d| d.join("Templates")),
+        inbox: Some(inbox),
         ..Services::default()
     }
 }
@@ -1611,6 +1746,7 @@ pub struct SafState {
 }
 
 static WORDCRAFT_SETTINGS: Mutex<Option<craft::settings::SharedSettings<wordcraft_ui_egui::prefs::Prefs>>> = Mutex::new(None);
+static WORDCRAFT_SETTINGS_FROM_FILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WORDCRAFT_SPOOL: Mutex<Option<craft::print::spool::Spool>> = Mutex::new(None);
 static LAST_LOADED_FONT_STATE: Mutex<Option<Vec<(PathBuf, u64, u64)>>> = Mutex::new(None);
 
@@ -2071,7 +2207,7 @@ fn open_wordcraft_settings(
     craft::settings::SharedSettings<wordcraft_ui_egui::prefs::Prefs>,
     craft::settings::LoadReport,
 ) {
-    use craft::settings::{LegacyFile, Location, OpenOptions, SettingsStore, SharedSettings};
+    use craft::settings::{LegacyFile, Location, OpenOptions, SettingsStore, SharedSettings, Source};
     let dir = wordcraft_control_key::settings_dir().or_else(|| persist_dir(app));
     let mut options = match &dir {
         Some(dir) => OpenOptions::new(Location::Dir(dir.clone())),
@@ -2094,6 +2230,7 @@ fn open_wordcraft_settings(
         }]);
     }
     let (store, report) = SettingsStore::<wordcraft_ui_egui::prefs::Prefs>::open_with(options);
+    WORDCRAFT_SETTINGS_FROM_FILE.store(report.source == Source::File, std::sync::atomic::Ordering::Relaxed);
     if report.has_problems() {
         log::warn!("WordCraft preferences: {report:?}");
     }
@@ -2593,6 +2730,19 @@ fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
 }
 '''
 
+if wordcraft_islahi_recipe and not wordcraft_blank_pub:
+    # WordCraft 0.21 made blank_document pub(crate) (crates/engine/src/session/query.rs); its
+    # desktop app now starts from doc::Document::new() and creates blank documents through
+    # Session::normal_document. Emit those forms on trees without the old public API.
+    _wc = SAF_RECIPES["wordcraft"]
+    for _key in ("services", "construct_expr", "state", "post_construct"):
+        if _key in _wc:
+            _wc[_key] = (
+                _wc[_key]
+                .replace("wordcraft_engine::blank_document(&region)", "wordcraft_engine::doc::Document::new()")
+                .replace("inner.session.blank_document()", "inner.session.normal_document()")
+            )
+
 if app == "wordcraft" and not wordcraft_islahi_recipe and re.search(r"pub fn with_host\b", ui_text):
     _wordcraft = SAF_RECIPES["wordcraft"]
     _state_end = "    mirror: saf::SaveMirror,\n}\n"
@@ -2762,7 +2912,7 @@ fn saf_host(
 }
 '''
 
-if wordcraft_settings:
+if wordcraft_settings and not wordcraft_islahi_recipe:
     _wordcraft = SAF_RECIPES["wordcraft"]
     _host_start = "/// The host `WordApp::new` builds"
     _old_host = WORDCRAFT_HOST_FILES[WORDCRAFT_HOST_FILES.index(_host_start):]
@@ -3173,7 +3323,7 @@ PERSIST_AFTER_LOAD = {
 # `wordcraft_interface_size` marker is written only once that reset is saved, so a launch that
 # ends before the store's first save, or a store that cannot save, resets the imported size again;
 # a size chosen after the fix is read from config.toml and kept.
-if wordcraft_settings:
+if wordcraft_settings and not wordcraft_islahi_recipe:
     PERSIST_RECIPES["wordcraft"] = {
         "load": '''    // Until #247 no interface size reached the screen, so a size saved before it was chosen
     // without being seen (a phone had 150 % saved for it). Such a size, one not read from
@@ -3197,6 +3347,10 @@ if wordcraft_settings:
         let _ = inner.run("file.save", serde_json::json!({}));
     }''',
     }
+    del UI_SCALE_BOOTSTRAP["wordcraft"]
+
+if wordcraft_islahi_recipe:
+    UI_SCALE_BOOTSTRAP.pop("wordcraft", None)
 
 # Shared Rust helpers the recipes above call (single braces: not interpolated as format fields).
 PERSIST_SUPPORT = r'''
@@ -3531,7 +3685,22 @@ STAGED_SWEEP_METHODS = r'''
 _persist = PERSIST_RECIPES.get(app)
 if wordcraft_islahi_recipe:
     _persist = {
-        "load": '''let _ = (inner, dir);''',
+        "load": '''if !dir.join("wordcraft_interface_size").exists() {
+        let before_247 = !WORDCRAFT_SETTINGS_FROM_FILE.load(std::sync::atomic::Ordering::Relaxed);
+        let mut saved = true;
+        if before_247 && inner.ui.interface_size != @UI@::theme::InterfaceSize::AUTO {
+            inner.ui.interface_size = @UI@::theme::InterfaceSize::AUTO;
+            saved = false;
+            if let Some(settings) = WORDCRAFT_SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                let mut store = settings.lock();
+                store.set(inner.prefs());
+                saved = store.flush().is_ok();
+            }
+        }
+        if saved {
+            persist_write(dir, "wordcraft_interface_size", b"auto");
+        }
+    }''',
         "save": '''let _ = dir;
     if let Some(settings) = WORDCRAFT_SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         let current = inner.prefs();
@@ -3664,7 +3833,7 @@ fn persist_save(inner: &mut {app_type}, dir: &std::path::Path) {{
     else:
         persist_on_exit = PERSIST_ON_EXIT_GLOW if eframe_has_glow else PERSIST_ON_EXIT
     persist_env_call = "    install_persist_env(&android_app);\n"
-    if wordcraft_settings:
+    if wordcraft_settings and not wordcraft_islahi_recipe:
         # Before anything reads WordCraft's system language (see WORDCRAFT_SETTINGS).
         persist_env_call += "    wordcraft_system_language(&android_app);\n"
 else:
@@ -3792,7 +3961,7 @@ try:
     # The SAF bridge for rfd-driven apps (pdfcraft) calls `rfd::artcraft_saf` from the launcher, so
     # the launcher needs rfd as a direct dependency. The app's workspace patches it to the vendored
     # Android copy (see below), which carries the artcraft_saf module.
-    rfd_dep = 'rfd = "0.17"\n' if re.search(r"\brfd::", ui_text) or app in ("pdfcraft", "wordcraft", "materialcraft", "texturecraft", "designcraft") else ''
+    rfd_dep = 'rfd = "0.17"\n' if re.search(r"\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft", "designcraft") or (app == "wordcraft" and not wordcraft_islahi_recipe) else ''
     # Audio output on Android comes from the platform layer: the launcher compiles the app's own
     # desktop cpal module (copied in below, next to `mod audio;`) and injects it into the app, so
     # the launcher needs cpal as a direct dependency. Only these apps ship such a module; the third
@@ -3830,11 +3999,11 @@ try:
     io_dep = 'cadcraft-io = { path = "../../crates/io" }\n' if app == "cadcraft" else ''
     if app == "pdfcraft":
         craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n'
+    elif wordcraft_islahi_recipe:
+        craft_dep = 'craft = { workspace = true, features = ["ui", "ui-app", "font-manager", "print", "settings", "window", "platform-appearance", "platform-clipboard"] }\n'
     elif wordcraft_settings:
         # `craft::settings`: WordCraft's settings store (see WORDCRAFT_SETTINGS).
         craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform", "settings"] }\n'
-    elif wordcraft_islahi_recipe:
-        craft_dep = 'craft = { workspace = true, features = ["ui", "ui-app", "font-manager", "print", "settings", "window", "platform-appearance", "platform-clipboard"] }\n'
     elif app == "wordcraft":
         craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n'
     else:
@@ -4129,7 +4298,7 @@ icon = "@mipmap/ic_launcher"
     frame_input_fields = ""
     frame_input_init = ""
     frame_input_methods = ""
-    if wordcraft_settings:
+    if wordcraft_settings and not wordcraft_islahi_recipe:
         inner_hook = "self.before_input(ctx, raw);"
         frame_input_fields = "\n    system_theme: Option<egui::Theme>,\n    drawn_theme: Option<egui::Theme>,"
         frame_input_init = ", system_theme: None, drawn_theme: None"
@@ -4699,6 +4868,12 @@ fn android_clipboard_set_html(app: &AndroidApp, text: &str, html: &str) -> bool 
     })
 }
 '''.replace("MARKER_PLACEHOLDER", shell_marker)
+    if wordcraft_v20:
+        # The UI-scale bootstrap is `device_is_high_density`'s only caller, and WordCraft no longer
+        # has one (see PERSIST_RECIPES), so the function is left out rather than left unused.
+        _start = platform.index("/// Ask the Activity whether the screen is dense enough")
+        _end = platform.index("\n}\n", platform.index("fn device_is_high_density(", _start)) + 3
+        platform = platform[:_start] + platform[_end:].lstrip("\n")
 
     # CADCraft's file-format hooks. The engine stays I/O-agnostic on purpose: the *host* installs
     # them — the desktop app does (see apps/cadcraft/src/main.rs), and the launcher now does too.
@@ -4892,7 +5067,7 @@ fn install_cadcraft_io() {
         )
 
     app_clipboard_init = ""
-    if app == "wordcraft" and not wordcraft_v20:
+    if app == "wordcraft" and not wordcraft_islahi_recipe:
         app_clipboard_init = """        let app_clip_text = app.clone();
         inner.services.clipboard_text = Some(Box::new({
             let app = app_clip_text.clone();
@@ -5327,7 +5502,7 @@ impl eframe::App for AndroidShell {{
             }
 """,
     }.get(app, "")
-    if wordcraft_settings:
+    if wordcraft_settings and not wordcraft_islahi_recipe:
         # The system reader starts from the mode the Activity's configuration reports (egui has no
         # system theme before the first frame; the shell's `before_input` reports later changes),
         # and the interface fonts are the saved language's, as the desktop app installs them.

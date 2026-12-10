@@ -198,7 +198,7 @@ class TestAppCrashes(unittest.TestCase):
 
     def test_designcraft_uses_rfd_dialogs_and_no_download_service(self):
         text = (ROOT / "lib" / "launcher_generator.py").read_text()
-        self.assertIn('rfd_dep = \'rfd = "0.17"\\n\' if re.search(r"\\brfd::", ui_text) or app in ("pdfcraft", "wordcraft", "materialcraft", "texturecraft", "designcraft")', text)
+        self.assertIn('rfd_dep = \'rfd = "0.17"\\n\' if re.search(r"\\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft", "designcraft") or (app == "wordcraft" and not wordcraft_islahi_recipe)', text)
         self.assertIn('self.inner.show_file_dialogs(Some(&*frame));', text)
         # Ensure browser-download bypass (`download: Some(...)` / `open_async: Some(...)`) is removed from DesignCraft's SAF recipe.
         dc_section = text.split('"designcraft": {', 1)[1].split('"deckcraft": {', 1)[0]
@@ -253,7 +253,7 @@ class TestAppCrashes(unittest.TestCase):
             self.assertIn(f'r"pub fn {entry}\\b"', gate)
         self.assertIn("r'\"WORDCRAFT_LANGUAGE\"'", gate)
         # Every frame starts with WordCraft's input, which carries the theme and binds the language.
-        frame = text.split("    if wordcraft_settings:\n        inner_hook = ", 1)[1].split("\n    # The Android back button", 1)[0]
+        frame = text.split("    if wordcraft_settings and not wordcraft_islahi_recipe:\n        inner_hook = ", 1)[1].split("\n    # The Android back button", 1)[0]
         self.assertIn('"self.before_input(ctx, raw);"', frame)
         self.assertIn("craft::ui::shell::embed::before_input(ctx, |out| {", frame)
         self.assertIn("let input = self.inner.frame_input(out);", frame)
@@ -281,12 +281,12 @@ class TestAppCrashes(unittest.TestCase):
         self.assertIn(".settings(Arc::new(settings.clone()))", host)
         self.assertIn(".lang(lang.craft_lang())", host)
         self.assertNotIn("Lang::EN", host)
-        applied = text.split("if wordcraft_settings:\n    _wordcraft = SAF_RECIPES", 1)[1].split("\n\n", 1)[0]
+        applied = text.split("if wordcraft_settings and not wordcraft_islahi_recipe:\n    _wordcraft = SAF_RECIPES", 1)[1].split("\n\n", 1)[0]
         self.assertIn(".with_settings(word_settings);", applied)
-        persist = text.split('if wordcraft_settings:\n    PERSIST_RECIPES["wordcraft"] = {', 1)[1].split("\n\n", 1)[0]
+        persist = text.split('if wordcraft_settings and not wordcraft_islahi_recipe:\n    PERSIST_RECIPES["wordcraft"] = {', 1)[1].split("\n\n", 1)[0]
         self.assertNotIn('"ui.json"', persist)
         self.assertIn("let _ = save_wordcraft_settings(inner.prefs());", persist)
-        self.assertIn('"wordcraft": \'\'\'inner.ui.interface_size = @UI@::theme::InterfaceSize::from_percent(150.0)', text)
+        self.assertIn('del UI_SCALE_BOOTSTRAP["wordcraft"]', persist)
         # Any size saved before #247 (chosen while it had no effect) goes back to Auto, once, and
         # the marker is written only after that reset is saved.
         self.assertIn("let before_247 = !WORDCRAFT_SETTINGS_FROM_FILE.load(", persist)
@@ -295,12 +295,12 @@ class TestAppCrashes(unittest.TestCase):
         reset = persist.index("saved = save_wordcraft_settings(inner.prefs());")
         marker = persist.index('if saved {\n            persist_write(dir, "wordcraft_interface_size", b"auto");')
         self.assertLess(reset, marker)
-        # The density probe stays: the restored bootstrap is its caller.
-        self.assertNotIn('platform.index("fn device_is_high_density(", _start)', text)
+        # The density probe's only caller was the bootstrap, so it is left out with it.
+        self.assertIn('platform.index("fn device_is_high_density(", _start)', text)
         self.assertIn('persist_env_call += "    wordcraft_system_language(&android_app);\\n"', text)
         self.assertIn('"settings"] }\\n\'', text.split("    elif wordcraft_settings:\n        # `craft::settings`", 1)[1].split("\n\n", 1)[0])
         # The runtime starts from the system's real mode and the saved language's fonts.
-        install = text.split("    if wordcraft_settings:\n        # The system reader starts", 1)[1].split("    theme_line = (", 1)[0]
+        install = text.split("    if wordcraft_settings and not wordcraft_islahi_recipe:\n        # The system reader starts", 1)[1].split("    theme_line = (", 1)[0]
         self.assertIn('"system.report_theme(if dark_mode {",', install)
         self.assertIn('"&wordcraft_ui_egui::ui_fonts(wordcraft_lang()),",', install)
 
@@ -371,6 +371,26 @@ class TestBuildPatches(unittest.TestCase):
         on_exit = text[text.index("    fn on_exit(&mut self) {"):]
         self.assertIn("        finish_activity(&self.app);\n    }\n}", on_exit)
         self.assertIn('env.call_method(&*activity, jni_str!("finish"), jni_sig!("()V"), &[])?;', text)
+    def test_vendored_egui_stack_builds_with_the_newer_fork_eframe(self):
+        """eframe at storytold/egui 6efc3174 (PhotoCraft 0.24.3, VectorCraft 0.25.3) is built against these copies."""
+        winit = (ROOT / "vendor/egui-winit/src/lib.rs").read_text(encoding="utf-8")
+        # ViewportBuilder fields that only some egui builds have (`tool_window`) must not break the destructure.
+        self.assertRegex(winit, r"\.\.\s*\}\s*=\s*viewport_builder;")
+        recreated = (ROOT / "vendor/egui-winit/src/recreated_window.rs").read_text(encoding="utf-8")
+        self.assertIn("pub struct RecreatedWindowBounds", recreated)
+        for name in (
+            "has_window_state_command",
+            "recreated_window_visibility",
+            "replacement_window_visibility",
+            "take_window_positioning_commands",
+        ):
+            # Defined in the copied module and re-exported from the crate root, where eframe looks.
+            self.assertRegex(recreated, rf"pub fn {name}\b")
+            self.assertIn(name, winit)
+        self.assertIn("RecreatedWindowBounds", winit)
+        wgpu = (ROOT / "vendor/egui-wgpu/src/winit.rs").read_text(encoding="utf-8")
+        self.assertIn("pub fn set_viewport_transparent(", wgpu)
+        self.assertIn("pub fn viewport_transparent(", wgpu)
 
     def test_craft_platform_clipboard_is_gated_off_android(self):
         with tempfile.TemporaryDirectory() as tmp:

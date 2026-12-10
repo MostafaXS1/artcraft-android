@@ -101,6 +101,7 @@ public final class PhotoCraftActivity extends NativeActivity {
     private void wakeNativeLoop() {
         try {
             com.artcraft.ime.ArtCraftIme.wake();
+            return;
         } catch (Throwable ignored) {}
         Runnable r = () -> {
             try {
@@ -603,7 +604,9 @@ public final class PhotoCraftActivity extends NativeActivity {
                 intent.setData(Uri.parse("package:" + getPackageName()));
                 startActivity(intent);
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return;
+                boolean hasRead = checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+                boolean hasWrite = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+                if (hasRead && hasWrite) return;
                 requestPermissions(
                         new String[] {
                             Manifest.permission.READ_EXTERNAL_STORAGE,

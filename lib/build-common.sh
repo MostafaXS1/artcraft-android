@@ -218,6 +218,53 @@ if [[ -x "$ROOT/adapters/$APP/prepare.sh" ]]; then
         [[ -f "$text_bar_src" ]] && cp -f "$text_bar_src" "$ROOT/$SRC/apps/$APP-android/src/mobile_text_bar.rs"
         [[ -f "$ROOT/templates/android/touch_gestures.rs" ]] && cp -f "$ROOT/templates/android/touch_gestures.rs" "$ROOT/$SRC/apps/$APP-android/src/touch_gestures.rs"
         [[ -f "$ROOT/templates/android/gpu_fallback.rs" ]] && cp -f "$ROOT/templates/android/gpu_fallback.rs" "$ROOT/$SRC/apps/$APP-android/src/gpu_fallback.rs"
+        # Sync the SAF Activity from the current template for adapters whose Activity is an
+        # unmodified copy of an older template generation (the allowlisted group shares one
+        # base copy): adapter Activities are snapshots and otherwise miss template fixes
+        # (IME wake handling, staged-sweep changes). Customized Activities keep their copies.
+        case " $APP " in
+            *" anicraft "*|*" earthcraft "*|*" ferrite "*|*" fieldcraft "*|*" mapcraft "*|*" papercraft "*|*" pcbcraft "*|*" pixelcraft "*|*" prowave "*|*" rustgis "*|*" solidcraft "*|*" transit "*)
+                saf_activity=$(find "$ROOT/$SRC/apps/$APP-android/java" -name "*Activity.java" | head -1)
+                if [[ -n "$saf_activity" ]]; then
+                    saf_pkg=$(sed -n 's/^package \([^;]*\);/\1/p' "$saf_activity" | head -1)
+                    saf_cls=$(basename "$saf_activity" .java)
+                    saf_tag=$(sed -n 's/.*String TAG = "\([^"]*\)".*/\1/p' "$saf_activity" | head -1)
+                    sed -e "s/__PACKAGE__/$saf_pkg/g" -e "s/__CLASS__/$saf_cls/g" -e "s/__TAG__/${saf_tag:-$saf_cls}/g" "$ROOT/templates/android/__CLASS__.java" > "$saf_activity"
+                    echo "  -> synced $saf_cls.java from the SAF template"
+                fi
+                ;;
+        esac
+        # Sync the Rust SAF bridge from the current template the same way: adapter saf.rs
+        # copies are snapshots of an older bridge generation and miss template fixes
+        # (blocking pickers, font/mic permission requests, print document). The template
+        # is generated inline (`mod saf { ... }`), so unwrap it, and preserve each copy's
+        # log marker, Bridge Clone derive, and android_app() helper when present.
+        if [[ -f "$ROOT/$SRC/apps/$APP-android/src/saf.rs" ]]; then
+            python3 - "$ROOT/templates/android/saf_bridge.rs" "$ROOT/$SRC/apps/$APP-android/src/saf.rs" <<'PY'
+import re, sys
+from pathlib import Path
+
+tpl = Path(sys.argv[1]).read_text().splitlines()
+dst = Path(sys.argv[2])
+old = dst.read_text()
+start = next(i for i, l in enumerate(tpl) if l.startswith("mod saf {"))
+end = max(i for i, l in enumerate(tpl) if l.strip())
+text = "\n".join((l[4:] if l.startswith("    ") else l) for l in tpl[start + 1:end]) + "\n"
+marker = re.search(r'SAF_MARKER: &str = "([^"]+)"', old)
+if marker and f'SAF_MARKER: &str = "{marker.group(1)}"' not in text:
+    text = re.sub(r'SAF_MARKER: &str = "[^"]+"', f'SAF_MARKER: &str = "{marker.group(1)}"', text, count=1)
+if re.search(r"#\[derive\(Clone\)\]\s*\npub struct Bridge", old) and not re.search(r"#\[derive\(Clone\)\]\s*\npub struct Bridge", text):
+    text = text.replace("pub struct Bridge", "#[derive(Clone)]\npub struct Bridge", 1)
+if "pub fn android_app" not in text:
+    text = text.replace("impl Bridge {", "impl Bridge {\n    pub fn android_app(&self) -> &AndroidApp {\n        &self.app\n    }\n", 1)
+custom = sorted(set(re.findall(r'pub fn (\w+)', old)) - set(re.findall(r'pub fn (\w+)', text)) - {"android_app"})
+if custom:
+    print(f"  -> keeping {dst.name}: adapter-specific bridge methods {custom} not in template")
+else:
+    dst.write_text(text)
+    print(f"  -> synced {dst.name} from the SAF bridge template")
+PY
+        fi
         if [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "ferrite" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
             sed -i '/source: egui::MouseWheelSource::/d' "$ROOT/$SRC/apps/$APP-android/src/touch_gestures.rs" 2>/dev/null || true
         fi

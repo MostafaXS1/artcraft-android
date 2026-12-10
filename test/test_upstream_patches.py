@@ -815,6 +815,254 @@ class TestUpstreamPatches(unittest.TestCase):
             pp_txt = pp.read_text()
             self.assertIn("320.0_f32.min(ui.available_width())", pp_txt)
             self.assertIn('not(target_os = "android")', pp_txt)
+    def test_photocraft_android_memory_and_compositor_panic_patches(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            mem_rs = tmp_src / "crates" / "engine" / "src" / "memory.rs"
+            mem_core_rs = tmp_src / "crates" / "engine-core" / "src" / "memory.rs"
+            gpu_canvas_rs = tmp_src / "crates" / "ui-egui" / "src" / "canvas" / "gpu_canvas.rs"
+            for f in (mem_rs, mem_core_rs, gpu_canvas_rs):
+                f.parent.mkdir(parents=True, exist_ok=True)
+
+            mem_rs.write_text(
+                'pub fn detect_physical_memory() -> Option<u64> {\n'
+                '    #[cfg(target_os = "linux")]\n'
+                '    {\n'
+                '        std::fs::read_to_string("/proc/meminfo").ok().map(|_| 1)\n'
+                '    }\n'
+                '    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "freebsd", windows)))]\n'
+                '    {\n'
+                '        None\n'
+                '    }\n'
+                '}\n'
+            )
+            # v0.24+ moved the engine crate to engine-core; the same patch must apply there too.
+            mem_core_rs.write_text(mem_rs.read_text())
+            gpu_canvas_rs.write_text(
+                '        let mut comp = match res.compositor.take() {\n'
+                '            Some(c) => c,\n'
+                '            None => match photocraft_gpu::Compositor::try_new_with_format(device, photocraft_gpu::Compositor::preferred_acc_format(&self.rs.adapter)) {\n'
+                '                Ok(c) => c,\n'
+                '                Err(e) => {\n'
+                '                    // `render_path::note` logs it, once, as this document\'s reason.\n'
+                '                    res.compositor_failed = Some(e.clone());\n'
+                '                    return Err(e);\n'
+                '                }\n'
+                '            },\n'
+                '        };\n'
+            )
+
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "photocraft", "PhotoCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
+            self.assertIn("crates/engine/src/memory.rs (Android physical_memory)", result.stdout)
+            self.assertIn("crates/ui-egui/src/canvas/gpu_canvas.rs (catch_unwind compositor init)", result.stdout)
+
+            mem_patched = mem_rs.read_text()
+            self.assertIn('#[cfg(any(target_os = "linux", target_os = "android"))]', mem_patched)
+            self.assertIn('#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android", target_os = "freebsd", windows)))]', mem_patched)
+            mem_core_patched = mem_core_rs.read_text()
+            self.assertIn('#[cfg(any(target_os = "linux", target_os = "android"))]', mem_core_patched)
+            self.assertIn('#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android", target_os = "freebsd", windows)))]', mem_core_patched)
+
+            gpu_patched = gpu_canvas_rs.read_text()
+            self.assertIn("std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {", gpu_patched)
+            self.assertIn('photocraft_gpu::Unsupported("building the GPU compositor panicked".into())', gpu_patched)
+
+            # Idempotent on re-run
+            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result2.returncode, 0)
+            self.assertEqual(result2.stdout.strip(), "")
+
+    def test_effectcraft_model_download_without_curl_patch(self):
+        """EffectCraft downloads Roto Brush / Face Tracking models in-process on Android (#30)."""
+        import tomllib
+
+        curl_block = (
+            '        let tmp = dir.join(format!("{}.part", m.file_name));\n'
+            '        let out = std::process::Command::new("curl")\n'
+            '            .args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o"])\n'
+            '            .arg(&tmp)\n'
+            '            .arg(m.url)\n'
+            '            .output()\n'
+            '            .map_err(|e| format!("downloading needs curl ({e}); or download {} in a browser and use Install from File", m.url))?;\n'
+            '        if !out.status.success() {\n'
+            '            let _ = std::fs::remove_file(&tmp);\n'
+            '            return Err(format!("download failed: {}", String::from_utf8_lossy(&out.stderr).trim()));\n'
+            '        }\n'
+            '        let bytes = std::fs::read(&tmp).map_err(|e| format!("cannot read the download: {e}"))?;\n'
+        )
+        engine_toml_text = (
+            '[target.\'cfg(not(target_arch = "wasm32"))\'.dependencies]\n'
+            'effectcraft-sam2 = { workspace = true }\n'
+        )
+        android_cfg = 'cfg(target_os = "android")'
+
+        def run_patch(tmp_src, models_text, toml_text):
+            models = tmp_src / "crates" / "engine" / "src" / "analysis" / "models.rs"
+            engine_toml = tmp_src / "crates" / "engine" / "Cargo.toml"
+            models.parent.mkdir(parents=True, exist_ok=True)
+            models.write_text(models_text)
+            engine_toml.write_text(toml_text)
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return cmd, models, engine_toml, res.stdout
+
+        def android_ureq(toml):
+            return tomllib.loads(toml).get("target", {}).get(android_cfg, {}).get("dependencies", {}).get("ureq")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cmd, models, engine_toml, out = run_patch(Path(tmp_dir), curl_block, engine_toml_text)
+            self.assertIn("download models without curl on Android", out)
+            txt = models.read_text()
+            # Android fetches with ureq; desktop keeps the curl call, unchanged but cfg-gated.
+            self.assertEqual(txt.count('#[cfg(target_os = "android")]'), 1)
+            self.assertIn("ureq::Agent::config_builder()", txt)
+            self.assertIn("RootCerts::PlatformVerifier", txt)
+            # A stalled server is a (retried) time-out, not a worker blocked forever.
+            self.assertIn(".timeout_recv_response(Some(Duration::from_secs(60)))", txt)
+            self.assertIn(".timeout_per_read(Some(Duration::from_secs(30)))", txt)
+            self.assertIn("fetch(&agent, m.url, &tmp, m.size + 1)", txt)
+            # Errors writing the file are not retried; the final error keeps upstream's browser hint.
+            self.assertIn("file.write_all(&buf[..n]).map_err(cannot_write)?", txt)
+            self.assertIn('return Err(format!("download failed: {why}; or download {} in a browser and use Install from File", m.url));', txt)
+            self.assertIn('        #[cfg(not(target_os = "android"))]\n        {\n            let out = std::process::Command::new("curl")\n', txt)
+            self.assertEqual(txt.count('Command::new("curl")'), 1)
+            self.assertTrue(txt.endswith('let bytes = std::fs::read(&tmp).map_err(|e| format!("cannot read the download: {e}"))?;\n'))
+            toml = engine_toml.read_text()
+            self.assertTrue(toml.startswith(engine_toml_text))
+            self.assertIn("[target.'cfg(target_os = \"android\")'.dependencies.ureq]\nversion = \"3.5\"\ndefault-features = false\n", toml)
+            self.assertEqual(android_ureq(toml)["features"], ["rustls-no-provider", "_ring", "gzip", "platform-verifier"])
+
+            # Idempotent on re-run.
+            res2 = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertEqual(res2.stdout.strip(), "")
+            self.assertEqual(models.read_text(), txt)
+            self.assertEqual(engine_toml.read_text(), toml)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            # An existing Android dependency table stays one table: ureq is a valid sub-table of it.
+            _, _, engine_toml, _ = run_patch(Path(tmp_dir), curl_block, engine_toml_text + f"\n[target.'{android_cfg}'.dependencies]\nndk = \"0.9\"\n")
+            toml = engine_toml.read_text()
+            deps = tomllib.loads(toml)["target"][android_cfg]["dependencies"]
+            self.assertEqual(deps["ndk"], "0.9")
+            self.assertEqual(deps["ureq"]["version"], "3.5")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            # A ureq dev-dependency, or one for every target but Android, does not stand in for it.
+            other_ureq = engine_toml_text + '\n[dev-dependencies]\nureq = "3"\n\n[target.\'cfg(not(target_os = "android"))\'.dependencies]\nureq = "3"\n'
+            _, _, engine_toml, _ = run_patch(Path(tmp_dir), curl_block, other_ureq)
+            toml = engine_toml.read_text()
+            self.assertTrue(toml.startswith(other_ureq))
+            self.assertEqual(android_ureq(toml)["version"], "3.5")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            # An Android ureq the crate already declares, however its cfg is spelled, is kept as is.
+            own_ureq = engine_toml_text + '\n[target.\'cfg(any(target_os="android", target_os="linux"))\'.dependencies]\nureq = "3"\n'
+            _, models, engine_toml, _ = run_patch(Path(tmp_dir), curl_block, own_ureq)
+            self.assertIn("ureq::Agent::config_builder()", models.read_text())
+            self.assertEqual(engine_toml.read_text(), own_ureq)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            # A changed upstream curl call is left alone, with a note, and no dependency is added.
+            tmp_src = Path(tmp_dir)
+            models = tmp_src / "crates" / "engine" / "src" / "analysis" / "models.rs"
+            engine_toml = tmp_src / "crates" / "engine" / "Cargo.toml"
+            models.parent.mkdir(parents=True, exist_ok=True)
+            changed = curl_block.replace('"--retry", "2"', '"--retry", "3"')
+            models.write_text(changed)
+            engine_toml.write_text(engine_toml_text)
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("skipped the Android no-curl download patch", res.stdout)
+            self.assertEqual(models.read_text(), changed)
+            self.assertEqual(engine_toml.read_text(), engine_toml_text)
+
+    def test_effectcraft_plugin_library_download_without_curl_patch(self):
+        """EffectCraft downloads plug-ins in-process on Android, keeping the host allowlist checks."""
+        library_curl = (
+            '            let out = std::process::Command::new("curl")\n'
+            '                .args([\n'
+            '                    "-q",\n'
+            '                    "--globoff",\n'
+            '                    "-fsSL",\n'
+            '                    "--proto",\n'
+            '                    "=https",\n'
+            '                    "--proto-redir",\n'
+            '                    "=https",\n'
+            '                    "--max-redirs",\n'
+            '                    "5",\n'
+            '                    "-w",\n'
+            '                    "%{url_effective}",\n'
+            '                    "--retry",\n'
+            '                    "2",\n'
+            '                    "--connect-timeout",\n'
+            '                    "20",\n'
+            '                    "--max-time",\n'
+            '                    "900",\n'
+            '                ])\n'
+            '                .args(["--max-filesize", &max.to_string(), "-o"])\n'
+            '                .arg(&tmp)\n'
+            '                .arg(url)\n'
+            '                .output()\n'
+            '                .map_err(|e| format!("downloading needs curl ({e})"))?;\n'
+            "            // The size is checked before reading: `--max-filesize` can't stop a stream of unknown length.\n"
+            '            let too_big = std::fs::metadata(&tmp).is_ok_and(|m| m.len() > max);\n'
+            '            let bytes = if too_big {\n'
+            '                Err(format!("the download is larger than {} MB", max >> 20))\n'
+            '            } else if out.status.success() {\n'
+            '                // Redirects are followed, so check where the download ended up.\n'
+            '                let end = String::from_utf8_lossy(&out.stdout).trim().to_string();\n'
+            '                match source(&end, None) {\n'
+            '                    Ok(Source::Https(_)) => std::fs::read(&tmp).map_err(|e| format!("cannot read the download: {e}")),\n'
+            '                    _ => Err(format!("`{url}` redirected to `{end}`, which isn\'t on GitHub")),\n'
+            '                }\n'
+            '            } else {\n'
+            '                Err(format!("download failed: {}", String::from_utf8_lossy(&out.stderr).trim()))\n'
+            '            };\n'
+        )
+        library_text = (
+            'fn fetch(url: &str, tmp: &Path, max: u64) -> Result<Vec<u8>, String> {\n'
+            + library_curl
+            + '            let _ = std::fs::remove_file(&tmp);\n'
+            + '}\n'
+        )
+        engine_toml_text = (
+            '[target.\'cfg(not(target_arch = "wasm32"))\'.dependencies]\n'
+            'effectcraft-sam2 = { workspace = true }\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            library = tmp_src / "crates" / "engine" / "src" / "system" / "library.rs"
+            engine_toml = tmp_src / "crates" / "engine" / "Cargo.toml"
+            library.parent.mkdir(parents=True, exist_ok=True)
+            library.write_text(library_text)
+            engine_toml.write_text(engine_toml_text)
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("download plug-ins without curl on Android", res.stdout)
+            txt = library.read_text()
+            # Android fetches with ureq (https-only, capped reads); desktop keeps curl, cfg-gated.
+            self.assertIn("download plug-ins with ureq (rustls) instead.", txt)
+            self.assertIn(".https_only(true)", txt)
+            self.assertIn(".max_redirects(5)", txt)
+            self.assertIn(".timeout_global(Some(std::time::Duration::from_secs(900)))", txt)
+            self.assertIn("fetch(&agent, url, &tmp, max + 1)", txt)
+            self.assertIn("resp.get_uri().to_string()", txt)
+            self.assertIn("use ureq::ResponseExt as _;", txt)
+            self.assertIn("Ok(Source::Https(_)) => std::fs::read(&tmp).map_err(|e| format!(\"cannot read the download: {e}\")),", txt)
+            self.assertEqual(txt.count('Command::new("curl")'), 1)
+            self.assertIn('#[cfg(not(target_os = "android"))]\n        let bytes = {\n                let out = std::process::Command::new("curl")\n', txt)
+            # The Android ureq dependency table is added even when models.rs is absent.
+            self.assertIn("[target.'cfg(target_os = \"android\")'.dependencies.ureq]", engine_toml.read_text())
+            # Idempotent on re-run.
+            res2 = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertEqual(res2.stdout.strip(), "")
+            self.assertEqual(library.read_text(), txt)
 
     def test_effectcraft_model_download_without_curl_patch(self):
         """EffectCraft downloads Roto Brush / Face Tracking models in-process on Android (#30)."""

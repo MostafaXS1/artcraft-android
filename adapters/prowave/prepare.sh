@@ -179,7 +179,9 @@ pub fn create_app(cc: &eframe::CreationContext<'_>) -> App {
     let shot_exit: std::sync::Arc<std::sync::atomic::AtomicI32> = Default::default();
     let midi_out = None;
     let prefs = audio_prefs::AudioPrefs::load();
-    App {""" + literal + """}
+    let mut app = App {""" + literal + """};
+    app.ui.recent = recent_files::Recent::load();
+    app
 }
 """
 dst.write_text(text + helper)

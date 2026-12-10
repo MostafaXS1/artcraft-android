@@ -1317,7 +1317,7 @@ impl State {
                         false,
                     ));
                     self.on_cursor_moved(window, touch.location);
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(HoldToRightClick::HOLD_DURATION_MS));
                 }
                 winit::event::TouchPhase::Moved => {
                     // Move the pointer to where the finger is now, then commit the press

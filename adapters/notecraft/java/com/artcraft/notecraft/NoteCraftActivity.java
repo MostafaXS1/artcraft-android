@@ -121,6 +121,7 @@ public final class NoteCraftActivity extends NativeActivity {
     private void wakeNativeLoop() {
         try {
             com.artcraft.ime.ArtCraftIme.wake();
+            return;
         } catch (Throwable ignored) {}
         Runnable r = () -> {
             try {

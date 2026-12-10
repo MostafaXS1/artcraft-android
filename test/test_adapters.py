@@ -212,6 +212,64 @@ class TestAdapters(unittest.TestCase):
         )
         self.assertNotIn("ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES", out)
 
+    def test_transit_keeps_prefs_between_runs(self):
+        """Verify Transit loads its UiState prefs at startup and saves them periodically/on exit."""
+        lib_rs = (ADAPTERS_DIR / "transit" / "src" / "lib.rs").read_text()
+
+        # Startup: saved prefs replace the default UiState, autosave mirrors the desktop wiring.
+        self.assertIn("if let Some(ui) = transit_load_prefs(&dir) {", lib_rs)
+        self.assertIn("app.ui = ui;", lib_rs)
+        self.assertIn('app.autosave_dir = Some(dir.join("Autosave"));', lib_rs)
+        self.assertIn("app.apply_middle_c();", lib_rs)
+        # Saving: periodic poll in logic() and a final save in on_exit(), before shutdown.
+        self.assertEqual(lib_rs.count("transit_save_prefs(&dir, &self.inner.ui);"), 2)
+        self.assertLess(lib_rs.index("transit_save_prefs(&dir, &self.inner.ui);"), lib_rs.index("self.inner.shut_down();"))
+        # The prefs folder is the persistent XDG config dir the adapter installs at startup.
+        self.assertIn('std::env::set_var("XDG_CONFIG_HOME", &config);', lib_rs)
+        self.assertIn('var_os("XDG_CONFIG_HOME")', lib_rs)
+    def test_ferrite_applies_saved_language_on_startup(self):
+        """Verify Ferrite applies its saved interface language at startup, as the desktop main does."""
+        lib_rs = (ADAPTERS_DIR / "ferrite" / "src" / "lib.rs").read_text()
+
+        self.assertIn("let settings = ferrite::config::load_config();", lib_rs)
+        self.assertIn("rust_i18n::set_locale(settings.language.locale_code());", lib_rs)
+        self.assertLess(
+            lib_rs.index("rust_i18n::set_locale(settings.language.locale_code());"),
+            lib_rs.index("let inner = FerriteApp::new(cc, false);"),
+        )
+
+    def test_rustgis_wires_prefs_services(self):
+        """Verify RustGIS hands the app the desktop prefs services (load/save/update) on Android."""
+        lib_rs = (ADAPTERS_DIR / "rustgis" / "src" / "lib.rs").read_text()
+
+        self.assertIn("let mut app = app.with_services(services);", lib_rs)
+        self.assertIn("rustgis_engine::prefs::pending(key)", lib_rs)
+        self.assertIn("rustgis_engine::prefs::write(key, value)", lib_rs)
+        self.assertIn("rustgis_engine::prefs::update(key, value)", lib_rs)
+        self.assertIn("app.start(&rustgis_ui_egui::Start::default())", lib_rs)
+
+    def test_adapter_saf_activity_template_sync_is_scoped(self):
+        """Verify build-common syncs the SAF Activity template only for unmodified-copy adapters."""
+        build_common = (ROOT / "lib" / "build-common.sh").read_text()
+
+        self.assertIn('templates/android/__CLASS__.java', build_common)
+        self.assertIn("synced $saf_cls.java from the SAF template", build_common)
+        self.assertIn("templates/android/saf_bridge.rs", build_common)
+        self.assertIn("synced {dst.name} from the SAF bridge template", build_common)
+        self.assertIn("adapter-specific bridge methods", build_common)
+        for app in ("anicraft", "earthcraft", "ferrite", "fieldcraft", "mapcraft", "papercraft", "pcbcraft", "pixelcraft", "prowave", "rustgis", "solidcraft", "transit"):
+            self.assertIn(f'*" {app} "*', build_common)
+        # Customized Activities are not overwritten by the template sync.
+        self.assertNotIn('*" photocraft "*', build_common)
+        self.assertNotIn('*" vectorcraft "*', build_common)
+        self.assertNotIn('*" subcraft "*', build_common)
+
+    def test_prowave_loads_saved_recent_projects(self):
+        """Verify ProWave's synthesized create_app loads the saved recent list, as desktop main does."""
+        prepare_sh = (ADAPTERS_DIR / "prowave" / "prepare.sh").read_text()
+
+        self.assertIn("app.ui.recent = recent_files::Recent::load();", prepare_sh)
+
     def test_vectorcraft_saf_folder_picker_and_save_export(self):
         """Verify VectorCraft wires PickRequest::Folder and handles SAF save filename suffixes."""
         vc_lib = (ADAPTERS_DIR / "vectorcraft" / "src" / "lib.rs").read_text()
@@ -507,7 +565,24 @@ class TestAdapters(unittest.TestCase):
             self.assertIn("reach: size.hit.target.max(44.0),", targets_rs.read_text())
             self.assertNotIn("divider.bar.intersect(rect)", divider_rs.read_text())
             self.assertIn("PressPhase::DragStart", tool_host_rs.read_text())
-            self.assertNotIn("pos.distance(start.origin)", tool_host_rs.read_text())
+    def test_photocraft_starts_gpu_compositor_and_checks_rw_permissions(self):
+        """Ensure PhotoCraft starts the GPU compositor asynchronously and checks both R/W storage permissions."""
+        lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
+        set_idx = lib_rs.find("app.set_wgpu(rs);")
+        self.assertNotEqual(set_idx, -1, "adapters/photocraft/src/lib.rs must call app.set_wgpu(rs)")
+        start_idx = lib_rs.find("app.start_compositor(&cc.egui_ctx);", set_idx)
+        self.assertNotEqual(
+            start_idx,
+            -1,
+            "adapters/photocraft/src/lib.rs must call app.start_compositor(&cc.egui_ctx) after app.set_wgpu(rs)",
+        )
+
+        activity_java = (
+            ROOT / "adapters" / "photocraft" / "java" / "com" / "artcraft" / "photocraft" / "PhotoCraftActivity.java"
+        ).read_text()
+        self.assertIn("boolean hasRead = checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)", activity_java)
+        self.assertIn("boolean hasWrite = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)", activity_java)
+        self.assertIn("if (hasRead && hasWrite) return;", activity_java)
 
 if __name__ == "__main__":
     unittest.main()

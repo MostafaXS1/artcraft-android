@@ -94,6 +94,56 @@ if app == "photocraft":
         '        };',
     ):
         fixed.append("crates/raster/src/memory/system.rs (skip cgroup on Android)")
+    # `detect_physical_memory` in engine/memory.rs gates `/proc/meminfo` on `target_os = "linux"`,
+    # returning `None` on Android and causing `gpu_canvas` to assume 16 GB RAM (4 GB GPU budgets),
+    # which can OOM mobile devices when opening/importing images. Read `/proc/meminfo` on Android too.
+    # v0.24+ moved the engine crate to `crates/engine-core`, so try both locations; fix_all on a
+    # missing path is a no-op.
+    mem_applied = False
+    for mem_rel in ("crates/engine/src/memory.rs", "crates/engine-core/src/memory.rs"):
+        if fix_all(
+            mem_rel,
+            '#[cfg(target_os = "linux")]',
+            '#[cfg(any(target_os = "linux", target_os = "android"))]',
+        ):
+            mem_applied = True
+        fix_all(
+            mem_rel,
+            '#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "freebsd", windows)))]',
+            '#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android", target_os = "freebsd", windows)))]',
+        )
+    if mem_applied:
+        fixed.append("crates/engine/src/memory.rs (Android physical_memory)")
+    # If `GpuCanvas::composite` falls back to synchronous compositor creation (e.g. before
+    # `start_compositor` finishes or without it), guard `try_new_with_format` with `catch_unwind`
+    # just like `compositor_build.rs` does so a mobile GPU driver panic cannot crash the app.
+    if fix(
+        "crates/ui-egui/src/canvas/gpu_canvas.rs",
+        '            None => match photocraft_gpu::Compositor::try_new_with_format(device, photocraft_gpu::Compositor::preferred_acc_format(&self.rs.adapter)) {\n'
+        '                Ok(c) => c,\n'
+        '                Err(e) => {\n'
+        '                    // `render_path::note` logs it, once, as this document\'s reason.\n'
+        '                    res.compositor_failed = Some(e.clone());\n'
+        '                    return Err(e);\n'
+        '                }\n'
+        '            },',
+        '            None => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n'
+        '                photocraft_gpu::Compositor::try_new_with_format(device, photocraft_gpu::Compositor::preferred_acc_format(&self.rs.adapter))\n'
+        '            })) {\n'
+        '                Ok(Ok(c)) => c,\n'
+        '                Ok(Err(e)) => {\n'
+        '                    // `render_path::note` logs it, once, as this document\'s reason.\n'
+        '                    res.compositor_failed = Some(e.clone());\n'
+        '                    return Err(e);\n'
+        '                }\n'
+        '                Err(_) => {\n'
+        '                    let e = photocraft_gpu::Unsupported("building the GPU compositor panicked".into());\n'
+        '                    res.compositor_failed = Some(e.clone());\n'
+        '                    return Err(e);\n'
+        '                }\n'
+        '            },',
+    ):
+        fixed.append("crates/ui-egui/src/canvas/gpu_canvas.rs (catch_unwind compositor init)")
     # Android's winit backend stubs out custom cursor bitmaps (`create_custom_cursor` and
     # `set_cursor` are no-ops), so uploading a native cursor image leaves only the system stylus dot
     # and skips painting the brush tip outline on the canvas. Paint tool cursors on canvas instead.
@@ -1554,12 +1604,126 @@ elif app == "effectcraft":
         fixed.append(f"{models_rs} (download models without curl on Android)")
     elif 'Command::new("curl")' in read(models_rs) and android_download_marker not in read(models_rs):
         print(f"  Note: {title}'s model download changed upstream; skipped the Android no-curl download patch in {models_rs}")
+    # 10. Plug-in Library downloads: library.rs runs the same system `curl` (https-only,
+    # GitHub-host allowlist checked against the final URL, size-capped). On Android, fetch
+    # with ureq instead (`https_only` enforces the proto restriction, the read is capped at
+    # max + 1 so oversized downloads still fail the size check, and the final URL goes
+    # through the same `source()` allowlist check as curl's %{url_effective}). Desktop keeps curl.
+    library_rs = "crates/engine/src/system/library.rs"
+    library_curl = (
+        '            let out = std::process::Command::new("curl")\n'
+        '                .args([\n'
+        '                    "-q",\n'
+        '                    "--globoff",\n'
+        '                    "-fsSL",\n'
+        '                    "--proto",\n'
+        '                    "=https",\n'
+        '                    "--proto-redir",\n'
+        '                    "=https",\n'
+        '                    "--max-redirs",\n'
+        '                    "5",\n'
+        '                    "-w",\n'
+        '                    "%{url_effective}",\n'
+        '                    "--retry",\n'
+        '                    "2",\n'
+        '                    "--connect-timeout",\n'
+        '                    "20",\n'
+        '                    "--max-time",\n'
+        '                    "900",\n'
+        '                ])\n'
+        '                .args(["--max-filesize", &max.to_string(), "-o"])\n'
+        '                .arg(&tmp)\n'
+        '                .arg(url)\n'
+        '                .output()\n'
+        '                .map_err(|e| format!("downloading needs curl ({e})"))?;\n'
+        "            // The size is checked before reading: `--max-filesize` can't stop a stream of unknown length.\n"
+        '            let too_big = std::fs::metadata(&tmp).is_ok_and(|m| m.len() > max);\n'
+        '            let bytes = if too_big {\n'
+        '                Err(format!("the download is larger than {} MB", max >> 20))\n'
+        '            } else if out.status.success() {\n'
+        '                // Redirects are followed, so check where the download ended up.\n'
+        '                let end = String::from_utf8_lossy(&out.stdout).trim().to_string();\n'
+        '                match source(&end, None) {\n'
+        '                    Ok(Source::Https(_)) => std::fs::read(&tmp).map_err(|e| format!("cannot read the download: {e}")),\n'
+        '                    _ => Err(format!("`{url}` redirected to `{end}`, which isn\'t on GitHub")),\n'
+        '                }\n'
+        '            } else {\n'
+        '                Err(format!("download failed: {}", String::from_utf8_lossy(&out.stderr).trim()))\n'
+        '            };\n'
+    )
+    library_android = (
+        f'        {android_download_marker}; download plug-ins with ureq (rustls) instead.\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        let bytes = {\n'
+        '            /// One attempt; `Err((retry, why))` and, on success, the final URL after redirects.\n'
+        '            fn fetch(agent: &ureq::Agent, url: &str, to: &Path, max: u64) -> std::result::Result<String, (bool, String)> {\n'
+        '                use std::io::{Read, Write};\n'
+        '                use ureq::ResponseExt as _;\n'
+        '                let mut resp = agent.get(url).call().map_err(|e| {\n'
+        '                    let retry = matches!(e, ureq::Error::Timeout(_) | ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::StatusCode(408 | 429 | 500 | 502 | 503 | 504));\n'
+        '                    (retry, e.to_string())\n'
+        '                })?;\n'
+        '                let end = resp.get_uri().to_string();\n'
+        '                let cannot_write = |e: std::io::Error| (false, format!("cannot write {}: {e}", to.display()));\n'
+        '                let mut file = std::fs::File::create(to).map_err(cannot_write)?;\n'
+        '                let mut body = resp.body_mut().as_reader().take(max);\n'
+        '                let mut buf = vec![0; 1 << 16];\n'
+        '                loop {\n'
+        '                    match body.read(&mut buf) {\n'
+        '                        Ok(0) => return Ok(end),\n'
+        '                        Ok(n) => file.write_all(&buf[..n]).map_err(cannot_write)?,\n'
+        '                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}\n'
+        '                        Err(e) => return Err((true, e.to_string())),\n'
+        '                    }\n'
+        '                }\n'
+        '            }\n'
+        '            let agent = ureq::Agent::config_builder()\n'
+        '                .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())\n'
+        '                .https_only(true)\n'
+        '                .max_redirects(5)\n'
+        '                .timeout_connect(Some(std::time::Duration::from_secs(20)))\n'
+        '                .timeout_recv_response(Some(std::time::Duration::from_secs(60)))\n'
+        '                .timeout_per_read(Some(std::time::Duration::from_secs(30)))\n'
+        '                .timeout_global(Some(std::time::Duration::from_secs(900)))\n'
+        '                .build()\n'
+        '                .new_agent();\n'
+        '            let mut tries = 0;\n'
+        '            loop {\n'
+        '                match fetch(&agent, url, &tmp, max + 1) {\n'
+        '                    Ok(end) => break if std::fs::metadata(&tmp).is_ok_and(|m| m.len() > max) {\n'
+        '                        Err(format!("the download is larger than {} MB", max >> 20))\n'
+        '                    } else {\n'
+        '                        match source(&end, None) {\n'
+        '                            Ok(Source::Https(_)) => std::fs::read(&tmp).map_err(|e| format!("cannot read the download: {e}")),\n'
+        '                            _ => Err(format!("`{url}` redirected to `{end}`, which isn\'t on GitHub")),\n'
+        '                        }\n'
+        '                    },\n'
+        '                    Err((retry, why)) => {\n'
+        '                        tries += 1;\n'
+        '                        if !retry || tries > 2 {\n'
+        '                            break Err(format!("download failed: {why}"));\n'
+        '                        }\n'
+        '                        std::thread::sleep(std::time::Duration::from_secs(1 << tries));\n'
+        '                    }\n'
+        '                }\n'
+        '            }\n'
+        '        };\n'
+        '        #[cfg(not(target_os = "android"))]\n'
+        '        let bytes = {\n'
+        + "".join("    " + line for line in library_curl.splitlines(True))
+        + '        };\n'
+    )
+    if fix(library_rs, library_curl, library_android):
+        fixed.append(f"{library_rs} (download plug-ins without curl on Android)")
+    elif 'Command::new("curl")' in read(library_rs) and android_download_marker not in read(library_rs):
+        print(f"  Note: {title}'s plug-in library download changed upstream; skipped the Android no-curl download patch in {library_rs}")
+
     # ureq for that code, as its own `[target.'cfg(target_os = "android")'.dependencies.ureq]` table:
     # valid whether or not the crate already has an Android dependency table. Skipped when an
     # Android (or every-target) ureq is already declared, and when the result would not parse.
     engine_toml = "crates/engine/Cargo.toml"
     engine_text = read(engine_toml)
-    if android_download_marker in read(models_rs) and engine_text:
+    if (android_download_marker in read(models_rs) or android_download_marker in read(library_rs)) and engine_text:
         import tomllib
 
         def android_ureq(manifest: dict) -> bool:
