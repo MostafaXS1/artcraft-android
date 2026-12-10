@@ -12,13 +12,16 @@ fn unsupported() -> Error {
     Error::Unknown { description: "the system trash is not available on Android".to_string() }
 }
 
+#[derive(Clone, Default, Debug)]
 pub struct PlatformTrashContext;
 
 impl PlatformTrashContext {
     pub const fn new() -> Self {
         Self
     }
+}
 
+impl crate::TrashContext {
     pub(crate) fn delete_all_canonicalized(&self, _full_paths: Vec<PathBuf>) -> Result<(), Error> {
         Err(unsupported())
     }

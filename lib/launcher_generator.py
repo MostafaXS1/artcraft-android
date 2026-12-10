@@ -177,6 +177,7 @@ ui_pkg = pkg_name(ui_manifest)
 ui_root = (ui_src / "lib.rs").read_text(errors="replace")
 ui_text = "\n".join(p.read_text(errors="replace") for p in ui_src.rglob("*.rs"))
 wordcraft_v20 = app == "wordcraft" and bool(re.search(r"pub\s+fn\s+frame_input\b", ui_text))
+filmcraft_new_ctx = app == "filmcraft" and bool(re.search(r"pub\s+fn\s+new\s*\(\s*session\s*:\s*Session\s*,\s*ctx\s*:\s*&egui::Context", ui_text))
 has_craft_framework = (
     app in ("cadcraft", "deckcraft", "gridcraft")
     and bool(re.search(r"\bpub\s+mod\s+framework\b", ui_root))
@@ -2988,6 +2989,18 @@ INTENT_OPEN = {
     "texturecraft": '''        texturecraft_ui_egui::windows::open_path(&mut self.inner, path);
 ''',
 }
+if app == "filmcraft" and filmcraft_new_ctx:
+    INTENT_OPEN["filmcraft"] = """        let ctx = EGUI_CTX.lock().ok().and_then(|g| g.clone());
+        match ctx {
+            Some(ctx) => {
+                if let Err(error) = self.inner.file_dialog(&ctx, "file.open", &serde_json::json!({ "path": path })) {
+                    log::error!("Could not open the incoming file {path}: {error}");
+                }
+            }
+            None => log::warn!("No egui context yet to open the incoming file {path}"),
+        }
+"""
+
 saf = SAF_RECIPES.get(app)
 
 stem = app[:-len("craft")] if app.endswith("craft") else app
@@ -3888,6 +3901,12 @@ pub static EGUI_CTX: std::sync::Mutex<Option<egui::Context>> = std::sync::Mutex:
         }
         inner.control_rx = Some(control_rx);
 """
+    ctx_store = """        if let Ok(mut g) = EGUI_CTX.lock() {
+            *g = Some(ctx.clone());
+        }
+"""
+elif app == "filmcraft" and filmcraft_new_ctx:
+    control_tx_def = "pub static EGUI_CTX: std::sync::Mutex<Option<egui::Context>> = std::sync::Mutex::new(None);\n\n"
     ctx_store = """        if let Ok(mut g) = EGUI_CTX.lock() {
             *g = Some(ctx.clone());
         }
@@ -5006,6 +5025,9 @@ fn install_cadcraft_io() {
             )
         if "construct_expr" in saf:
             construct_expr = saf["construct_expr"]
+            if app == "filmcraft" and filmcraft_new_ctx:
+                # FilmCraft 0.21.2+ builds its frame server and font catalogue on the context.
+                construct_expr = construct_expr.replace("Session::default())", "Session::default(), &cc.egui_ctx)")
             if app == "lightcraft" and ".with_fs()" not in construct_expr:
                 construct_expr = construct_expr.replace("Session::new()", "Session::new().with_fs()")
         else:
