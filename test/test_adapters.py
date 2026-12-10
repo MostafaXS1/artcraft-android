@@ -238,6 +238,12 @@ class TestAdapters(unittest.TestCase):
             lib_rs.index("let inner = FerriteApp::new(cc, false);"),
         )
 
+    def test_prowave_loads_saved_recent_projects(self):
+        """Verify ProWave's synthesized create_app loads the saved recent list, as desktop main does."""
+        prepare_sh = (ADAPTERS_DIR / "prowave" / "prepare.sh").read_text()
+
+        self.assertIn("app.ui.recent = recent_files::Recent::load();", prepare_sh)
+
     def test_vectorcraft_saf_folder_picker_and_save_export(self):
         """Verify VectorCraft wires PickRequest::Folder and handles SAF save filename suffixes."""
         vc_lib = (ADAPTERS_DIR / "vectorcraft" / "src" / "lib.rs").read_text()
