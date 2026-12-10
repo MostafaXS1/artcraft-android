@@ -4312,6 +4312,23 @@ icon = "@mipmap/ic_launcher"
         else:
             inner_hook = "let _ = (ctx, raw);"
 
+    # Android's egui-winit fills `RawInput::system_theme` but emits no egui event for it. Give the
+    # runtime the `SystemTheme` event so egui's System choice and craft dialogs follow the phone,
+    # not the light fallback. WordCraft's `before_input` below already does this.
+    system_theme_field = "\n    system_theme: Option<egui::Theme>,"
+    system_theme_init = ", system_theme: None"
+    if not (wordcraft_settings and not wordcraft_islahi_recipe):
+        inner_hook = (
+            "if raw.system_theme.is_some() && raw.system_theme != self.system_theme {\n"
+            "            self.system_theme = raw.system_theme;\n"
+            "            raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));\n"
+            "        }\n"
+            "        " + inner_hook
+        )
+    else:
+        system_theme_field = ""
+        system_theme_init = ""
+
     # WordCraft's frame input (see `wordcraft_settings`), handed over last in the shell's
     # `raw_input_hook`, as the desktop app does in its own.
     frame_input_fields = ""
@@ -5273,7 +5290,7 @@ static INTENT_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
     back_pending: bool,
     closing: bool,
     close_asked: bool,
-    _mcp: Option<mcp_http::Endpoint>,{saf_fields}{intent_field}{persist_fields}{staged_fields}{frame_input_fields}
+    _mcp: Option<mcp_http::Endpoint>,{saf_fields}{intent_field}{persist_fields}{staged_fields}{frame_input_fields}{system_theme_field}
 }}
 
 impl AndroidShell {{
@@ -5289,7 +5306,7 @@ impl AndroidShell {{
         mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));
         let app_clip_set = app.clone();
         mobile_text_bar::set_clipboard_setter(move |text| android_clipboard_set(&app_clip_set, text));
-{app_clipboard_init}        {persist_new_body}Self {{ inner, app, modifiers: egui::Modifiers::default(), fullscreen_applied: false, probe: InputProbe::default(), bars_theme: None, back_pending: false, closing: false, close_asked: false, _mcp{saf_new_init}{intent_init}{persist_new_init}{staged_new_init}{frame_input_init} }}
+{app_clipboard_init}        {persist_new_body}Self {{ inner, app, modifiers: egui::Modifiers::default(), fullscreen_applied: false, probe: InputProbe::default(), bars_theme: None, back_pending: false, closing: false, close_asked: false, _mcp{saf_new_init}{intent_init}{persist_new_init}{staged_new_init}{frame_input_init}{system_theme_init} }}
     }}
 {saf_poll_method}{intent_method}{persist_methods}{staged_methods}{frame_input_methods}
     /// Keep the system-bar icon contrast on the app's active theme: egui's light/dark choice is
@@ -5545,7 +5562,7 @@ impl eframe::App for AndroidShell {{
                 raise SystemExit("WordCraft's runtime install changed: update the #247 replacements.")
             create_hook = create_hook.replace(_old, _new)
     theme_line = (
-        "            cc.egui_ctx.set_theme(egui::ThemePreference::System);\n"
+        "            cc.egui_ctx.set_theme(if dark_mode { egui::Theme::Dark } else { egui::Theme::Light });\n"
     )
     needs_cc = bool(re.search(r"\bcc\b", construct_expr) or re.search(r"\bcc\b", post_construct))
     if needs_cc:

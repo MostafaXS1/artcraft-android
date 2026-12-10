@@ -1008,6 +1008,7 @@ struct PhotoCraftAndroidApp {
     staged_sweep_at: Option<std::time::Instant>,
     persist_last: Option<std::time::Instant>,
     focus_lost_flush: bool,
+    system_theme: Option<egui::Theme>,
     _mcp: Option<mcp_http::Endpoint>,
 }
 
@@ -1285,6 +1286,12 @@ impl eframe::App for PhotoCraftAndroidApp {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Android's egui-winit only fills `RawInput::system_theme`; raise the event egui resolves
+        // its System choice from.
+        if raw.system_theme.is_some() && raw.system_theme != self.system_theme {
+            self.system_theme = raw.system_theme;
+            raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));
+        }
         mobile_text_bar::process_raw_input(ctx, raw);
         touch_gestures::process_taps_only(ctx, raw);
         apply_android_modifiers(&mut self.modifiers, raw);
@@ -1539,6 +1546,7 @@ fn android_main(android_app: AndroidApp) {
                 staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
                 persist_last: None,
                 focus_lost_flush: false,
+                system_theme: egui_winit::system_theme::system_theme(),
                 _mcp,
             }))
         }),

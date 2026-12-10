@@ -501,10 +501,7 @@ fn read_request(reader: &mut impl BufRead, shared: &Shared) -> Result<Request, R
     }
     if request.method != "OPTIONS" && request.method != "GET" {
         let bearer = request.header("authorization").and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")));
-        let is_valid = bearer.is_some_and(|b| {
-            let b = b.trim();
-            same(b, &shared.token)
-        });
+        let is_valid = !shared.token.is_empty() && bearer.is_some_and(|b| same(b.trim(), &shared.token));
         if !is_valid {
             shared.activity.lock().unwrap_or_else(PoisonError::into_inner).refused += 1;
             let mut reply = Reply::error(401, "a valid access token is needed: copy the command from the app's Settings › MCP server again");
@@ -675,10 +672,6 @@ fn start_session(shared: &Shared) -> Option<Session> {
 
 fn write_reply(w: &mut impl Write, reply: &Reply) -> std::io::Result<()> {
     let mut head = format!("HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n", reply.status, reason(reply.status), reply.body.len());
-    head.push_str("Access-Control-Allow-Origin: *\r\n");
-    head.push_str("Access-Control-Allow-Methods: POST, GET, DELETE, OPTIONS\r\n");
-    head.push_str("Access-Control-Allow-Headers: Authorization, Content-Type, Mcp-Session-Id\r\n");
-    head.push_str("Access-Control-Expose-Headers: Mcp-Session-Id\r\n");
     if !reply.body.is_empty() {
         head.push_str("Content-Type: application/json\r\n");
     }
