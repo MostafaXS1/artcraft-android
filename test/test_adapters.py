@@ -238,6 +238,16 @@ class TestAdapters(unittest.TestCase):
             lib_rs.index("let inner = FerriteApp::new(cc, false);"),
         )
 
+    def test_rustgis_wires_prefs_services(self):
+        """Verify RustGIS hands the app the desktop prefs services (load/save/update) on Android."""
+        lib_rs = (ADAPTERS_DIR / "rustgis" / "src" / "lib.rs").read_text()
+
+        self.assertIn("let mut app = app.with_services(services);", lib_rs)
+        self.assertIn("rustgis_engine::prefs::pending(key)", lib_rs)
+        self.assertIn("rustgis_engine::prefs::write(key, value)", lib_rs)
+        self.assertIn("rustgis_engine::prefs::update(key, value)", lib_rs)
+        self.assertIn("app.start(&rustgis_ui_egui::Start::default())", lib_rs)
+
     def test_prowave_loads_saved_recent_projects(self):
         """Verify ProWave's synthesized create_app loads the saved recent list, as desktop main does."""
         prepare_sh = (ADAPTERS_DIR / "prowave" / "prepare.sh").read_text()
