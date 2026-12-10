@@ -1502,6 +1502,18 @@ fn android_main(android_app: AndroidApp) {
                 services(app_bridge.clone_for_services(), app_intent_inbox.clone()),
             );
             app.adopt_context(&cc.egui_ctx);
+            // The framework runtime must be installed before the first pass: without it the
+            // craft widgets never see the pointer, so most of the UI ignores taps. The Android
+            // window is single and fullscreen, so no desktop window system is needed.
+            let fonts = vectorcraft_ui_egui::configure_ui_fonts(&cc.egui_ctx, app.ui_language(), None);
+            let spec = craft::ui::InstallSpec::new(
+                craft::host::target::ShellInfo::current(),
+                Arc::new(craft::window::system::NoWindows),
+            )
+            .app_id(vectorcraft_ui_egui::os_window::app_id());
+            if let Err(error) = craft::ui::shell::embed::install(&cc.egui_ctx, spec, &fonts) {
+                log::error!("VectorCraft Android runtime install failed: {error}");
+            }
             // The app's files flow through the Android SAF bridge; install that service on the
             // app's host and on this window's context before the first pass.
             app.host = Arc::new(app.host.with_files(Arc::new(SafFiles::new(app_bridge.clone_for_services()))));
