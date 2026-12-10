@@ -298,11 +298,24 @@ elif app == "vectorcraft":
             "        }\n"
             "    }"
         )
+        old_leading_alt_keys = (
+            "    if app.services.native_menu.is_none() && MenuBarUi::new(&app.menus.laid).alt_keys(alt_keys).show(ui).opened {\n"
+            "        // A menu opened: File › Scripts lists the Scripts folder as it is now.\n"
+            "        crate::scripts_menu::refresh(app, ui.ctx());\n"
+            "    }"
+        )
+        new_leading_alt_keys = new_leading.replace(
+            "MenuBarUi::new(&app.menus.laid).show(ui)",
+            "MenuBarUi::new(&app.menus.laid).alt_keys(alt_keys).show(ui)",
+        )
         if old_leading in text:
             text = text.replace(old_leading, new_leading, 1)
             changed = True
         elif old_leading_alt in text:
             text = text.replace(old_leading_alt, new_leading, 1)
+            changed = True
+        elif old_leading_alt_keys in text:
+            text = text.replace(old_leading_alt_keys, new_leading_alt_keys, 1)
             changed = True
 
         old_trailing = (

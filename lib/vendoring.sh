@@ -27,12 +27,21 @@ vendor_dependencies() {
     fi
 
     # rfd
-    if grep -rqE '\brfd::' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null || grep -qE '^\s*rfd\s*=' "$src_dir/Cargo.toml" 2>/dev/null || grep -rqE '\brfd\b' "$ROOT/adapters/$APP" 2>/dev/null; then
+    if grep -rqE '\brfd::' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null || grep -qE '^\s*rfd\s*=' "$src_dir/Cargo.toml" 2>/dev/null || grep -qE '^name = "rfd"' "$src_dir/Cargo.lock" 2>/dev/null || grep -rqE '\brfd\b' "$ROOT/adapters/$APP" 2>/dev/null; then
         echo "Vendoring an Android-compatible rfd for $TITLE (native file dialogs become no-ops)..."
         mkdir -p "$src_dir/vendor"
         rm -rf "$src_dir/vendor/rfd"
         cp -a "$ROOT/vendor/rfd" "$src_dir/vendor/rfd"
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" rfd "vendor/rfd"
+    fi
+
+    # trash
+    if grep -qE '^name = "trash"' "$src_dir/Cargo.lock" 2>/dev/null || grep -rqE '^\s*trash\s*=' "$src_dir"/Cargo.toml "$src_dir"/crates/*/Cargo.toml 2>/dev/null; then
+        echo "Vendoring an Android-compatible trash for $TITLE (the system trash is refused)..."
+        mkdir -p "$src_dir/vendor"
+        rm -rf "$src_dir/vendor/trash"
+        cp -a "$ROOT/vendor/trash" "$src_dir/vendor/trash"
+        python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" trash "vendor/trash"
     fi
 
     # arboard

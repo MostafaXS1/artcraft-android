@@ -260,6 +260,8 @@ elif app == "cadcraft":
         ("Cargo.toml", 'harfrust = "0.15.0"', 'harfrust = "0.12.0"'),
         ("Cargo.toml", 'quick-xml = "0.42"', 'quick-xml = "0.41"'),
         ("crates/engine/Cargo.toml", 'rstar = { version = "0.13", default-features = false }', 'rstar = { version = "0.12", default-features = false }'),
+        ("crates/engine/Cargo.toml", 'rstar = { version = "0.14", default-features = false }', 'rstar = { version = "0.12", default-features = false }'),
+        ("crates/engine/Cargo.toml", 'rstar = { version = "0.15", default-features = false }', 'rstar = { version = "0.12", default-features = false }'),
     ]:
         if fix(rel, old, new):
             fixed.append(f"{rel} ({old} -> {new})")
