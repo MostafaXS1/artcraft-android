@@ -152,8 +152,8 @@ def fetch_gh_latest_release(origin: str, timeout: float = 8.0) -> Optional[str]:
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None
-    except Exception:
-        pass
+    except Exception as error:
+        print(f"  -> best-effort step skipped: {error}")
     return None
 
 
@@ -403,8 +403,8 @@ def main() -> int:
                 overrides_cnt = sum(1 for r in sorted_results if r.status == "MAIN_OVERRIDE")
                 desyncs_cnt = sum(1 for r in sorted_results if r.status == "DESYNC")
                 f.write(f"\n*Checked {len(sorted_results)} apps: {synced_cnt} in sync, {overrides_cnt} main-overrides, {desyncs_cnt} desynced.*\n\n")
-        except Exception:
-            pass
+        except Exception as error:
+            print(f"  -> best-effort step skipped: {error}")
 
     if desyncs > 0:
         return 1

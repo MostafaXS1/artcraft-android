@@ -42,10 +42,10 @@ public final class UpdateCheck {
     private static final String BUILDER_VERSION = "__BUILDER_VERSION__";
 
     /** GitHub's "latest release" endpoint for the builder's repository. */
-    private static final String API_URL = "__UPDATE_API_URL__";
+    private static final String RELEASE_ENDPOINT = "__UPDATE_RELEASE_ENDPOINT__";
 
     /** The page a user downloads the newer APK from. */
-    private static final String PAGE_URL = "__UPDATE_PAGE_URL__";
+    private static final String DOWNLOAD_PAGE = "__UPDATE_DOWNLOAD_PAGE__";
 
     private static final String PREFS = "com.artcraft.updater";
     private static final String KEY_NOTIFIED = "notified_version";
@@ -114,7 +114,7 @@ public final class UpdateCheck {
 
     /** The version of the latest GitHub release, or null when it cannot be read. */
     private static String fetchLatestVersion() throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(API_URL).openConnection();
+        HttpURLConnection connection = (HttpURLConnection) new URL(RELEASE_ENDPOINT).openConnection();
         try {
             connection.setRequestProperty("Accept", "application/vnd.github+json");
             connection.setRequestProperty("User-Agent", "ArtCraft-Android");
@@ -242,7 +242,7 @@ public final class UpdateCheck {
 
     private static void openDownloadPage(Activity activity) {
         try {
-            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(PAGE_URL)));
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_PAGE)));
         } catch (Throwable error) {
             Log.i(TAG, "Could not open the release page: " + error);
         }

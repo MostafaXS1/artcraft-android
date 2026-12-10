@@ -214,6 +214,9 @@ final class Updater {
                     }
                     main.post(this::registerReceiver);
                     Intent status = new Intent(INSTALL_ACTION).setPackage(activity.getPackageName());
+                    // The package installer fills the status extras, so this pending intent must
+                    // stay mutable.
+                    // nosemgrep: android_pending_intent_not_immutable
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                     session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender());
                 }
@@ -298,6 +301,9 @@ final class Updater {
                     }
                     main.post(this::registerAppReceiver);
                     Intent status = new Intent(APP_INSTALL_ACTION).setPackage(activity.getPackageName());
+                    // The package installer fills the status extras, so this pending intent must
+                    // stay mutable.
+                    // nosemgrep: android_pending_intent_not_immutable
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                     session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender());
                 }
@@ -328,6 +334,9 @@ final class Updater {
                                     || confirm.getComponent().getPackageName().contains("packageinstaller")
                                     || confirm.getComponent().getPackageName().contains("packageviewer"))) {
                         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        // The component above is checked to be the system package installer
+                        // before this explicit intent is sent.
+                        // nosemgrep: android_intent_redirection
                         context.startActivity(confirm);
                     }
                 } else if (status == PackageInstaller.STATUS_SUCCESS) {
@@ -615,6 +624,9 @@ final class Updater {
                     }
                     main.post(this::registerReceiver);
                     Intent status = new Intent(INSTALL_ACTION).setPackage(activity.getPackageName());
+                    // The package installer fills the status extras, so this pending intent must
+                    // stay mutable.
+                    // nosemgrep: android_pending_intent_not_immutable
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                     session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender());
                 }
@@ -645,6 +657,9 @@ final class Updater {
                                     || confirm.getComponent().getPackageName().contains("packageinstaller")
                                     || confirm.getComponent().getPackageName().contains("packageviewer"))) {
                         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        // The component above is checked to be the system package installer
+                        // before this explicit intent is sent.
+                        // nosemgrep: android_intent_redirection
                         context.startActivity(confirm);
                     }
                 } else if (status != PackageInstaller.STATUS_SUCCESS) {

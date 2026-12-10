@@ -5278,10 +5278,12 @@ static INTENT_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 
 impl AndroidShell {{
     fn new(mut inner: {app_type}, app: AndroidApp{saf_new_params}) -> Self {{
-{control_init}        let _mcp = mcp_http::start_mcp_service(
+{control_init}        let mcp_dir = app_data_dir(&app);
+        let _mcp = mcp_http::start_mcp_service(
             "{title}".to_string(),
             "{app_version}".to_string(),
             std::sync::Arc::new(|| ALIVE.load(std::sync::atomic::Ordering::Relaxed)),
+            mcp_dir,
         );
         let app_clip = app.clone();
         mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));

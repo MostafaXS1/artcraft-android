@@ -79,8 +79,8 @@ def patch_arboard(root_toml: Path, src_root: Path) -> None:
             if re.search(r"arboard\s*=\s*\{[^}]*workspace\s*=\s*true", txt):
                 uses_workspace = True
                 break
-        except Exception:
-            pass
+        except Exception as error:
+            print(f"  -> best-effort step skipped: {error}")
 
     entry_path = 'arboard = { path = "vendor/arboard" }'
 
@@ -483,8 +483,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 (mod_rs.parent / "android.rs").write_text(android_stub)
                 mod_rs.write_text(text)
                 print(f"  -> patched craft-platform clipboard for Android in {mod_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # Backport scrollable menu behavior for touchscreens:
         # 1. Replace hover-only scroll strips on Menu with a standard vertical scrollbar.
@@ -496,8 +496,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     text = text.replace(".scroll(Scroll::vertical().strips())", ".scroll(Scroll::vertical())")
                     popup_rs.write_text(text)
                     print(f"  -> patched craft-ui-widgets menu scrollbar in {popup_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 2. Allow single-finger touch drag-to-scroll inside all scrollable containers & collections.
         for scroll_rs in base.glob("craft-libs-*/**/contract/body/scroll.rs"):
@@ -614,8 +614,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                         alt_body = drag_body.replace("core.id", "cx.core.id").replace("core.part_if_declared", "cx.core.part_if_declared")
                         scroll_rs.write_text(text.replace(alt_anchor, alt_anchor + alt_body, 1))
                         print(f"  -> patched craft-ui-contract touch drag-to-scroll (cx anchor) in {scroll_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         for hooks_rs in base.glob("craft-libs-*/**/contract/items/hooks.rs"):
             try:
@@ -709,8 +709,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
 """
                     hooks_rs.write_text(text.replace(anchor, hooks_patch, 1))
                     print(f"  -> patched craft-ui-contract collection touch drag-to-scroll in {hooks_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 3. Widen sidebar/panel divider hit target for touch resizing.
         for targets_rs in base.glob("craft-libs-*/**/docking/targets.rs"):
@@ -722,8 +722,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 if reach_n:
                     targets_rs.write_text(text)
                     print(f"  -> patched craft-ui-panels divider reach in {targets_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         for divider_rs in base.glob("craft-libs-*/**/docking/divider.rs"):
             try:
@@ -742,8 +742,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     )
                     divider_rs.write_text(text)
                     print(f"  -> patched craft-ui-panels column_edge reach clamp in {divider_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 4. Trigger canvas context menu on touch long-press (cancelling any in-progress stroke).
         for tool_host_rs in base.glob("craft-libs-*/**/canvas/tool_host.rs"):
@@ -802,8 +802,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 if old_held in text:
                     tool_host_rs.write_text(text.replace(old_held, new_held, 1))
                     print(f"  -> patched craft-ui-canvas touch long-press context menu in {tool_host_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 5. Let craft-font-catalog discover Android system and user fonts (/storage/emulated/0/Fonts,
         #    /sdcard/Fonts, $HOME/.fonts, $FONTCONFIG_FILE, $XDG_CONFIG_HOME/wordcraft/fonts)
@@ -852,8 +852,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 if changed:
                     env_rs.write_text(text)
                     print(f"  -> patched craft-font-catalog Android font discovery in {env_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 6. Keep Tab and Shift+Tab inside document canvas editors (`Canvas::editor(...)`, e.g.
         #    WordCraft v0.20+ PageView). Without `KeepKeys::Tab`, pressing Tab on a hardware
@@ -874,8 +874,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 if old_keys in text:
                     canvas_mod_rs.write_text(text.replace(old_keys, new_keys, 1))
                     print(f"  -> patched craft-ui-canvas document editor KeepKeys::Tab in {canvas_mod_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 6. Keep Tab and Shift+Tab inside document canvas editors (`Canvas::editor(...)`, e.g.
         #    WordCraft v0.20+ PageView). Without `KeepKeys::Tab`, pressing Tab on a hardware
@@ -896,8 +896,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 if old_keys in text:
                     canvas_mod_rs.write_text(text.replace(old_keys, new_keys, 1))
                     print(f"  -> patched craft-ui-canvas document editor KeepKeys::Tab in {canvas_mod_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
 def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) -> None:
     """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support.
@@ -930,8 +930,8 @@ def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) 
                     )
                     p.write_text(txt.replace(old, new))
                     print(f"  -> patched wgpu-hal swapchain latency in {p.name}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 2. Patch wgpu-core clamp panic guard
         for p in base.glob("**/wgpu-core-*/src/device/resource.rs"):
@@ -955,8 +955,8 @@ def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) 
                     )
                     p.write_text(txt.replace(old, new))
                     print(f"  -> patched wgpu-core clamp guard in {p.name}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 3. Patch wgpu-hal to enable VK_ANDROID_external_memory_android_hardware_buffer
         for p in base.glob("**/wgpu-hal-*/src/vulkan/adapter.rs"):
@@ -974,8 +974,8 @@ def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) 
                     )
                     p.write_text(txt.replace(old, new, 1))
                     print(f"  -> patched wgpu-hal android_hardware_buffer extension in {p.name}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 4. Patch egui-winit 0.38 exhaustive WindowEvent matches for the builder winit's
         # ImeResetCompleted variant (added by patch-winit-ime; upstream 0.38.0 predates it).
@@ -1020,8 +1020,8 @@ def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) 
                 if changed:
                     p.write_text(txt)
                     print(f"  -> patched egui-winit 0.38 ImeResetCompleted arms in {p.name}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
 
 
@@ -1033,6 +1033,8 @@ def install_updater(
     txt = source.read_text()
     txt = (
         txt.replace("__BUILDER_VERSION__", version)
+        .replace("__UPDATE_RELEASE_ENDPOINT__", api_url)
+        .replace("__UPDATE_DOWNLOAD_PAGE__", page_url)
         .replace("__UPDATE_API_URL__", api_url)
         .replace("__UPDATE_PAGE_URL__", page_url)
     )

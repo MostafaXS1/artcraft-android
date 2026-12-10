@@ -241,8 +241,20 @@ impl McpServer for DefaultMcpServer {
     }
 }
 
+/// Write the endpoint and token where the person (or `adb`) can find them: the app's own
+/// documents folder, beside `mcp.json` on desktop. The token is the bearer credential every
+/// request needs; the file is created only after the listener is up.
+fn write_connection(dir: &std::path::Path, port: u16, token: &str) {
+    let path = dir.join("mcp.json");
+    let text = format!("{{\n  \"url\": \"http://127.0.0.1:{port}/mcp\",\n  \"token\": \"{token}\"\n}}\n");
+    match std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, text)) {
+        Ok(()) => log::info!("MCP connection details written to {}", path.display()),
+        Err(error) => log::warn!("Could not write {}: {error}", path.display()),
+    }
+}
+
 /// Convenience launcher for starting an MCP Streamable HTTP service in the background.
-pub fn start_mcp_service(app_name: String, app_version: String, ready: Ready) -> Option<Endpoint> {
+pub fn start_mcp_service(app_name: String, app_version: String, ready: Ready, token_dir: Option<std::path::PathBuf>) -> Option<Endpoint> {
     let make: MakeServer = Arc::new(move || {
         Box::new(DefaultMcpServer::new(app_name.clone(), app_version.clone()))
     });
@@ -258,6 +270,9 @@ pub fn start_mcp_service(app_name: String, app_version: String, ready: Ready) ->
     match Endpoint::start(addr, token.clone(), make.clone(), ready.clone()) {
         Ok(ep) => {
             log::info!("MCP server listening on {}:{}", addr.ip(), ep.port());
+            if let Some(dir) = token_dir.as_deref() {
+                write_connection(dir, ep.port(), &token);
+            }
             Some(ep)
         }
         Err(e) => {
@@ -266,6 +281,9 @@ pub fn start_mcp_service(app_name: String, app_version: String, ready: Ready) ->
             match Endpoint::start(fallback_addr, token.clone(), make, ready) {
                 Ok(ep) => {
                     log::info!("MCP server listening on {}:{}", fallback_addr.ip(), ep.port());
+                    if let Some(dir) = token_dir.as_deref() {
+                        write_connection(dir, ep.port(), &token);
+                    }
                     Some(ep)
                 }
                 Err(err) => {
