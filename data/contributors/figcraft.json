@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/figcraft",
   "branch": "main",
-  "head": "17fa454e458205133db4cf14196db9c02fee68d8",
-  "head_date": "2026-12-08T01:37:51Z",
-  "commits": 6760,
+  "head": "c891f03dd36cc1258f8d5a08349753004e3ffbb8",
+  "head_date": "2026-12-09T01:36:24Z",
+  "commits": 6902,
   "unattributed_commits": 18,
   "contributors": [
     {
       "login": "bflatastic",
       "people_entry": false,
       "github_name": null,
-      "prs": 654,
-      "commits": 3692,
-      "lines_added": 433807,
-      "lines_deleted": 141652,
+      "prs": 737,
+      "commits": 3828,
+      "lines_added": 479298,
+      "lines_deleted": 148594,
       "binary_added": 24,
       "binary_deleted": 2,
       "first_commit": "2026-10-09T19:05:58Z",
-      "last_commit": "2026-12-08T01:37:51Z"
+      "last_commit": "2026-12-09T01:36:24Z"
     },
     {
       "login": "TrevorBrown-dev",
@@ -50,14 +50,14 @@
       "login": "Silvertree2010",
       "people_entry": true,
       "github_name": null,
-      "prs": 191,
-      "commits": 198,
-      "lines_added": 8155,
-      "lines_deleted": 846,
+      "prs": 192,
+      "commits": 201,
+      "lines_added": 8360,
+      "lines_deleted": 897,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-14T14:08:47Z",
-      "last_commit": "2026-12-07T10:35:03Z"
+      "last_commit": "2026-12-08T02:35:32Z"
     },
     {
       "login": "FredApps",
@@ -450,6 +450,19 @@
       "last_commit": "2026-12-05T17:00:08Z"
     },
     {
+      "login": "Aathish-D",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 5,
+      "commits": 17,
+      "lines_added": 1286,
+      "lines_deleted": 365,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-16T18:22:24Z",
+      "last_commit": "2026-12-08T18:47:17Z"
+    },
+    {
       "login": "fluid-chey",
       "people_entry": false,
       "github_name": null,
@@ -461,19 +474,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-04T18:38:48Z",
       "last_commit": "2026-11-04T21:22:52Z"
-    },
-    {
-      "login": "Aathish-D",
-      "people_entry": true,
-      "github_name": null,
-      "prs": 4,
-      "commits": 16,
-      "lines_added": 916,
-      "lines_deleted": 274,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-16T18:22:24Z",
-      "last_commit": "2026-11-28T20:02:29Z"
     },
     {
       "login": "Jeremy8776",
@@ -2179,6 +2179,19 @@
       "last_commit": "2026-12-02T21:13:05Z"
     },
     {
+      "login": "EphraimElgrabli",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 507,
+      "lines_deleted": 27,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-08T15:21:18Z",
+      "last_commit": "2026-12-08T15:21:18Z"
+    },
+    {
       "login": "esakom",
       "people_entry": false,
       "github_name": null,
@@ -2608,6 +2621,19 @@
       "last_commit": "2026-10-14T18:35:50Z"
     },
     {
+      "login": "vander-x",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 27,
+      "lines_deleted": 6,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-08T22:38:49Z",
+      "last_commit": "2026-12-08T22:38:49Z"
+    },
+    {
       "login": "varvbudi-netizen",
       "people_entry": true,
       "github_name": "varabudi",
@@ -2701,9 +2727,9 @@
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 355,
-      "lines_added": 33420,
-      "lines_deleted": 2853
+      "commits": 357,
+      "lines_added": 33493,
+      "lines_deleted": 2874
     },
     {
       "id": "anthropic/claude-fable/5.1",
