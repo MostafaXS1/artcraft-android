@@ -214,6 +214,11 @@ fn android_main(android_app: AndroidApp) {
             if device_is_high_density(app_bridge.android_app()) == Some(true) {
                 cc.egui_ctx.set_zoom_factor(0.75);
             }
+            // The desktop loads the saved config before creating the app so the saved
+            // interface language is the locale the UI starts in; FerriteApp::new loads
+            // the same settings again for its own state.
+            let settings = ferrite::config::load_config();
+            rust_i18n::set_locale(settings.language.locale_code());
             let inner = FerriteApp::new(cc, false);
             let _mcp = mcp_http::start_mcp_service(
                 "Ferrite".to_string(),

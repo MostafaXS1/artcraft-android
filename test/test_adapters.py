@@ -227,6 +227,17 @@ class TestAdapters(unittest.TestCase):
         # The prefs folder is the persistent XDG config dir the adapter installs at startup.
         self.assertIn('std::env::set_var("XDG_CONFIG_HOME", &config);', lib_rs)
         self.assertIn('var_os("XDG_CONFIG_HOME")', lib_rs)
+    def test_ferrite_applies_saved_language_on_startup(self):
+        """Verify Ferrite applies its saved interface language at startup, as the desktop main does."""
+        lib_rs = (ADAPTERS_DIR / "ferrite" / "src" / "lib.rs").read_text()
+
+        self.assertIn("let settings = ferrite::config::load_config();", lib_rs)
+        self.assertIn("rust_i18n::set_locale(settings.language.locale_code());", lib_rs)
+        self.assertLess(
+            lib_rs.index("rust_i18n::set_locale(settings.language.locale_code());"),
+            lib_rs.index("let inner = FerriteApp::new(cc, false);"),
+        )
+
     def test_vectorcraft_saf_folder_picker_and_save_export(self):
         """Verify VectorCraft wires PickRequest::Folder and handles SAF save filename suffixes."""
         vc_lib = (ADAPTERS_DIR / "vectorcraft" / "src" / "lib.rs").read_text()
