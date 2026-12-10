@@ -614,10 +614,6 @@ pub fn render_topbar_modifiers_pinned(ui: &mut Ui, compact: bool) {
     let right = ui.ctx().content_rect().right();
     let pos = Pos2::new(right - w - 8.0, bar.center().y - 13.0);
     let rect = Rect::from_min_size(pos, vec2(w, 26.0));
-    // Opaque chrome behind the keys: the menu row scrolls underneath, so a title would
-    // otherwise show through the gaps between the buttons as it passes behind them.
-    let cover = Rect::from_min_max(Pos2::new(pos.x - 4.0, bar.top()), Pos2::new(right, bar.bottom()));
-    ui.painter().rect_filled(cover, 0.0, ui.visuals().panel_fill);
     // A Ui of its own, not a child of the bar's slot: a child is measured into the bar's
     // layout, and the buttons placed against the window edge would make the slot claim most
     // of the bar - the menu bar then collapses to its "..." overflow though there is room.
@@ -684,7 +680,7 @@ fn lerp_color_premul(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 /// How long an action button stays coloured after a tap, in seconds.
-const ACTION_FLASH_SECS: f64 = 0.2;
+const ACTION_FLASH_SECS: f64 = 0.160;
 
 fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Response {
     let visuals = ui.visuals().clone();
@@ -696,25 +692,17 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
     // asking for frames.
     let flash_until = ui.ctx().data(|d| d.get_temp::<f64>(anim_id)).unwrap_or(0.0);
 
-    // Lay the button out before choosing its colours: the press state of this very pass decides
-    // the colour, so a tap shows the full pill at once instead of a frame later.
+    // Lay the button out before choosing its colours: a click on this very pass shows the
+    // full pill at once instead of a frame later.
     let resp = allocate_topbar_button(ui, label, compact);
-    let down = resp.is_pointer_button_down_on();
+    let clicked = resp.clicked();
     let flash = now < flash_until;
-    let highlight_t = if down {
-        1.0
-    } else if flash {
-        ((flash_until - now) / ACTION_FLASH_SECS).clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    };
+    // Undo, Delete and the other one-shot actions stay fully blue for their short flash
+    // after the finger lifts, then drop it: a fade read as a snap on the phone.
+    let highlight_t = if clicked || flash { 1.0 } else { 0.0 };
 
     let (base_bg, base_fg, base_stroke) = if compact {
-        (
-            visuals.widgets.inactive.weak_bg_fill,
-            visuals.widgets.inactive.fg_stroke.color,
-            Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color),
-        )
+        (Color32::TRANSPARENT, visuals.widgets.inactive.fg_stroke.color, Stroke::NONE)
     } else {
         (
             Color32::TRANSPARENT,
@@ -741,12 +729,12 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
     };
     paint_topbar_button_at(ui, resp.rect, label, bg_fill, fg_color, stroke);
 
-    if resp.clicked() {
+    if clicked {
         let next_flash_until = (now + ACTION_FLASH_SECS).max(flash_until);
         ui.ctx().data_mut(|d| d.insert_temp(anim_id, next_flash_until));
     }
-    if down || now < flash_until {
-        // Follow the press and fade the flash; time-driven, so it always ends.
+    if now < flash_until {
+        // Keep the 160 ms flash filling until it ends; time-driven, so it always ends.
         let remaining_ms = if now < flash_until { ((flash_until - now) * 1000.0) as u64 } else { 16 };
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(remaining_ms.min(16).max(1)));
@@ -798,11 +786,7 @@ fn render_toggle_button(ui: &mut Ui, label: &str, state: &AtomicBool, compact: b
     let (bg_fill, fg_color, stroke) = if active {
         (visuals.selection.bg_fill, Color32::WHITE, Stroke::NONE)
     } else if compact {
-        (
-            visuals.widgets.inactive.weak_bg_fill,
-            visuals.widgets.inactive.fg_stroke.color,
-            Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color),
-        )
+        (Color32::TRANSPARENT, visuals.widgets.inactive.fg_stroke.color, Stroke::NONE)
     } else {
         (
             Color32::TRANSPARENT,
