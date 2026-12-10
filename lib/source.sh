@@ -104,7 +104,11 @@ checkout_app_source() {
                 fi
             else
                 local remote_head
-                remote_head="$(git ls-remote "$REPO" HEAD 2>/dev/null | awk '{print $1}')"
+                local remote_ref="HEAD"
+                if [[ -n "$target_branch" ]]; then
+                    remote_ref="refs/heads/$target_branch"
+                fi
+                remote_head="$(git ls-remote "$REPO" "$remote_ref" 2>/dev/null | awk '{print $1}')"
                 if [[ -n "$remote_head" && "$current_commit" != "$remote_head" ]]; then
                     is_outdated=true
                     latest_ref="$remote_head"
@@ -113,7 +117,11 @@ checkout_app_source() {
 
             if [[ "$is_outdated" == "true" ]]; then
                 echo "Current source (${current_tag:-${current_commit:0:7}}) is outdated compared to upstream ($latest_ref). Updating..."
-                git -c filter.lfs.smudge= -c filter.lfs.required=false -c filter.lfs.clean= -C "$ROOT/$SRC" fetch --tags origin >/dev/null 2>&1 || git -c filter.lfs.smudge= -c filter.lfs.required=false -c filter.lfs.clean= -C "$ROOT/$SRC" fetch origin >/dev/null 2>&1
+                if [[ -n "$target_branch" ]]; then
+                    git -c filter.lfs.smudge= -c filter.lfs.required=false -c filter.lfs.clean= -C "$ROOT/$SRC" fetch --depth 1 origin "$target_branch" >/dev/null 2>&1 || true
+                else
+                    git -c filter.lfs.smudge= -c filter.lfs.required=false -c filter.lfs.clean= -C "$ROOT/$SRC" fetch --tags origin >/dev/null 2>&1 || git -c filter.lfs.smudge= -c filter.lfs.required=false -c filter.lfs.clean= -C "$ROOT/$SRC" fetch origin >/dev/null 2>&1
+                fi
                 if git -C "$ROOT/$SRC" checkout -f "$latest_ref" >/dev/null 2>&1; then
                     rm -rf "$ROOT/$SRC/apps/$APP-android"
                     echo "Successfully updated $TITLE source to $latest_ref ($(git -C "$ROOT/$SRC" rev-parse --short HEAD 2>/dev/null || true))."
@@ -139,7 +147,12 @@ checkout_app_source() {
         fi
 
         local target_ref=""
-        if [[ "$BUILD_SOURCE" == "stable" ]]; then
+        local target_branch=""
+        if [[ "$BUILD_SOURCE" == "main" || "$BUILD_SOURCE" == "master" ]]; then
+            target_branch="$BUILD_SOURCE"
+            target_ref="$target_branch"
+            echo "Building the latest upstream $target_branch branch."
+        elif [[ "$BUILD_SOURCE" == "stable" ]]; then
             echo "Looking up latest stable release tag for $TITLE ($REPO)..."
             local latest_tag
             latest_tag="$(resolve_latest_stable_tag "$APP_ORIGIN" "$REPO")"
