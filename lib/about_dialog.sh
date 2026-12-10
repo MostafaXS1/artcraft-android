@@ -627,12 +627,54 @@ elif app == "materialcraft":
         let tk = Tokens::get(ui.ctx());
         ui.vertical_centered(|ui| {{
             {code_block}"""
-    patched = patch_file(windows_rs, target, replacement)
+    if windows_rs.is_file() and target in windows_rs.read_text(encoding="utf-8"):
+        patched = patch_file(windows_rs, target, replacement)
 
-    fr_target = "    if app.ui.windows.preferences {\n        preferences(app, ctx);\n    }\n    if app.ui.windows.about {\n        about(app, ctx);\n    }"
-    fr_repl = '    if app.ui.windows.preferences {\n        preferences(app, ctx);\n    }\n    if !app.ui.windows.about && is_first_run("materialcraft") {\n        app.ui.windows.about = true;\n    }\n    if app.ui.windows.about {\n        about(app, ctx);\n    }'
-    inject_first_run(windows_rs, fr_target, fr_repl)
+        fr_target = "    if app.ui.windows.preferences {\n        preferences(app, ctx);\n    }\n    if app.ui.windows.about {\n        about(app, ctx);\n    }"
+        fr_repl = '    if app.ui.windows.preferences {\n        preferences(app, ctx);\n    }\n    if !app.ui.windows.about && is_first_run("materialcraft") {\n        app.ui.windows.about = true;\n    }\n    if app.ui.windows.about {\n        about(app, ctx);\n    }'
+        inject_first_run(windows_rs, fr_target, fr_repl)
+    elif windows_rs.is_file():
+        # MaterialCraft v0.5+ renders About through AboutInfo/AboutDialog built inline in
+        # windows.rs (about()); patch its blurb/links and open About on first run from show().
+        w_content = windows_rs.read_text(encoding="utf-8")
+        w_changed = False
+        if MARKER not in w_content:
+            old_blurb = (
+                '        format!("{} {}", tr("Node-based procedural materials, built in pure Rust."), tr("An open-source Crafting App by the ArtCraft team and community."));'
+            )
+            new_blurb = (
+                f'        format!(\n            "You are using an unofficial android port of {title}\\n\\n'
+                f'{DISCLAIMER_P1}\\n\\n'
+                f'{DISCLAIMER_P2}\\n\\n{{}} {{}}",\n'
+                '            tr("Node-based procedural materials, built in pure Rust."),\n'
+                '            tr("An open-source Crafting App by the ArtCraft team and community.")\n'
+                '        );'
+            )
+            if old_blurb in w_content:
+                w_content = w_content.replace(old_blurb, new_blurb, 1)
+                w_changed = True
+            old_links = (
+                "    let mut links = vec![\n"
+                '        AboutLink::new("getartcraft.com/apps/materialcraft", "https://getartcraft.com/apps/materialcraft"),'
+            )
+            new_links = (
+                "    let mut links = vec![\n"
+                f'        AboutLink::new("{DISCLAIMER_LINK_TEXT}".to_string(), "{DISCLAIMER_URL}"),\n'
+                '        AboutLink::new("getartcraft.com/apps/materialcraft", "https://getartcraft.com/apps/materialcraft"),'
+            )
+            if old_links in w_content:
+                w_content = w_content.replace(old_links, new_links, 1)
+                w_changed = True
+            if w_changed:
+                windows_rs.write_text(w_content, encoding="utf-8")
+                print(f"  Applied unofficial disclaimer to {title} in {windows_rs.relative_to(src)}")
+                patched = True
+        elif MARKER in w_content:
+            patched = True
 
+        fr_target = "    if app.ui.windows.preferences {\n        crate::preferences::show(app, ui);\n    }\n    if app.ui.windows.about {"
+        fr_repl = '    if app.ui.windows.preferences {\n        crate::preferences::show(app, ui);\n    }\n    if !app.ui.windows.about && is_first_run("materialcraft") {\n        app.ui.windows.about = true;\n    }\n    if app.ui.windows.about {'
+        inject_first_run(windows_rs, fr_target, fr_repl)
 elif app == "texturecraft":
     windows_rs = src / "crates" / "ui-egui" / "src" / "windows.rs"
     target = 'dialog("about", tr("About TextureCraft"), &mut open).show(ctx, |ui| {\n        ui.vertical_centered(|ui| {'
@@ -641,6 +683,14 @@ elif app == "texturecraft":
         ui.vertical_centered(|ui| {{
             {code_block}"""
     patched = patch_file(windows_rs, target, replacement)
+    if not patched:
+        # TextureCraft now builds the About title generically: dialog(ctx, "about", &title, ...).
+        target_new = 'dialog(ctx, "about", &title, &mut open).show(ctx, |ui| {\n        ui.vertical_centered(|ui| {'
+        replacement_new = f"""dialog(ctx, "about", &title, &mut open).show(ctx, |ui| {{
+        ui.set_width(520.0);
+        ui.vertical_centered(|ui| {{
+            {code_block}"""
+        patched = patch_file(windows_rs, target_new, replacement_new)
 
     fr_target = "fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {\n    let tk = Tokens::get(ctx);\n    let mut open = app.ui.windows.about;"
     fr_repl = 'fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {\n    if !app.ui.windows.about && is_first_run("texturecraft") {\n        app.ui.windows.about = true;\n    }\n    let tk = Tokens::get(ctx);\n    let mut open = app.ui.windows.about;'
