@@ -310,7 +310,7 @@ elif app == "vectorcraft":
         new_trailing = (
             "fn trailing(ui: &mut Ui, app: &mut VectorcraftApp) {\n"
             "    let tight = crate::topbar_modifiers::is_tight(ui.ctx(), \"vectorcraft\");\n"
-            "    crate::topbar_modifiers::render_topbar_modifiers_pinned(ui, tight);\n"
+            "    crate::topbar_modifiers::render_topbar_modifiers_for(ui, tight);\n"
             "    let safe = vectorcraft_plugins::safe_mode::active();"
         )
         if old_trailing in text and "render_topbar_modifiers" not in text:
