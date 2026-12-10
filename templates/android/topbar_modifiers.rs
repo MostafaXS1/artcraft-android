@@ -620,7 +620,7 @@ pub fn render_topbar_modifiers_pinned(ui: &mut Ui, compact: bool) {
     // This one paints and interacts on the same layer without being part of the bar's layout.
     let mut buttons = Ui::new(
         ui.ctx().clone(),
-        ui.scope_id().with(("artcraft_pinned_modifiers", compact, w.to_bits())),
+        ui.id().with(("artcraft_pinned_modifiers", compact, w.to_bits())),
         egui::UiBuilder::new()
             .max_rect(rect)
             .layout(egui::Layout::right_to_left(egui::Align::Center))
