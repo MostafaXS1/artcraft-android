@@ -218,6 +218,22 @@ if [[ -x "$ROOT/adapters/$APP/prepare.sh" ]]; then
         [[ -f "$text_bar_src" ]] && cp -f "$text_bar_src" "$ROOT/$SRC/apps/$APP-android/src/mobile_text_bar.rs"
         [[ -f "$ROOT/templates/android/touch_gestures.rs" ]] && cp -f "$ROOT/templates/android/touch_gestures.rs" "$ROOT/$SRC/apps/$APP-android/src/touch_gestures.rs"
         [[ -f "$ROOT/templates/android/gpu_fallback.rs" ]] && cp -f "$ROOT/templates/android/gpu_fallback.rs" "$ROOT/$SRC/apps/$APP-android/src/gpu_fallback.rs"
+        # Sync the SAF Activity from the current template for adapters whose Activity is an
+        # unmodified copy of an older template generation (the allowlisted group shares one
+        # base copy): adapter Activities are snapshots and otherwise miss template fixes
+        # (IME wake handling, staged-sweep changes). Customized Activities keep their copies.
+        case " $APP " in
+            *" anicraft "*|*" earthcraft "*|*" ferrite "*|*" fieldcraft "*|*" mapcraft "*|*" papercraft "*|*" pcbcraft "*|*" pixelcraft "*|*" prowave "*|*" rustgis "*|*" solidcraft "*|*" transit "*)
+                saf_activity=$(find "$ROOT/$SRC/apps/$APP-android/java" -name "*Activity.java" | head -1)
+                if [[ -n "$saf_activity" ]]; then
+                    saf_pkg=$(sed -n 's/^package \([^;]*\);/\1/p' "$saf_activity" | head -1)
+                    saf_cls=$(basename "$saf_activity" .java)
+                    saf_tag=$(sed -n 's/.*String TAG = "\([^"]*\)".*/\1/p' "$saf_activity" | head -1)
+                    sed -e "s/__PACKAGE__/$saf_pkg/g" -e "s/__CLASS__/$saf_cls/g" -e "s/__TAG__/${saf_tag:-$saf_cls}/g" "$ROOT/templates/android/__CLASS__.java" > "$saf_activity"
+                    echo "  -> synced $saf_cls.java from the SAF template"
+                fi
+                ;;
+        esac
         if [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "ferrite" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
             sed -i '/source: egui::MouseWheelSource::/d' "$ROOT/$SRC/apps/$APP-android/src/touch_gestures.rs" 2>/dev/null || true
         fi

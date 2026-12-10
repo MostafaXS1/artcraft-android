@@ -248,6 +248,19 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("rustgis_engine::prefs::update(key, value)", lib_rs)
         self.assertIn("app.start(&rustgis_ui_egui::Start::default())", lib_rs)
 
+    def test_adapter_saf_activity_template_sync_is_scoped(self):
+        """Verify build-common syncs the SAF Activity template only for unmodified-copy adapters."""
+        build_common = (ROOT / "lib" / "build-common.sh").read_text()
+
+        self.assertIn('templates/android/__CLASS__.java', build_common)
+        self.assertIn("synced $saf_cls.java from the SAF template", build_common)
+        for app in ("anicraft", "earthcraft", "ferrite", "fieldcraft", "mapcraft", "papercraft", "pcbcraft", "pixelcraft", "prowave", "rustgis", "solidcraft", "transit"):
+            self.assertIn(f'*" {app} "*', build_common)
+        # Customized Activities are not overwritten by the template sync.
+        self.assertNotIn('*" photocraft "*', build_common)
+        self.assertNotIn('*" vectorcraft "*', build_common)
+        self.assertNotIn('*" subcraft "*', build_common)
+
     def test_prowave_loads_saved_recent_projects(self):
         """Verify ProWave's synthesized create_app loads the saved recent list, as desktop main does."""
         prepare_sh = (ADAPTERS_DIR / "prowave" / "prepare.sh").read_text()
