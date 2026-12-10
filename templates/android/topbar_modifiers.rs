@@ -665,19 +665,28 @@ fn lerp_color_premul(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
+/// How long an action button stays coloured after a tap, in seconds.
+const ACTION_FLASH_SECS: f64 = 0.2;
+
 fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Response {
     let visuals = ui.visuals().clone();
     let anim_id = egui::Id::new(("topbar_action_highlight", bit));
     let now = ui.input(|i| i.time);
-    // A tap fires the action once and flashes briefly: it is never a key held down, so the
-    // highlight must not outlive the press (a release that misses the widget used to leave
-    // Undo/Redo lit and keep asking for frames).
+    // A tap fires the action once and shows a coloured pill for a moment (white on the accent
+    // fill, as the latched modifiers do). It is never a key held down, so the colour must not
+    // outlive the press: a release that misses the widget used to leave Undo/Redo lit and keep
+    // asking for frames.
     let flash_until = ui.ctx().data(|d| d.get_temp::<f64>(anim_id)).unwrap_or(0.0);
 
-    let highlight_t = if now < flash_until {
-        let rem = (flash_until - now) as f32;
-        // Hold full active highlight briefly, then fade smoothly back to resting style.
-        (rem / 0.12).clamp(0.0, 1.0)
+    // Lay the button out before choosing its colours: the press state of this very pass decides
+    // the colour, so a tap shows the full pill at once instead of a frame later.
+    let resp = allocate_topbar_button(ui, label, compact);
+    let down = resp.is_pointer_button_down_on();
+    let flash = now < flash_until;
+    let highlight_t = if down {
+        1.0
+    } else if flash {
+        ((flash_until - now) / ACTION_FLASH_SECS).clamp(0.0, 1.0) as f32
     } else {
         0.0
     };
@@ -712,23 +721,30 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
     } else {
         (base_bg, base_fg, base_stroke)
     };
+    paint_topbar_button_at(ui, resp.rect, label, bg_fill, fg_color, stroke);
 
-    let resp = paint_topbar_button(ui, label, bg_fill, fg_color, stroke, compact);
     if resp.clicked() {
-        let next_flash_until = (now + 0.12).max(flash_until);
+        let next_flash_until = (now + ACTION_FLASH_SECS).max(flash_until);
         ui.ctx().data_mut(|d| d.insert_temp(anim_id, next_flash_until));
-        // Schedule the fade steps (and the expiry frame): time-driven, so the flash always
-        // ends even when no further input arrives.
-        let remaining_ms = ((next_flash_until - now) * 1000.0) as u64;
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(remaining_ms.min(16).max(1)));
-    } else if now < flash_until {
-        let remaining_ms = ((flash_until - now) * 1000.0) as u64;
+    }
+    if down || now < flash_until {
+        // Follow the press and fade the flash; time-driven, so it always ends.
+        let remaining_ms = if now < flash_until { ((flash_until - now) * 1000.0) as u64 } else { 16 };
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(remaining_ms.min(16).max(1)));
     }
 
     resp
+}
+
+/// Allocates an action button of the size its label asks for, without painting it.
+fn allocate_topbar_button(ui: &mut Ui, label: &str, compact: bool) -> Response {
+    let font_id = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, Color32::WHITE);
+    let pad = if compact { vec2(4.0, 2.0) } else { vec2(8.0, 4.0) };
+    let min_size = if compact { vec2(24.0, 24.0) } else { vec2(40.0, 32.0) };
+    let size = (galley.size() + pad * 2.0).max(min_size);
+    ui.allocate_exact_size(size, egui::Sense::click()).1
 }
 
 fn paint_topbar_button(
@@ -739,21 +755,22 @@ fn paint_topbar_button(
     stroke: Stroke,
     compact: bool,
 ) -> Response {
-    let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id.clone(), fg_color);
-    let pad = if compact { vec2(4.0, 2.0) } else { vec2(8.0, 4.0) };
-    let min_size = if compact { vec2(24.0, 24.0) } else { vec2(40.0, 32.0) };
-    let size = (galley.size() + pad * 2.0).max(min_size);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let radius = CornerRadius::same(4);
-        ui.painter().rect_filled(rect, radius, bg_fill);
-        if stroke != Stroke::NONE {
-            ui.painter().rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
-        }
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font_id, fg_color);
-    }
+    let resp = allocate_topbar_button(ui, label, compact);
+    paint_topbar_button_at(ui, resp.rect, label, bg_fill, fg_color, stroke);
     resp
+}
+
+fn paint_topbar_button_at(ui: &mut Ui, rect: Rect, label: &str, bg_fill: Color32, fg_color: Color32, stroke: Stroke) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let radius = CornerRadius::same(4);
+    ui.painter().rect_filled(rect, radius, bg_fill);
+    if stroke != Stroke::NONE {
+        ui.painter().rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+    }
+    let font_id = egui::TextStyle::Button.resolve(ui.style());
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font_id, fg_color);
 }
 
 fn render_toggle_button(ui: &mut Ui, label: &str, state: &AtomicBool, compact: bool) -> Response {
