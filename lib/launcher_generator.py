@@ -5533,7 +5533,11 @@ impl eframe::App for AndroidShell {{
             "                }\n"
             "            }\n"
         ),
-        "materialcraft": "            materialcraft_ui_egui::theme::install(&cc.egui_ctx);\n",
+        "materialcraft": (
+            "            if let Err(e) = materialcraft_ui_egui::MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None) {\n"
+            "                log::error!(\"MaterialCraft runtime install failed: {e}\");\n"
+            "            }\n"
+        ),
         "solidcraft": """            solidcraft_ui_egui::fonts::setup_bundled_fonts(&cc.egui_ctx);
             if let Some(rs) = &cc.wgpu_render_state {
                 let supported = eframe::egui_wgpu::supported_msaa_samples(&rs.adapter, &rs.device, rs.target_format, None);
