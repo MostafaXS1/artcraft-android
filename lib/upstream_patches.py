@@ -57,6 +57,43 @@ def fix_all(rel: str, old: str, new: str) -> bool:
 
 fixed = []
 if app == "photocraft":
+    # Resizing a dock writes its section every pointer move. `remember` clones the shortcut
+    # tables and every section to decide what changed; on the phone that cost tens of
+    # milliseconds per frame and made the divider lag behind the finger. Sections have their
+    # own revisions and cannot change the catalog, so update just them.
+    if fix(
+        "crates/engine-core/src/prefs/store.rs",
+        '    /// Revision of catalog-affecting preferences.\n'
+        '    pub fn catalog_rev(&self) -> u64 {',
+        '    /// Store remembered sections only: bumps the revision frontends persist on, and each\n'
+        '    /// changed section\'s own revision, without cloning the shortcut tables for a change\n'
+        '    /// they cannot affect.\n'
+        '    pub fn remember_sections(&mut self, changed: impl IntoIterator<Item = (String, Value)>) {\n'
+        '        self.rev = self.rev.wrapping_add(1);\n'
+        '        for (key, value) in changed {\n'
+        '            if self.values.sections.get(&key) == Some(&value) {\n'
+        '                continue;\n'
+        '            }\n'
+        '            self.values.sections.insert(key.clone(), value);\n'
+        '            let revision = self.section_revs.entry(key).or_default();\n'
+        '            *revision = revision.wrapping_add(1);\n'
+        '        }\n'
+        '    }\n'
+        '\n'
+        '    /// Revision of catalog-affecting preferences.\n'
+        '    pub fn catalog_rev(&self) -> u64 {',
+    ):
+        fixed.append("crates/engine-core/src/prefs/store.rs (section-only remember)")
+    if fix(
+        "crates/ui-egui/src/app/framework.rs",
+        '            if !changed.is_empty() {\n'
+        '                session.prefs.remember(|p| p.sections.extend(changed));\n'
+        '            }',
+        '            if !changed.is_empty() {\n'
+        '                session.prefs.remember_sections(changed);\n'
+        '            }',
+    ):
+        fixed.append("crates/ui-egui/src/app/framework.rs (section-only remember)")
     # "load each persisted preset set independently" added `export_presets` to the serialised
     # `Persisted` set and to its write path, but not to the read initialiser, so the crate no
     # longer compiles. Fill in the missing field; the code below it already reads it back.
@@ -114,6 +151,14 @@ if app == "photocraft":
         )
     if mem_applied:
         fixed.append("crates/engine/src/memory.rs (Android physical_memory)")
+    # The persistence flush below calls the preset-store extension; current main stopped
+    # importing it in app.rs, so bring it into scope for the added calls.
+    if fix(
+        "crates/ui-egui/src/app.rs",
+        "use super::services::{",
+        "use photocraft_engine::preset_store::PresetStoreExt;\nuse super::services::{",
+    ):
+        fixed.append("crates/ui-egui/src/app.rs (PresetStoreExt import)")
     # If `GpuCanvas::composite` falls back to synchronous compositor creation (e.g. before
     # `start_compositor` finishes or without it), guard `try_new_with_format` with `catch_unwind`
     # just like `compositor_build.rs` does so a mobile GPU driver panic cannot crash the app.

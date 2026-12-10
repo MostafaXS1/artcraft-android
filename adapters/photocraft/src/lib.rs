@@ -1267,8 +1267,6 @@ impl eframe::App for PhotoCraftAndroidApp {
                 self.inner.set_theme(ctx, target_kind);
             }
         }
-        let is_phone = ctx.content_rect().width() < 600.0;
-        self.inner.compact_layout = is_phone;
         self.inner.logic(ctx, frame);
         if self.focus_lost_flush {
             self.focus_lost_flush = false;

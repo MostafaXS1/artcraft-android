@@ -614,6 +614,10 @@ pub fn render_topbar_modifiers_pinned(ui: &mut Ui, compact: bool) {
     let right = ui.ctx().content_rect().right();
     let pos = Pos2::new(right - w - 8.0, bar.center().y - 13.0);
     let rect = Rect::from_min_size(pos, vec2(w, 26.0));
+    // Opaque chrome behind the keys: the menu row scrolls underneath, so a title would
+    // otherwise show through the gaps between the buttons as it passes behind them.
+    let cover = Rect::from_min_max(Pos2::new(pos.x - 4.0, bar.top()), Pos2::new(right, bar.bottom()));
+    ui.painter().rect_filled(cover, 0.0, ui.visuals().panel_fill);
     // A Ui of its own, not a child of the bar's slot: a child is measured into the bar's
     // layout, and the buttons placed against the window edge would make the slot claim most
     // of the bar - the menu bar then collapses to its "..." overflow though there is room.
