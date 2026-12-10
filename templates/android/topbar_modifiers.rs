@@ -580,6 +580,9 @@ pub fn render_topbar_modifiers_at_for(ui: &mut Ui, pos: Pos2, compact: bool) {
             .max_rect(rect)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
         |ui| {
+            // The bar's own slot may clip to a width measured before a rotation; the buttons
+            // are placed against the window, so they take the window's clip too.
+            ui.set_clip_rect(ui.ctx().content_rect());
             render_topbar_modifiers_for(ui, compact);
         },
     );
@@ -588,6 +591,29 @@ pub fn render_topbar_modifiers_at_for(ui: &mut Ui, pos: Pos2, compact: bool) {
 /// Renders enabled topbar buttons at a specific coordinate inside a parent container.
 pub fn render_topbar_modifiers_at(ui: &mut Ui, pos: Pos2) {
     render_topbar_modifiers_at_for(ui, pos, is_compact(ui.ctx()));
+}
+
+/// Renders the enabled buttons pinned to the live window's top-right on the bar's row, for a
+/// title bar's trailing slot. The slot's width can still be the previous layout's for a pass after
+/// a rotation (the bar's end region is measured a pass ahead), which placed the buttons against a
+/// stale edge and pushed some of them off screen; the live content rect cannot be stale. The slot
+/// clips its child, so the buttons take the window's own clip.
+pub fn render_topbar_modifiers_pinned(ui: &mut Ui, compact: bool) {
+    if bar_disabled() {
+        return;
+    }
+    let w = if compact {
+        modifier_bar_width_compact()
+    } else {
+        modifier_bar_width_full()
+    };
+    if w <= 0.0 {
+        return;
+    }
+    let bar = ui.max_rect();
+    let right = ui.ctx().content_rect().right();
+    let pos = Pos2::new(right - w - 8.0, bar.center().y - 13.0);
+    render_topbar_modifiers_at_for(ui, pos, compact);
 }
 
 /// Settings panel UI allowing the user to toggle each of the 11 topbar buttons.
