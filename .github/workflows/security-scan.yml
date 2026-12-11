@@ -28,10 +28,10 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
 
       - name: Install cargo-audit
-        uses: taiki-e/install-action@1f6a9b5e090c0e5f9ba06352ecbed1279fd846a5 # cargo-audit
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
 
       - name: Run Cargo Audit across all crates
         run: |
@@ -333,7 +333,7 @@ jobs:
           fetch-depth: 0
 
       - name: Run TruffleHog OSS
-        uses: trufflesecurity/trufflehog@3bb6ee84a8fda40a3d28fef276d91059cf6bf388 # main
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         continue-on-error: true
         with:
           path: ./

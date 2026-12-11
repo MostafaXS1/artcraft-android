@@ -143,8 +143,10 @@ def fetch_gh_latest_release(origin: str, timeout: float = 8.0) -> Optional[str]:
     url = f"https://github.com/{org}/{repo}/releases/latest"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "ArtCraft-Release-Check/1.0"})
-        # Open and extract final redirected URL
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        if urllib.parse.urlparse(url).scheme != "https":
+            return None
+        # Open and extract final redirected URL (url is built from a fixed https://github.com prefix above)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             final_url = resp.geturl()
             match = re.search(r"/releases/tag/([^/?#]+)", final_url)
             if match:

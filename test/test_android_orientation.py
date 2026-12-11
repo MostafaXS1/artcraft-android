@@ -14,7 +14,7 @@ class AndroidOrientationTest(unittest.TestCase):
         ):
             with self.subTest(activity=activity):
                 xml = manifest_xml({"application": {"activity": [activity]}})
-                element = ET.fromstring(xml).find("application/activity")
+                element = ET.fromstring(xml).find("application/activity")  # nosec B314 - parses only this test's own generated fixture
                 self.assertEqual(
                     element.get("{http://schemas.android.com/apk/res/android}screenOrientation"),
                     expected,
