@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "a198beff6d156595e8757d8276d3ef161e54f19a",
-  "head_date": "2026-12-09T22:35:26Z",
-  "commits": 3126,
-  "unattributed_commits": 141,
+  "head": "d35f2a87829daacc876cc76e3a057bbd02030a21",
+  "head_date": "2026-12-10T17:12:06Z",
+  "commits": 3132,
+  "unattributed_commits": 143,
   "contributors": [
     {
       "login": "echelon",
@@ -333,6 +333,19 @@
       "last_commit": "2026-10-13T08:52:59Z"
     },
     {
+      "login": "jweaver3",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 9,
+      "commits": 13,
+      "lines_added": 536,
+      "lines_deleted": 64,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-07T13:09:13Z",
+      "last_commit": "2026-12-10T17:12:06Z"
+    },
+    {
       "login": "SSchott",
       "people_entry": false,
       "github_name": null,
@@ -344,6 +357,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-01T21:19:06Z",
       "last_commit": "2026-11-05T04:49:57Z"
+    },
+    {
+      "login": "cloutier",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 8,
+      "commits": 12,
+      "lines_added": 604,
+      "lines_deleted": 57,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-07T21:12:41Z",
+      "last_commit": "2026-12-10T16:06:53Z"
     },
     {
       "login": "xc4pr",
@@ -370,19 +396,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-13T16:45:38Z",
       "last_commit": "2026-10-19T19:33:38Z"
-    },
-    {
-      "login": "cloutier",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 7,
-      "commits": 11,
-      "lines_added": 517,
-      "lines_deleted": 45,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-07T21:12:41Z",
-      "last_commit": "2026-11-25T16:20:08Z"
     },
     {
       "login": "pick2510",
@@ -448,19 +461,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-12T10:09:40Z",
       "last_commit": "2026-10-12T13:01:10Z"
-    },
-    {
-      "login": "jweaver3",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 7,
-      "commits": 10,
-      "lines_added": 447,
-      "lines_deleted": 57,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-12-07T13:09:13Z",
-      "last_commit": "2026-12-09T20:02:32Z"
     },
     {
       "login": "lloyd-nich",

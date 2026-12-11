@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/figcraft",
   "branch": "main",
-  "head": "585cc46886161219db1b2bbcc9efec39e7522596",
-  "head_date": "2026-12-09T18:23:13Z",
-  "commits": 6938,
+  "head": "0df48d0caf1c812a8f44df6f14918e4c1bfd14aa",
+  "head_date": "2026-12-11T01:36:55Z",
+  "commits": 7013,
   "unattributed_commits": 18,
   "contributors": [
     {
       "login": "bflatastic",
       "people_entry": false,
       "github_name": null,
-      "prs": 772,
-      "commits": 3863,
-      "lines_added": 495333,
-      "lines_deleted": 150372,
+      "prs": 828,
+      "commits": 3926,
+      "lines_added": 535109,
+      "lines_deleted": 158441,
       "binary_added": 24,
       "binary_deleted": 2,
       "first_commit": "2026-10-09T19:05:58Z",
-      "last_commit": "2026-12-09T18:23:13Z"
+      "last_commit": "2026-12-11T01:36:55Z"
     },
     {
       "login": "TrevorBrown-dev",
@@ -151,6 +151,19 @@
       "last_commit": "2026-11-18T20:22:39Z"
     },
     {
+      "login": "aleksei-suholita",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 22,
+      "commits": 46,
+      "lines_added": 4683,
+      "lines_deleted": 629,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-03T05:13:27Z",
+      "last_commit": "2026-12-10T23:59:29Z"
+    },
+    {
       "login": "Carbocode",
       "people_entry": true,
       "github_name": "Prisco",
@@ -162,19 +175,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-29T10:20:01Z",
       "last_commit": "2026-11-17T18:13:25Z"
-    },
-    {
-      "login": "aleksei-suholita",
-      "people_entry": true,
-      "github_name": null,
-      "prs": 16,
-      "commits": 40,
-      "lines_added": 3667,
-      "lines_deleted": 498,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-03T05:13:27Z",
-      "last_commit": "2026-12-06T19:11:40Z"
     },
     {
       "login": "davidmann4",
@@ -1919,6 +1919,19 @@
       "last_commit": "2026-10-17T18:47:40Z"
     },
     {
+      "login": "niklastmk",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 2,
+      "commits": 2,
+      "lines_added": 2198,
+      "lines_deleted": 81,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-10T18:12:07Z",
+      "last_commit": "2026-12-10T18:22:45Z"
+    },
+    {
       "login": "NK2552003",
       "people_entry": false,
       "github_name": null,
@@ -2114,6 +2127,32 @@
       "last_commit": "2026-11-25T08:35:05Z"
     },
     {
+      "login": "bubb4rd",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 42,
+      "lines_deleted": 1,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-10T23:29:16Z",
+      "last_commit": "2026-12-10T23:29:16Z"
+    },
+    {
+      "login": "byteflavour",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 48,
+      "lines_deleted": 4,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-10T19:56:28Z",
+      "last_commit": "2026-12-10T19:56:28Z"
+    },
+    {
       "login": "campbellcody",
       "people_entry": false,
       "github_name": null,
@@ -2151,6 +2190,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-09T13:37:38Z",
       "last_commit": "2026-11-09T13:37:38Z"
+    },
+    {
+      "login": "DanielDiazTortolero",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 234,
+      "lines_deleted": 1,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-10T05:56:53Z",
+      "last_commit": "2026-12-10T05:56:53Z"
     },
     {
       "login": "daplo",
@@ -2203,6 +2255,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-18T08:03:36Z",
       "last_commit": "2026-10-18T08:03:36Z"
+    },
+    {
+      "login": "euomatheuz",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 4067,
+      "lines_deleted": 85,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-10T12:44:59Z",
+      "last_commit": "2026-12-10T12:44:59Z"
     },
     {
       "login": "EurekaMk2",
