@@ -6,7 +6,7 @@
 
 use egui::{Event, Key, Modifiers, Pos2, TouchPhase, Vec2};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const TAP_MAX_DURATION: Duration = Duration::from_millis(350);
