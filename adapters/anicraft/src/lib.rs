@@ -438,14 +438,6 @@ fn android_main(android_app: AndroidApp) {
     egui_winit::android_activity::set_vm(android_app.vm_as_ptr());
     install_persist_env(&android_app);
     install_ffmpeg_env();
-    // The process is OOM-killed ~15 s after launch: the native heap grows ~200 MB/s from the
-    // first frame. The GPU stage's direct-to-window tile path is the prime suspect on this
-    // device's Vulkan driver, so select the CPU stage renderer through upstream's own override
-    // until the retention is traced.
-    #[allow(unused_unsafe)]
-    unsafe {
-        std::env::set_var("ANICRAFT_STAGE_RENDERER", "cpu");
-    }
     system_fonts::install_font_env(&android_app);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
 
