@@ -30,7 +30,7 @@
         <activity
             android:name=".ArtCraftLauncherActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleInstance"
             android:taskAffinity=""
             android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|density|layoutDirection|uiMode|fontScale|locale"
             android:windowSoftInputMode="adjustResize"
