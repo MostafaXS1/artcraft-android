@@ -845,52 +845,25 @@ elif app == "gridcraft":
             print(f"  Added Topbar Buttons settings under File > Options in {title}")
 
 elif app == "deckcraft":
-    # DeckCraft draws its ribbon through craft's Ribbon (tabs + scrollable body), like
-    # GridCraft's scrollable card. Like GridCraft, the extra buttons live pinned at the
-    # right end of the File/Home/... tab bar, with the ribbon taking the finite room
-    # beside them -- not in the title bar, where full-label buttons pushed
-    # Present/Search off-screen and the tabs had no scroll slot of their own.
-    ribbon_rs = ui_egui_src / "ribbon.rs"
-    if ribbon_rs.is_file():
-        text = ribbon_rs.read_text(encoding="utf-8")
-        old_start = '    let output = Ribbon::new("Ribbon", &tabs, Bind::given(current))'
-        old_end = '        });\n    if collapsed != app.ui.ribbon_collapsed {'
-        prelude = (
-            '    // deckcraft_topbar_keys: pinned modifier buttons at the tab bar right end.\n'
-            '    let tabs_w: f32 = tab_entries(app).iter().map(|e| ui.fonts_mut(|f| f.layout_no_wrap(e.label.to_string(), egui::FontId::proportional(13.0), egui::Color32::WHITE).size().x) + 18.0).sum();\n'
-            '    let compact_mod = crate::topbar_modifiers::update_tight(ui.ctx(), "deckcraft", ui.available_width(), tabs_w, 0.0);\n'
-            '    let mod_w = if compact_mod { crate::topbar_modifiers::modifier_bar_width_compact() } else { crate::topbar_modifiers::modifier_bar_width_full() };\n'
-            '    let ribbon_max = ui.available_rect_before_wrap();\n'
-            '    // The keys overlay the right end of the tab row; the ribbon (tabs and body)\n'
-            '    // always keeps the full width and is never narrowed for them.\n'
-            '    let ribbon_rect = ribbon_max;\n'
-            '    let output = ui.scope_builder(egui::UiBuilder::new().max_rect(ribbon_rect), |ui| {\n'
-            '        Ribbon::new("Ribbon", &tabs, Bind::given(current))'
+    # The ribbon stays exactly as upstream draws it (tabs overflow menu, scrolling body):
+    # the modifier keys live in the title bar's right group, inline in its layout, so they
+    # neither overlay nor narrow anything in the ribbon. Full labels when the window has
+    # room beside the Quick Access Toolbar and the Present group, compact icons otherwise.
+    title_bar_rs = ui_egui_src / "ribbon" / "title_bar.rs"
+    if title_bar_rs.is_file():
+        text = title_bar_rs.read_text(encoding="utf-8")
+        anchor = '            // The icon names the appearance, so the button rests flat in both, as the old title bar\'s did: no on plate.\n            switch_appearance ='
+        keys_line = (
+            '            // deckcraft_title_keys: modifier buttons in the title bar, before the\n'
+            '            // appearance/comments/Present group; inline, never over the ribbon.\n'
+            '            crate::topbar_modifiers::render_topbar_modifiers_for(ui, crate::topbar_modifiers::update_tight(ui.ctx(), "deckcraft-title", ui.ctx().content_rect().width(), 280.0, 260.0));\n'
         )
-        keys_code = (
-            '        })\n'
-            '    }).inner;\n'
-            '    if mod_w > 0.0 {\n'
-            '        let tabs_rect = output.tabs.unwrap_or(ribbon_rect);\n'
-            '        let key_y = tabs_rect.min.y + ((tabs_rect.height() - 26.0) * 0.5).max(0.0);\n'
-            '        crate::topbar_modifiers::render_topbar_modifiers_at_for(ui, egui::pos2(ribbon_max.max.x - mod_w - 8.0, key_y), compact_mod);\n'
-            '    }\n'
-        )
-        if old_start in text and old_end in text and "deckcraft_topbar_keys" not in text:
-            text = text.replace(old_start, prelude, 1)
-            text = text.replace(old_end, keys_code + '    if collapsed != app.ui.ribbon_collapsed {', 1)
-            # Narrow widths (portrait phones): fold overflowing body groups into dropdowns
-            # (Reduce) instead of hiding them behind the body scroll, so every group stays
-            # reachable. Wide windows keep the upstream scrolling fit.
-            text = text.replace(
-                ".fit(RibbonFit::Scroll))",
-                ".fit(if ribbon_max.width() < 800.0 { RibbonFit::Reduce } else { RibbonFit::Scroll }))",
-                1,
-            )
-            ribbon_rs.write_text(text, encoding="utf-8")
-            print(f"  Integrated topbar modifiers into {title} tab bar")
-        elif old_start in text:
-            print(f"  WARNING: {title} ribbon end anchor moved; tab-bar buttons not integrated")
+        if anchor in text and "deckcraft_title_keys" not in text:
+            text = text.replace(anchor, keys_line + anchor, 1)
+            title_bar_rs.write_text(text, encoding="utf-8")
+            print(f"  Integrated topbar modifiers into {title} title bar")
+        elif anchor in text:
+            print(f"  WARNING: {title} title bar anchor moved; modifier buttons not integrated")
 
     # Settings UI in the modern Preferences dialog (RowSpec/custom_row), with older fallbacks below.
     prefs_rs = ui_egui_src / "dialogs" / "preferences.rs"
