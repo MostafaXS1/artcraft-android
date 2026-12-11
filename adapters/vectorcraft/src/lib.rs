@@ -452,6 +452,14 @@ impl SafFiles {
                             },
                             None => craft::host::Picked::Cancelled,
                         }
+                    } else if matches!(wait.request.kind, craft::host::PickKind::Save) {
+                        // A path-only Save pick (the save/export flows): the host contract answers
+                        // Saved for every Save pick, and the flows read anything else as a
+                        // cancellation — the picked 0-byte document would stay empty.
+                        match paths.first() {
+                            Some(path) => craft::host::Picked::Saved { path: path.clone(), file_type: None },
+                            None => craft::host::Picked::Cancelled,
+                        }
                     } else {
                         craft::host::Picked::Paths(paths)
                     }
