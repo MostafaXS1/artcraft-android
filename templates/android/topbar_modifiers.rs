@@ -718,11 +718,11 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
     let highlight_t = if clicked || flash { 1.0 } else { 0.0 };
 
     let (base_bg, base_fg, base_stroke) = if compact {
-        (Color32::TRANSPARENT, visuals.widgets.inactive.fg_stroke.color, Stroke::NONE)
+        (Color32::TRANSPARENT, visuals.strong_text_color(), Stroke::NONE)
     } else {
         (
             Color32::TRANSPARENT,
-            visuals.widgets.inactive.fg_stroke.color,
+            visuals.strong_text_color(),
             Stroke::NONE,
         )
     };
@@ -795,7 +795,22 @@ fn paint_topbar_button_at(ui: &mut Ui, rect: Rect, label: &str, bg_fill: Color32
         ui.painter().rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
     }
     let font_id = egui::TextStyle::Button.resolve(ui.style());
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font_id, fg_color);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, fg_color);
+    let ink_center = galley
+        .rows
+        .first()
+        .map(|row| row.visuals.mesh_bounds)
+        .filter(|bounds| bounds.width() > 0.0 && bounds.height() > 0.0)
+        .map(|bounds| bounds.center());
+    match ink_center {
+        Some(ink_center) => {
+            let pos = rect.center() - (ink_center - galley.rect.min);
+            ui.painter().galley(pos, galley, Color32::TRANSPARENT);
+        }
+        None => {
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font_id, fg_color);
+        }
+    }
 }
 
 fn render_toggle_button(ui: &mut Ui, label: &str, state: &AtomicBool, compact: bool) -> Response {
@@ -805,11 +820,11 @@ fn render_toggle_button(ui: &mut Ui, label: &str, state: &AtomicBool, compact: b
     let (bg_fill, fg_color, stroke) = if active {
         (visuals.selection.bg_fill, Color32::WHITE, Stroke::NONE)
     } else if compact {
-        (Color32::TRANSPARENT, visuals.widgets.inactive.fg_stroke.color, Stroke::NONE)
+        (Color32::TRANSPARENT, visuals.strong_text_color(), Stroke::NONE)
     } else {
         (
             Color32::TRANSPARENT,
-            visuals.widgets.inactive.fg_stroke.color,
+            visuals.strong_text_color(),
             Stroke::NONE,
         )
     };
