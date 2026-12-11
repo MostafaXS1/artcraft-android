@@ -125,9 +125,15 @@ resolve_app_catalog() {
 
     # Repositories whose releases either lack tags or require specific branches
     case "$app" in
-        earthcraft|prowave|transit|rustgis|mapcraft|anicraft|solidcraft|pcbcraft|ferrite)
+        earthcraft|prowave|transit|rustgis|mapcraft|anicraft|solidcraft|pcbcraft)
             if [[ "$BUILD_SOURCE" == "stable" ]]; then
                 BUILD_SOURCE="main"
+            fi
+            ;;
+        ferrite)
+            # OlaProeis/Ferrite has no main branch; its default (and only release) branch is master.
+            if [[ "$BUILD_SOURCE" == "stable" || "$BUILD_SOURCE" == "main" ]]; then
+                BUILD_SOURCE="master"
             fi
             ;;
         fieldcraft)
