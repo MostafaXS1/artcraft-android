@@ -442,7 +442,10 @@ fn android_main(android_app: AndroidApp) {
     // first frame. The GPU stage's direct-to-window tile path is the prime suspect on this
     // device's Vulkan driver, so select the CPU stage renderer through upstream's own override
     // until the retention is traced.
-    std::env::set_var("ANICRAFT_STAGE_RENDERER", "cpu");
+    #[allow(unused_unsafe)]
+    unsafe {
+        std::env::set_var("ANICRAFT_STAGE_RENDERER", "cpu");
+    }
     system_fonts::install_font_env(&android_app);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
 

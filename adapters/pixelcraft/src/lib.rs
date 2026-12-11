@@ -358,7 +358,7 @@ fn android_main(android_app: AndroidApp) {
                 "PixelCraft".to_string(),
                 "0.11.0".to_string(),
                 std::sync::Arc::new(|| ALIVE.load(Ordering::Relaxed)),
-                app_bridge.android_app().external_data_path(),
+                app_bridge.android_app().external_data_path().map(|p| std::path::PathBuf::from(p.to_string_lossy().replace("/Android/data/", "/Android/media/"))),
             );
             Ok(Box::new(PixelCraftAndroidApp {
                 inner,

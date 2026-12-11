@@ -3501,10 +3501,24 @@ PERSIST_RECIPES = {
     let _ = inner.session.save_prefs();''',
     },
     "gridcraft": {
-        "load": '''if let Some(bytes) = persist_read(dir, "ui.json") {
+        "load": '''let mut ui_loaded = false;
+    if let Some(bytes) = persist_read(dir, "ui.json") {
         if let Ok(ui) = serde_json::from_slice::<@UI@::UiState>(&bytes) {
             inner.ui = ui;
+            ui_loaded = true;
         }
+    }
+    // Follow the system's light/dark appearance until the user chooses one in the app, as the
+    // desktop launcher sets `system_theme` before loading saved preferences. Builds before this
+    // default saved the untouched (system_theme=false, dark=false) default into ui.json, which
+    // is indistinguishable from an explicit Light choice except that no migration marker was
+    // written yet, so that one case is migrated once; an explicit Dark choice is untouched.
+    let migrated = persist_read(dir, ".system_theme_defaulted").is_some();
+    if !ui_loaded || (!migrated && !inner.ui.system_theme && !inner.ui.dark) {
+        inner.ui.system_theme = true;
+    }
+    if !migrated {
+        persist_write(dir, ".system_theme_defaulted", b"1");
     }
     if let Some(bytes) = persist_read(dir, "prefs.json") {
         if let Ok(prefs) = serde_json::from_slice(&bytes) {
@@ -5642,6 +5656,9 @@ fn install_cadcraft_io() {
         if wordcraft_islahi_recipe
         else "        self.handle_clipboard_shortcuts(raw);\n"
     )
+    # DeckCraft's generated shell has no persistence block, so the shared `app_data_dir` helper is
+    # not emitted for it; its recipe defines `deck_data_dir` instead (see the settings location).
+    mcp_dir_expr = "deck_data_dir(&app)" if app == "deckcraft" else "app_data_dir(&app)"
     shell = f'''
 /// On-device input diagnostics (reported through `adb logcat`).
 ///
@@ -5720,7 +5737,7 @@ static INTENT_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 
 impl AndroidShell {{
     fn new(mut inner: {app_type}, app: AndroidApp{saf_new_params}) -> Self {{
-{control_init}        let mcp_dir = app_data_dir(&app);
+{control_init}        let mcp_dir = {mcp_dir_expr};
         let _mcp = mcp_http::start_mcp_service(
             "{title}".to_string(),
             "{app_version}".to_string(),
