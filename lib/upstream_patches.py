@@ -2976,8 +2976,6 @@ elif app == "filmcraft":
 
     if fix(
         "crates/export/src/pipeline.rs",
-        '    /// Output frame `f` as straight sRGB RGBA8 at the output size, or for HDR exports the encoded\n'
-        '    /// R\'G\'B\' floats (3 per pixel).\n'
         '    pub fn frame(&self, f: i64, sources: &dyn SourceProvider) -> (Vec<u8>, Vec<f32>) {\n',
         '    pub fn bind_surface(&self, window_ptr: *mut std::ffi::c_void) -> bool {\n'
         '        if !self.can_surface_render() {\n'
