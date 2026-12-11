@@ -200,6 +200,7 @@ impl DiagramCraftApp {
             "DiagramCraft".to_string(),
             "0.1.0".to_string(),
             Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+            resolve_media_dir(&app),
         );
         Self {
             app,

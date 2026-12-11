@@ -454,6 +454,7 @@ fn android_main(android_app: AndroidApp) {
                 "FieldCraft".to_string(),
                 "0.8.1".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                app_bridge.android_app().external_data_path(),
             );
             Ok(Box::new(FieldCraftAndroidApp {
                 inner,

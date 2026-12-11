@@ -1794,7 +1794,7 @@ fn android_main(android_app: android_activity::AndroidApp) {
     let (control_tx, control_rx) = std::sync::mpsc::channel();
     if let Ok(mut g) = CONTROL_TX.lock() { *g = Some(control_tx); }
     let inner = SolveApp::new(Session::default(), platform_services).with_control(control_rx);
-    let _mcp_endpoint = mcp_http::start_mcp_service("SolidCraft".into(), "0.40.0-rc.3".into(), Arc::new(|| ALIVE.load(Ordering::Relaxed)));
+    let _mcp_endpoint = mcp_http::start_mcp_service("SolidCraft".into(), "0.40.0-rc.3".into(), Arc::new(|| ALIVE.load(Ordering::Relaxed)), app_data_dir(&android_app));
     let mut shell = AndroidShell::new(inner, android_app.clone(), saf_bridge, saf_state, saf_inbox);
     let mut options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,

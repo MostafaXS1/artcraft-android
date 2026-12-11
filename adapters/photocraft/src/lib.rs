@@ -1527,6 +1527,7 @@ fn android_main(android_app: AndroidApp) {
                 "PhotoCraft".to_string(),
                 "0.21.0".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                app_bridge.app.external_data_path().or_else(|| app_bridge.app.internal_data_path()),
             );
             let app_clip = app_bridge.app.clone();
             mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));

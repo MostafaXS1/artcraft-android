@@ -447,6 +447,7 @@ fn android_main(android_app: AndroidApp) {
                 "Picasso Suite".to_string(),
                 "0.6.3".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                resolve_media_dir(app_bridge.android_app()),
             );
             Ok(Box::new(PicassoAndroidApp {
                 inner: app,

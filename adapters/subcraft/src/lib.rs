@@ -638,6 +638,7 @@ fn android_main(android_app: AndroidApp) {
                 "SubCraft".to_string(),
                 "0.2.5".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                app_bridge.android_app().external_data_path(),
             );
             Ok(Box::new(SubCraftAndroidApp {
                 inner,

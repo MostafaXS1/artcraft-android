@@ -545,6 +545,7 @@ fn android_main(android_app: AndroidApp) {
                 "RustGIS".to_string(),
                 "0.5.0".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                resolve_media_dir(app_bridge.android_app()),
             );
             Ok(Box::new(RustGisAndroidApp {
                 inner: app,

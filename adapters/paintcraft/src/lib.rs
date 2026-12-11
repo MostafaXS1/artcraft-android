@@ -472,6 +472,7 @@ fn android_main(android_app: AndroidApp) {
                 "PaintCraft".to_string(),
                 "0.1.1".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                resolve_media_dir(app_bridge.android_app()),
             );
             Ok(Box::new(PaintCraftAndroidApp {
                 inner: app,

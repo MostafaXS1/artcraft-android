@@ -1545,6 +1545,7 @@ fn android_main(android_app: AndroidApp) {
                 "VectorCraft".to_string(),
                 "0.22.0".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                app_data_dir(&app_bridge.app),
             );
             let app_clip = app_bridge.app.clone();
             mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));

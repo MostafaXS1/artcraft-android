@@ -432,6 +432,7 @@ fn android_main(android_app: AndroidApp) {
                 "PCBCraft".to_string(),
                 "0.1.0".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                app_bridge.android_app().external_data_path(),
             );
             Ok(Box::new(PcbCraftAndroidApp {
                 inner,

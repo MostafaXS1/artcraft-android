@@ -451,6 +451,7 @@ fn android_main(android_app: AndroidApp) {
                 "ProWave".to_string(),
                 "0.2.2".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                resolve_media_dir(app_bridge.android_app()),
             );
             Ok(Box::new(ProWaveAndroidApp {
                 inner: app,

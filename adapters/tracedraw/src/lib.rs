@@ -69,6 +69,7 @@ fn android_main(app: AndroidApp) {
         "TraceDraw".to_string(),
         "0.41.0".to_string(),
         std::sync::Arc::new(|| true),
+        resolve_media_dir(&app),
     );
     tracedraw::android::android_main(app);
 }

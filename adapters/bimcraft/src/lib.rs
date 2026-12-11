@@ -510,6 +510,7 @@ fn android_main(android_app: AndroidApp) {
                 "BIMCraft".to_string(),
                 "0.11.0".to_string(),
                 std::sync::Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                resolve_media_dir(app_bridge.android_app()),
             );
 
             Ok(Box::new(BIMCraftAndroidApp {
