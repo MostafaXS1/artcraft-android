@@ -1,24 +1,21 @@
 [package]
 name = "egui-wgpu"
-version.workspace = true
+version = "0.37.0"
 description = "Bindings for using egui natively using the wgpu library"
 authors = [
   "Nils Hasenbanck <nils@hasenbanck.de>",
   "embotech <opensource@embotech.com>",
   "Emil Ernerfeldt <emil.ernerfeldt@gmail.com>",
 ]
-edition.workspace = true
-rust-version.workspace = true
+edition = "2024"
+rust-version = "1.95"
 homepage = "https://github.com/emilk/egui/tree/main/crates/egui-wgpu"
-license.workspace = true
+license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/emilk/egui/tree/main/crates/egui-wgpu"
 categories = ["gui", "game-development"]
 keywords = ["wgpu", "egui", "gui", "gamedev"]
 include = ["../../LICENSE-APACHE", "../../LICENSE-MIT", "**/*.rs", "**/*.wgsl", "Cargo.toml"]
-
-[lints]
-workspace = true
 
 [package.metadata.docs.rs]
 all-features = true
@@ -57,23 +54,23 @@ fragile-send-sync-non-atomic-wasm = ["wgpu/fragile-send-sync-non-atomic-wasm"]
 macos-window-resize-jitter-fix = ["wgpu/metal"]
 
 [dependencies]
-epaint = { workspace = true, default-features = false, features = ["bytemuck"] }
+epaint = { version = "0.37.0", default-features = false, features = ["bytemuck"] }
 
-ahash.workspace = true
-bytemuck.workspace = true
-document-features.workspace = true
-log.workspace = true
-profiling.workspace = true
-thiserror.workspace = true
-type-map.workspace = true
-web-time.workspace = true
-wgpu = { workspace = true, features = ["wgsl"] }
+ahash = { version = "0.8.12", default-features = false, features = ["no-rng", "std"] }
+bytemuck = "1.25"
+document-features = "0.2.12"
+log = { version = "0.4.34", features = ["std"] }
+profiling = { version = "1.0", default-features = false }
+thiserror = "2.0"
+type-map = "0.5.1"
+web-time = "1.1"
+wgpu = { version = "30.0", default-features = false, features = ["std", "wgsl"] }
 
 # Optional dependencies:
 
-egui = { workspace = true, optional = true, default-features = false }
-winit = { workspace = true, optional = true, default-features = false }
+egui = { version = "0.37.0", optional = true, default-features = false }
+winit = { version = "0.30.13", optional = true, default-features = false }
 
 [dev-dependencies]
-pollster.workspace = true
-wgpu = { workspace = true, features = ["noop"] }
+pollster = "1.0"
+wgpu = { version = "30.0", default-features = false, features = ["std", "noop"] }
