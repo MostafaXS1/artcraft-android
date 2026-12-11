@@ -3713,6 +3713,11 @@ UI_SCALE_BOOTSTRAP = {
     "cadcraft": '''inner.options.interface_scale = 0.75;''',
     # Mobile apps scaled to 75%.
     "subcraft": '''inner.ui.ui_scale = 0.75;''',
+    # MaterialCraft/TextureCraft keep the scale in their UiState prefs (a factor, applied per
+    # frame); without this they render at the full system density on phones.
+    "materialcraft": '''inner.ui.prefs.ui_scale = 0.75;
+inner.apply_prefs();''',
+    "texturecraft": '''inner.ui.prefs.ui_scale = 0.75;''',
 }
 
 # Run once right after `persist_load`, to open a launch on the app's own homepage instead of an
