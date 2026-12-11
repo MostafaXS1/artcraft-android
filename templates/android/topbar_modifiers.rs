@@ -795,7 +795,7 @@ fn paint_topbar_button_at(ui: &mut Ui, rect: Rect, label: &str, bg_fill: Color32
         ui.painter().rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
     }
     let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, fg_color);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id.clone(), fg_color);
     let ink_center = galley
         .rows
         .first()
