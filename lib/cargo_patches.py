@@ -350,7 +350,8 @@ def ensure_workspace_dependencies(src: Path, app: str) -> None:
     ]:
         try:
             text = (src / "Cargo.toml").read_text()
-        except OSError:
+        except OSError as error:
+            print(f"  -> best-effort step skipped: {error}")
             continue
         if "[workspace.dependencies]" not in text:
             continue
@@ -1048,9 +1049,12 @@ def resolve_app_version(root: Path, app: str) -> str:
     app_key = normalize(app)
 
     def read_version(path: Path) -> str | None:
+        if not path.is_file():
+            return None
         try:
             data = tomllib.loads(path.read_text())
-        except (OSError, tomllib.TOMLDecodeError):
+        except (OSError, tomllib.TOMLDecodeError) as error:
+            print(f"  -> best-effort step skipped: {error}")
             return None
         version = data.get("workspace", {}).get("package", {}).get("version")
         if not version:
@@ -1065,7 +1069,8 @@ def resolve_app_version(root: Path, app: str) -> str:
     for path in sorted(root.glob("crates/*/Cargo.toml")):
         try:
             name = tomllib.loads(path.read_text()).get("package", {}).get("name", "")
-        except (OSError, tomllib.TOMLDecodeError):
+        except (OSError, tomllib.TOMLDecodeError) as error:
+            print(f"  -> best-effort step skipped: {error}")
             continue
         if name and (normalize(name) == app_key or normalize(name).startswith(app_key)):
             version = read_version(path)

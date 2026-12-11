@@ -18,8 +18,8 @@ for cargo in src_root.rglob('Cargo.toml'):
         if re.search(r'arboard\s*=\s*\{[^}]*workspace\s*=\s*true', txt):
             uses_workspace = True
             break
-    except Exception:
-        pass
+    except Exception as error:
+        print(f"  -> best-effort step skipped: {error}")
 
 entry_path = 'arboard = { path = "vendor/arboard" }'
 

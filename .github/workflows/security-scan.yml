@@ -12,8 +12,6 @@ on:
 
 permissions:
   contents: read
-  security-events: write
-  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -75,10 +73,13 @@ jobs:
           command: check advisories bans licenses sources
 
   semgrep:
+    permissions:
+      contents: read
+      security-events: write
     name: Multi-Language & Android SAST (Semgrep)
     runs-on: ubuntu-latest
     container:
-      image: semgrep/semgrep:1.188.0
+      image: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -112,6 +113,9 @@ jobs:
           path: semgrep.sarif
 
   mobsfscan:
+    permissions:
+      contents: read
+      security-events: write
     name: Mobile Security SAST (mobsfscan)
     runs-on: ubuntu-latest
     steps:
@@ -141,6 +145,9 @@ jobs:
           path: mobsfscan.sarif
 
   codeql:
+    permissions:
+      contents: read
+      security-events: write
     name: CodeQL Static Analysis (${{ matrix.language }})
     runs-on: ubuntu-latest
     strategy:
@@ -170,6 +177,9 @@ jobs:
           category: "/language:${{ matrix.language }}"
 
   trivy:
+    permissions:
+      contents: read
+      security-events: write
     name: Filesystem, Dependency & Misconfig Scan (Trivy)
     runs-on: ubuntu-latest
     steps:
@@ -204,6 +214,10 @@ jobs:
           path: trivy-results.sarif
 
   zizmor:
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
     name: GitHub Actions Workflow Security (zizmor)
     runs-on: ubuntu-latest
     steps:
@@ -217,6 +231,9 @@ jobs:
         continue-on-error: true
 
   bandit:
+    permissions:
+      contents: read
+      security-events: write
     name: Python Security SAST (Bandit)
     runs-on: ubuntu-latest
     steps:
@@ -252,6 +269,9 @@ jobs:
           path: bandit.sarif
 
   osv-scanner:
+    permissions:
+      contents: read
+      security-events: write
     name: Multi-Ecosystem Supply Chain Audit (OSV-Scanner)
     runs-on: ubuntu-latest
     steps:

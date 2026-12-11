@@ -152,6 +152,8 @@ def fetch_gh_latest_release(origin: str, timeout: float = 8.0) -> Optional[str]:
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None
+        print(f"  -> best-effort step skipped: {e}")
+        return None
     except Exception as error:
         print(f"  -> best-effort step skipped: {error}")
     return None

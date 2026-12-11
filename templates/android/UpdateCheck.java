@@ -48,9 +48,9 @@ public final class UpdateCheck {
     private static final String DOWNLOAD_PAGE = "__UPDATE_DOWNLOAD_PAGE__";
 
     private static final String PREFS = "com.artcraft.updater";
-    private static final String KEY_NOTIFIED = "notified_version";
-    private static final String KEY_SNOOZED_VERSION = "snoozed_version";
-    private static final String KEY_SNOOZE_UNTIL_MS = "snooze_until_ms";
+    private static final String PREF_NOTIFIED_VERSION = "notified_version";
+    private static final String PREF_SNOOZED_VERSION = "snoozed_version";
+    private static final String PREF_SNOOZE_UNTIL_MS = "snooze_until_ms";
 
     /** How long "Remind me in 3 days" puts the prompt away for: three days, in milliseconds. */
     private static final long SNOOZE_MS = 3L * 24L * 60L * 60L * 1000L;
@@ -173,33 +173,33 @@ public final class UpdateCheck {
 
     private static boolean wasNotified(Activity activity, String version) {
         SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
-        return version.equals(prefs.getString(KEY_NOTIFIED, ""));
+        return version.equals(prefs.getString(PREF_NOTIFIED_VERSION, ""));
     }
 
     private static void markNotified(Activity activity, String version) {
         SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
         prefs.edit()
-                .putString(KEY_NOTIFIED, version)
-                .remove(KEY_SNOOZED_VERSION)
-                .remove(KEY_SNOOZE_UNTIL_MS)
+                .putString(PREF_NOTIFIED_VERSION, version)
+                .remove(PREF_SNOOZED_VERSION)
+                .remove(PREF_SNOOZE_UNTIL_MS)
                 .apply();
     }
 
     /** True while {@code version} is inside the three days "Remind me in 3 days" asked for. */
     private static boolean isSnoozed(Activity activity, String version) {
         SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
-        if (!version.equals(prefs.getString(KEY_SNOOZED_VERSION, ""))) {
+        if (!version.equals(prefs.getString(PREF_SNOOZED_VERSION, ""))) {
             return false;
         }
-        return System.currentTimeMillis() < prefs.getLong(KEY_SNOOZE_UNTIL_MS, 0L);
+        return System.currentTimeMillis() < prefs.getLong(PREF_SNOOZE_UNTIL_MS, 0L);
     }
 
     /** Put {@code version} away until three days from now, without marking it as dealt with. */
     private static void snooze(Activity activity, String version) {
         SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
         prefs.edit()
-                .putString(KEY_SNOOZED_VERSION, version)
-                .putLong(KEY_SNOOZE_UNTIL_MS, System.currentTimeMillis() + SNOOZE_MS)
+                .putString(PREF_SNOOZED_VERSION, version)
+                .putLong(PREF_SNOOZE_UNTIL_MS, System.currentTimeMillis() + SNOOZE_MS)
                 .apply();
     }
 

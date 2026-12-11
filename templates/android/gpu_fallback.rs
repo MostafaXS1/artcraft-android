@@ -20,7 +20,7 @@ impl StartupGuard {
     pub fn record_error(&self) {
         mark_ok();
         if self.vulkan_enabled {
-            let _ = fs::write(self.state_dir.join("gpu-backend.txt"), b"gl\n");
+            let _ = fs::write(self.state_dir.join("gpu-backend.txt"), format!("gl:{}\n", now_secs()));
         }
     }
 }
@@ -36,6 +36,33 @@ pub fn mark_ok() {
 
 fn is_powervr_device() -> bool {
     Path::new("/sys/module/pvrsrvkm").exists() || Path::new("/dev/pvrsrvkm").exists()
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// How long a persisted GLES fallback is honoured before Vulkan is retried. The fallback used
+/// to be permanent: one startup kill (a force-stop while the marker was up, an OOM kill in
+/// another app's memory pressure) pinned the app to GLES forever, silently losing the Vulkan
+/// path (and, for apps with their own GPU device work, GPU compositing) on every later launch.
+const GL_RETRY_AFTER_SECS: u64 = 7 * 24 * 60 * 60;
+
+fn gl_fallback_fresh(pref: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(pref) else { return false };
+    let text = text.trim();
+    let Some(stamp) = text.strip_prefix("gl:") else {
+        // Legacy format without a timestamp: retry Vulkan now (the startup marker still
+        // protects against a crash loop), then stamp the outcome.
+        return false;
+    };
+    match stamp.trim().parse::<u64>() {
+        Ok(ts) => now_secs().saturating_sub(ts) < GL_RETRY_AFTER_SECS,
+        Err(_) => false,
+    }
 }
 
 pub fn is_powervr_adapter(info: &eframe::wgpu::AdapterInfo) -> bool {
@@ -104,15 +131,12 @@ pub fn configure_wgpu(options: &mut eframe::NativeOptions, state_dir: &Path) -> 
     let backends = if is_powervr_device() {
         log::info!("PowerVR GPU detected; using OpenGL ES backend for stability");
         eframe::wgpu::Backends::GL
-    } else if fs::read_to_string(&backend_pref)
-        .map(|s| s.trim().eq_ignore_ascii_case("gl"))
-        .unwrap_or(false)
-    {
-        log::info!("Using persisted OpenGL ES backend");
+    } else if gl_fallback_fresh(&backend_pref) {
+        log::info!("Using persisted OpenGL ES backend (recent fallback; Vulkan retry is scheduled)");
         eframe::wgpu::Backends::GL
     } else if marker.exists() {
         log::warn!("Previous startup did not finish; falling back to OpenGL ES");
-        let _ = fs::write(&backend_pref, b"gl\n");
+        let _ = fs::write(&backend_pref, format!("gl:{}\n", now_secs()));
         eframe::wgpu::Backends::GL
     } else {
         eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL
