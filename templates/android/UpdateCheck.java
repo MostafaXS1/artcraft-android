@@ -26,8 +26,10 @@ import java.util.concurrent.Executors;
  * GitHub for the repository's latest release; if that version is newer than the one baked in,
  * the user is told and offered the download. The check is deliberately unobtrusive: it runs on
  * a background thread a few seconds after launch, needs the {@code INTERNET} permission, and
- * never blocks the app. A version that has already been offered is not offered again, so the
- * prompt appears once per release rather than on every launch.
+ * never blocks the app. Downloading or choosing "Later" for a version marks it as dealt
+ * with, so it is not offered again. Choosing "Remind me in 3 days" instead snoozes that
+ * version: the prompt stays away for three days and then returns on a later launch if
+ * the version is still the latest.
  *
  * <p>It is installed as a shared class next to the app's Activity (the builder copies it into
  * every launcher's Java tree) so the generated launchers and the per-app adapters can all use
@@ -47,6 +49,11 @@ public final class UpdateCheck {
 
     private static final String PREFS = "com.artcraft.updater";
     private static final String KEY_NOTIFIED = "notified_version";
+    private static final String KEY_SNOOZED_VERSION = "snoozed_version";
+    private static final String KEY_SNOOZE_UNTIL_MS = "snooze_until_ms";
+
+    /** How long "Remind me in 3 days" puts the prompt away for: three days, in milliseconds. */
+    private static final long SNOOZE_MS = 3L * 24L * 60L * 60L * 1000L;
 
     /** How long after launch the check starts, so it never competes with the app's own startup. */
     private static final long DELAY_MS = 5000L;
@@ -89,7 +96,9 @@ public final class UpdateCheck {
             if (wasNotified(activity, latest)) {
                 return;
             }
-            markNotified(activity, latest);
+            if (isSnoozed(activity, latest)) {
+                return;
+            }
             activity.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
@@ -169,7 +178,29 @@ public final class UpdateCheck {
 
     private static void markNotified(Activity activity, String version) {
         SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
-        prefs.edit().putString(KEY_NOTIFIED, version).apply();
+        prefs.edit()
+                .putString(KEY_NOTIFIED, version)
+                .remove(KEY_SNOOZED_VERSION)
+                .remove(KEY_SNOOZE_UNTIL_MS)
+                .apply();
+    }
+
+    /** True while {@code version} is inside the three days "Remind me in 3 days" asked for. */
+    private static boolean isSnoozed(Activity activity, String version) {
+        SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
+        if (!version.equals(prefs.getString(KEY_SNOOZED_VERSION, ""))) {
+            return false;
+        }
+        return System.currentTimeMillis() < prefs.getLong(KEY_SNOOZE_UNTIL_MS, 0L);
+    }
+
+    /** Put {@code version} away until three days from now, without marking it as dealt with. */
+    private static void snooze(Activity activity, String version) {
+        SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
+        prefs.edit()
+                .putString(KEY_SNOOZED_VERSION, version)
+                .putLong(KEY_SNOOZE_UNTIL_MS, System.currentTimeMillis() + SNOOZE_MS)
+                .apply();
     }
 
     private static void showDialog(Activity activity, String version) {
@@ -180,10 +211,29 @@ public final class UpdateCheck {
                     .setPositiveButton("Download", new android.content.DialogInterface.OnClickListener() {
                         @Override
                         public void onClick(android.content.DialogInterface dialog, int which) {
+                            markNotified(activity, version);
                             openDownloadPage(activity);
                         }
                     })
-                    .setNegativeButton("Later", null)
+                    .setNeutralButton("Remind me in 3 days", new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface dialog, int which) {
+                            snooze(activity, version);
+                        }
+                    })
+                    .setNegativeButton("Later", new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface dialog, int which) {
+                            markNotified(activity, version);
+                        }
+                    })
+                    // Back / tap-outside counts as "Later": it was offered, so it is dealt with.
+                    .setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                        @Override
+                        public void onCancel(android.content.DialogInterface dialog) {
+                            markNotified(activity, version);
+                        }
+                    })
                     .show();
         } catch (Throwable error) {
             Log.i(TAG, "Could not show the update dialog: " + error);
