@@ -138,7 +138,7 @@ resolve_app_catalog() {
             ;;
         fieldcraft)
             if [[ "$BUILD_SOURCE" == "stable" ]]; then
-                BUILD_SOURCE="v0.8.1"
+                BUILD_SOURCE="v0.10.1"
             fi
             ;;
         papercraft)
@@ -148,12 +148,12 @@ resolve_app_catalog() {
             ;;
         pixelcraft)
             if [[ "$BUILD_SOURCE" == "stable" ]]; then
-                BUILD_SOURCE="v0.11.0"
+                BUILD_SOURCE="v0.12.0"
             fi
             ;;
         vectorcraft)
             if [[ "$BUILD_SOURCE" == "stable" ]]; then
-                BUILD_SOURCE="v0.24.1"
+                BUILD_SOURCE="v0.25.3"
             fi
             ;;
     esac
