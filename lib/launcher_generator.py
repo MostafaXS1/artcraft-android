@@ -5451,6 +5451,20 @@ fn install_cadcraft_io() {
                 "        inner.session.recovery_dir = Some(internal.join(\"recovery\"));\n"
                 "    }\n"
             )
+        # DesignCraft and LightCraft install the craft UI runtime from a method on the app itself
+        # (desktop calls it in the app creator, before the first pass, with the real context).
+        # Without it their framework dialogs and root env fall back to the light defaults while
+        # the app's own canvas is dark. Referencing `cc` here moves construction into the creator
+        # closure, where the context exists; the generated shell already feeds each frame's input
+        # through the app's own `raw_input_hook`, which hands the runtime its root env.
+        if app == "designcraft" and re.search(r"pub fn install_framework\s*\(\s*&mut self", ui_text):
+            post_construct += "    inner.install_framework(&cc.egui_ctx);\n"
+        if app == "lightcraft" and re.search(r"pub fn try_install_framework\b", ui_text):
+            post_construct += (
+                "    if let Err(error) = inner.try_install_framework(&cc.egui_ctx) {\n"
+                "        log::error!(\"LightCraft UI runtime install failed: {error}\");\n"
+                "    }\n"
+            )
         if "construct_expr" in saf:
             construct_expr = saf["construct_expr"]
             if app == "filmcraft" and filmcraft_new_ctx:
@@ -5872,7 +5886,8 @@ impl eframe::App for AndroidShell {{
     # available from frame one.
     create_hook = {
         "figcraft": (
-            "            figcraft_ui_egui::theme::install_fonts(&cc.egui_ctx, false, 0);\n"
+            ("            figcraft_ui_egui::framework::install_headless(&cc.egui_ctx);\n" if re.search(r"pub fn install_headless\b", ui_text) else "")
+            + "            figcraft_ui_egui::theme::install_fonts(&cc.egui_ctx, false, 0);\n"
             "            let ctx_fonts = cc.egui_ctx.clone();\n"
             "            std::thread::spawn(move || {\n"
             "                figcraft_text::scan_system_fonts();\n"
@@ -5896,6 +5911,26 @@ impl eframe::App for AndroidShell {{
         "gridcraft": (
             "            gridcraft_ui_egui::framework::install_headless(&cc.egui_ctx);\n"
             if has_craft_framework
+            else ""
+        ),
+        "effectcraft": (
+            "            effectcraft_ui_egui::framework::install_headless(&cc.egui_ctx);\n"
+            if re.search(r"pub fn install_headless\b", ui_text)
+            else ""
+        ),
+        "filmcraft": (
+            "            filmcraft_ui_egui::framework::install_headless(&cc.egui_ctx);\n"
+            if re.search(r"pub fn install_headless\b", ui_text)
+            else ""
+        ),
+        "soundcraft": (
+            "            soundcraft_ui_egui::framework::install_headless(&cc.egui_ctx);\n"
+            if re.search(r"pub fn install_headless\b", ui_text)
+            else ""
+        ),
+        "texturecraft": (
+            "            texturecraft_ui_egui::framework::install_headless(&cc.egui_ctx);\n"
+            if re.search(r"pub fn install_headless\b", ui_text)
             else ""
         ),
         # PdfCraft's craft-ui runtime must be installed before PdfCraftApp::new(&cc.egui_ctx) so
