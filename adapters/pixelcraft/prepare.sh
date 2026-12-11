@@ -34,62 +34,32 @@ else:
 p.write_text(s)
 PY
 
-# Adapt PixelCraft so its main application can be loaded by the Android cdylib
+# Adapt PixelCraft so its main application can be loaded by the Android cdylib.
+# Upstream moved the app into crates/pixelcraft-desktop (the root crate is now an
+# egui-less facade): make its PixelCraft struct and constructor public there.
 python3 - "$SRC_ABS" <<'PY'
 from pathlib import Path
 import sys
 
 src = Path(sys.argv[1])
-lib_p = src / "src" / "lib.rs"
-main_p = src / "src" / "main.rs"
-prod_p = src / "src" / "productivity_ui.rs"
+desktop_p = src / "crates" / "pixelcraft-desktop" / "src" / "lib.rs"
 
-if prod_p.is_file():
-    prod_s = prod_p.read_text()
-    if "pub(super) fn open_recent(" in prod_s:
-        prod_s = prod_s.replace("pub(super) fn open_recent(", "pub fn open_recent(")
-        prod_p.write_text(prod_s)
+for prod_p in (
+    src / "crates" / "pixelcraft-desktop" / "src" / "productivity_ui.rs",
+    src / "src" / "productivity_ui.rs",
+):
+    if prod_p.is_file():
+        prod_s = prod_p.read_text()
+        if "pub(super) fn open_recent(" in prod_s:
+            prod_s = prod_s.replace("pub(super) fn open_recent(", "pub fn open_recent(")
+            prod_p.write_text(prod_s)
 
-main_s = main_p.read_text()
-if "pixelcraft::run_desktop" not in main_s and "pub fn run_desktop" not in main_s:
-    lib_s = lib_p.read_text()
-    # Keep the crate doc comment first: an inner //! after an item is E0753.
-    lib_lines = lib_s.splitlines(keepends=True)
-    at = 0
-    while at < len(lib_lines) and (not lib_lines[at].strip() or lib_lines[at].lstrip().startswith("//")):
-        at += 1
-    header = "".join(lib_lines[:at]) + "extern crate self as pixelcraft;\n\n" + "".join(lib_lines[at:]) + "\n\n"
-
-    body = main_s
-    # Remove inner attribute
-    body = body.replace('#![cfg_attr(\n    all(target_os = "windows", not(debug_assertions)),\n    windows_subsystem = "windows"\n)]\n', '')
-
-    old_use = '''use pixelcraft::{
-    extensions::{self, Manager},
-    formats,
-    model::*,
-    updates::{self, AboutInfo, INSTALLED_VERSION, Release},
-};'''
-
-    new_use = '''use crate::{
-    extensions::Manager,
-    model::*,
-    updates::{AboutInfo, INSTALLED_VERSION, Release},
-};'''
-
-    body = body.replace(old_use, new_use)
-    body = body.replace("struct PixelCraft {", "pub struct PixelCraft {", 1)
-    body = body.replace("    fn new(cc: &eframe::CreationContext", "    pub fn new(cc: &eframe::CreationContext", 1)
-    body = body.replace("fn main() -> eframe::Result {", "pub fn run_desktop() -> eframe::Result {", 1)
-
-    lib_p.write_text(header + body)
-
-    new_main = """fn main() -> eframe::Result {
-    pixelcraft::run_desktop()
-}
-"""
-    main_p.write_text(new_main)
-    print("Adapted PixelCraft src/lib.rs and src/main.rs for Android library integration")
+if desktop_p.is_file():
+    desk_s = desktop_p.read_text()
+    desk_s = desk_s.replace("struct PixelCraft {", "pub struct PixelCraft {", 1)
+    desk_s = desk_s.replace("    fn new(cc: &eframe::CreationContext", "    pub fn new(cc: &eframe::CreationContext", 1)
+    desktop_p.write_text(desk_s)
+    print("Made pixelcraft-desktop's PixelCraft and its constructor public for Android")
 PY
 
 mkdir -p "$DEST"

@@ -1,7 +1,7 @@
 //! Builder-owned Android shell for PixelCraft.
 
 use android_activity::AndroidApp;
-use pixelcraft::PixelCraft;
+use pixelcraft_desktop::PixelCraft;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
