@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "431d3f0e8d1bca8eed86749ccc8e48f962675121",
-  "head_date": "2026-12-08T22:15:34Z",
-  "commits": 6208,
+  "head": "b3add525a64c683d2df6b9e358dec4796faf09cf",
+  "head_date": "2026-12-09T19:15:25Z",
+  "commits": 6463,
   "unattributed_commits": 14,
   "contributors": [
     {
@@ -37,40 +37,40 @@
       "login": "vangel76",
       "people_entry": true,
       "github_name": null,
-      "prs": 207,
-      "commits": 667,
-      "lines_added": 155447,
-      "lines_deleted": 17664,
+      "prs": 252,
+      "commits": 776,
+      "lines_added": 161792,
+      "lines_deleted": 18848,
       "binary_added": 3,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T09:11:25Z",
-      "last_commit": "2026-12-07T19:59:37Z"
+      "last_commit": "2026-12-09T00:54:03Z"
     },
     {
       "login": "arnav-hiwarkar",
       "people_entry": true,
       "github_name": null,
-      "prs": 118,
-      "commits": 648,
-      "lines_added": 34044,
-      "lines_deleted": 23809,
+      "prs": 130,
+      "commits": 681,
+      "lines_added": 34559,
+      "lines_deleted": 25034,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-13T07:57:09Z",
-      "last_commit": "2026-12-08T05:17:08Z"
+      "last_commit": "2026-12-09T10:37:01Z"
     },
     {
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 87,
-      "commits": 359,
-      "lines_added": 70014,
-      "lines_deleted": 29536,
+      "prs": 88,
+      "commits": 433,
+      "lines_added": 70154,
+      "lines_deleted": 29570,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T20:25:40Z",
-      "last_commit": "2026-12-08T05:17:08Z"
+      "last_commit": "2026-12-09T19:15:25Z"
     },
     {
       "login": "dylanmtaylor",
@@ -149,6 +149,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T19:11:41Z",
       "last_commit": "2026-11-05T20:52:10Z"
+    },
+    {
+      "login": "Terra854",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 28,
+      "commits": 60,
+      "lines_added": 6058,
+      "lines_deleted": 565,
+      "binary_added": 1,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-21T10:30:06Z",
+      "last_commit": "2026-12-08T13:02:16Z"
     },
     {
       "login": "zitann2020",
@@ -305,19 +318,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-19T07:54:16Z",
       "last_commit": "2026-11-28T06:36:48Z"
-    },
-    {
-      "login": "Terra854",
-      "people_entry": true,
-      "github_name": null,
-      "prs": 24,
-      "commits": 25,
-      "lines_added": 2920,
-      "lines_deleted": 370,
-      "binary_added": 1,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-21T10:30:06Z",
-      "last_commit": "2026-12-02T04:35:54Z"
     },
     {
       "login": "ChristopherLinnett",
@@ -671,6 +671,19 @@
       "last_commit": "2026-10-27T05:38:06Z"
     },
     {
+      "login": "tareq-halaby",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 3,
+      "commits": 8,
+      "lines_added": 373,
+      "lines_deleted": 43,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-30T11:00:52Z",
+      "last_commit": "2026-12-08T08:30:15Z"
+    },
+    {
       "login": "Themolx",
       "people_entry": false,
       "github_name": null,
@@ -942,19 +955,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T17:15:01Z",
       "last_commit": "2026-10-11T04:36:38Z"
-    },
-    {
-      "login": "tareq-halaby",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 2,
-      "commits": 5,
-      "lines_added": 288,
-      "lines_deleted": 26,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-30T11:00:52Z",
-      "last_commit": "2026-12-01T23:40:45Z"
     },
     {
       "login": "webdevtodayjason",
@@ -1943,6 +1943,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T10:38:07Z",
       "last_commit": "2026-10-09T10:38:07Z"
+    },
+    {
+      "login": "Lcoding15",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 2,
+      "lines_deleted": 1,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-09T11:30:06Z",
+      "last_commit": "2026-12-09T11:30:06Z"
     },
     {
       "login": "Luis-0508",
