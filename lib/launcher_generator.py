@@ -178,6 +178,9 @@ ui_root = (ui_src / "lib.rs").read_text(errors="replace")
 ui_text = "\n".join(p.read_text(errors="replace") for p in ui_src.rglob("*.rs"))
 wordcraft_v20 = app == "wordcraft" and bool(re.search(r"pub\s+fn\s+frame_input\b", ui_text))
 filmcraft_new_ctx = app == "filmcraft" and bool(re.search(r"pub\s+fn\s+new\s*\(\s*session\s*:\s*Session\s*,\s*ctx\s*:\s*&egui::Context", ui_text))
+deckcraft_platform_new = app == "deckcraft" and bool(
+    re.search(r"pub\s+fn\s+new\s*\(\s*ctx\s*:\s*&egui::Context\s*,\s*platform\s*:\s*Platform\s*\)", ui_text)
+)
 has_craft_framework = (
     app in ("cadcraft", "deckcraft", "gridcraft")
     and bool(re.search(r"\bpub\s+mod\s+framework\b", ui_root))
@@ -1722,6 +1725,381 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> 
         "construct_expr": "TextureCraftApp::new(cc, texturecraft_engine::sample_session(1024, 256).expect(\"sample session\"))",
     },
 }
+
+if deckcraft_platform_new:
+    SAF_RECIPES["deckcraft"] = {
+        "activity": "DeckCraftActivity",
+        "imports": "mod audio;\nuse std::collections::HashMap;\nuse std::path::{Path, PathBuf};\nuse std::sync::atomic::{AtomicU64, Ordering};\nuse std::sync::{Arc, Mutex, MutexGuard};",
+        "state": '''
+pub type SafInbox = ();
+
+#[derive(Default)]
+pub struct SafState {
+    next_id: AtomicU64,
+    mirror: saf::SaveMirror,
+    pending: Mutex<HashMap<u64, craft::host::PendingPick>>,
+    answers: Mutex<HashMap<u64, craft::host::Picked>>,
+    saves: Mutex<HashMap<u64, Vec<u8>>>,
+    last_folders: Mutex<HashMap<String, PathBuf>>,
+}
+
+pub fn saf_new_state() -> Arc<SafState> {
+    Arc::new(SafState::default())
+}
+
+fn saf_next_id(state: &SafState) -> u64 {
+    state.next_id.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+}
+
+fn saf_lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn saf_write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    std::fs::write(path, bytes).map_err(|error| error.to_string())
+}
+
+fn saf_write_and_commit(bridge: &saf::Bridge, path: &Path, bytes: &[u8]) -> Result<(), String> {
+    saf_write_file(path, bytes)?;
+    match bridge.commit(&path.to_string_lossy())? {
+        status if status == "NONE" || status == "OK" => Ok(()),
+        status if status.starts_with("ERROR:") => Err(status.trim_start_matches("ERROR:").trim().to_owned()),
+        status => Err(format!("Unexpected Android save result: {status}")),
+    }
+}
+''',
+        "services": '''
+struct DeckAndroidFiles {
+    bridge: saf::Bridge,
+    state: Arc<SafState>,
+}
+
+impl DeckAndroidFiles {
+    fn new(bridge: saf::Bridge, state: Arc<SafState>) -> Self {
+        Self { bridge, state }
+    }
+
+    fn launch(&self, request: craft::host::PickRequest, bytes: Option<Vec<u8>>) -> u64 {
+        let id = saf_next_id(&self.state);
+        if let Some(bytes) = bytes {
+            saf_lock(&self.state.saves).insert(id, bytes);
+        }
+        saf_lock(&self.state.pending).insert(id, craft::host::PendingPick { request: request.clone(), sheet: false });
+        let result = match request.kind {
+            craft::host::PickKind::Open => self.bridge.request_open(id, false),
+            craft::host::PickKind::OpenMany => self.bridge.request_open(id, true),
+            craft::host::PickKind::Folder => self.bridge.request_folder(id),
+            craft::host::PickKind::Save => {
+                let name = request
+                    .file_name
+                    .as_deref()
+                    .filter(|name| !name.trim().is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        let ext = request.suggested_extension.as_deref().unwrap_or("deckcraft");
+                        format!("Presentation.{ext}")
+                    });
+                self.bridge.request_save(id, &name)
+            }
+        };
+        if let Err(error) = result {
+            saf_lock(&self.state.pending).remove(&id);
+            saf_lock(&self.state.saves).remove(&id);
+            saf_lock(&self.state.answers).insert(
+                id,
+                craft::host::Picked::Unavailable(format!("Could not start the Android file picker: {error}")),
+            );
+        }
+        id
+    }
+}
+
+impl craft::host::Files for DeckAndroidFiles {
+    fn pick(&self, request: craft::host::PickRequest) -> craft::host::PickId {
+        craft::host::PickId(self.launch(request, None))
+    }
+
+    fn take_answer(&self, id: craft::host::PickId) -> Option<craft::host::Picked> {
+        saf_lock(&self.state.answers).remove(&id.0)
+    }
+
+    fn forget(&self, id: craft::host::PickId) {
+        saf_lock(&self.state.pending).remove(&id.0);
+        saf_lock(&self.state.answers).remove(&id.0);
+        saf_lock(&self.state.saves).remove(&id.0);
+    }
+
+    fn pending_pick(&self) -> Option<craft::host::PendingPick> {
+        saf_lock(&self.state.pending).values().next().cloned()
+    }
+
+    fn read(&self, path: &Path) -> Result<Vec<u8>, craft::host::FileError> {
+        std::fs::read(path).map_err(craft::host::FileError::from)
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8], _intent: craft::host::WriteIntent) -> Result<bool, craft::host::FileError> {
+        saf_write_and_commit(&self.bridge, path, bytes)
+            .map(|()| false)
+            .map_err(craft::host::FileError::Other)
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn last_folder(&self, purpose: &str) -> Option<PathBuf> {
+        saf_lock(&self.state.last_folders).get(purpose).cloned()
+    }
+
+    fn save(&self, request: craft::host::PickRequest, bytes: Vec<u8>) -> craft::host::PickId {
+        craft::host::PickId(self.launch(request, Some(bytes)))
+    }
+
+    fn can_pick(&self) -> bool {
+        true
+    }
+
+    fn browser_saves(&self) -> bool {
+        false
+    }
+}
+
+struct DeckAndroidClipboard {
+    app: AndroidApp,
+}
+
+impl craft::platform::clipboard::ClipboardBackend for DeckAndroidClipboard {
+    fn write(&mut self, flavors: &[craft::platform::clipboard::Flavor]) -> Result<usize, craft::platform::clipboard::ClipboardError> {
+        use craft::platform::clipboard::{ClipboardError, HTML, TEXT};
+        if flavors.is_empty() {
+            android_clipboard_set(&self.app, "");
+            return Ok(0);
+        }
+        let text_entry = flavors
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.mime == TEXT)
+            .and_then(|(i, f)| std::str::from_utf8(&f.data).ok().map(|s| (i, s)));
+        let html_entry = flavors
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.mime == HTML)
+            .and_then(|(i, f)| std::str::from_utf8(&f.data).ok().map(|s| (i, s)));
+        match (text_entry, html_entry) {
+            (Some((ti, text)), Some((_, html))) if !html.is_empty() => {
+                if !android_clipboard_set_html(&self.app, text, html) {
+                    android_clipboard_set(&self.app, text);
+                }
+                Ok(ti)
+            }
+            (None, Some((hi, html))) if !html.is_empty() => {
+                if android_clipboard_set_html(&self.app, html, html) {
+                    Ok(hi)
+                } else {
+                    Err(ClipboardError::Unavailable)
+                }
+            }
+            (Some((ti, text)), _) => {
+                android_clipboard_set(&self.app, text);
+                Ok(ti)
+            }
+            _ => Err(ClipboardError::NoFormat),
+        }
+    }
+
+    fn read(&mut self, mimes: &[&str], limit: u64) -> Result<Option<craft::platform::clipboard::Flavor>, craft::platform::clipboard::ClipboardError> {
+        use craft::platform::clipboard::{ClipboardError, Flavor, HTML, TEXT};
+        for &mime in mimes {
+            if mime == HTML {
+                if let Some(html) = android_clipboard_get_html(&self.app) {
+                    if !html.is_empty() {
+                        if html.len() as u64 > limit {
+                            return Err(ClipboardError::TooLarge { limit });
+                        }
+                        return Ok(Some(Flavor::new(HTML, html.into_bytes())));
+                    }
+                }
+            } else if mime == TEXT {
+                let text = android_clipboard_get(&self.app);
+                if !text.is_empty() {
+                    if text.len() as u64 > limit {
+                        return Err(ClipboardError::TooLarge { limit });
+                    }
+                    return Ok(Some(Flavor::text(&text)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn read_image(&mut self, _limit: u64) -> Result<Option<craft::platform::clipboard::ClipboardImage>, craft::platform::clipboard::ClipboardError> {
+        Ok(None)
+    }
+
+    fn read_files(&mut self, _limit: usize) -> Result<Option<Vec<PathBuf>>, craft::platform::clipboard::ClipboardError> {
+        Ok(None)
+    }
+
+    fn has(&mut self, mimes: &[&str]) -> bool {
+        use craft::platform::clipboard::{HTML, TEXT};
+        for &mime in mimes {
+            if mime == HTML && android_clipboard_get_html(&self.app).is_some_and(|h| !h.is_empty()) {
+                return true;
+            }
+            if mime == TEXT && !android_clipboard_get(&self.app).is_empty() {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn formats(&mut self) -> Vec<String> {
+        use craft::platform::clipboard::{HTML, TEXT};
+        let mut out = Vec::new();
+        if android_clipboard_get_html(&self.app).is_some_and(|h| !h.is_empty()) {
+            out.push(HTML.to_owned());
+        }
+        if !android_clipboard_get(&self.app).is_empty() {
+            out.push(TEXT.to_owned());
+        }
+        out
+    }
+}
+
+fn deck_platform(bridge: saf::Bridge, state: Arc<SafState>, app: AndroidApp) -> deckcraft_ui_egui::Platform {
+    let (control_tx, control_rx) = std::sync::mpsc::channel();
+    if let Ok(mut g) = CONTROL_TX.lock() {
+        *g = Some(control_tx);
+    }
+    let system = craft::ui::runtime::env::SystemReader::unwatched();
+    system.report_theme(
+        if egui_winit::system_theme::system_theme() == Some(egui::Theme::Dark) {
+            craft::platform::appearance::Theme::Dark
+        } else {
+            craft::platform::appearance::Theme::Light
+        },
+    );
+    let install = craft::ui::InstallSpec::new(
+        craft::host::target::ShellInfo::default(),
+        Arc::new(craft::window::system::NoWindows),
+    )
+    .system(system)
+    .app_id(deckcraft_ui_egui::os_window::app_id())
+    .clipboard(craft::platform::clipboard::Clipboard::new(DeckAndroidClipboard { app: app.clone() }));
+    let files = Arc::new(deckcraft_ui_egui::confined_files::ConfinedFiles::new(Arc::new(
+        DeckAndroidFiles::new(bridge, state),
+    )));
+    let host = craft::host::Host::builder(craft::host::AppInfo {
+        id: "deckcraft",
+        name: deckcraft_ui_egui::os_window::name_for(deckcraft_ui_egui::os_window::identity()),
+        version: env!("CARGO_PKG_VERSION"),
+    })
+    .files(files)
+    .i18n(deckcraft_ui_egui::i18n::host_i18n())
+    .build();
+    let wake = craft::host::Wake::new(move || {
+        if let Ok(g) = EGUI_CTX.lock() {
+            if let Some(ctx) = g.as_ref() {
+                ctx.request_repaint();
+            }
+        }
+    });
+    let (intake, _sender) = craft::platform::open::FileIntake::new(wake);
+    let settings = app_data_dir(&app)
+        .map(craft::settings::Location::Dir)
+        .unwrap_or(craft::settings::Location::Memory);
+    let audio_out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Box::new(audio::CpalOut::default()) as Box<dyn deckcraft_media::AudioOut>
+    }))
+    .ok();
+    deckcraft_ui_egui::Platform {
+        install,
+        host,
+        settings,
+        intake: Some(intake),
+        audio_out,
+        control: Some(craft::automation::control::ControlChannel::new(control_rx)),
+        frame: craft::window::policy::Frame::Native,
+        at_exit: None,
+    }
+}
+''',
+        "setup": "    let platform = deck_platform(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state), android_app.clone());\n",
+        "construct_expr": "SlideApp::new(&cc.egui_ctx, platform)?",
+        "post_construct": """    // DeckCraft's own default appearance is Light; follow Android on first launch only.
+    if let Some(base) = app_data_dir(&android_app) {
+        let marker = base.join("deckcraft_system_appearance");
+        if !marker.exists() {
+            inner.ui.brightness = if dark_mode {
+                deckcraft_ui_egui::Brightness::Dark
+            } else {
+                deckcraft_ui_egui::Brightness::Light
+            };
+            let _ = std::fs::create_dir_all(&base);
+            let _ = std::fs::write(marker, b"1");
+        }
+    }
+""",
+        "poll": '''
+fn saf_poll(bridge: &saf::Bridge, state: &SafState, _inbox: &SafInbox) -> bool {
+    for _ in 0..16 {
+        let raw = match bridge.poll() {
+            Ok(Some(raw)) => raw,
+            Ok(None) => break,
+            Err(error) => {
+                log::error!("Could not poll the Android file picker: {error}");
+                break;
+            }
+        };
+        let value: serde_json::Value = match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(error) => {
+                log::error!("Ignoring a malformed Android picker result ({error}): {raw}");
+                continue;
+            }
+        };
+        let Some(id) = value.get("id").and_then(serde_json::Value::as_u64) else { continue };
+        let status = value.get("status").and_then(serde_json::Value::as_str).unwrap_or("error");
+        let Some(pick) = saf_lock(&state.pending).remove(&id) else { continue };
+        let bytes = saf_lock(&state.saves).remove(&id);
+        let mut paths = if status == "ok" { saf::picker_paths(&value) } else { Vec::new() };
+        if matches!(pick.request.kind, craft::host::PickKind::Open) {
+            paths.truncate(1);
+        }
+        if !matches!(pick.request.kind, craft::host::PickKind::Folder) {
+            for path in &paths {
+                state.mirror.track(id, path);
+            }
+        }
+        if let Some(parent) = paths.first().and_then(|path| Path::new(path).parent()) {
+            saf_lock(&state.last_folders).insert(pick.request.purpose.clone(), parent.to_path_buf());
+        }
+        let mut picked = match status {
+            "ok" if paths.is_empty() => craft::host::Picked::Cancelled,
+            "ok" if matches!(pick.request.kind, craft::host::PickKind::Save) => {
+                craft::host::Picked::Saved { path: PathBuf::from(&paths[0]), file_type: None }
+            }
+            "ok" => craft::host::Picked::Paths(paths.into_iter().map(PathBuf::from).collect()),
+            "cancel" => craft::host::Picked::Cancelled,
+            _ => craft::host::Picked::Failed(
+                value.get("message").and_then(serde_json::Value::as_str).unwrap_or("the Android file picker failed").to_owned(),
+            ),
+        };
+        if let (craft::host::Picked::Saved { path, .. }, Some(bytes)) = (&picked, bytes) {
+            if let Err(error) = saf_write_file(path, &bytes) {
+                picked = craft::host::Picked::Failed(error);
+            }
+        }
+        saf_lock(&state.answers).insert(id, picked);
+    }
+    let picking = !saf_lock(&state.pending).is_empty();
+    state.mirror.sync(bridge) || picking
+}
+''',
+    }
 
 if wordcraft_islahi_recipe:
     SAF_RECIPES["wordcraft"] = {
@@ -3696,6 +4074,8 @@ STAGED_SWEEP_METHODS = r'''
 '''
 
 _persist = PERSIST_RECIPES.get(app)
+if deckcraft_platform_new:
+    _persist = None
 if wordcraft_islahi_recipe:
     _persist = {
         "load": '''if !dir.join("wordcraft_interface_size").exists() {
@@ -3859,6 +4239,8 @@ else:
     persist_hook = ""
     persist_on_exit = ""
     persist_env_call = ""
+if deckcraft_platform_new:
+    persist_on_exit = "\n    fn on_exit(&mut self) {\n        self.inner.leave();\n    }\n"
 # Staged-copy pruning (see STAGED_SWEEP_METHODS): only for apps whose recipe spells out how to
 # read their recent list and open documents; the others keep whatever is under `media/`.
 _staged = (saf or {}).get("recent_paths")
@@ -3875,7 +4257,17 @@ else:
 control_tx_def = ""
 control_init = ""
 ctx_store = ""
-if app in ("cadcraft", "deckcraft", "designcraft", "lightcraft", "soundcraft") or (app == "wordcraft" and bool(re.search(r"pub (?:use .*::|struct )ControlRequest\b", ui_text))):
+if deckcraft_platform_new:
+    control_tx_def = """pub static CONTROL_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<craft::automation::control::ControlRequest>>> = std::sync::Mutex::new(None);
+pub static EGUI_CTX: std::sync::Mutex<Option<egui::Context>> = std::sync::Mutex::new(None);
+
+"""
+    control_init = ""
+    ctx_store = """        if let Ok(mut g) = EGUI_CTX.lock() {
+            *g = Some(ctx.clone());
+        }
+"""
+elif app in ("cadcraft", "deckcraft", "designcraft", "lightcraft", "soundcraft") or (app == "wordcraft" and bool(re.search(r"pub (?:use .*::|struct )ControlRequest\b", ui_text))):
     control_tx_def = f"""pub static CONTROL_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<{ui_ident}::ControlRequest>>> = std::sync::Mutex::new(None);
 pub static EGUI_CTX: std::sync::Mutex<Option<egui::Context>> = std::sync::Mutex::new(None);
 
@@ -4025,6 +4417,8 @@ try:
         craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform", "settings"] }\n'
     elif app == "wordcraft":
         craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform"] }\n'
+    elif deckcraft_platform_new:
+        craft_dep = 'craft = { workspace = true, features = ["ui", "window", "platform", "settings", "automation"] }\n'
     else:
         craft_dep = ''
     if wordcraft_islahi_recipe:
@@ -4233,7 +4627,7 @@ icon = "@mipmap/ic_launcher"
         imports.append("use " + ui_ident + "::{" + ", ".join([app_type] + services_syms) + "};")
     else:
         imports.append(f"use {ui_ident}::{app_type};")
-    if app in ("cadcraft", "deckcraft", "designcraft", "gridcraft", "lightcraft", "soundcraft") or (app == "wordcraft" and bool(re.search(r"pub (?:use .*::|struct )ControlRequest\b", ui_text))):
+    if not deckcraft_platform_new and (app in ("cadcraft", "deckcraft", "designcraft", "lightcraft", "soundcraft") or (app == "wordcraft" and bool(re.search(r"pub (?:use .*::|struct )ControlRequest\b", ui_text)))):
         imports.append(f"use {ui_ident}::ControlRequest;")
     use_block = "\n".join(imports)
     saf_block = ""
@@ -4267,7 +4661,11 @@ icon = "@mipmap/ic_launcher"
     # `templates/android/system_fonts.rs`.
     interact_cursor_logic = ""
 
-    if has_eframe_app:
+    if deckcraft_platform_new:
+        inner_logic = "let _ = frame;\n        self.inner.logic(ctx);"
+        inner_ui = "craft::ui::shell::embed::before_ui(ui.ctx(), frame);\n        self.inner.ui(ui);"
+        inner_hook = "self.inner.raw_input_hook(ctx, raw);"
+    elif has_eframe_app:
         inner_logic = "self.inner.logic(ctx, frame);"
         inner_ui = "self.inner.ui(ui, frame);"
         inner_hook = "self.inner.raw_input_hook(ctx, raw);"
@@ -5184,7 +5582,7 @@ fn install_cadcraft_io() {
             move || android_clipboard_get_html(&app)
         }));
 """
-    elif app == "deckcraft":
+    elif app == "deckcraft" and not deckcraft_platform_new:
         app_clipboard_init = """        let app_clip_html = app.clone();
         inner.services.clipboard_html = Some(Box::new({
             let app = app_clip_html.clone();
@@ -6336,6 +6734,8 @@ let make: MakeServer = Arc::new(move || {
     });'''
     if app in suites and (app != "wordcraft" or bool(re.search(r"pub (?:use .*::|struct )ControlRequest\b", ui_text))):
         mcp_code = mcp_code.replace(default_make, suites[app].strip())
+    if deckcraft_platform_new:
+        mcp_code = mcp_code.replace("deckcraft_ui_egui::ControlRequest::new", "craft::automation::control::ControlRequest::new")
     (staging_dir / "src" / "mcp_http.rs").write_text(mcp_code)
     # The custom IME bridge is removed to allow egui native IME. Do not copy ime_bridge.rs
 

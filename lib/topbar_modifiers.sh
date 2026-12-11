@@ -844,6 +844,25 @@ elif app == "gridcraft":
             print(f"  Added Topbar Buttons settings under File > Options in {title}")
 
 elif app == "deckcraft":
+    # Latest DeckCraft draws its title bar through craft's TitleBar and its tabs through the
+    # craft Ribbon (which already scrolls). Put the keys in the trailing title-bar slot, before
+    # the appearance button, so they take layout room instead of covering Present/Search.
+    title_bar_rs = ui_egui_src / "ribbon" / "title_bar.rs"
+    if title_bar_rs.is_file():
+        ttext = title_bar_rs.read_text(encoding="utf-8")
+        old_trailing = "        |ui, _| {\n            // The icon names the appearance, so the button rests flat in both, as the old title bar's did: no on plate.\n            switch_appearance ="
+        new_trailing = (
+            "        |ui, _| {\n"
+            "            let tight_mod = crate::topbar_modifiers::is_tight(ui.ctx(), \"deckcraft\");\n"
+            "            crate::topbar_modifiers::render_topbar_modifiers_for(ui, tight_mod);\n"
+            "            crate::topbar_modifiers::update_tight_measured(ui.ctx(), \"deckcraft\", ui.ctx().content_rect().width(), Some(260.0), 240.0);\n"
+            "            // The icon names the appearance, so the button rests flat in both, as the old title bar's did: no on plate.\n            switch_appearance ="
+        )
+        if old_trailing in ttext and "render_topbar_modifiers" not in ttext:
+            ttext = ttext.replace(old_trailing, new_trailing, 1)
+            title_bar_rs.write_text(ttext, encoding="utf-8")
+            print(f"  Integrated topbar modifiers into {title} title bar")
+
     ribbon_rs = ui_egui_src / "ribbon.rs"
     if ribbon_rs.is_file():
         text = ribbon_rs.read_text(encoding="utf-8")
@@ -940,6 +959,24 @@ elif app == "deckcraft":
         if changed:
             ribbon_rs.write_text(text, encoding="utf-8")
             print(f"  Integrated topbar modifiers and responsive scrollable ribbon tabs into {title}")
+
+    # Settings UI in the modern Preferences dialog (RowSpec/custom_row), with older fallbacks below.
+    prefs_rs = ui_egui_src / "dialogs" / "preferences.rs"
+    if prefs_rs.is_file():
+        ptext = prefs_rs.read_text(encoding="utf-8")
+        pchanged = False
+        target_dark = 'RowSpec::new("dark", tl!("Dark appearance"), RowKind::Bool(d.dark)),'
+        if target_dark in ptext and '"topbarButtons"' not in ptext:
+            ptext = ptext.replace(target_dark, target_dark + '\n                RowSpec::new("topbarButtons", tl!("Topbar Buttons"), RowKind::Custom),', 1)
+            pchanged = True
+        target_scale = '            "uiScale" => {'
+        repl_scale = '            "topbarButtons" => {\n                crate::topbar_modifiers::settings_ui(ui);\n                false\n            }\n' + target_scale
+        if target_scale in ptext and '"topbarButtons" => {' not in ptext:
+            ptext = ptext.replace(target_scale, repl_scale, 1)
+            pchanged = True
+        if pchanged:
+            prefs_rs.write_text(ptext, encoding="utf-8")
+            print(f"  Added Topbar Buttons settings under Preferences in {title}")
 
     # Settings UI under File > Options (dialogs/body.rs) and File > About > Appearance (backstage/info.rs)
     body_rs = ui_egui_src / "dialogs" / "body.rs"
