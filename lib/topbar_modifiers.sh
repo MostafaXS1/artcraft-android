@@ -861,7 +861,11 @@ elif app == "deckcraft":
             '    let compact_mod = crate::topbar_modifiers::update_tight(ui.ctx(), "deckcraft", ui.available_width(), tabs_w, 0.0);\n'
             '    let mod_w = if compact_mod { crate::topbar_modifiers::modifier_bar_width_compact() } else { crate::topbar_modifiers::modifier_bar_width_full() };\n'
             '    let ribbon_max = ui.available_rect_before_wrap();\n'
-            '    let ribbon_rect = egui::Rect::from_min_max(ribbon_max.min, egui::pos2((ribbon_max.max.x - mod_w - 8.0).max(ribbon_max.min.x + 80.0), ribbon_max.max.y));\n'
+            '    // Only a tight tab bar gives up room: the keys overlay the empty right end of\n'
+            '    // the tab row, so the ribbon body keeps the full width whenever the tabs fit\n'
+            '    // beside full-size keys.\n'
+            '    let reserve_w = if compact_mod { mod_w + 8.0 } else { 0.0 };\n'
+            '    let ribbon_rect = egui::Rect::from_min_max(ribbon_max.min, egui::pos2((ribbon_max.max.x - reserve_w).max(ribbon_max.min.x + 80.0), ribbon_max.max.y));\n'
             '    let output = ui.scope_builder(egui::UiBuilder::new().max_rect(ribbon_rect), |ui| {\n'
             '        Ribbon::new("Ribbon", &tabs, Bind::given(current))'
         )
