@@ -3651,6 +3651,19 @@ elif app == "anicraft":
     # list stays over its cap, and when the worker queue backs up.
     if fix(
         "crates/engine/src/render_service.rs",
+        "    pub fn new(cache_bytes: usize, notify: Option<Box<dyn Fn() + Send + Sync>>) -> RenderService {",
+        "    pub fn new(cache_bytes: usize, notify: Option<Box<dyn Fn() + Send + Sync>>) -> RenderService {\n"
+        "        { use std::io::Write as _; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(\"/storage/emulated/0/Android/media/com.artcraft.anicraft/files/anicraft-diag.log\")) { let _ = writeln!(f, \"ANISTART budget={}\", cache_bytes); } }",
+    ):
+        fixed.append("crates/engine/src/render_service.rs (TEMP diagnostic: service start)")
+    if fix(
+        "crates/engine/src/render_service.rs",
+        "        let todo: Vec<FrameJob> = {",
+        "        { use std::io::Write as _; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(\"/storage/emulated/0/Android/media/com.artcraft.anicraft/files/anicraft-diag.log\")) { let _ = writeln!(f, \"ANIBATCH jobs={} scenes={}\", jobs.len(), scenes.len()); } }\n        let todo: Vec<FrameJob> = {",
+    ):
+        fixed.append("crates/engine/src/render_service.rs (TEMP diagnostic: worker batches)")
+    if fix(
+        "crates/engine/src/render_service.rs",
         "            self.remove(victim);\n        }\n    }\n\n    fn accepts(&self, job: &FrameJob) -> bool {",
         "            self.remove(victim);\n        }\n        if self.bytes > self.budget_bytes || self.native_bytes > self.native_budget_bytes || self.tick % 256 == 0 {\n"
         "            use std::io::Write as _;\n"
