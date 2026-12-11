@@ -254,13 +254,13 @@ pub fn process_raw_input(ctx: &egui::Context, raw: &mut egui::RawInput) {
 pub fn process_taps_only(ctx: &egui::Context, raw: &mut egui::RawInput) {
     #[derive(Default)]
     struct TapState {
-        down: std::collections::HashMap<egui::TouchId, Pos2>,
+        down: std::collections::HashMap<u64, Pos2>,
         max_fingers: usize,
         start_time: Option<Instant>,
         moved_too_far: bool,
     }
     static TAP_STATE: OnceLock<Mutex<TapState>> = OnceLock::new();
-    let mut state = TAP_STATE.get_or_init(|| Mutex::new(TapState::default())).lock().unwrap();
+    let mut state = TAP_STATE.get_or_init(|| Mutex::new(TapState::default())).lock().unwrap_or_else(|e| e.into_inner());
     let mut pending_tap: usize = 0;
 
     for event in &raw.events {
@@ -272,18 +272,18 @@ pub fn process_taps_only(ctx: &egui::Context, raw: &mut egui::RawInput) {
                         state.start_time = Some(Instant::now());
                         state.moved_too_far = false;
                     }
-                    state.down.insert(id, pos);
+                    state.down.insert(id.0, pos);
                     state.max_fingers = state.max_fingers.max(state.down.len());
                 }
                 egui::TouchPhase::Move => {
-                    if let Some(&start_pos) = state.down.get(&id) {
+                    if let Some(&start_pos) = state.down.get(&id.0) {
                         if start_pos.distance(pos) > 15.0 {
                             state.moved_too_far = true;
                         }
                     }
                 }
                 egui::TouchPhase::End | egui::TouchPhase::Cancel => {
-                    state.down.remove(&id);
+                    state.down.remove(&id.0);
                     if phase == egui::TouchPhase::Cancel {
                         state.moved_too_far = true;
                     }
