@@ -950,7 +950,7 @@ elif app == "deckcraft":
             "        painter.text(egui::pos2(x, viewport.center().y), egui::Align2::LEFT_CENTER, label, font.clone(), color);\n"
             "        if selected {\n"
             "            let accent = ui.visuals().selection.bg_fill;\n"
-            "            let y = cover.bottom() - 2.0;\n"
+            "            let y = viewport.bottom() - 2.0;\n"
             "            painter.line_segment([egui::pos2(x, y), egui::pos2(x + w, y)], egui::Stroke::new(2.0, accent));\n"
             "        }\n"
             "        x += w + spacing;\n"
