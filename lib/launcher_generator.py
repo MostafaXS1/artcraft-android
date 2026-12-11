@@ -1772,6 +1772,19 @@ fn saf_write_and_commit(bridge: &saf::Bridge, path: &Path, bytes: &[u8]) -> Resu
 }
 ''',
         "services": '''
+fn deck_data_dir(app: &AndroidApp) -> Option<PathBuf> {
+    if let Some(path) = app.external_data_path() {
+        let text = path.to_string_lossy();
+        if text.contains("/Android/data/") {
+            let media = PathBuf::from(text.replace("/Android/data/", "/Android/media/"));
+            let _ = std::fs::create_dir_all(&media);
+            return Some(media);
+        }
+        return Some(path);
+    }
+    app.internal_data_path()
+}
+
 struct DeckAndroidFiles {
     bridge: saf::Bridge,
     state: Arc<SafState>,
@@ -2008,8 +2021,8 @@ fn deck_platform(bridge: saf::Bridge, state: Arc<SafState>, app: AndroidApp) -> 
         }
     });
     let (intake, _sender) = craft::platform::open::FileIntake::new(wake);
-    let settings = app_data_dir(&app)
-        .map(craft::settings::Location::Dir)
+    let settings = deck_data_dir(&app)
+        .map(|base| craft::settings::Location::Dir(base.join("config")))
         .unwrap_or(craft::settings::Location::Memory);
     let audio_out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         Box::new(audio::CpalOut::default()) as Box<dyn deckcraft_media::AudioOut>
@@ -2030,8 +2043,8 @@ fn deck_platform(bridge: saf::Bridge, state: Arc<SafState>, app: AndroidApp) -> 
         "setup": "    let platform = deck_platform(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state), android_app.clone());\n",
         "construct_expr": "SlideApp::new(&cc.egui_ctx, platform)?",
         "post_construct": """    // DeckCraft's own default appearance is Light; follow Android on first launch only.
-    if let Some(base) = app_data_dir(&android_app) {
-        let marker = base.join("deckcraft_system_appearance");
+    if let Some(base) = deck_data_dir(&android_app) {
+        let marker = base.join("config").join("deckcraft_system_appearance");
         if !marker.exists() {
             inner.ui.brightness = if dark_mode {
                 deckcraft_ui_egui::Brightness::Dark
