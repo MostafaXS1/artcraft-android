@@ -583,7 +583,7 @@ elif app == "wordcraft":
         text = ribbon_rs.read_text(encoding="utf-8")
         old_look = "        .look(RIBBON_LOOK)\n"
         if old_look in text and "RibbonFit::Scroll" not in text:
-            text = text.replace(old_look, old_look + "        .fit(craft::menu::ribbon::RibbonFit::Scroll)\n", 1)
+            text = text.replace(old_look, "        .look(RIBBON_LOOK.fit(craft::menu::ribbon::RibbonFit::Scroll))\n", 1)
             ribbon_rs.write_text(text, encoding="utf-8")
             print(f"  Set {title} ribbon body to the scrolling fit like GridCraft")
 
