@@ -554,7 +554,7 @@ elif app == "wordcraft":
                 "                        };\n"
                 "                        egui::ScrollArea::horizontal()\n"
                 "                            .id_salt(\"wordcraft_topbar_scroll\")\n"
-                "                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)\n"
+                "                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)\n"
                 "                            .hscroll(compact_scroll)\n"
                 "                            .show(ui, |ui| {\n"
                 "                        ui.with_layout(tabs_layout, |ui| {",

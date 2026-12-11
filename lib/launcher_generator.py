@@ -3727,7 +3727,13 @@ inner.apply_prefs();''',
 # and nothing the loader applied can overwrite it, since it runs after `persist_load`.
 # `@UI@` becomes the app's UI crate ident, like the recipes above.
 PERSIST_AFTER_LOAD = {
-    "wordcraft": "            inner.start_screen();\n",
+    "wordcraft": "            inner.start_screen();\n"
+    "            // Phones: start with the ribbon collapsed (one-time, marker-guarded) so the\n"
+    "            // page gets the height; the tab row's collapse control expands it again.\n"
+    "            if !dir.join(\"wordcraft_ribbon_collapsed\").exists() {\n"
+    "                let _ = inner.run(\"ui.collapseRibbon\", serde_json::json!({}));\n"
+    "                persist_write(dir, \"wordcraft_ribbon_collapsed\", b\"1\");\n"
+    "            }\n",
     "gridcraft": "            inner.open_backstage(@UI@::backstage::Page::Home);\n",
     "deckcraft": "            inner.open_backstage(@UI@::backstage::Page::Home);\n",
 }
