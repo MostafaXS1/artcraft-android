@@ -731,12 +731,14 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
 
     if clicked {
         let next_flash_until = (now + ACTION_FLASH_SECS).max(flash_until);
+        log::info!("topbar action flash start bit={bit} now={now:.3} until={next_flash_until:.3} prev={flash_until:.3}");
         ui.ctx().data_mut(|d| d.insert_temp(anim_id, next_flash_until));
         // Schedule the frame that ends the flash. Without this the click frame's own check
         // below still sees the old (expired) flash_until and schedules nothing, so the blue
         // pill stays on screen until some later input happens to draw a frame.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis((ACTION_FLASH_SECS * 1000.0) as u64));
     } else if now < flash_until {
+        log::info!("topbar action flash active bit={bit} now={now:.3} until={flash_until:.3}");
         // Keep the 160 ms flash filling until it ends; time-driven, so it always ends.
         let remaining_ms = if now < flash_until { ((flash_until - now) * 1000.0) as u64 } else { 16 };
         ui.ctx()
