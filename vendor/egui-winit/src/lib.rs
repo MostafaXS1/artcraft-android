@@ -179,6 +179,18 @@ pub struct EventResponse {
 /// Handles the integration between egui and a winit Window.
 ///
 /// Instantiate one of these per viewport/window.
+/// A token captured with a native key press (backported from the storytold/egui fork:
+/// eframe 0.37's viewport hooks re-export it, and apps on that rev fail to compile
+/// against a vendored egui-winit without it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeKeyToken {
+    /// The position of the key press in [`egui::RawInput::events`].
+    pub event_index: usize,
+
+    /// The value returned by the capture callback.
+    pub token: u64,
+}
+
 pub struct State {
     /// Shared clone.
     egui_ctx: egui::Context,
@@ -186,6 +198,7 @@ pub struct State {
     viewport_id: ViewportId,
     start_time: web_time::Instant,
     egui_input: egui::RawInput,
+    native_key_tokens: Vec<NativeKeyToken>,
 
     /// The current modifier state.
     ///
@@ -282,6 +295,7 @@ impl State {
                 .unwrap_or_else(web_time::Instant::now),
             egui_ctx,
             egui_input,
+            native_key_tokens: Vec::new(),
             modifiers: egui::Modifiers::default(),
             pointer_pos_in_points: None,
             any_pointer_button_down: false,
@@ -383,6 +397,7 @@ impl State {
     /// This is changed by [`Self::on_window_event`] and cleared by [`Self::take_egui_input`].
     #[inline]
     pub fn egui_input_mut(&mut self) -> &mut egui::RawInput {
+        self.native_key_tokens.clear();
         &mut self.egui_input
     }
 
@@ -394,6 +409,22 @@ impl State {
     /// Use [`update_viewport_info`] to update the info for each
     /// viewport.
     pub fn take_egui_input(&mut self, window: &Window) -> egui::RawInput {
+        self.native_key_tokens.clear();
+        self.take_input(window)
+    }
+
+    /// Takes the accumulated input and the tokens for its native key presses.
+    /// The tokens are indexed into the returned input. [`Self::egui_input_mut`] clears pending
+    /// tokens before a caller can edit the buffered events.
+    pub fn take_egui_input_with_key_tokens(
+        &mut self,
+        window: &Window,
+    ) -> (egui::RawInput, Vec<NativeKeyToken>) {
+        let input = self.take_input(window);
+        (input, core::mem::take(&mut self.native_key_tokens))
+    }
+
+    fn take_input(&mut self, window: &Window) -> egui::RawInput {
         profiling::function_scope!();
 
         self.egui_input.time = Some(self.start_time.elapsed().as_secs_f64());
@@ -554,6 +585,30 @@ impl State {
         }
 
         self.egui_input.take()
+    }
+
+    /// Handles a window event and captures a token for each key press it adds to the input.
+    /// The callback runs before `on_window_event_with_key_capture` returns. Return `None` to
+    /// skip a key. Retrieve the tokens with [`Self::take_egui_input_with_key_tokens`].
+    pub fn on_window_event_with_key_capture(
+        &mut self,
+        window: &Window,
+        event: &winit::event::WindowEvent,
+        mut capture: impl FnMut(ViewportId, &egui::Event) -> Option<u64>,
+    ) -> EventResponse {
+        let first = self.egui_input.events.len();
+        let response = self.on_window_event(window, event);
+        if matches!(event, winit::event::WindowEvent::KeyboardInput { .. }) {
+            for (event_index, event) in self.egui_input.events.iter().enumerate().skip(first) {
+                if matches!(event, egui::Event::Key { pressed: true, .. })
+                    && let Some(token) = capture(self.viewport_id, event)
+                {
+                    self.native_key_tokens
+                        .push(NativeKeyToken { event_index, token });
+                }
+            }
+        }
+        response
     }
 
     /// Call this when there is a new event.

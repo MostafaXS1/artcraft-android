@@ -53,7 +53,12 @@ if prod_p.is_file():
 main_s = main_p.read_text()
 if "pixelcraft::run_desktop" not in main_s and "pub fn run_desktop" not in main_s:
     lib_s = lib_p.read_text()
-    header = "extern crate self as pixelcraft;\n\n" + lib_s + "\n\n"
+    # Keep the crate doc comment first: an inner //! after an item is E0753.
+    lib_lines = lib_s.splitlines(keepends=True)
+    at = 0
+    while at < len(lib_lines) and (not lib_lines[at].strip() or lib_lines[at].lstrip().startswith("//")):
+        at += 1
+    header = "".join(lib_lines[:at]) + "extern crate self as pixelcraft;\n\n" + "".join(lib_lines[at:]) + "\n\n"
 
     body = main_s
     # Remove inner attribute
