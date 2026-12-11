@@ -682,6 +682,22 @@ fn lerp_color_premul(a: Color32, b: Color32, t: f32) -> Color32 {
 /// How long an action button stays coloured after a tap, in seconds.
 const ACTION_FLASH_SECS: f64 = 0.160;
 
+/// Whether any one-shot action button is inside its flash window right now. Hosts whose
+/// title bar is a version-cached region (PhotoCraft) include this in the region version:
+/// the click runs the region (input reaches it), but while the version holds the shell
+/// replays the last run instead of re-running the bar, so without it the blue pill would
+/// stay painted until some unrelated change re-rendered the bar. Toggling this in the
+/// version makes the bar re-run when the flash starts and, crucially, when it ends.
+pub fn any_action_flash_active(ctx: &egui::Context) -> bool {
+    let now = ctx.input(|i| i.time);
+    BUTTONS.iter().any(|b| {
+        !matches!(b.bit, BIT_SPACE | BIT_SHIFT | BIT_CTRL | BIT_ALT)
+            && ctx
+                .data(|d| d.get_temp::<f64>(egui::Id::new(("topbar_action_highlight", b.bit))))
+                .map_or(false, |until| now < until)
+    })
+}
+
 fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Response {
     let visuals = ui.visuals().clone();
     let anim_id = egui::Id::new(("topbar_action_highlight", bit));
@@ -731,14 +747,12 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
 
     if clicked {
         let next_flash_until = (now + ACTION_FLASH_SECS).max(flash_until);
-        log::info!("topbar action flash start bit={bit} now={now:.3} until={next_flash_until:.3} prev={flash_until:.3}");
         ui.ctx().data_mut(|d| d.insert_temp(anim_id, next_flash_until));
         // Schedule the frame that ends the flash. Without this the click frame's own check
         // below still sees the old (expired) flash_until and schedules nothing, so the blue
         // pill stays on screen until some later input happens to draw a frame.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis((ACTION_FLASH_SECS * 1000.0) as u64));
     } else if now < flash_until {
-        log::info!("topbar action flash active bit={bit} now={now:.3} until={flash_until:.3}");
         // Keep the 160 ms flash filling until it ends; time-driven, so it always ends.
         let remaining_ms = if now < flash_until { ((flash_until - now) * 1000.0) as u64 } else { 16 };
         ui.ctx()

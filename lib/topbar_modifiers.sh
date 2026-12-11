@@ -239,6 +239,20 @@ if app == "photocraft":
             custom_rows_rs.write_text(ctext.replace(ctarget, crepl, 1), encoding="utf-8")
             print(f"  Added Topbar Buttons page under Preferences (v0.24+) in {title}")
 
+    # The title bar is a version-cached shell region: while its version holds, the shell
+    # replays the last run instead of re-running the bar, so a one-shot button's flash
+    # stays painted (the press runs the region because input reaches it, but nothing
+    # re-runs it when the flash ends). Fold the flash state into the region version.
+    regions_rs = ui_egui_src / "panels" / "region_versions.rs"
+    if regions_rs.is_file():
+        rtext = regions_rs.read_text(encoding="utf-8")
+        old_tuple = "            super::title_bar::title_text(app),\n"
+        new_tuple = "            super::title_bar::title_text(app),\n            crate::topbar_modifiers::any_action_flash_active(app.ctx()),\n"
+        if old_tuple in rtext and "any_action_flash_active" not in rtext:
+            rtext = rtext.replace(old_tuple, new_tuple, 1)
+            regions_rs.write_text(rtext, encoding="utf-8")
+            print(f"  Folded action-flash state into {title} title-bar region version")
+
 elif app == "vectorcraft":
     bar_rs = ui_egui_src / "menus" / "bar.rs"
     if bar_rs.is_file():
