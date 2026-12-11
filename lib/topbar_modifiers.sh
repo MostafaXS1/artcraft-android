@@ -861,9 +861,11 @@ elif app == "deckcraft":
             '    let compact_mod = crate::topbar_modifiers::update_tight(ui.ctx(), "deckcraft", ui.available_width(), tabs_w, 0.0);\n'
             '    let mod_w = if compact_mod { crate::topbar_modifiers::modifier_bar_width_compact() } else { crate::topbar_modifiers::modifier_bar_width_full() };\n'
             '    let ribbon_max = ui.available_rect_before_wrap();\n'
-            '    // The keys overlay the empty right end of the tab row; they never narrow the\n'
-            '    // ribbon, whose body keeps the full width.\n'
-            '    let ribbon_rect = ribbon_max;\n'
+            '    // The keys overlay the empty right end of the tab row and do not narrow the\n'
+            '    // ribbon body, which keeps the full width. Room is given up only when the\n'
+            '    // tabs plus the keys genuinely do not fit beside each other (portrait).\n'
+            '    let reserve_w = if tabs_w + mod_w + 8.0 > ribbon_max.width() { mod_w + 8.0 } else { 0.0 };\n'
+            '    let ribbon_rect = egui::Rect::from_min_max(ribbon_max.min, egui::pos2((ribbon_max.max.x - reserve_w).max(ribbon_max.min.x + 80.0), ribbon_max.max.y));\n'
             '    let output = ui.scope_builder(egui::UiBuilder::new().max_rect(ribbon_rect), |ui| {\n'
             '        Ribbon::new("Ribbon", &tabs, Bind::given(current))'
         )
@@ -879,6 +881,14 @@ elif app == "deckcraft":
         if old_start in text and old_end in text and "deckcraft_topbar_keys" not in text:
             text = text.replace(old_start, prelude, 1)
             text = text.replace(old_end, keys_code + '    if collapsed != app.ui.ribbon_collapsed {', 1)
+            # Narrow widths (portrait phones): fold overflowing body groups into dropdowns
+            # (Reduce) instead of hiding them behind the body scroll, so every group stays
+            # reachable. Wide windows keep the upstream scrolling fit.
+            text = text.replace(
+                ".fit(RibbonFit::Scroll))",
+                ".fit(if ribbon_max.width() < 800.0 { RibbonFit::Reduce } else { RibbonFit::Scroll }))",
+                1,
+            )
             ribbon_rs.write_text(text, encoding="utf-8")
             print(f"  Integrated topbar modifiers into {title} tab bar")
         elif old_start in text:
