@@ -32,6 +32,12 @@ fi
 
 python3 "$ROOT/lib/patch_egui_winit_safe_area.py" "$SRC_ABS/vendor/egui/crates/egui-winit" "$ROOT"
 
+# async-hid has no Android backend: its generated backend enums are empty there and the
+# crate does not compile. Vendor it with a stub backend for unsupported platforms
+# (enumeration finds no devices, so the 3D-mouse feature stays silently absent).
+rm -rf "$SRC_ABS/vendor/async-hid"
+cp -a "$ROOT/vendor/async-hid" "$SRC_ABS/vendor/async-hid"
+
 python3 - "$SRC_ABS/Cargo.toml" <<'PY'
 from pathlib import Path
 import sys, re, tomllib
@@ -52,6 +58,7 @@ eframe = { path = "vendor/egui/crates/eframe" }
 egui = { path = "vendor/egui/crates/egui" }
 egui-wgpu = { path = "vendor/egui/crates/egui-wgpu" }
 egui-winit = { path = "vendor/egui/crates/egui-winit" }
+async-hid = { path = "vendor/async-hid" }
 """
 
 if header in s:
@@ -59,7 +66,7 @@ if header in s:
     next_sec = re.search(r'\n\[', parts[1])
     patch_sec = parts[1][:next_sec.start()] if next_sec else parts[1]
     rest = parts[1][next_sec.start():] if next_sec else ""
-    for crate in ("egui", "eframe", "epaint", "ecolor", "emath", "egui-wgpu", "egui-winit"):
+    for crate in ("egui", "eframe", "epaint", "ecolor", "emath", "egui-wgpu", "egui-winit", "async-hid"):
         patch_sec = re.sub(rf'^\s*{crate}\s*=\s*\{{.*?\}}.*?\n?', '', patch_sec, flags=re.M)
     s = parts[0] + header + egui_patches + patch_sec.lstrip('\n') + rest
 else:
