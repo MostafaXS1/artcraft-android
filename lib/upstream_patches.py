@@ -3646,55 +3646,31 @@ elif app == "anicraft":
         "const MAX_TILE_TEXTURES: usize = 96;",
     ):
         fixed.append("src/stage.rs (Android tile texture cap)")
-    # TEMPORARY diagnostics for the Android startup heap growth (remove once traced):
-    # log when the frame cache ends an insert still over budget, when the stage tile
-    # list stays over its cap, and when the worker queue backs up.
-    if fix(
-        "crates/engine/src/render_service.rs",
-        "    pub fn new(cache_bytes: usize, notify: Option<Box<dyn Fn() + Send + Sync>>) -> RenderService {",
-        "    pub fn new(cache_bytes: usize, notify: Option<Box<dyn Fn() + Send + Sync>>) -> RenderService {\n"
-        "        { use std::io::Write as _; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(\"/storage/emulated/0/Android/media/com.artcraft.anicraft/files/anicraft-diag.log\")) { let _ = writeln!(f, \"ANISTART budget={}\", cache_bytes); } }",
-    ):
-        fixed.append("crates/engine/src/render_service.rs (TEMP diagnostic: service start)")
-    if fix(
-        "crates/engine/src/render_service.rs",
-        "        let todo: Vec<FrameJob> = {",
-        "        { use std::io::Write as _; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(\"/storage/emulated/0/Android/media/com.artcraft.anicraft/files/anicraft-diag.log\")) { let _ = writeln!(f, \"ANIBATCH jobs={} scenes={}\", jobs.len(), scenes.len()); } }\n        let todo: Vec<FrameJob> = {",
-    ):
-        fixed.append("crates/engine/src/render_service.rs (TEMP diagnostic: worker batches)")
-    if fix(
-        "crates/engine/src/render_service.rs",
-        "            self.remove(victim);\n        }\n    }\n\n    fn accepts(&self, job: &FrameJob) -> bool {",
-        "            self.remove(victim);\n        }\n        if self.bytes > self.budget_bytes || self.native_bytes > self.native_budget_bytes || self.tick % 256 == 0 {\n"
-        "            use std::io::Write as _;\n"
-        "            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(\"/storage/emulated/0/Android/media/com.artcraft.anicraft/files/anicraft-diag.log\")) {\n"
-        "                let _ = writeln!(f, \"ANICACHE tick={} bytes={} budget={} len={} native={} native_budget={}\", self.tick, self.bytes, self.budget_bytes, self.map.len(), self.native_bytes, self.native_budget_bytes);\n"
-        "            }\n"
-        "        }\n    }\n\n    fn accepts(&self, job: &FrameJob) -> bool {",
-    ):
-        fixed.append("crates/engine/src/render_service.rs (TEMP diagnostic: cache over-budget)")
-    if fix(
-        "crates/engine/src/render_service.rs",
-        "            loop {\n                if q.shutdown {",
-        "            loop {\n                if q.urgent.len() + q.prefetch.len() > 64 {\n"
-        "                    use std::io::Write as _;\n"
-        "                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(\"/storage/emulated/0/Android/media/com.artcraft.anicraft/files/anicraft-diag.log\")) {\n"
-        "                        let _ = writeln!(f, \"ANIQUEUE urgent={} prefetch={} busy={}\", q.urgent.len(), q.prefetch.len(), q.busy.len());\n"
-        "                    }\n"
-        "                }\n                if q.shutdown {",
-    ):
-        fixed.append("crates/engine/src/render_service.rs (TEMP diagnostic: queue depth)")
+    # Startup heap growth on Android (traced with temporary logging, since removed):
+    # at launch the effective zoom (stage zoom x pixels_per_point) can make tiles_for
+    # ask for thousands of visible tiles. Every uploaded tile then stays in the stage's
+    # texture list because its key is in the current keep set, so the LRU eviction never
+    # finds a victim and textures accumulate without bound (OOM before the first frame).
+    # Bound the work and the list: visible jobs centre-first (tiles_for sorts by distance
+    # to the view centre), a short prefetch ring, and a hard cap on the texture list.
     if fix(
         "src/stage.rs",
-        "                None => break,\n            }\n        }\n        None\n    }\n}\n\n/// One tile of the stage at device scale `z`.",
-        "                None => break,\n            }\n        }\n        if self.tiles.len() > MAX_TILE_TEXTURES {\n"
-        "            use std::io::Write as _;\n"
-        "            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(\"/storage/emulated/0/Android/media/com.artcraft.anicraft/files/anicraft-diag.log\")) {\n"
-        "                let _ = writeln!(f, \"ANTILES len={} max={}\", self.tiles.len(), MAX_TILE_TEXTURES);\n"
-        "            }\n"
-        "        }\n        None\n    }\n}\n\n/// One tile of the stage at device scale `z`.",
+        "        let mut jobs: Vec<(TileSpec, FrameJob)> = visible.into_iter().map(|t| { let j = tile_job(&t); (t, j) }).collect();",
+        "        let mut jobs: Vec<(TileSpec, FrameJob)> = visible.into_iter().map(|t| { let j = tile_job(&t); (t, j) }).collect();\n        jobs.truncate(192); // Android: centre-first visible tiles only (see patch note)",
     ):
-        fixed.append("src/stage.rs (TEMP diagnostic: tile list over cap)")
+        fixed.append("src/stage.rs (Android visible tile job cap)")
+    if fix(
+        "src/stage.rs",
+        "            svc.prefetch(ahead);",
+        "            ahead.truncate(64);\n            svc.prefetch(ahead);",
+    ):
+        fixed.append("src/stage.rs (Android prefetch cap)")
+    if fix(
+        "src/stage.rs",
+        "        // Evict least recently used tiles that are not on screen.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().filter(|(_, t)| !keep.contains(&t.key)).min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }",
+        "        // Evict least recently used tiles that are not on screen.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().filter(|(_, t)| !keep.contains(&t.key)).min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }\n        // Hard cap (Android): if every kept tile is on screen the list must still not grow\n        // without bound; evict least recently used overall.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }",
+    ):
+        fixed.append("src/stage.rs (Android tile list hard cap)")
     if fix(
         "src/test_movie.rs",
         "egui::output::IMEOutput { purpose, rect: r, cursor_rect: egui::Rect::from_min_size(r.left_bottom(), egui::vec2(1.0, 1.0)), should_interrupt_composition: false }",
