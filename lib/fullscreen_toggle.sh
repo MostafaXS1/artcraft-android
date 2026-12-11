@@ -30,6 +30,7 @@ candidates = [
     src / "apps" / "earthcraft" / "src",
     src / "crates" / "ac-app" / "src",
     src / "crates" / "picasso-ui" / "src",
+    src / "crates" / "pixelcraft-desktop" / "src",
     src / "crates" / "photonic-gui" / "src",
     src / "crates" / "dc-ui" / "src",
     src / "crates" / "ui" / "src",
@@ -199,9 +200,9 @@ elif app == "pixelcraft":
     p_pix = src / "src/productivity_ui/settings.rs"
     if p_pix.is_file() and not injected:
         t_pix = p_pix.read_text(encoding="utf-8", errors="ignore")
-        new_t, n = re.subn(r'(ui\.label\([^\n]*"Theme"[^\n]*\);)', r'\1\n            crate::android_fullscreen::ui(ui);', t_pix, count=1)
+        new_t, n = re.subn(r'(ui\.label\([^\n]*"Theme"[^\n]*\);)', r'\1\n            pixelcraft_desktop::android_fullscreen::ui(ui);', t_pix, count=1)
         if n == 0:
-            new_t, n = re.subn(r'("Appearance",[\s\S]{0,120}?=>\s*\{)', r'\1\n                crate::android_fullscreen::ui(ui);', t_pix, count=1)
+            new_t, n = re.subn(r'("Appearance",[\s\S]{0,120}?=>\s*\{)', r'\1\n                pixelcraft_desktop::android_fullscreen::ui(ui);', t_pix, count=1)
         if n > 0:
             p_pix.write_text(new_t, encoding="utf-8")
             injected.append("src/productivity_ui/settings.rs")
