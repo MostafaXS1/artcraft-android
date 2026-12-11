@@ -286,6 +286,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: aarch64-linux-android
 
       # zizmor: ignore[cache-poisoning] lookup-only cache probe in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
@@ -460,6 +461,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: aarch64-linux-android
 
       - name: Install cargo-ndk
