@@ -865,6 +865,17 @@ elif app == "deckcraft":
         elif anchor in text:
             print(f"  WARNING: {title} title bar anchor moved; modifier buttons not integrated")
 
+    # Phone widths never fit every ribbon group, so the upstream Scroll fit keeps the side
+    # groups hidden behind a swipe. Reduce folds each overflowing group into a visible
+    # dropdown button in the row instead (identical to Scroll when everything fits).
+    ribbon_rs = ui_egui_src / "ribbon.rs"
+    if ribbon_rs.is_file():
+        text = ribbon_rs.read_text(encoding="utf-8")
+        if ".fit(RibbonFit::Scroll))" in text:
+            text = text.replace(".fit(RibbonFit::Scroll))", ".fit(RibbonFit::Reduce))", 1)
+            ribbon_rs.write_text(text, encoding="utf-8")
+            print(f"  Set {title} ribbon fit to Reduce (fold groups instead of hiding them behind a swipe)")
+
     # Settings UI in the modern Preferences dialog (RowSpec/custom_row), with older fallbacks below.
     prefs_rs = ui_egui_src / "dialogs" / "preferences.rs"
     if prefs_rs.is_file():
