@@ -3618,6 +3618,34 @@ elif app == "transit":
         fixed.append("crates/vst3-host/src/ffi/note_out.rs (cast c_char c.value to i8 on ARM64)")
 
 elif app == "anicraft":
+    # Memory caps for Android: the desktop-sized render cache (768MB) + history budget
+    # (512MB) + tile textures pushed the process over the device limit within seconds of
+    # launch (the render workers churn tile re-renders at startup on this SoC while the
+    # accounted budgets keep admitting more). Cap them like the web build's budgets.
+    if fix(
+        "src/platform.rs",
+        "pub fn stage_cache_bytes(os: Os) -> usize {\n    match os {",
+        "pub fn stage_cache_bytes(os: Os) -> usize {\n    // Android port: cap the render cache like the web build (see patch note).\n    if cfg!(target_os = \"android\") { return 256 * 1024 * 1024; }\n    match os {",
+    ):
+        fixed.append("src/platform.rs (Android render-cache cap)")
+    if fix(
+        "crates/engine/src/history.rs",
+        "pub const DEFAULT_BUDGET_BYTES: usize = 512 * 1024 * 1024;",
+        "pub const DEFAULT_BUDGET_BYTES: usize = 128 * 1024 * 1024;",
+    ):
+        fixed.append("crates/engine/src/history.rs (Android history budget cap)")
+    if fix(
+        "src/stage.rs",
+        "const LOOKAHEAD: u32 = 12;",
+        "const LOOKAHEAD: u32 = 0;",
+    ):
+        fixed.append("src/stage.rs (disable playback lookahead prefetch on Android)")
+    if fix(
+        "src/stage.rs",
+        "const MAX_TILE_TEXTURES: usize = 192;",
+        "const MAX_TILE_TEXTURES: usize = 96;",
+    ):
+        fixed.append("src/stage.rs (Android tile texture cap)")
     if fix(
         "src/test_movie.rs",
         "egui::output::IMEOutput { purpose, rect: r, cursor_rect: egui::Rect::from_min_size(r.left_bottom(), egui::vec2(1.0, 1.0)), should_interrupt_composition: false }",
