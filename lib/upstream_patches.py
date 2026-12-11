@@ -3654,7 +3654,7 @@ elif app == "anicraft":
         "            self.remove(victim);\n        }\n    }\n\n    fn accepts(&self, job: &FrameJob) -> bool {",
         "            self.remove(victim);\n        }\n        if self.bytes > self.budget_bytes || self.native_bytes > self.native_budget_bytes || self.tick % 256 == 0 {\n"
         "            use std::io::Write as _;\n"
-        "            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join(\"anicraft-diag.log\")) {\n"
+        "            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(\"/storage/emulated/0/Android/media/com.artcraft.anicraft/files/anicraft-diag.log\")) {\n"
         "                let _ = writeln!(f, \"ANICACHE tick={} bytes={} budget={} len={} native={} native_budget={}\", self.tick, self.bytes, self.budget_bytes, self.map.len(), self.native_bytes, self.native_budget_bytes);\n"
         "            }\n"
         "        }\n    }\n\n    fn accepts(&self, job: &FrameJob) -> bool {",
@@ -3665,7 +3665,7 @@ elif app == "anicraft":
         "            loop {\n                if q.shutdown {",
         "            loop {\n                if q.urgent.len() + q.prefetch.len() > 64 {\n"
         "                    use std::io::Write as _;\n"
-        "                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join(\"anicraft-diag.log\")) {\n"
+        "                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(\"/storage/emulated/0/Android/media/com.artcraft.anicraft/files/anicraft-diag.log\")) {\n"
         "                        let _ = writeln!(f, \"ANIQUEUE urgent={} prefetch={} busy={}\", q.urgent.len(), q.prefetch.len(), q.busy.len());\n"
         "                    }\n"
         "                }\n                if q.shutdown {",
@@ -3676,7 +3676,7 @@ elif app == "anicraft":
         "                None => break,\n            }\n        }\n        None\n    }\n}\n\n/// One tile of the stage at device scale `z`.",
         "                None => break,\n            }\n        }\n        if self.tiles.len() > MAX_TILE_TEXTURES {\n"
         "            use std::io::Write as _;\n"
-        "            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join(\"anicraft-diag.log\")) {\n"
+        "            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(\"/storage/emulated/0/Android/media/com.artcraft.anicraft/files/anicraft-diag.log\")) {\n"
         "                let _ = writeln!(f, \"ANTILES len={} max={}\", self.tiles.len(), MAX_TILE_TEXTURES);\n"
         "            }\n"
         "        }\n        None\n    }\n}\n\n/// One tile of the stage at device scale `z`.",
