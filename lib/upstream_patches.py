@@ -3652,19 +3652,34 @@ elif app == "anicraft":
     if fix(
         "crates/engine/src/render_service.rs",
         "            self.remove(victim);\n        }\n    }\n\n    fn accepts(&self, job: &FrameJob) -> bool {",
-        "            self.remove(victim);\n        }\n        if self.bytes > self.budget_bytes || self.native_bytes > self.native_budget_bytes {\n            eprintln!(\"ANICACHE over-budget bytes={} budget={} len={} native={} native_budget={}\", self.bytes, self.budget_bytes, self.map.len(), self.native_bytes, self.native_budget_bytes);\n        }\n    }\n\n    fn accepts(&self, job: &FrameJob) -> bool {",
+        "            self.remove(victim);\n        }\n        if self.bytes > self.budget_bytes || self.native_bytes > self.native_budget_bytes || self.tick % 256 == 0 {\n"
+        "            use std::io::Write as _;\n"
+        "            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join(\"anicraft-diag.log\")) {\n"
+        "                let _ = writeln!(f, \"ANICACHE tick={} bytes={} budget={} len={} native={} native_budget={}\", self.tick, self.bytes, self.budget_bytes, self.map.len(), self.native_bytes, self.native_budget_bytes);\n"
+        "            }\n"
+        "        }\n    }\n\n    fn accepts(&self, job: &FrameJob) -> bool {",
     ):
         fixed.append("crates/engine/src/render_service.rs (TEMP diagnostic: cache over-budget)")
     if fix(
         "crates/engine/src/render_service.rs",
         "            loop {\n                if q.shutdown {",
-        "            loop {\n                if q.urgent.len() + q.prefetch.len() > 64 {\n                    eprintln!(\"ANIQUEUE urgent={} prefetch={} busy={}\", q.urgent.len(), q.prefetch.len(), q.busy.len());\n                }\n                if q.shutdown {",
+        "            loop {\n                if q.urgent.len() + q.prefetch.len() > 64 {\n"
+        "                    use std::io::Write as _;\n"
+        "                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join(\"anicraft-diag.log\")) {\n"
+        "                        let _ = writeln!(f, \"ANIQUEUE urgent={} prefetch={} busy={}\", q.urgent.len(), q.prefetch.len(), q.busy.len());\n"
+        "                    }\n"
+        "                }\n                if q.shutdown {",
     ):
         fixed.append("crates/engine/src/render_service.rs (TEMP diagnostic: queue depth)")
     if fix(
         "src/stage.rs",
         "                None => break,\n            }\n        }\n        None\n    }\n}\n\n/// One tile of the stage at device scale `z`.",
-        "                None => break,\n            }\n        }\n        if self.tiles.len() > MAX_TILE_TEXTURES {\n            eprintln!(\"ANTILES len={} max={}\", self.tiles.len(), MAX_TILE_TEXTURES);\n        }\n        None\n    }\n}\n\n/// One tile of the stage at device scale `z`.",
+        "                None => break,\n            }\n        }\n        if self.tiles.len() > MAX_TILE_TEXTURES {\n"
+        "            use std::io::Write as _;\n"
+        "            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join(\"anicraft-diag.log\")) {\n"
+        "                let _ = writeln!(f, \"ANTILES len={} max={}\", self.tiles.len(), MAX_TILE_TEXTURES);\n"
+        "            }\n"
+        "        }\n        None\n    }\n}\n\n/// One tile of the stage at device scale `z`.",
     ):
         fixed.append("src/stage.rs (TEMP diagnostic: tile list over cap)")
     if fix(
