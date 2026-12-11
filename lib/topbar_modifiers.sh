@@ -845,36 +845,134 @@ elif app == "gridcraft":
             print(f"  Added Topbar Buttons settings under File > Options in {title}")
 
 elif app == "deckcraft":
-    # The ribbon stays exactly as upstream draws it (tabs overflow menu, scrolling body):
-    # the modifier keys live in the title bar's right group, inline in its layout, so they
-    # neither overlay nor narrow anything in the ribbon. Full labels when the window has
-    # room beside the Quick Access Toolbar and the Present group, compact icons otherwise.
-    title_bar_rs = ui_egui_src / "ribbon" / "title_bar.rs"
-    if title_bar_rs.is_file():
-        text = title_bar_rs.read_text(encoding="utf-8")
-        anchor = '            // The icon names the appearance, so the button rests flat in both, as the old title bar\'s did: no on plate.\n            switch_appearance ='
-        keys_line = (
-            '            // deckcraft_title_keys: modifier buttons in the title bar, before the\n'
-            '            // appearance/comments/Present group; inline, never over the ribbon.\n'
-            '            crate::topbar_modifiers::render_topbar_modifiers_for(ui, crate::topbar_modifiers::update_tight(ui.ctx(), "deckcraft-title", ui.ctx().content_rect().width(), 280.0, 260.0));\n'
-        )
-        if anchor in text and "deckcraft_title_keys" not in text:
-            text = text.replace(anchor, keys_line + anchor, 1)
-            title_bar_rs.write_text(text, encoding="utf-8")
-            print(f"  Integrated topbar modifiers into {title} title bar")
-        elif anchor in text:
-            print(f"  WARNING: {title} title bar anchor moved; modifier buttons not integrated")
-
-    # Phone widths never fit every ribbon group, so the upstream Scroll fit keeps the side
-    # groups hidden behind a swipe. Reduce folds each overflowing group into a visible
-    # dropdown button in the row instead (identical to Scroll when everything fits).
+    # The File/Home/... tab row is drawn by a custom scrollable row over the native strip
+    # (the GridCraft/WordCraft pattern): the tabs scroll sideways when they do not fit and
+    # the modifier buttons sit pinned at the row's end in their own slot, clear of the
+    # tabs. The ribbon body below is the strip's own and keeps the full width. Phone
+    # widths never fit every body group, so the upstream Scroll fit would keep the side
+    # groups hidden behind a swipe; Reduce folds each overflowing group into a visible
+    # dropdown button instead (identical to Scroll when everything fits).
     ribbon_rs = ui_egui_src / "ribbon.rs"
     if ribbon_rs.is_file():
         text = ribbon_rs.read_text(encoding="utf-8")
+        changed = False
+        if "let out = Ribbon::new(" in text:
+            text = text.replace("let out = Ribbon::new(", "let mut out = Ribbon::new(", 1)
+        elif "let output = Ribbon::new(" in text:
+            text = text.replace("let output = Ribbon::new(", "let mut output = Ribbon::new(", 1)
+        anchor = "    if collapsed != app.ui.ribbon_collapsed {"
+        insert = (
+            "    // ArtCraft: draw the touch tab row over the native strip: the tabs scroll sideways\n"
+            "    // and the modifier buttons sit pinned at its end, clear of the tabs.\n"
+            "    if !ui.is_sizing_pass() && let Some(strip) = output.tabs {\n"
+            "        let entries = tab_entries(app);\n"
+            "        let current = current_key(app);\n"
+            "        let (picked, collapse) = artcraft_tab_row(ui, &entries, current, strip);\n"
+            "        if let Some(key) = picked {\n"
+            "            output.picked = Some(key);\n"
+            "        }\n"
+            "        // A press on the shown tab folds the ribbon away, as the strip's own tabs do.\n"
+            "        if collapse {\n"
+            "            collapsed = !collapsed;\n"
+            "        }\n"
+            "    }\n"
+        )
+        helper_anchor = "\n/// Tab row and the ribbon card.\n"
+        helper = (
+            "\n/// ArtCraft: the touch tab row. The native strip's tabs are covered by a row of tab\n"
+            "/// names that scrolls sideways when they do not fit, with the keyboard-modifier\n"
+            "/// buttons pinned at its end in their own slot, clear of the tabs. The buttons show\n"
+            "/// their full labels when the row has room for them and square icons when it does not.\n"
+            "fn artcraft_tab_row(\n"
+            "    ui: &mut Ui,\n"
+            "    entries: &[TabEntry],\n"
+            "    current: TabKey,\n"
+            "    strip: egui::Rect,\n"
+            ") -> (Option<TabKey>, bool) {\n"
+            "    let cover = strip;\n"
+            "    ui.painter().rect_filled(cover, 0.0, ui.visuals().panel_fill);\n"
+            "    let font = egui::TextStyle::Button.resolve(ui.style());\n"
+            "    // One laid-out label per tab: its key, its shown text and its width.\n"
+            "    let labels: Vec<(TabKey, String, f32)> = entries\n"
+            "        .iter()\n"
+            "        .map(|entry| {\n"
+            "            let label = tl!(entry.label).to_string();\n"
+            "            let w = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font.clone(), egui::Color32::WHITE)).size().x + 2.0;\n"
+            "            (entry.key, label, w)\n"
+            "        })\n"
+            "        .collect();\n"
+            "    let spacing = 9.0;\n"
+            "    let content_w: f32 = labels.iter().map(|(_, _, w)| *w).sum::<f32>() + spacing * labels.len().saturating_sub(1) as f32;\n"
+            "    // The old strip's buttons showed their labels when the row had the room; a narrow row\n"
+            "    // (a phone in portrait) keeps the square icons so the tabs keep as much room as possible.\n"
+            "    let compact_w = crate::topbar_modifiers::modifier_bar_width_compact();\n"
+            "    let full_w = crate::topbar_modifiers::modifier_bar_width_full();\n"
+            "    let full = compact_w > 0.0 && strip.width() >= content_w + full_w + 10.0;\n"
+            "    let mod_w = if full { full_w } else { compact_w };\n"
+            "    let gap = if mod_w > 0.0 { 6.0 } else { 0.0 };\n"
+            "    let viewport = egui::Rect::from_min_max(\n"
+            "        egui::pos2(cover.left(), cover.top() + 1.0),\n"
+            "        egui::pos2((cover.right() - mod_w - gap).max(cover.left()), cover.bottom() - 3.0),\n"
+            "    );\n"
+            "    // One interaction over the row takes every press: a tap picks the tab under it, a drag\n"
+            "    // scrolls the row, even when it starts on a tab's label (the labels are painted text, not\n"
+            "    // widgets, so a swipe is never eaten by the label it started on).\n"
+            "    let response = ui.interact(viewport, ui.scope_id().with(\"artcraft_tab_row\"), egui::Sense::click_and_drag());\n"
+            "    let offset_id = ui.scope_id().with(\"artcraft_tab_scroll\");\n"
+            "    let max_offset = (content_w - viewport.width()).max(0.0);\n"
+            "    let mut offset = ui.ctx().data(|d| d.get_temp::<f32>(offset_id)).unwrap_or(0.0).clamp(0.0, max_offset);\n"
+            "    if response.dragged() {\n"
+            "        offset = (offset - response.drag_delta().x).clamp(0.0, max_offset);\n"
+            "    }\n"
+            "    let mut picked = None;\n"
+            "    let mut collapse = false;\n"
+            "    if response.clicked() && let Some(pos) = response.interact_pointer_pos() {\n"
+            "        let mut x = viewport.left() - offset;\n"
+            "        for (key, _, w) in &labels {\n"
+            "            let r = egui::Rect::from_min_size(egui::pos2(x, viewport.top()), egui::vec2(*w, viewport.height()));\n"
+            "            if r.contains(pos) {\n"
+            "                if *key == current {\n"
+            "                    collapse = true;\n"
+            "                } else {\n"
+            "                    picked = Some(*key);\n"
+            "                }\n"
+            "                break;\n"
+            "            }\n"
+            "            x += w + spacing;\n"
+            "        }\n"
+            "    }\n"
+            "    ui.ctx().data_mut(|d| d.insert_temp(offset_id, offset));\n"
+            "    let painter = ui.painter().with_clip_rect(viewport);\n"
+            "    let mut x = viewport.left() - offset;\n"
+            "    for (key, label, w) in &labels {\n"
+            "        let selected = *key == current;\n"
+            "        let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };\n"
+            "        painter.text(egui::pos2(x, viewport.center().y), egui::Align2::LEFT_CENTER, label, font.clone(), color);\n"
+            "        if selected {\n"
+            "            let accent = ui.visuals().selection.bg_fill;\n"
+            "            let y = cover.bottom() - 2.0;\n"
+            "            painter.line_segment([egui::pos2(x, y), egui::pos2(x + w, y)], egui::Stroke::new(2.0, accent));\n"
+            "        }\n"
+            "        x += w + spacing;\n"
+            "    }\n"
+            "    if mod_w > 0.0 {\n"
+            "        let pos = egui::pos2(cover.right() - mod_w - 4.0, cover.center().y - 13.0);\n"
+            "        crate::topbar_modifiers::render_topbar_modifiers_at_for(ui, pos, !full);\n"
+            "    }\n"
+            "    (picked, collapse)\n"
+            "}\n"
+        )
+        if anchor in text and "fn artcraft_tab_row(" not in text:
+            text = text.replace(anchor, insert + anchor, 1)
+            changed = True
+            if helper_anchor in text:
+                text = text.replace(helper_anchor, helper + helper_anchor, 1)
         if ".fit(RibbonFit::Scroll))" in text:
             text = text.replace(".fit(RibbonFit::Scroll))", ".fit(RibbonFit::Reduce))", 1)
+            changed = True
+        if changed:
             ribbon_rs.write_text(text, encoding="utf-8")
-            print(f"  Set {title} ribbon fit to Reduce (fold groups instead of hiding them behind a swipe)")
+            print(f"  Added the scrollable ArtCraft tab row with pinned modifier buttons to {title}")
 
     # Settings UI in the modern Preferences dialog (RowSpec/custom_row), with older fallbacks below.
     prefs_rs = ui_egui_src / "dialogs" / "preferences.rs"
