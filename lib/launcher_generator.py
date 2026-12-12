@@ -181,6 +181,13 @@ filmcraft_new_ctx = app == "filmcraft" and bool(re.search(r"pub\s+fn\s+new\s*\(\
 deckcraft_platform_new = app == "deckcraft" and bool(
     re.search(r"pub\s+fn\s+new\s*\(\s*ctx\s*:\s*&egui::Context\s*,\s*platform\s*:\s*Platform\s*\)", ui_text)
 )
+# `egui::Event::SystemTheme` exists in newer storytold/egui fork revs (e.g. b9770908, pinned by
+# DeckCraft/CadCraft) but not in the older 6d518fc7 rev pinned by LightCraft/DesignCraft, which
+# carries the theme only via `RawInput::system_theme`. Emitting the event line against 6d518fc7
+# fails with E0599, so gate it on the pinned rev.
+egui_has_system_theme_event = (
+    "6d518fc799681571963842f95b55a6b68431b15a" not in root_manifest.read_text(errors="replace")
+)
 has_craft_framework = (
     app in ("cadcraft", "deckcraft", "gridcraft")
     and bool(re.search(r"\bpub\s+mod\s+framework\b", ui_root))
@@ -4753,12 +4760,17 @@ icon = "@mipmap/ic_launcher"
     # not the light fallback. WordCraft's `before_input` below already does this.
     system_theme_field = "\n    system_theme: Option<egui::Theme>,"
     system_theme_init = ", system_theme: None"
+    system_theme_event_line = (
+        "            raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));\n"
+        if egui_has_system_theme_event
+        else ""
+    )
     if not (wordcraft_settings and not wordcraft_islahi_recipe):
         inner_hook = (
             "if raw.system_theme.is_some() && raw.system_theme != self.system_theme {\n"
             "            self.system_theme = raw.system_theme;\n"
-            "            raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));\n"
-            "        }\n"
+            + system_theme_event_line
+            + "        }\n"
             "        " + inner_hook
         )
     else:
@@ -4808,6 +4820,10 @@ icon = "@mipmap/ic_launcher"
         }
     }
 '''
+        if not egui_has_system_theme_event:
+            frame_input_methods = frame_input_methods.replace(
+                "            raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));\n", ""
+            )
 
     # The Android back button asks the app before it leaves, so an app with unsaved work opens
     # its own "quit without saving?" prompt instead of the app disappearing. The check is the
