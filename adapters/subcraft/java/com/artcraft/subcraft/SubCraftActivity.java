@@ -90,6 +90,8 @@ public final class SubCraftActivity extends NativeActivity {
     private static final int REQ_FOLDER = 0x5046;
     private static final int REQ_PERMISSIONS = 0x5045;
     private static final String PREFS = "com.artcraft.subcraft_saf_uri_map";
+    /** Marks a {@code uri:} entry whose document the Save picker created (key: this prefix + staged path). */
+    private static final String SAVE_TARGET_KEY = "save:";
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
     private final Map<Integer, Long> requestIds = new HashMap<>();
     private final Map<Long, String> suggestedNames = new HashMap<>();
@@ -1201,7 +1203,7 @@ public final class SubCraftActivity extends NativeActivity {
                 if (name == null || name.trim().isEmpty()) name = suggestedNames.getOrDefault(id, "untitled");
                 name = keepSuggestedExtension(name, suggestedNames.get(id));
                 File stage = newStageFile(name, uri);
-                rememberUri(stage, uri);
+                rememberUri(stage, uri, true);
                 enqueueSave(id, stage.getAbsolutePath());
             } catch (Exception e) {
                 enqueueError(id, kind, e.toString());
@@ -1344,32 +1346,60 @@ public final class SubCraftActivity extends NativeActivity {
         return parent == null ? stem : new File(parent, stem).getAbsolutePath();
     }
 
+    /**
+     * The SAF document a write to an unmapped staged {@code path} belongs to, or {@code null}.
+     * Only a document the Save picker created in the same folder qualifies (a Save target, see
+     * {@link #rememberUri(File, Uri, boolean)}): first one whose whole name the write extends
+     * ("Book" written as "Book.xlsx"), else the one Save target sharing its stem when the app replaced the
+     * extension (several such targets leave it unresolved). Nothing is resolved while a document that
+     * was opened shares the name in that folder: an opened document is only ever written back
+     * from its own exact path, and a file of another type beside it (PhotoCraft's RAW Develop
+     * writes {@code photo.xmp} beside an opened {@code photo.CR2}) is pushed neither into it nor
+     * into an older save of the same name. A skipped write is logged.
+     */
     private String uriForSibling(String path) {
-        String stem = stagedStem(path);
         File target = new File(path);
         File targetParent = target.getParentFile();
         String targetName = target.getName();
-        String fallback = null;
+        String stem = stagedStem(path);
+        String extended = null;
+        int extendedLength = -1;
+        String replaced = null;
+        int replacedCount = 0;
+        String opened = null;
         try {
-            for (Map.Entry<String, ?> entry : getSharedPreferences(PREFS, MODE_PRIVATE).getAll().entrySet()) {
+            Map<String, ?> all = getSharedPreferences(PREFS, MODE_PRIVATE).getAll();
+            for (Map.Entry<String, ?> entry : all.entrySet()) {
                 if (!entry.getKey().startsWith("uri:") || !(entry.getValue() instanceof String uriText)) continue;
                 String staged = entry.getKey().substring("uri:".length());
-                if (staged.equals(stem)) return uriText;
-                if (fallback == null && stagedStem(staged).equals(stem)) {
-                    fallback = uriText;
-                    continue;
-                }
                 File stagedFile = new File(staged);
                 File stagedParent = stagedFile.getParentFile();
-                boolean sameParent = targetParent == null ? stagedParent == null : targetParent.equals(stagedParent);
-                if (fallback == null && sameParent && targetName.startsWith(stagedFile.getName() + ".")) {
-                    fallback = uriText;
+                if (targetParent == null ? stagedParent != null : !targetParent.equals(stagedParent)) continue;
+                boolean extendsName = targetName.startsWith(stagedFile.getName() + ".");
+                if (!extendsName && !stagedStem(staged).equals(stem)) continue;
+                if (!all.containsKey(SAVE_TARGET_KEY + staged)) {
+                    opened = staged;
+                } else if (extendsName) {
+                    if (stagedFile.getName().length() > extendedLength) {
+                        extended = uriText;
+                        extendedLength = stagedFile.getName().length();
+                    }
+                } else {
+                    replaced = uriText;
+                    replacedCount++;
                 }
             }
         } catch (Exception e) {
             Log.w(TAG, "Could not look up a staged document", e);
         }
-        return fallback;
+        if (extended != null && opened == null) return extended;
+        if (opened != null) {
+            Log.w(TAG, "Not writing " + path + " into a document: " + opened + " beside it was opened, not saved there");
+            return null;
+        }
+        if (replacedCount == 1) return replaced;
+        if (replacedCount > 1) Log.w(TAG, "Not writing " + path + " into a document: several saved documents share its name");
+        return null;
     }
 
     private static String keepSuggestedExtension(String name, String suggested) {
@@ -1443,12 +1473,25 @@ public final class SubCraftActivity extends NativeActivity {
         }
     }
 
+    /** Remember the document a staged copy was opened from (see {@link #rememberUri(File, Uri, boolean)}). */
     private void rememberUri(File path, Uri uri) {
+        rememberUri(path, uri, false);
+    }
+
+    /**
+     * Map a staged path to its SAF document. {@code saveTarget} marks the document the Save picker
+     * created, the only kind {@link #uriForSibling} may resolve a sibling write to; mapping a path
+     * as opened clears the mark it may have kept from an earlier save.
+     */
+    private void rememberUri(File path, Uri uri, boolean saveTarget) {
         if (uri == null || !"content".equalsIgnoreCase(uri.getScheme())) {
             Log.w(TAG, "Refusing to remember non-content URI for path: " + path + ", uri: " + uri);
             return;
         }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString()).commit();
+        SharedPreferences.Editor edit = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString());
+        if (saveTarget) edit.putBoolean(SAVE_TARGET_KEY + path.getAbsolutePath(), true);
+        else edit.remove(SAVE_TARGET_KEY + path.getAbsolutePath());
+        edit.commit();
     }
 
     private void copyUriToFile(Uri uri, File destination) throws Exception {
