@@ -188,6 +188,19 @@ deckcraft_platform_new = app == "deckcraft" and bool(
 egui_has_system_theme_event = (
     "6d518fc799681571963842f95b55a6b68431b15a" not in root_manifest.read_text(errors="replace")
 )
+# CadCraft's upstream `main` Backend trait gained a required `agent_folders` method (answered via
+# `cadcraft_mcp::live::folders_reply`); stable v0.21.0 has neither the method nor the `live` module.
+# The cadcraft suites snippet below implements it unconditionally, which fails stable builds with
+# E0407/E0433, so only emit it where the checked-out cadcraft-mcp actually declares both.
+_cadcraft_mcp_backend = src / "crates" / "mcp" / "src" / "backend.rs"
+_cadcraft_mcp_lib = src / "crates" / "mcp" / "src" / "lib.rs"
+cadcraft_agent_folders = (
+    app == "cadcraft"
+    and _cadcraft_mcp_backend.is_file()
+    and _cadcraft_mcp_lib.is_file()
+    and "fn agent_folders" in _cadcraft_mcp_backend.read_text(errors="replace")
+    and "pub mod live" in _cadcraft_mcp_lib.read_text(errors="replace")
+)
 has_craft_framework = (
     app in ("cadcraft", "deckcraft", "gridcraft")
     and bool(re.search(r"\bpub\s+mod\s+framework\b", ui_root))
@@ -6831,6 +6844,13 @@ let make: MakeServer = Arc::new(move || {
         mcp_code = mcp_code.replace(default_make, suites[app].strip())
     if deckcraft_platform_new:
         mcp_code = mcp_code.replace("deckcraft_ui_egui::ControlRequest::new", "craft::automation::control::ControlRequest::new")
+    if app == "cadcraft" and not cadcraft_agent_folders:
+        mcp_code = mcp_code.replace(
+            "    fn agent_folders(&mut self) -> Result<serde_json::Value, String> {\n"
+            "        Ok(cadcraft_mcp::live::folders_reply(&Default::default(), false))\n"
+            "    }\n",
+            "",
+        )
     (staging_dir / "src" / "mcp_http.rs").write_text(mcp_code)
     # The custom IME bridge is removed to allow egui native IME. Do not copy ime_bridge.rs
 
