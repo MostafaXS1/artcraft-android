@@ -117,14 +117,12 @@ vendor_dependencies() {
         python3 "$ROOT/lib/cargo_patches.py" patch-egui-wgpu-surface "$wgpu_target"
     elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" ]]; then
         echo "Skipping builder egui-wgpu copy for $APP (handled by prepare.sh)"
-    elif [[ "$APP" == "cadcraft" ]]; then
-        # CadCraft's eframe (storytold/egui fork) expects the fork's newer Painter API
-        # (has_surface, Option-returning paint); use the fork crate at that rev.
-        rm -rf "$src_dir/vendor/egui-wgpu"
-        cp -a "$ROOT/vendor/egui-wgpu-0.37fork" "$src_dir/vendor/egui-wgpu"
     elif [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
         rm -rf "$src_dir/vendor/egui-wgpu"
         cp -a "$ROOT/vendor/egui-wgpu-0.36" "$src_dir/vendor/egui-wgpu"
+    # CadCraft deliberately falls through to the standard copy: its pinned eframe
+    # (storytold/egui b9770908) expects `paint_and_update_textures` to return `f32`,
+    # not the 0.37fork crate's `Option<f32>` (which broke eframe with E0308).
     else
         rm -rf "$src_dir/vendor/egui-wgpu"
         cp -a "$ROOT/vendor/egui-wgpu" "$src_dir/vendor/egui-wgpu"
