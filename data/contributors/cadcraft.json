@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "repo": "storytold/cadcraft",
-  "branch": "release",
-  "head": "aed41565a843ab6fe80c670c8a36ec4d1748e108",
-  "head_date": "2026-12-11T05:42:43Z",
-  "commits": 3985,
+  "branch": "main",
+  "head": "47d9d01f98f5899a59e757d0621e01e032b28f7e",
+  "head_date": "2026-12-12T00:16:14Z",
+  "commits": 3990,
   "unattributed_commits": 22,
   "contributors": [
     {
@@ -102,14 +102,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 123,
-      "commits": 182,
-      "lines_added": 23454,
-      "lines_deleted": 15552,
+      "prs": 127,
+      "commits": 186,
+      "lines_added": 23586,
+      "lines_deleted": 15661,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T16:58:26Z",
-      "last_commit": "2026-12-06T14:18:25Z"
+      "last_commit": "2026-12-12T00:16:14Z"
     },
     {
       "login": "mbolling",
@@ -2205,6 +2205,19 @@
       "last_commit": "2026-12-04T09:51:43Z"
     },
     {
+      "login": "jasiek",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 25,
+      "lines_deleted": 3,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-11T17:21:06Z",
+      "last_commit": "2026-12-11T17:21:06Z"
+    },
+    {
       "login": "JeremyYao",
       "people_entry": false,
       "github_name": null,
@@ -2333,19 +2346,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-30T02:40:20Z",
       "last_commit": "2026-11-30T02:40:20Z"
-    },
-    {
-      "login": "mocenigo",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 0,
-      "commits": 1,
-      "lines_added": 655,
-      "lines_deleted": 151,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-10T18:20:25Z",
-      "last_commit": "2026-11-10T18:20:25Z"
     },
     {
       "login": "mrepzzz",
