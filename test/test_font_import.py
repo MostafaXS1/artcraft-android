@@ -3,7 +3,7 @@
 
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import tempfile
 import unittest
 from pathlib import Path
@@ -248,10 +248,9 @@ CASES = [
 
 def run(src: Path, app: str, title: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["bash", str(SCRIPT), str(src), app, title],
+        [shutil.which("bash"), str(SCRIPT), str(src), app, title],
         capture_output=True,
-        text=True,
-    )
+        text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
 
 
 class TestFontImport(unittest.TestCase):

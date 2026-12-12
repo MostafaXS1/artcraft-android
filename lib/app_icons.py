@@ -131,7 +131,7 @@ def _raster(source: Path):
         magick = _magick()
         if not rsvg and not magick:
             raise SystemExit(f"Rasterising {source.name} needs rsvg-convert or ImageMagick.")
-        import subprocess
+        import subprocess  # nosec B404 - runs shutil.which-resolved rsvg-convert/ImageMagick with shell=False
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,8 +139,7 @@ def _raster(source: Path):
             if rsvg:
                 subprocess.run(
                     [rsvg, "-w", str(WORK_PX), "-h", str(WORK_PX), "-f", "png", "-o", str(out), str(source)],
-                    check=True,
-                )
+                    check=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             else:
                 subprocess.run(
                     # `-background none` first, or ImageMagick flattens the SVG onto an opaque
@@ -149,8 +148,7 @@ def _raster(source: Path):
                     # white — which both makes the brand-colour sampling below read white and
                     # leaves white wedges behind the launcher's mask.
                     [magick, "-background", "none", str(source), "-resize", f"{WORK_PX}x{WORK_PX}", str(out)],
-                    check=True,
-                )
+                    check=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             work = Image.open(out).convert("RGBA")
             work.load()
     else:

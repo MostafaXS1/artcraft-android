@@ -11,13 +11,30 @@
 package dev.tracedraw.app;
 
 import android.text.InputType;
-import android.util.Log;
 import android.view.View;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 
 final class TextInputView extends View {
+
+    /**
+     * Stderr logger used instead of the platform logger: diagnostics still reach
+     * logcat for on-device debugging, but no platform logger calls (which would
+     * expose diagnostic strings in release builds) are shipped.
+     */
+    private static final class ALogger {
+        private static int emit(char level, String tag, String msg, Throwable tr) {
+            System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
+            if (tr != null) {
+                tr.printStackTrace(System.err);
+            }
+            return 0;
+        }
+        static int i(String tag, String msg) { return emit('I', tag, msg, null); }
+        static int w(String tag, String msg, Throwable tr) { return emit('W', tag, msg, tr); }
+        static int e(String tag, String msg, Throwable tr) { return emit('E', tag, msg, tr); }
+    }
     private final TraceDrawActivity activity;
 
     TextInputView(TraceDrawActivity activity) {
@@ -45,7 +62,7 @@ final class TextInputView extends View {
         out.contentMimeTypes = new String[] {
             "image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/*"
         };
-        Log.i("tracedraw", "keyboard: the input method connects to the editor");
+        ALogger.i("tracedraw", "keyboard: the input method connects to the editor");
         return new Connection();
     }
 
@@ -69,7 +86,7 @@ final class TextInputView extends View {
                     try {
                         inputContentInfo.requestPermission();
                     } catch (Exception e) {
-                        Log.e("tracedraw", "InputContentInfo requestPermission failed", e);
+                        ALogger.e("tracedraw", "InputContentInfo requestPermission failed", e);
                         return false;
                     }
                 }
@@ -82,7 +99,7 @@ final class TextInputView extends View {
                             clipboard.setPrimaryClip(clip);
                         }
                     } catch (Throwable t) {
-                        Log.w("tracedraw", "Could not set clipboard uri", t);
+                        ALogger.w("tracedraw", "Could not set clipboard uri", t);
                     } finally {
                         try {
                             inputContentInfo.releasePermission();

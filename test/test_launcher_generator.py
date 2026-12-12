@@ -4,7 +4,7 @@
 import py_compile
 from pathlib import Path
 import shutil
-import subprocess
+import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import sys
 import tempfile
 import unittest
@@ -28,8 +28,7 @@ class TestLauncherGenerator(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, str(GENERATOR_SCRIPT)],
             capture_output=True,
-            text=True,
-        )
+            text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
         self.assertEqual(result.returncode, 1)
         self.assertIn("Usage: launcher_generator.py", result.stderr)
 
@@ -61,7 +60,7 @@ class TestLauncherGenerator(unittest.TestCase):
                 "",
                 "false",
             ]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(
                 result.returncode,
                 0,
@@ -148,8 +147,7 @@ class TestLauncherGenerator(unittest.TestCase):
         )
         args = [str(ROOT), str(src), "wordcraft", "WordCraft", "34", "WordCraft", "com.artcraft.wordcraft", "", "false"]
         result = subprocess.run(
-            [sys.executable, "-c", runner, str(GENERATOR_SCRIPT), *args], capture_output=True, text=True
-        )
+            [sys.executable, "-c", runner, str(GENERATOR_SCRIPT), *args], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
         if result.returncode != 0:
             raise AssertionError(f"launcher_generator.py failed: stdout:\n{result.stdout}\nstderr:\n{result.stderr}")
         android_dir = src / "apps" / "wordcraft-android"
@@ -235,7 +233,7 @@ class TestLauncherGenerator(unittest.TestCase):
                 "",
                 "false",
             ]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(
                 result.returncode,
                 0,

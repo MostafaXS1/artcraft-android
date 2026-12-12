@@ -1,5 +1,5 @@
 import unittest
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 - parses only this test's own generated manifest fixture
 
 from lib.android_project import manifest_xml
 

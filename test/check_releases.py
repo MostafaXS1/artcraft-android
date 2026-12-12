@@ -18,13 +18,14 @@ import concurrent.futures
 import json
 import os
 import re
-import subprocess
+import shutil
+import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import sys
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 BUILD_COMMON = ROOT_DIR / "lib" / "build-common.sh"
@@ -163,9 +164,9 @@ def fetch_gh_latest_release(origin: str, timeout: float = 8.0) -> Optional[str]:
 
 def fetch_raw_git_tags(repo: str) -> List[str]:
     """Fetch raw tags sorted descending by refname using git ls-remote."""
-    cmd = ["git", "ls-remote", "--tags", "--sort=-v:refname", repo]
+    cmd = [shutil.which("git"), "ls-remote", "--tags", "--sort=-v:refname", repo]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=12, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
         if proc.returncode != 0:
             return []
         tags = []
@@ -212,17 +213,15 @@ def inspect_local_source(app: str) -> Tuple[Optional[str], Optional[str]]:
     if not (app_src / ".git").is_dir():
         return None, None
     tag_proc = subprocess.run(
-        ["git", "-C", str(app_src), "describe", "--tags", "--exact-match"],
+        [shutil.which("git"), "-C", str(app_src), "describe", "--tags", "--exact-match"],
         capture_output=True,
-        text=True,
-    )
+        text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
     tag = tag_proc.stdout.strip() if tag_proc.returncode == 0 else None
 
     commit_proc = subprocess.run(
-        ["git", "-C", str(app_src), "rev-parse", "--short", "HEAD"],
+        [shutil.which("git"), "-C", str(app_src), "rev-parse", "--short", "HEAD"],
         capture_output=True,
-        text=True,
-    )
+        text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
     commit = commit_proc.stdout.strip() if commit_proc.returncode == 0 else None
     return tag, commit
 

@@ -4,7 +4,8 @@
 import os
 from pathlib import Path
 import py_compile
-import subprocess
+import shutil
+import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import sys
 import tempfile
 import unittest
@@ -27,8 +28,7 @@ class TestUpstreamPatches(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, str(PATCHES_SCRIPT)],
             capture_output=True,
-            text=True,
-        )
+            text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
         self.assertEqual(result.returncode, 1)
         self.assertIn("Usage: upstream_patches.py", result.stderr)
 
@@ -42,7 +42,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 "wordcraft",
                 "WordCraft",
             ]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0)
             self.assertEqual(result.stdout.strip(), "")
 
@@ -66,7 +66,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 "WordCraft",
             ]
             # 1. First run should apply the patch
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0)
             self.assertIn("Repaired upstream compile errors still present in WordCraft", result.stdout)
             self.assertIn("swap_fields pattern", result.stdout)
@@ -75,7 +75,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn("let WindowUi { $($(#[$attr])* $field: _),*, .. } = &*$w;", patched_content)
 
             # 2. Second run should be a silent no-op (idempotent)
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
             self.assertEqual(target_file.read_text(), patched_content)
@@ -94,7 +94,7 @@ class TestUpstreamPatches(unittest.TestCase):
                     f"{indent}Some(b) if b.save_as_helps() => {{\n"
                 )
                 cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "wordcraft", "WordCraft"]
-                result = subprocess.run(cmd, capture_output=True, text=True)
+                result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
                 self.assertEqual(result.returncode, 0)
                 self.assertIn("AutoSave toggle saves opened file in place", result.stdout)
                 patched = target_file.read_text()
@@ -102,7 +102,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 self.assertIn('app.run("file.save", json!({}))', patched)
 
                 # Idempotent on second run
-                result2 = subprocess.run(cmd, capture_output=True, text=True)
+                result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
                 self.assertEqual(result2.returncode, 0)
                 self.assertEqual(result2.stdout.strip(), "")
                 self.assertEqual(target_file.read_text(), patched)
@@ -138,7 +138,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 "DiagramCraft",
             ]
             # 1. First run applies patch
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0)
             self.assertIn("Repaired upstream compile errors still present in DiagramCraft", result.stdout)
             self.assertIn("system_dict_dirs android fallback", result.stdout)
@@ -147,7 +147,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn('#[cfg(target_os = "android")]\n    {\n        Vec::new()\n    }', patched_content)
 
             # 2. Second run is a silent no-op
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
             self.assertEqual(target_file.read_text(), patched_content)
@@ -172,7 +172,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 "filmcraft",
                 "FilmCraft",
             ]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
             patched_content = target_cargo.read_text()
             self.assertIn('rayon = { workspace = true }', patched_content)
@@ -263,7 +263,7 @@ class TestUpstreamPatches(unittest.TestCase):
             )
 
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "photocraft", "PhotoCraft"]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
             mem_patched = mem_system.read_text()
             self.assertNotIn('#[cfg(target_os = "linux")]', mem_patched)
@@ -277,7 +277,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn("pub fn flush_persistence(&mut self)", app_rs.read_text())
 
             # Idempotent on re-run
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
 
@@ -296,7 +296,7 @@ class TestUpstreamPatches(unittest.TestCase):
             )
 
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "vectorcraft", "VectorCraft"]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
             self.assertIn("keep modal popups above modal dialog", result.stdout)
             patched = modal_rs.read_text()
@@ -304,7 +304,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn("ctx.set_sublayer(dialog_layer, popup_layer);", patched)
 
             # Idempotent on re-run
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
 
@@ -352,8 +352,8 @@ class TestUpstreamPatches(unittest.TestCase):
                 "                } else {\n"
             )
 
-            cmd = ["bash", str(SCROLLING_SCRIPT), str(tmp_src), "vectorcraft", "VectorCraft"]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            cmd = [shutil.which("bash"), str(SCROLLING_SCRIPT), str(tmp_src), "vectorcraft", "VectorCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
             self.assertIn("touch rotation and zoom pivot", result.stdout)
             self.assertIn("touch rotation recognition", result.stdout)
@@ -369,7 +369,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn("*source == egui::MouseWheelSource::Trackpad || cfg!(target_os = \"android\")", patched_view)
 
             # Idempotent on re-run
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
     def test_materialcraft_two_finger_pan_scrolling_patch(self):
@@ -399,8 +399,8 @@ class TestUpstreamPatches(unittest.TestCase):
                 "    }\n"
             )
 
-            cmd = ["bash", str(SCROLLING_SCRIPT), str(tmp_src), "materialcraft", "MaterialCraft"]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            cmd = [shutil.which("bash"), str(SCROLLING_SCRIPT), str(tmp_src), "materialcraft", "MaterialCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
             self.assertIn("two-finger pan and touch zoom pivot", result.stdout)
             patched = cam_rs.read_text()
@@ -408,7 +408,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn("self.pan -= pan_delta / self.zoom;", patched)
 
             # Idempotent on re-run
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
 
@@ -441,15 +441,15 @@ class TestUpstreamPatches(unittest.TestCase):
                 "}\n"
             )
 
-            cmd = ["bash", str(SCROLLING_SCRIPT), str(tmp_src), "materialcraft", "MaterialCraft"]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            cmd = [shutil.which("bash"), str(SCROLLING_SCRIPT), str(tmp_src), "materialcraft", "MaterialCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
             self.assertIn("two-finger pan and touch zoom pivot, v1", result.stdout)
             self.assertIn("cancel drag on multi-touch/PointerGone", result.stdout)
             self.assertIn("self.pan -= pan_delta / self.zoom;", cam_rs.read_text())
             self.assertIn("egui::Event::PointerGone", gesture_rs.read_text())
 
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
 
@@ -463,14 +463,14 @@ class TestUpstreamPatches(unittest.TestCase):
             )
 
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "wordcraft", "WordCraft"]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0)
             self.assertIn("system and user font directories", result.stdout)
             patched = names_rs.read_text()
             self.assertIn("/system/fonts", patched)
             self.assertIn('std::env::var_os("CRAFT_FONT_STORE")', patched)
 
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
 
@@ -493,13 +493,13 @@ class TestUpstreamPatches(unittest.TestCase):
             )
 
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "figcraft", "FigCraft"]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
             self.assertIn("Android font_dirs/font_store_dir", result.stdout)
             patched = fontdb_rs.read_text()
             self.assertIn("env.os = craft_font_catalog::Os::Unix;", patched)
 
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
 
@@ -557,7 +557,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 target.write_text(sample)
                 ui_root = tmp_src / ("apps/tracedraw/src" if app == "tracedraw" else "crates/ui-egui/src")
                 (ui_root / "lib.rs").write_text("")
-                res = subprocess.run(["bash", str(script), str(tmp_src), app, title], capture_output=True, text=True)
+                res = subprocess.run([shutil.which("bash"), str(script), str(tmp_src), app, title], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
                 self.assertEqual(res.returncode, 0, res.stderr)
                 self.assertIn("topbar_modifiers::settings_ui", target.read_text())
                 self.assertTrue((ui_root / "topbar_symbols1.ttf").is_file())
@@ -590,7 +590,7 @@ class TestUpstreamPatches(unittest.TestCase):
             )
 
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "figcraft", "FigCraft"]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
             self.assertIn("touch drop onto pages", result.stdout)
             self.assertIn("touch drop in layer hierarchy", result.stdout)
@@ -598,7 +598,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(patched.count("i.pointer.interact_pos()"), 2)
 
             # Idempotent on re-run
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
 
@@ -617,12 +617,12 @@ class TestUpstreamPatches(unittest.TestCase):
             )
 
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "transit", "Transit"]
-            res = subprocess.run(cmd, capture_output=True, text=True)
+            res = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn('target_os = "android"', rt_toml.read_text())
             self.assertIn("value: c.value as i8", note_rs.read_text())
 
-            res2 = subprocess.run(cmd, capture_output=True, text=True)
+            res2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res2.returncode, 0)
             self.assertEqual(res2.stdout.strip(), "")
 
@@ -682,7 +682,7 @@ class TestUpstreamPatches(unittest.TestCase):
             )
 
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "prowave", "ProWave"]
-            res = subprocess.run(cmd, capture_output=True, text=True)
+            res = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("crates/prowave-app/src/main.rs", res.stdout)
             self.assertIn("crates/prowave-app/src/menus.rs", res.stdout)
@@ -698,7 +698,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn("        } else if i == 0 && v.tool == TrackTool::Solo {\n", tracks_rs.read_text())
             self.assertIn("            if v.tool == TrackTool::Marquee {\n                continue;\n            }\n", tracks_rs.read_text())
 
-            res2 = subprocess.run(cmd, capture_output=True, text=True)
+            res2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res2.returncode, 0)
             self.assertEqual(res2.stdout.strip(), "")
 
@@ -715,7 +715,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 '    Ok(r)\n'
                 '}\n'
             )
-            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "photocraft", "PhotoCraft"], capture_output=True, text=True)
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "photocraft", "PhotoCraft"], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("app.services.write.as_mut()", export_dlg.read_text())
 
@@ -727,7 +727,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 "            ui.set_width(WIDTH);\n"
                 "            for n in [75u16, 100, 125, 150, 175, 200, 250, 300] {\n"
             )
-            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "cadcraft", "CADCraft"], capture_output=True, text=True)
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "cadcraft", "CADCraft"], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             txt = opt_dlg.read_text()
             self.assertIn("clamp(260.0, WIDTH)", txt)
@@ -750,7 +750,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 '    });\n'
                 '}\n'
             )
-            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "gridcraft", "GridCraft"], capture_output=True, text=True)
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "gridcraft", "GridCraft"], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn('view.interfaceScale', gc_opt.read_text())
 
@@ -761,7 +761,7 @@ class TestUpstreamPatches(unittest.TestCase):
             dc_fontdb = tmp_src / "crates" / "fonts" / "src" / "fontdb.rs"
             dc_fontdb.parent.mkdir(parents=True, exist_ok=True)
             dc_fontdb.write_text('        dirs.extend(["/run/host/fonts", "/run/host/local-fonts", "/run/host/user-fonts"].map(Into::into));\n')
-            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "deckcraft", "DeckCraft"], capture_output=True, text=True)
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "deckcraft", "DeckCraft"], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("/system/fonts", dc_fontdb.read_text())
             self.assertIn("/storage/emulated/0/Fonts", dc_fontdb.read_text())
@@ -787,7 +787,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 '        *apply = Some(Apply::Preset(preset));\n'
                 '    }\n'
             )
-            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"], capture_output=True, text=True)
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             fx_txt = fx.read_text()
             self.assertIn("if selected {\n            *apply = Some(Apply::Effect(e.id.to_string()));", fx_txt)
@@ -809,7 +809,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 '    // Linux and the BSDs (#3535): WordCraft\'s own browser when the system dialog doesn\'t appear.\n'
                 '    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]\n'
             )
-            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "wordcraft", "WordCraft"], capture_output=True, text=True)
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "wordcraft", "WordCraft"], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("if ui.available_width() < 520.0 { 12 } else { 40 }", bs.read_text())
             pp_txt = pp.read_text()
@@ -853,7 +853,7 @@ class TestUpstreamPatches(unittest.TestCase):
             )
 
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "photocraft", "PhotoCraft"]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
             self.assertIn("crates/engine/src/memory.rs (Android physical_memory)", result.stdout)
             self.assertIn("crates/ui-egui/src/canvas/gpu_canvas.rs (catch_unwind compositor init)", result.stdout)
@@ -870,7 +870,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn('photocraft_gpu::Unsupported("building the GPU compositor panicked".into())', gpu_patched)
 
             # Idempotent on re-run
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
 
@@ -905,7 +905,7 @@ class TestUpstreamPatches(unittest.TestCase):
             models.write_text(models_text)
             engine_toml.write_text(toml_text)
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"]
-            res = subprocess.run(cmd, capture_output=True, text=True)
+            res = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             return cmd, models, engine_toml, res.stdout
 
@@ -936,7 +936,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(android_ureq(toml)["features"], ["rustls-no-provider", "_ring", "gzip", "platform-verifier"])
 
             # Idempotent on re-run.
-            res2 = subprocess.run(cmd, capture_output=True, text=True)
+            res2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res2.returncode, 0, res2.stderr)
             self.assertEqual(res2.stdout.strip(), "")
             self.assertEqual(models.read_text(), txt)
@@ -974,7 +974,7 @@ class TestUpstreamPatches(unittest.TestCase):
             changed = curl_block.replace('"--retry", "2"', '"--retry", "3"')
             models.write_text(changed)
             engine_toml.write_text(engine_toml_text)
-            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"], capture_output=True, text=True)
+            res = subprocess.run([sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("skipped the Android no-curl download patch", res.stdout)
             self.assertEqual(models.read_text(), changed)
@@ -1041,7 +1041,7 @@ class TestUpstreamPatches(unittest.TestCase):
             library.write_text(library_text)
             engine_toml.write_text(engine_toml_text)
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"]
-            res = subprocess.run(cmd, capture_output=True, text=True)
+            res = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("download plug-ins without curl on Android", res.stdout)
             txt = library.read_text()
@@ -1059,7 +1059,7 @@ class TestUpstreamPatches(unittest.TestCase):
             # The Android ureq dependency table is added even when models.rs is absent.
             self.assertIn("[target.'cfg(target_os = \"android\")'.dependencies.ureq]", engine_toml.read_text())
             # Idempotent on re-run.
-            res2 = subprocess.run(cmd, capture_output=True, text=True)
+            res2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res2.returncode, 0, res2.stderr)
             self.assertEqual(res2.stdout.strip(), "")
             self.assertEqual(library.read_text(), txt)

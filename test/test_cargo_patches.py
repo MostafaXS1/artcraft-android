@@ -4,7 +4,7 @@
 import os
 from pathlib import Path
 import py_compile
-import subprocess
+import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import sys
 import tempfile
 import tomllib
@@ -27,8 +27,7 @@ class TestCargoPatches(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, str(PATCHES_SCRIPT)],
             capture_output=True,
-            text=True,
-        )
+            text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
         self.assertEqual(result.returncode, 1)
         self.assertIn("Usage: cargo_patches.py", result.stderr)
 
@@ -46,7 +45,7 @@ class TestCargoPatches(unittest.TestCase):
                 "rfd",
                 "vendor/rfd",
             ]
-            res = subprocess.run(cmd, capture_output=True, text=True)
+            res = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
 
             doc = tomllib.loads(cargo_toml.read_text())
@@ -64,11 +63,11 @@ class TestCargoPatches(unittest.TestCase):
                 "vendor/egui-winit",
                 "https://github.com/storytold/egui.git",
             ]
-            res2 = subprocess.run(cmd2, capture_output=True, text=True)
+            res2 = subprocess.run(cmd2, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res2.returncode, 0, res2.stderr)
 
             # 3. Idempotency check: run again, verify valid TOML and no duplicate entries
-            res3 = subprocess.run(cmd2, capture_output=True, text=True)
+            res3 = subprocess.run(cmd2, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res3.returncode, 0, res3.stderr)
             doc2 = tomllib.loads(cargo_toml.read_text())
             self.assertEqual(doc2["patch"]["crates-io"]["egui-winit"]["path"], "vendor/egui-winit")
@@ -85,7 +84,7 @@ class TestCargoPatches(unittest.TestCase):
                 "patch-egui-dock",
                 str(src),
             ]
-            res = subprocess.run(cmd, capture_output=True, text=True)
+            res = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
 
             doc = tomllib.loads(cargo_toml.read_text())
@@ -124,7 +123,7 @@ wayland-dlopen = []
                 "strip-winit-wayland",
                 str(src),
             ]
-            res = subprocess.run(cmd, capture_output=True, text=True)
+            res = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res.returncode, 0, res.stderr)
 
             doc = tomllib.loads(winit_toml.read_text())

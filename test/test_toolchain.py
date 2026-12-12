@@ -3,7 +3,8 @@
 
 import os
 from pathlib import Path
-import subprocess
+import shutil
+import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,17 +17,17 @@ class TestToolchain(unittest.TestCase):
         self.assertTrue(os.access(TOOLCHAIN_SCRIPT, os.X_OK), f"{TOOLCHAIN_SCRIPT} is not executable")
 
     def test_bash_syntax(self):
-        res = subprocess.run(["bash", "-n", str(TOOLCHAIN_SCRIPT)], capture_output=True, text=True)
+        res = subprocess.run([shutil.which("bash"), "-n", str(TOOLCHAIN_SCRIPT)], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
         self.assertEqual(res.returncode, 0, f"Bash syntax check failed: {res.stderr}")
 
     def test_needs_saf(self):
         cmd = f'source "{TOOLCHAIN_SCRIPT}" && needs_saf wordcraft && ! needs_saf nonexistent_app_xyz'
-        res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+        res = subprocess.run([shutil.which("bash"), "-c", cmd], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
         self.assertEqual(res.returncode, 0, f"needs_saf logic check failed: {res.stderr}")
 
     def test_needs_apk2(self):
         cmd = f'source "{TOOLCHAIN_SCRIPT}" && needs_apk2 wordcraft && ! needs_apk2 nonexistent_app_xyz'
-        res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+        res = subprocess.run([shutil.which("bash"), "-c", cmd], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
         self.assertEqual(res.returncode, 0, f"needs_apk2 logic check failed: {res.stderr}")
 
     def test_verify_apk_signature_supports_v3_and_signer1_formats(self):

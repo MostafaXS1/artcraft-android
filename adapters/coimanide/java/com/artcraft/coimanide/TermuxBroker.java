@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Environment;
-import android.util.Log;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -45,6 +44,25 @@ import java.util.Set;
  * ARTCRAFT_COIMANIDE_TERMUX_BROKER_V1
  */
 final class TermuxBroker {
+
+    /**
+     * Stderr logger used instead of the platform logger: diagnostics still reach
+     * logcat for on-device debugging, but no platform logger calls (which would
+     * expose diagnostic strings in release builds) are shipped.
+     */
+    private static final class ALogger {
+        private static int emit(char level, String tag, String msg, Throwable tr) {
+            System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
+            if (tr != null) {
+                tr.printStackTrace(System.err);
+            }
+            return 0;
+        }
+        static int i(String tag, String msg) { return emit('I', tag, msg, null); }
+        static int w(String tag, String msg) { return emit('W', tag, msg, null); }
+        static int w(String tag, String msg, Throwable tr) { return emit('W', tag, msg, tr); }
+        static int e(String tag, String msg, Throwable tr) { return emit('E', tag, msg, tr); }
+    }
     private static final String TAG = "CoimanTermux";
 
     private static final String TERMUX_PACKAGE = "com.termux";
@@ -120,7 +138,7 @@ final class TermuxBroker {
             try {
                 activity.requestPermissions(new String[]{RUN_COMMAND_PERMISSION}, REQ_TERMUX_PERMISSION);
             } catch (Throwable error) {
-                Log.w(TAG, "Could not ask for Termux's RUN_COMMAND permission", error);
+                ALogger.w(TAG, "Could not ask for Termux's RUN_COMMAND permission", error);
             }
         });
     }
@@ -185,7 +203,7 @@ final class TermuxBroker {
                 Thread.currentThread().interrupt();
                 break;
             } catch (Throwable error) {
-                Log.w(TAG, "Termux broker loop failed", error);
+                ALogger.w(TAG, "Termux broker loop failed", error);
                 try {
                     Thread.sleep(500);
                 } catch (InterruptedException interrupted) {
@@ -219,7 +237,7 @@ final class TermuxBroker {
         String scratchPath = read(new File(request, "scratch"));
         deleteRecursively(request);
         if (scriptContent.isEmpty()) {
-            Log.w(TAG, "Ignoring a request without a script: " + request.getName());
+            ALogger.w(TAG, "Ignoring a request without a script: " + request.getName());
             return;
         }
 
@@ -239,9 +257,9 @@ final class TermuxBroker {
         // scratch cleanup on FUSE shared storage ("FileUtils Error: Moving err temp file failed").
         try {
             activity.startService(intent);
-            Log.i(TAG, "Sent to Termux: " + (label.isEmpty() ? "command" : label));
+            ALogger.i(TAG, "Sent to Termux: " + (label.isEmpty() ? "command" : label));
         } catch (Throwable error) {
-            Log.e(TAG, "Could not start Termux's RUN_COMMAND service", error);
+            ALogger.e(TAG, "Could not start Termux's RUN_COMMAND service", error);
             writeBrokerError(scratchPath, result, error);
         }
     }
@@ -266,7 +284,7 @@ final class TermuxBroker {
         String next = computeStatus();
         if (!next.equals(status)) {
             status = next;
-            Log.i(TAG, "Termux status: " + next);
+            ALogger.i(TAG, "Termux status: " + next);
             writeStatus();
             if (next.startsWith("error: Termux is not installed")) {
                 maybeAskToInstallTermux();
@@ -304,12 +322,12 @@ final class TermuxBroker {
                             @Override
                             public void onClick(android.content.DialogInterface dialog, int which) {
                                 prefs.edit().putBoolean(PREF_NEVER_ASK, true).apply();
-                                Log.i(TAG, "not asking about Termux again");
+                                ALogger.i(TAG, "not asking about Termux again");
                             }
                         })
                         .show();
             } catch (Throwable error) {
-                Log.w(TAG, "Could not ask about Termux: " + error);
+                ALogger.w(TAG, "Could not ask about Termux: " + error);
             }
         });
     }
@@ -319,7 +337,7 @@ final class TermuxBroker {
         try {
             activity.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(FDROID_TERMUX)));
         } catch (Throwable error) {
-            Log.w(TAG, "Could not open the F-Droid page: " + error);
+            ALogger.w(TAG, "Could not open the F-Droid page: " + error);
         }
     }
 

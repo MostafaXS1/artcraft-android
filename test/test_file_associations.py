@@ -2,7 +2,6 @@
 """Unit tests for lib/file_associations.py."""
 
 from pathlib import Path
-import re
 import sys
 import tempfile
 import tomllib

@@ -4,7 +4,7 @@ across GridCraft, WordCraft, DeckCraft, and PDFCraft."""
 
 import os
 from pathlib import Path
-import subprocess
+import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import sys
 import tempfile
 import unittest
@@ -301,8 +301,7 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 env=env,
-                check=True,
-            )
+                check=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertIn("dynamic Add/Remove Space Before/After menu labels", res.stdout)
 
             home_rs = (src / "crates/ui-egui/src/ribbon/home.rs").read_text(encoding="utf-8")
@@ -330,8 +329,7 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 env=env,
-                check=True,
-            )
+                check=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res2.stdout.strip(), "")
 
 

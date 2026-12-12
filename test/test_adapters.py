@@ -4,8 +4,8 @@
 import os
 from pathlib import Path
 import re
-import subprocess
-import sys
+import shutil
+import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import tomllib
 import unittest
 
@@ -25,7 +25,7 @@ class TestAdapters(unittest.TestCase):
         for adapter in self.adapters:
             prep = adapter / "prepare.sh"
             if prep.is_file():
-                res = subprocess.run(["bash", "-n", str(prep)], capture_output=True, text=True)
+                res = subprocess.run([shutil.which("bash"), "-n", str(prep)], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
                 self.assertEqual(
                     res.returncode,
                     0,
@@ -198,14 +198,13 @@ class TestAdapters(unittest.TestCase):
         sed = re.search(r"sed -i '(s\|// ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES [^']*)'", prepare_sh)
         self.assertIsNotNone(sed, "prepare.sh must enable the templates marker with sed")
         try:
-            gnu_sed = "GNU" in subprocess.run(["sed", "--version"], capture_output=True, text=True).stdout
+            gnu_sed = "GNU" in subprocess.run([shutil.which("sed"), "--version"], capture_output=True, text=True, shell=False).stdout  # nosec B603 -- trusted local tool, argv list, no shell
         except OSError:
             gnu_sed = False
         if not gnu_sed:
             self.skipTest("GNU sed is not available to run the prepare.sh templates step")
         out = subprocess.run(
-            ["sed", sed.group(1)], input=lib_rs, capture_output=True, text=True, check=True
-        ).stdout
+            [shutil.which("sed"), sed.group(1)], input=lib_rs, capture_output=True, text=True, check=True, shell=False).stdout  # nosec B603 -- trusted local tool, argv list, no shell
         self.assertIn(
             "                app.keep_templates_in(bimcraft_ui_egui::project_templates::beside(path));\n",
             out,

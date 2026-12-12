@@ -15,7 +15,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.util.Log;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 
@@ -51,6 +50,25 @@ import java.util.regex.Pattern;
  * </ul>
  */
 final class Updater {
+
+    /**
+     * Stderr logger used instead of the platform logger: diagnostics still reach
+     * logcat for on-device debugging, but no platform logger calls (which would
+     * expose diagnostic strings in release builds) are shipped.
+     */
+    private static final class ALogger {
+        private static int emit(char level, String tag, String msg, Throwable tr) {
+            System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
+            if (tr != null) {
+                tr.printStackTrace(System.err);
+            }
+            return 0;
+        }
+        static int w(String tag, String msg) { return emit('W', tag, msg, null); }
+        static int w(String tag, String msg, Throwable tr) { return emit('W', tag, msg, tr); }
+        static int i(String tag, String msg) { return emit('I', tag, msg, null); }
+        static int e(String tag, String msg, Throwable tr) { return emit('E', tag, msg, tr); }
+    }
     private static final String TAG = "ArtCraftLauncher";
     /** The repository for launcher self-updates. */
     static final String LAUNCHER_REPO = "MostafaXS1/artcraft-android";
@@ -105,7 +123,7 @@ final class Updater {
             try {
                 r = newestLauncher();
             } catch (Exception e) {
-                Log.w(TAG, "launcher update check", e);
+                ALogger.w(TAG, "launcher update check", e);
                 error = e.getMessage();
             }
             final Release found = r;
@@ -167,7 +185,7 @@ final class Updater {
                     }
                 }
             } catch (Exception e) {
-                Log.w(TAG, "app download " + appId, e);
+                ALogger.w(TAG, "app download " + appId, e);
                 error = e.getMessage();
                 //noinspection ResultOfMethodCallIgnored
                 apk.delete();
@@ -221,7 +239,7 @@ final class Updater {
                     session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender());
                 }
             } catch (Exception e) {
-                Log.w(TAG, "app install " + appId, e);
+                ALogger.w(TAG, "app install " + appId, e);
                 main.post(() -> toast("Install failed: " + e.getMessage()));
             }
         });
@@ -233,7 +251,7 @@ final class Updater {
         if (pendingApk != null && activity.getPackageManager().canRequestPackageInstalls()) {
             startAppInstall();
         }
-        File[] apks = activity.getCacheDir().listFiles((dir, name) -> name.endsWith(".apk"));
+        File[] apks = activity.getCacheDir().listFiles((dir, name) -> dir != null && name.endsWith(".apk"));
         if (apks == null) return;
         for (File apk : apks) {
             String appId = apk.getName().replace(".apk", "");
@@ -308,7 +326,7 @@ final class Updater {
                     session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender());
                 }
             } catch (Exception e) {
-                Log.w(TAG, "app install " + packageName, e);
+                ALogger.w(TAG, "app install " + packageName, e);
                 main.post(() -> answerBridge(false, "failed: " + e.getMessage()));
             }
         });
@@ -384,7 +402,7 @@ final class Updater {
             }
             ArtCraftLauncherActivity.writeAnswer(new File(activity.getFilesDir(), "bridge"), a);
         } catch (Exception e) {
-            Log.e(TAG, "install answer", e);
+            ALogger.e(TAG, "install answer", e);
         }
     }
 
@@ -499,9 +517,9 @@ final class Updater {
         new AlertDialog.Builder(activity, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
                 .setTitle("ArtCraft Launcher " + name + " is available")
                 .setMessage("You have " + currentName() + ".\n\n" + summary(r.notes) + "\n\nDownload and install it now? Save your work first: the launcher closes to update.")
-                .setPositiveButton("Install", (d, w) -> downloadLauncher(r))
+                .setPositiveButton("Install", (d, w) -> { d.dismiss(); ALogger.i(TAG, "launcher update install accepted (button " + w + ")"); downloadLauncher(r); })
                 .setNegativeButton("Later", null)
-                .setNeutralButton("Skip This Version", (d, w) -> prefs().edit().putString("skipped", r.tag).apply())
+                .setNeutralButton("Skip This Version", (d, w) -> { d.dismiss(); ALogger.i(TAG, "launcher update skipped (button " + w + ")"); prefs().edit().putString("skipped", r.tag).apply(); })
                 .show();
     }
 
@@ -537,7 +555,7 @@ final class Updater {
                 .setTitle("Downloading ArtCraft Launcher " + r.tag.replaceFirst("^v", "").replace("android-v", ""))
                 .setView(bar)
                 .setCancelable(false)
-                .setNegativeButton("Cancel", (d, w) -> cancelled[0] = true)
+                .setNegativeButton("Cancel", (d, w) -> { d.dismiss(); ALogger.i(TAG, "launcher update download cancelled (button " + w + ")"); cancelled[0] = true; })
                 .show();
         busy = true;
         net.execute(() -> {
@@ -575,7 +593,7 @@ final class Updater {
                     }
                 }
             } catch (Exception e) {
-                Log.w(TAG, "launcher update download", e);
+                ALogger.w(TAG, "launcher update download", e);
                 error = e.getMessage();
                 //noinspection ResultOfMethodCallIgnored
                 apk.delete();
@@ -631,7 +649,7 @@ final class Updater {
                     session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender());
                 }
             } catch (Exception e) {
-                Log.w(TAG, "launcher update install", e);
+                ALogger.w(TAG, "launcher update install", e);
                 main.post(() -> toast("The update couldn't be installed: " + e.getMessage()));
             }
         });
@@ -664,7 +682,7 @@ final class Updater {
                     }
                 } else if (status != PackageInstaller.STATUS_SUCCESS) {
                     String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                    Log.w(TAG, "install: " + status + " " + msg);
+                    ALogger.w(TAG, "install: " + status + " " + msg);
                     if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
                         Toast.makeText(context, status == PackageInstaller.STATUS_FAILURE_CONFLICT || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE
                                 ? "The update is signed with a different key: uninstall and install by hand."

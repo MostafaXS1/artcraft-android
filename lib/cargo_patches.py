@@ -70,18 +70,6 @@ def patch_arboard(root_toml: Path, src_root: Path) -> None:
     """Patch arboard dependency and sync lockfile version if needed."""
     s = root_toml.read_text()
 
-    uses_workspace = False
-    for cargo in src_root.rglob("Cargo.toml"):
-        if "vendor/" in str(cargo):
-            continue
-        try:
-            txt = cargo.read_text()
-            if re.search(r"arboard\s*=\s*\{[^}]*workspace\s*=\s*true", txt):
-                uses_workspace = True
-                break
-        except Exception as error:
-            print(f"  -> best-effort step skipped: {error}")
-
     entry_path = 'arboard = { path = "vendor/arboard" }'
 
     def repl_arboard(m: re.Match) -> str:

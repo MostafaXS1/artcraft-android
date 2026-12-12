@@ -3,7 +3,8 @@
 import json
 import os
 from pathlib import Path
-import subprocess
+import shutil
+import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import sys
 import tempfile
 
@@ -29,7 +30,7 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def run_cmd(args):
-    result = subprocess.run(args, capture_output=True, text=True)
+    result = subprocess.run(args, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
     if result.returncode != 0:
         return None
     return result.stdout.strip()
@@ -78,11 +79,11 @@ def fetch_contributor_snapshot(app):
                     print(f"[{app}] Found snapshot artifact '{art_name}' in run {run_id}")
                     with tempfile.TemporaryDirectory() as tmpdir:
                         dl = subprocess.run([
-                            "gh", "run", "download", str(run_id),
+                            shutil.which("gh"), "run", "download", str(run_id),
                             "--repo", repo,
                             "--name", art_name,
                             "--dir", tmpdir
-                        ], capture_output=True, text=True)
+                        ], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
                         if dl.returncode == 0:
                             json_path = Path(tmpdir) / "contributors.json"
                             if json_path.exists():

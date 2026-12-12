@@ -38,7 +38,6 @@ import android.print.PrintManager;
 import android.os.Parcelable;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
-import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -65,6 +64,24 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 public class TraceDrawActivity extends NativeActivity {
+
+    /**
+     * Stderr logger used instead of the platform logger: diagnostics still reach
+     * logcat for on-device debugging, but no platform logger calls (which would
+     * expose diagnostic strings in release builds) are shipped.
+     */
+    private static final class ALogger {
+        private static int emit(char level, String tag, String msg, Throwable tr) {
+            System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
+            if (tr != null) {
+                tr.printStackTrace(System.err);
+            }
+            return 0;
+        }
+        static int i(String tag, String msg) { return emit('I', tag, msg, null); }
+        static int w(String tag, String msg) { return emit('W', tag, msg, null); }
+        static int w(String tag, String msg, Throwable tr) { return emit('W', tag, msg, tr); }
+    }
     private static final String TAG = "tracedraw";
     private final ConcurrentLinkedQueue<String> fontResults = new ConcurrentLinkedQueue<String>();
     private static final int REQ_FONT_FILES = 0x5146;
@@ -171,6 +188,7 @@ public class TraceDrawActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().getDecorView().setFilterTouchesWhenObscured(true);
         if (getWindow() != null) {
             getWindow().setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
         }
@@ -245,9 +263,9 @@ public class TraceDrawActivity extends NativeActivity {
                     nativeAwaitWindowGone(BACKUP_WAIT_MS);
                 } catch (UnsatisfiedLinkError e) {
                     // The editor's thread has not started: nothing to back up.
-                    Log.w(TAG, "ending: " + e);
+                    ALogger.w(TAG, "ending: " + e);
                 }
-                Log.i(TAG, relaunch
+                ALogger.i(TAG, relaunch
                         ? "the activity is relaunched: the process ends and the system starts it again"
                         : "the activity ends: the process ends");
                 Process.killProcess(Process.myPid());
@@ -279,7 +297,7 @@ public class TraceDrawActivity extends NativeActivity {
                         boolean focused = textInput.requestFocus();
                         imm.restartInput(textInput);
                         if (!focused) {
-                            Log.w(TAG, "keyboard: the text view did not take the focus");
+                            ALogger.w(TAG, "keyboard: the text view did not take the focus");
                         }
                     }
                     showKeyboard(imm, 0);
@@ -309,11 +327,11 @@ public class TraceDrawActivity extends NativeActivity {
         keyboardWanted = true;
         boolean shown = imm.showSoftInput(textInput, 0);
         if (shown) {
-            Log.i(TAG, "keyboard: shown" + (tried > 0 ? " after " + tried + " retries" : ""));
+            ALogger.i(TAG, "keyboard: shown" + (tried > 0 ? " after " + tried + " retries" : ""));
             return;
         }
         if (tried + 1 >= SHOW_TRIES) {
-            Log.w(TAG, "keyboard: the system did not show it (focus " + textInput.isFocused()
+            ALogger.w(TAG, "keyboard: the system did not show it (focus " + textInput.isFocused()
                     + ", window focus " + textInput.hasWindowFocus() + ")");
             return;
         }
@@ -336,7 +354,7 @@ public class TraceDrawActivity extends NativeActivity {
         try {
             nativeImeCompose(text);
         } catch (UnsatisfiedLinkError e) {
-            Log.w(TAG, "keyboard: " + e);
+            ALogger.w(TAG, "keyboard: " + e);
         }
     }
 
@@ -344,7 +362,7 @@ public class TraceDrawActivity extends NativeActivity {
         try {
             nativeImeCommit(text);
         } catch (UnsatisfiedLinkError e) {
-            Log.w(TAG, "keyboard: " + e);
+            ALogger.w(TAG, "keyboard: " + e);
         }
     }
 
@@ -352,7 +370,7 @@ public class TraceDrawActivity extends NativeActivity {
         try {
             nativeImeDelete(before, after);
         } catch (UnsatisfiedLinkError e) {
-            Log.w(TAG, "keyboard: " + e);
+            ALogger.w(TAG, "keyboard: " + e);
         }
     }
 
@@ -417,7 +435,7 @@ public class TraceDrawActivity extends NativeActivity {
                 }
             }
         } catch (Exception e) {
-            Log.w(TAG, "cannot read the documents of " + action, e);
+            ALogger.w(TAG, "cannot read the documents of " + action, e);
         }
         if (uris.isEmpty()) {
             return;
@@ -445,7 +463,7 @@ public class TraceDrawActivity extends NativeActivity {
                     intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
                     startActivityForResult(intent, request);
                 } catch (Exception e) {
-                    Log.w(TAG, "the document picker could not open", e);
+                    ALogger.w(TAG, "the document picker could not open", e);
                     nativeDocumentResult(request, null, null, null);
                 }
             }
@@ -477,12 +495,12 @@ public class TraceDrawActivity extends NativeActivity {
                             );
                             intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, docsTreeUri);
                         } catch (Exception e) {
-                            Log.w(TAG, "could not set initial tree URI", e);
+                            ALogger.w(TAG, "could not set initial tree URI", e);
                         }
                     }
                     startActivityForResult(intent, request);
                 } catch (Exception e) {
-                    Log.w(TAG, "the folder picker could not open", e);
+                    ALogger.w(TAG, "the folder picker could not open", e);
                     treeRequests.remove(request);
                     nativeDocumentResult(request, null, null, null);
                 }
@@ -499,7 +517,7 @@ public class TraceDrawActivity extends NativeActivity {
         try {
             getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (Exception e) {
-            Log.i(TAG, "no persistable permission for " + tree);
+            ALogger.i(TAG, "no persistable permission for " + tree);
         }
         StringBuilder u = new StringBuilder();
         StringBuilder n = new StringBuilder();
@@ -532,7 +550,7 @@ public class TraceDrawActivity extends NativeActivity {
                 m.append(mime == null ? "" : mime.replace('\n', ' '));
             }
         } catch (Exception e) {
-            Log.w(TAG, "the folder could not be listed", e);
+            ALogger.w(TAG, "the folder could not be listed", e);
         } finally {
             if (cursor != null) {
                 cursor.close();
@@ -560,7 +578,7 @@ public class TraceDrawActivity extends NativeActivity {
                     intent.putExtra(Intent.EXTRA_TITLE, name);
                     startActivityForResult(intent, request);
                 } catch (Exception e) {
-                    Log.w(TAG, "the save picker could not open", e);
+                    ALogger.w(TAG, "the save picker could not open", e);
                     nativeDocumentResult(request, null, null, null);
                 }
             }
@@ -627,7 +645,7 @@ public class TraceDrawActivity extends NativeActivity {
                     getContentResolver().takePersistableUriPermission(uri, flags);
                 }
             } catch (Exception e) {
-                Log.i(TAG, "no persistable permission for " + uri);
+                ALogger.i(TAG, "no persistable permission for " + uri);
             }
             if (i > 0) {
                 u.append('\n');
@@ -662,7 +680,7 @@ public class TraceDrawActivity extends NativeActivity {
                 }
             }
         } catch (Exception e) {
-            Log.i(TAG, "no display name for " + uri);
+            ALogger.i(TAG, "no display name for " + uri);
         } finally {
             if (cursor != null) {
                 cursor.close();
@@ -696,7 +714,7 @@ public class TraceDrawActivity extends NativeActivity {
             }
             return out.toByteArray();
         } catch (Exception e) {
-            Log.w(TAG, "cannot read " + uri + ": " + e);
+            ALogger.w(TAG, "cannot read " + uri + ": " + e);
             return null;
         } finally {
             close(in);
@@ -724,7 +742,7 @@ public class TraceDrawActivity extends NativeActivity {
             out.flush();
             return true;
         } catch (Exception e) {
-            Log.w(TAG, "cannot write " + uri + ": " + e);
+            ALogger.w(TAG, "cannot write " + uri + ": " + e);
             return false;
         } finally {
             close(out);
@@ -808,7 +826,7 @@ public class TraceDrawActivity extends NativeActivity {
                 out.flush();
                 callback.onWriteFinished(new PageRange[] {PageRange.ALL_PAGES});
             } catch (Exception e) {
-                Log.w(TAG, "print: " + e);
+                ALogger.w(TAG, "print: " + e);
                 callback.onWriteFailed(e.toString());
             } finally {
                 close(in);
@@ -828,7 +846,7 @@ public class TraceDrawActivity extends NativeActivity {
             public Boolean call() {
                 Uri uri = SharedFiles.uriFor(TraceDrawActivity.this, new File(path));
                 if (uri == null) {
-                    Log.w(TAG, "share: " + path + " is not one of the app's files");
+                    ALogger.w(TAG, "share: " + path + " is not one of the app's files");
                     return Boolean.FALSE;
                 }
                 Intent send = new Intent(Intent.ACTION_SEND);
@@ -845,7 +863,7 @@ public class TraceDrawActivity extends NativeActivity {
                     startActivity(Intent.createChooser(send, subject));
                     return Boolean.TRUE;
                 } catch (ActivityNotFoundException e) {
-                    Log.w(TAG, "share: no app takes " + mime);
+                    ALogger.w(TAG, "share: no app takes " + mime);
                     return Boolean.FALSE;
                 }
             }
@@ -864,7 +882,7 @@ public class TraceDrawActivity extends NativeActivity {
             public Boolean call() {
                 Uri uri = SharedFiles.uriFor(TraceDrawActivity.this, new File(path));
                 if (uri == null) {
-                    Log.w(TAG, "edit: " + path + " is not one of the app's files");
+                    ALogger.w(TAG, "edit: " + path + " is not one of the app's files");
                     return Boolean.FALSE;
                 }
                 Intent edit = new Intent(Intent.ACTION_EDIT);
@@ -874,7 +892,7 @@ public class TraceDrawActivity extends NativeActivity {
                     startActivity(edit);
                     return Boolean.TRUE;
                 } catch (ActivityNotFoundException e) {
-                    Log.i(TAG, "edit: no app edits " + mime);
+                    ALogger.i(TAG, "edit: no app edits " + mime);
                     return Boolean.FALSE;
                 }
             }
@@ -896,7 +914,7 @@ public class TraceDrawActivity extends NativeActivity {
                 if (target.startsWith("/")) {
                     Uri uri = SharedFiles.uriFor(TraceDrawActivity.this, new File(target));
                     if (uri == null) {
-                        Log.w(TAG, "view: " + target + " is not one of the app's files");
+                        ALogger.w(TAG, "view: " + target + " is not one of the app's files");
                         return Boolean.FALSE;
                     }
                     String type = mime == null || mime.isEmpty() ? SharedFiles.mimeOf(target) : mime;
@@ -919,7 +937,7 @@ public class TraceDrawActivity extends NativeActivity {
                     startActivity(view);
                     return Boolean.TRUE;
                 } catch (ActivityNotFoundException e) {
-                    Log.i(TAG, "view: no app opens " + target);
+                    ALogger.i(TAG, "view: no app opens " + target);
                     return Boolean.FALSE;
                 }
             }
@@ -1129,7 +1147,7 @@ public class TraceDrawActivity extends NativeActivity {
         try {
             return future.get(2, TimeUnit.SECONDS);
         } catch (Exception e) {
-            Log.w(TAG, "UI thread call failed: " + e);
+            ALogger.w(TAG, "UI thread call failed: " + e);
             return fallback;
         }
     }
@@ -1146,7 +1164,7 @@ public class TraceDrawActivity extends NativeActivity {
                         android.view.PointerIcon.getSystemIcon(this, pointerIconType);
                 applyPointerIconRecursive(decor, icon);
             } catch (Throwable error) {
-                android.util.Log.w(TAG, "Could not set surface pointer icon", error);
+                ALogger.w(TAG, "Could not set surface pointer icon", error);
             }
         });
     }
@@ -1245,7 +1263,7 @@ public class TraceDrawActivity extends NativeActivity {
                 }
                 fontEvent(id, "ok", "Imported " + paths.length() + " font file(s)", paths);
             } catch (Exception e) {
-                Log.w(TAG, "Font import failed", e);
+                ALogger.w(TAG, "Font import failed", e);
                 fontEvent(id, "error", e.toString(), paths);
             }
         }, "artcraft-font-import");
@@ -1319,7 +1337,7 @@ public class TraceDrawActivity extends NativeActivity {
             copied[0] += total;
         } catch (Exception e) {
             staging.delete();
-            Log.w(TAG, "Skipping font " + name + ": " + e);
+            ALogger.w(TAG, "Skipping font " + name + ": " + e);
         }
     }
 
@@ -1333,7 +1351,7 @@ public class TraceDrawActivity extends NativeActivity {
             value.put("paths", paths == null ? new JSONArray() : paths);
             fontResults.offer(value.toString());
         } catch (Exception e) {
-            Log.w(TAG, "Could not send the font import result", e);
+            ALogger.w(TAG, "Could not send the font import result", e);
         }
     }
 

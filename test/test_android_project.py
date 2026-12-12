@@ -4,9 +4,7 @@
 import os
 from pathlib import Path
 import py_compile
-import subprocess
 import sys
-import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent

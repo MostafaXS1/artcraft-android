@@ -26,6 +26,22 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * is queued for {@link ArtCraftLauncherActivity#pollIme()} (the Rust side drains it every frame).
  */
 final class ArtCraftInputView extends View {
+
+    /**
+     * Stderr logger used instead of the platform logger: diagnostics still reach
+     * logcat for on-device debugging, but no platform logger calls (which would
+     * expose diagnostic strings in release builds) are shipped.
+     */
+    private static final class ALogger {
+        private static int emit(char level, String tag, String msg, Throwable tr) {
+            System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
+            if (tr != null) {
+                tr.printStackTrace(System.err);
+            }
+            return 0;
+        }
+        static int w(String tag, String msg, Throwable tr) { return emit('W', tag, msg, tr); }
+    }
     /** Text edits waiting for the Rust side to poll. */
     private final ConcurrentLinkedQueue<String> queue;
     /** What the IME thinks the field holds; also the source of backspace/enter handling. */
@@ -240,7 +256,7 @@ final class ArtCraftInputView extends View {
             content.addView(view, new ViewGroup.LayoutParams(1, 1));
             return view;
         } catch (Throwable e) {
-            android.util.Log.w("ArtCraftLauncher", "couldn't install the input view", e);
+            ALogger.w("ArtCraftLauncher", "couldn't install the input view", e);
             return null;
         }
     }

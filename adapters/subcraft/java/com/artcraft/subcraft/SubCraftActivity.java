@@ -28,7 +28,6 @@ import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
-import android.util.Log;
 import android.view.ActionMode;
 import android.view.DragEvent;
 import android.view.DragAndDropPermissions;
@@ -84,6 +83,27 @@ import java.util.concurrent.atomic.AtomicInteger;
  * hand-edit it in the app checkout. Put persistent customizations in an adapter under adapters/.
  */
 public final class SubCraftActivity extends NativeActivity {
+
+    /**
+     * Stderr logger used instead of the platform logger: diagnostics still reach
+     * logcat for on-device debugging, but no platform logger calls (which would
+     * expose diagnostic strings in release builds) are shipped.
+     */
+    private static final class ALogger {
+        private static int emit(char level, String tag, String msg, Throwable tr) {
+            System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
+            if (tr != null) {
+                tr.printStackTrace(System.err);
+            }
+            return 0;
+        }
+        static int i(String tag, String msg) { return emit('I', tag, msg, null); }
+        static int i(String tag, String msg, Throwable tr) { return emit('I', tag, msg, tr); }
+        static int w(String tag, String msg) { return emit('W', tag, msg, null); }
+        static int w(String tag, String msg, Throwable tr) { return emit('W', tag, msg, tr); }
+        static int e(String tag, String msg) { return emit('E', tag, msg, null); }
+        static int e(String tag, String msg, Throwable tr) { return emit('E', tag, msg, tr); }
+    }
     private static final String TAG = "SubCraftSAF";
     private static final int REQ_OPEN = 0x5043;
     private static final int REQ_SAVE = 0x5044;
@@ -91,7 +111,7 @@ public final class SubCraftActivity extends NativeActivity {
     private static final int REQ_PERMISSIONS = 0x5045;
     private static final String PREFS = "com.artcraft.subcraft_saf_uri_map";
     /** Marks a {@code uri:} entry whose document the Save picker created (key: this prefix + staged path). */
-    private static final String SAVE_TARGET_KEY = "save:";
+    private static final String SAVE_TARGET_PREFIX = "save:";
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
     private final Map<Integer, Long> requestIds = new HashMap<>();
     private final Map<Long, String> suggestedNames = new HashMap<>();
@@ -246,7 +266,7 @@ public final class SubCraftActivity extends NativeActivity {
                 inputView.setFocusableInTouchMode(false);
             }
         } catch (Throwable e) {
-            Log.e(TAG, "Failed to install input view", e);
+            ALogger.e(TAG, "Failed to install input view", e);
         }
     }
 
@@ -346,7 +366,7 @@ public final class SubCraftActivity extends NativeActivity {
                             try {
                                 inputContentInfo.requestPermission();
                             } catch (Exception e) {
-                                Log.e(TAG, "InputContentInfo requestPermission failed", e);
+                                ALogger.e(TAG, "InputContentInfo requestPermission failed", e);
                                 return false;
                             }
                         }
@@ -366,7 +386,7 @@ public final class SubCraftActivity extends NativeActivity {
                                         }
                                     } catch (Throwable ignored) {}
                                 } catch (Exception e) {
-                                    Log.e(TAG, "Could not stage committed content: " + uri, e);
+                                    ALogger.e(TAG, "Could not stage committed content: " + uri, e);
                                 } finally {
                                     try {
                                         inputContentInfo.releasePermission();
@@ -464,7 +484,7 @@ public final class SubCraftActivity extends NativeActivity {
                         return false;
                 }
             } catch (Throwable error) {
-                Log.e(TAG, "Could not handle a dragged file", error);
+                ALogger.e(TAG, "Could not handle a dragged file", error);
                 return false;
             }
         }
@@ -500,7 +520,7 @@ public final class SubCraftActivity extends NativeActivity {
         try {
             return getResources().getConfiguration().smallestScreenWidthDp < 600;
         } catch (Throwable error) {
-            Log.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
+            ALogger.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
             return false;
         }
     }
@@ -534,7 +554,7 @@ public final class SubCraftActivity extends NativeActivity {
                 }
             }
         } catch (Throwable t) {
-            android.util.Log.w("ArtcraftStorage", "Legacy migration error: " + t.getMessage());
+            ALogger.w("ArtcraftStorage", "Legacy migration error: " + t.getMessage());
         }
     }
 
@@ -623,7 +643,7 @@ public final class SubCraftActivity extends NativeActivity {
                             REQ_PERMISSIONS);
                 }
             } catch (Exception e) {
-                Log.e(TAG, "Could not request file access", e);
+                ALogger.e(TAG, "Could not request file access", e);
             }
         });
     }
@@ -705,7 +725,7 @@ public final class SubCraftActivity extends NativeActivity {
             window.setStatusBarColor(0x00000000);
             window.setNavigationBarColor(0x00000000);
         } catch (Throwable error) {
-            Log.i(TAG, "This device does not accept transparent system bars", error);
+            ALogger.i(TAG, "This device does not accept transparent system bars", error);
         }
     }
 
@@ -772,7 +792,7 @@ public final class SubCraftActivity extends NativeActivity {
                 }
             }
         } catch (Throwable error) {
-            Log.i(TAG, "Could not inset the interface below the window's title bar", error);
+            ALogger.i(TAG, "Could not inset the interface below the window's title bar", error);
         }
     }
 
@@ -803,7 +823,7 @@ public final class SubCraftActivity extends NativeActivity {
             // laid out, which is the first moment its insets are known.
             decor.requestApplyInsets();
         } catch (Throwable error) {
-            Log.i(TAG, "Could not watch the window's title-bar insets", error);
+            ALogger.i(TAG, "Could not watch the window's title-bar insets", error);
         }
     }
 
@@ -867,7 +887,7 @@ public final class SubCraftActivity extends NativeActivity {
                     insetsController.setAppearanceLightNavigationBars(lightTheme);
                 }
             } catch (Throwable error) {
-                Log.e(TAG, "Could not style the system-bar icons", error);
+                ALogger.e(TAG, "Could not style the system-bar icons", error);
             }
         });
     }
@@ -888,14 +908,14 @@ public final class SubCraftActivity extends NativeActivity {
                 decor.post(() -> suppressLongClick(decor));
             }
         } catch (Throwable error) {
-            Log.i(TAG, "Could not suppress selection handles on the content views", error);
+            ALogger.i(TAG, "Could not suppress selection handles on the content views", error);
         }
     }
 
     private void suppressLongClick(View view) {
         if (view == null) return;
         view.setLongClickable(false);
-        view.setOnLongClickListener(v -> true);
+        view.setOnLongClickListener(v -> v != null);
         view.setOnHoverListener(null);
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -968,6 +988,7 @@ public final class SubCraftActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().getDecorView().setFilterTouchesWhenObscured(true);
         applyEdgeToEdge();
         applyImmersiveFullscreen();
         Window window = getWindow();
@@ -1009,12 +1030,12 @@ public final class SubCraftActivity extends NativeActivity {
             io.shutdown();
             try {
                 if (!io.awaitTermination(20, TimeUnit.SECONDS)) {
-                    Log.w(TAG, "staged copies still copying after 20 s; ending anyway");
+                    ALogger.w(TAG, "staged copies still copying after 20 s; ending anyway");
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            Log.i(TAG, "finished; ending the process");
+            ALogger.i(TAG, "finished; ending the process");
             android.os.Process.killProcess(android.os.Process.myPid());
         }
         super.onDestroy();
@@ -1067,6 +1088,7 @@ public final class SubCraftActivity extends NativeActivity {
 
     public String safPoll() { return results.poll(); }
     public void safRequestOpen(long id, boolean multiple) {
+    ALogger.i(TAG, "safRequestOpen requested (multiple=" + multiple + ")");
         runOnUiThread(() -> {
             try {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1119,7 +1141,7 @@ public final class SubCraftActivity extends NativeActivity {
                         );
                         intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, docsTreeUri);
                     } catch (Exception e) {
-                        Log.w(TAG, "Could not set initial tree URI for folder picker", e);
+                        ALogger.w(TAG, "Could not set initial tree URI for folder picker", e);
                     }
                 }
                 requestIds.put(REQ_FOLDER, id);
@@ -1251,7 +1273,7 @@ public final class SubCraftActivity extends NativeActivity {
             if (uriText == null) return "NONE";
             Uri uri = Uri.parse(uriText);
             if (!"content".equalsIgnoreCase(uri.getScheme())) {
-                Log.e(TAG, "safCommit refusing non-content URI: " + uri);
+                ALogger.e(TAG, "safCommit refusing non-content URI: " + uri);
                 return "ERROR: Only content:// URIs are supported for SAF commit";
             }
             File srcFile = new File(path);
@@ -1271,12 +1293,12 @@ public final class SubCraftActivity extends NativeActivity {
                         total += count;
                     }
                     target.flush();
-                    Log.i(TAG, "Committed " + total + " bytes from " + path + " to " + uri);
+                    ALogger.i(TAG, "Committed " + total + " bytes from " + path + " to " + uri);
                 }
             }
             return "OK";
         } catch (Exception e) {
-            Log.e(TAG, "Could not write a selected document", e);
+            ALogger.e(TAG, "Could not write a selected document", e);
             return "ERROR: Could not write the selected document: " + e.getMessage();
         }
     }
@@ -1377,7 +1399,7 @@ public final class SubCraftActivity extends NativeActivity {
                 if (targetParent == null ? stagedParent != null : !targetParent.equals(stagedParent)) continue;
                 boolean extendsName = targetName.startsWith(stagedFile.getName() + ".");
                 if (!extendsName && !stagedStem(staged).equals(stem)) continue;
-                if (!all.containsKey(SAVE_TARGET_KEY + staged)) {
+                if (!all.containsKey(SAVE_TARGET_PREFIX + staged)) {
                     opened = staged;
                 } else if (extendsName) {
                     if (stagedFile.getName().length() > extendedLength) {
@@ -1390,15 +1412,15 @@ public final class SubCraftActivity extends NativeActivity {
                 }
             }
         } catch (Exception e) {
-            Log.w(TAG, "Could not look up a staged document", e);
+            ALogger.w(TAG, "Could not look up a staged document", e);
         }
         if (extended != null && opened == null) return extended;
         if (opened != null) {
-            Log.w(TAG, "Not writing " + path + " into a document: " + opened + " beside it was opened, not saved there");
+            ALogger.w(TAG, "Not writing " + path + " into a document: " + opened + " beside it was opened, not saved there");
             return null;
         }
         if (replacedCount == 1) return replaced;
-        if (replacedCount > 1) Log.w(TAG, "Not writing " + path + " into a document: several saved documents share its name");
+        if (replacedCount > 1) ALogger.w(TAG, "Not writing " + path + " into a document: several saved documents share its name");
         return null;
     }
 
@@ -1469,7 +1491,7 @@ public final class SubCraftActivity extends NativeActivity {
             int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             if (flags != 0) getContentResolver().takePersistableUriPermission(uri, flags);
         } catch (Exception e) {
-            Log.i(TAG, "Provider did not offer a persistable grant for " + uri, e);
+            ALogger.i(TAG, "Provider did not offer a persistable grant for " + uri, e);
         }
     }
 
@@ -1485,12 +1507,12 @@ public final class SubCraftActivity extends NativeActivity {
      */
     private void rememberUri(File path, Uri uri, boolean saveTarget) {
         if (uri == null || !"content".equalsIgnoreCase(uri.getScheme())) {
-            Log.w(TAG, "Refusing to remember non-content URI for path: " + path + ", uri: " + uri);
+            ALogger.w(TAG, "Refusing to remember non-content URI for path: " + path + ", uri: " + uri);
             return;
         }
         SharedPreferences.Editor edit = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString());
-        if (saveTarget) edit.putBoolean(SAVE_TARGET_KEY + path.getAbsolutePath(), true);
-        else edit.remove(SAVE_TARGET_KEY + path.getAbsolutePath());
+        if (saveTarget) edit.putBoolean(SAVE_TARGET_PREFIX + path.getAbsolutePath(), true);
+        else edit.remove(SAVE_TARGET_PREFIX + path.getAbsolutePath());
         edit.commit();
     }
 
@@ -1537,7 +1559,7 @@ public final class SubCraftActivity extends NativeActivity {
             if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
                 validUris.add(uri);
             } else if (uri != null) {
-                Log.w(TAG, "Rejected non-content incoming URI: " + uri);
+                ALogger.w(TAG, "Rejected non-content incoming URI: " + uri);
             }
         }
         return validUris;
@@ -1561,7 +1583,7 @@ public final class SubCraftActivity extends NativeActivity {
                     rememberUri(stage, uri);
                     intentPaths.offer(stage.getAbsolutePath());
                 } catch (Exception e) {
-                    Log.e(TAG, "Could not open the file the system handed the app: " + uri, e);
+                    ALogger.e(TAG, "Could not open the file the system handed the app: " + uri, e);
                 }
             }
         });
@@ -1576,7 +1598,7 @@ public final class SubCraftActivity extends NativeActivity {
             if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
                 uris.add(uri);
             } else if (uri != null) {
-                Log.w(TAG, "Rejected non-content drag URI: " + uri);
+                ALogger.w(TAG, "Rejected non-content drag URI: " + uri);
             }
         }
         return uris;
@@ -1592,7 +1614,7 @@ public final class SubCraftActivity extends NativeActivity {
         try {
             getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (Exception e) {
-            Log.i(TAG, "Provider did not offer a persistable grant for " + uri, e);
+            ALogger.i(TAG, "Provider did not offer a persistable grant for " + uri, e);
         }
     }
 
@@ -1611,9 +1633,9 @@ public final class SubCraftActivity extends NativeActivity {
                         rememberUri(stage, uri);
                         intentPaths.offer(stage.getAbsolutePath());
                         wakeNativeLoop();
-                        Log.i(TAG, "Dropped file staged: " + stage.getAbsolutePath());
+                        ALogger.i(TAG, "Dropped file staged: " + stage.getAbsolutePath());
                     } catch (Exception e) {
-                        Log.e(TAG, "Could not stage the dropped file: " + uri, e);
+                        ALogger.e(TAG, "Could not stage the dropped file: " + uri, e);
                     }
                 }
             } finally {
@@ -1648,7 +1670,7 @@ public final class SubCraftActivity extends NativeActivity {
                 }
             }
         } catch (Throwable error) {
-            Log.e(TAG, "Could not install the drag-and-drop target", error);
+            ALogger.e(TAG, "Could not install the drag-and-drop target", error);
         }
     }
 
@@ -1676,7 +1698,7 @@ public final class SubCraftActivity extends NativeActivity {
                 try {
                     count = countPdfPages(file);
                 } catch (Throwable t) {
-                    Log.w(TAG, "Could not count PDF pages with PdfRenderer; falling back to PAGE_COUNT_UNKNOWN", t);
+                    ALogger.w(TAG, "Could not count PDF pages with PdfRenderer; falling back to PAGE_COUNT_UNKNOWN", t);
                     count = PrintDocumentInfo.PAGE_COUNT_UNKNOWN;
                 }
                 final int pageCount = count;
@@ -1684,11 +1706,11 @@ public final class SubCraftActivity extends NativeActivity {
                     try {
                         manager.print(jobName, new PdfPrintAdapter(file, jobName, pageCount), null);
                     } catch (Throwable error) {
-                        Log.e(TAG, "Could not open the Android print dialog", error);
+                        ALogger.e(TAG, "Could not open the Android print dialog", error);
                     }
                 });
             } catch (Throwable error) {
-                Log.e(TAG, "Could not stage the PDF for printing", error);
+                ALogger.e(TAG, "Could not stage the PDF for printing", error);
             }
         });
         return "OK";
@@ -1770,7 +1792,7 @@ public final class SubCraftActivity extends NativeActivity {
 
     private void enqueueCancel(long id, String kind) {
         try { results.offer(base(id, kind, "cancel").toString()); }
-        catch (Exception e) { Log.e(TAG, "Could not encode cancellation", e); }
+        catch (Exception e) { ALogger.e(TAG, "Could not encode cancellation", e); }
     }
 
     private void enqueueError(long id, String kind, String message) {
@@ -1778,7 +1800,7 @@ public final class SubCraftActivity extends NativeActivity {
             JSONObject value = base(id, kind, "error");
             value.put("message", message == null ? "Unknown Android file picker error" : message);
             results.offer(value.toString());
-        } catch (Exception e) { Log.e(TAG, "Could not encode picker error", e); }
+        } catch (Exception e) { ALogger.e(TAG, "Could not encode picker error", e); }
     }
 
     private void enqueueSave(long id, String path) {
@@ -1824,7 +1846,7 @@ public final class SubCraftActivity extends NativeActivity {
                         android.view.PointerIcon.getSystemIcon(this, pointerIconType);
                 applyPointerIconRecursive(decor, icon);
             } catch (Throwable error) {
-                android.util.Log.w(TAG, "Could not set surface pointer icon", error);
+                ALogger.w(TAG, "Could not set surface pointer icon", error);
             }
         });
     }

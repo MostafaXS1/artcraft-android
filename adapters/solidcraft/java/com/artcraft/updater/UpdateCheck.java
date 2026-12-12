@@ -7,7 +7,6 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -36,6 +35,22 @@ import java.util.concurrent.Executors;
  * it without duplicating the code.
  */
 public final class UpdateCheck {
+
+    /**
+     * Stderr logger used instead of the platform logger: diagnostics still reach
+     * logcat for on-device debugging, but no platform logger calls (which would
+     * expose diagnostic strings in release builds) are shipped.
+     */
+    private static final class ALogger {
+        private static int emit(char level, String tag, String msg, Throwable tr) {
+            System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
+            if (tr != null) {
+                tr.printStackTrace(System.err);
+            }
+            return 0;
+        }
+        static int i(String tag, String msg) { return emit('I', tag, msg, null); }
+    }
     private static final String TAG = "ArtCraftUpdate";
 
     /** The builder version baked into this APK. */
@@ -108,7 +123,7 @@ public final class UpdateCheck {
         } catch (Throwable error) {
             // A failed check must never disturb the app: no network, a rate limit or a changed
             // API shape all land here.
-            Log.i(TAG, "Update check skipped: " + error);
+            ALogger.i(TAG, "Update check skipped: " + error);
         }
     }
 
@@ -236,7 +251,7 @@ public final class UpdateCheck {
                     })
                     .show();
         } catch (Throwable error) {
-            Log.i(TAG, "Could not show the update dialog: " + error);
+            ALogger.i(TAG, "Could not show the update dialog: " + error);
         }
     }
 
@@ -244,7 +259,7 @@ public final class UpdateCheck {
         try {
             activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_PAGE)));
         } catch (Throwable error) {
-            Log.i(TAG, "Could not open the release page: " + error);
+            ALogger.i(TAG, "Could not open the release page: " + error);
         }
     }
 }

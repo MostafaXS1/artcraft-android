@@ -2779,21 +2779,11 @@ elif app == "filmcraft":
     ):
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer new with adapter)")
 
-    # v0.21.0 renamed `render_export_rgba8` to `render_export_rgba8_prepared` and imports
-    # `prepare_with` (not `prepare`), so the surface path must use the names this checkout has.
-    _gpu_rgba8 = (
-        "render_export_rgba8_prepared"
-        if "fn render_export_rgba8_prepared" in read("crates/gpu/src/lib.rs")
-        else "render_export_rgba8"
-    )
+    # v0.21.0 imports `prepare_with` (not `prepare`), so the surface path must use it.
     _gpu_surface_render = (
         '                let prep = prepare_with(plan, self.compositor.uploads_raw_16bit());\n'
         '                self.compositor.render_to_view(plan, Some(&prep), &view, format)?;\n'
     )
-    _gpu_rgba8_call = (
-        f'                let (_w, _h, px) = self.compositor.{_gpu_rgba8}(&plan, None)?;\n'
-    )
-
     if fix(
         "crates/gpu/src/export_renderer.rs",
         '    pub fn render(&mut self, project: &Project, seq: ItemId, t: Tick, opts: RenderOptions, sources: &dyn SourceProvider) -> Option<Image> {\n',

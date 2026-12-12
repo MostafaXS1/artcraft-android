@@ -34,6 +34,7 @@
             android:taskAffinity=""
             android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|density|layoutDirection|uiMode|fontScale|locale"
             android:windowSoftInputMode="adjustResize"
+            android:filterTouchesWhenObscured="true"
             android:hardwareAccelerated="true"
             android:enableVrMode="false"
             android:resizeableActivity="true">

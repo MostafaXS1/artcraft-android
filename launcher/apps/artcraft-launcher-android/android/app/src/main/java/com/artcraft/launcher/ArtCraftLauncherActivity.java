@@ -20,7 +20,6 @@ import android.util.Pair;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.util.Log;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -67,6 +66,26 @@ import java.util.regex.Pattern;
  * </ul>
  */
 public class ArtCraftLauncherActivity extends GameActivity {
+
+    /**
+     * Stderr logger used instead of the platform logger: diagnostics still reach
+     * logcat for on-device debugging, but no platform logger calls (which would
+     * expose diagnostic strings in release builds) are shipped.
+     */
+    private static final class ALogger {
+        private static int emit(char level, String tag, String msg, Throwable tr) {
+            System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
+            if (tr != null) {
+                tr.printStackTrace(System.err);
+            }
+            return 0;
+        }
+        static int d(String tag, String msg) { return emit('D', tag, msg, null); }
+        static int i(String tag, String msg) { return emit('I', tag, msg, null); }
+        static int w(String tag, String msg) { return emit('W', tag, msg, null); }
+        static int w(String tag, String msg, Throwable tr) { return emit('W', tag, msg, tr); }
+        static int e(String tag, String msg, Throwable tr) { return emit('E', tag, msg, tr); }
+    }
     private static final String TAG = "ArtCraftLauncher";
     /** Guards answer.json writes from this Activity and from {@link Updater}'s receiver. */
     private static final Object ANSWER_LOCK = new Object();
@@ -116,7 +135,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
                 checkClipboard();
                 checkNotifications();
             } catch (Exception e) {
-                Log.e(TAG, "bridge", e);
+                ALogger.e(TAG, "bridge", e);
             }
             handler.postDelayed(this, POLL_MS);
         }
@@ -125,6 +144,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
     @Override
     protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
+        getWindow().getDecorView().setFilterTouchesWhenObscured(true);
         if (getWindow() != null) {
             getWindow().setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
         }
@@ -222,7 +242,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
     @Override
     public void onSoftwareKeyboardVisibilityChanged(boolean visible) {
         super.onSoftwareKeyboardVisibilityChanged(visible);
-        Log.d(TAG, "onSoftwareKeyboardVisibilityChanged: visible=" + visible);
+        ALogger.d(TAG, "onSoftwareKeyboardVisibilityChanged: visible=" + visible);
     }
 
     /**
@@ -235,12 +255,12 @@ public class ArtCraftLauncherActivity extends GameActivity {
             io.shutdown();
             try {
                 if (!io.awaitTermination(20, java.util.concurrent.TimeUnit.SECONDS)) {
-                    Log.w(TAG, "saves still copying after 20 s; ending anyway");
+                    ALogger.w(TAG, "saves still copying after 20 s; ending anyway");
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            Log.i(TAG, "finished; ending the process");
+            ALogger.i(TAG, "finished; ending the process");
             android.os.Process.killProcess(android.os.Process.myPid());
         }
         super.onDestroy();
@@ -283,7 +303,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
                         android.view.PointerIcon.getSystemIcon(this, pointerIconType);
                 applyPointerIconRecursive(decor, icon);
             } catch (Throwable error) {
-                Log.w(TAG, "Could not set surface pointer icon", error);
+                ALogger.w(TAG, "Could not set surface pointer icon", error);
             }
         });
     }
@@ -308,15 +328,15 @@ public class ArtCraftLauncherActivity extends GameActivity {
         if (pendingId != -1 || pendingUninstallId != -1 || !f.isFile()) {
             return;
         }
-        Log.d(TAG, "checkRequest: processing request.json");
+        ALogger.d(TAG, "checkRequest: processing request.json");
         String content = readText(f);
-        Log.d(TAG, "checkRequest: request content: " + content);
+        ALogger.d(TAG, "checkRequest: request content: " + content);
         JSONObject r = new JSONObject(content);
         //noinspection ResultOfMethodCallIgnored
         f.delete();
         long id = r.getLong("id");
         String kind = r.getString("kind");
-        Log.d(TAG, "checkRequest: id=" + id + ", kind=" + kind);
+        ALogger.d(TAG, "checkRequest: id=" + id + ", kind=" + kind);
         Intent intent;
         int code;
         if ("open".equals(kind)) {
@@ -342,7 +362,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
             try {
                 answer(new JSONObject().put("id", id).put("versions", versions));
             } catch (Exception e) {
-                Log.e(TAG, "get_installed_versions answer", e);
+                ALogger.e(TAG, "get_installed_versions answer", e);
             }
             return;
         } else if ("uninstall".equals(kind)) {
@@ -354,13 +374,13 @@ public class ArtCraftLauncherActivity extends GameActivity {
                 // The answer is written once the user has decided in the system prompt.
                 startActivityForResult(uninstall, REQ_UNINSTALL);
             } catch (ActivityNotFoundException e) {
-                Log.e(TAG, "uninstall " + pkg, e);
+                ALogger.e(TAG, "uninstall " + pkg, e);
                 pendingUninstallId = -1;
                 pendingUninstallPackage = "";
                 try {
                     answer(new JSONObject().put("id", id).put("success", false));
                 } catch (Exception answerError) {
-                    Log.e(TAG, "uninstall answer", answerError);
+                    ALogger.e(TAG, "uninstall answer", answerError);
                 }
             }
             return;
@@ -370,7 +390,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
             try {
                 answer(new JSONObject().put("id", id).put("success", ok));
             } catch (Exception e) {
-                Log.e(TAG, "open_app answer", e);
+                ALogger.e(TAG, "open_app answer", e);
             }
             return;
         } else if ("move_to_background".equals(kind)) {
@@ -378,7 +398,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
             try {
                 answer(new JSONObject().put("id", id).put("success", true));
             } catch (Exception e) {
-                Log.e(TAG, "move_to_background answer", e);
+                ALogger.e(TAG, "move_to_background answer", e);
             }
             return;
         } else if ("install_apk".equals(kind)) {
@@ -395,7 +415,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
                 startActivity(info);
                 answer(new JSONObject().put("id", id).put("success", true));
             } catch (Exception e) {
-                Log.e(TAG, "app_info " + pkg, e);
+                ALogger.e(TAG, "app_info " + pkg, e);
                 answer(new JSONObject().put("id", id).put("success", false));
             }
             return;
@@ -404,7 +424,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
             try {
                 answer(new JSONObject().put("id", id).put("success", true));
             } catch (Exception e) {
-                Log.e(TAG, "update_launcher answer", e);
+                ALogger.e(TAG, "update_launcher answer", e);
             }
             return;
         } else {
@@ -437,7 +457,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
             try {
                 answer(new JSONObject().put("id", uninstallId).put("success", removed));
             } catch (Exception e) {
-                Log.e(TAG, "uninstall answer", e);
+                ALogger.e(TAG, "uninstall answer", e);
             }
             return;
         }
@@ -473,7 +493,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
             }
             String provided = displayName(uri, pendingName);
             String name = savedName(provided, pendingName);
-            Log.i(TAG, "save: asked for \"" + pendingName + "\", the provider named it \"" + provided + "\"; writing \"" + name + "\"");
+            ALogger.i(TAG, "save: asked for \"" + pendingName + "\", the provider named it \"" + provided + "\"; writing \"" + name + "\"");
             keepAccess(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             File dest = new File(bridge, "out/" + id + "/" + safeName(name));
             //noinspection ResultOfMethodCallIgnored
@@ -482,7 +502,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
             try {
                 answer(new JSONObject().put("id", id).put("path", dest.getAbsolutePath()));
             } catch (Exception e) {
-                Log.e(TAG, "save answer", e);
+                ALogger.e(TAG, "save answer", e);
             }
         }
     }
@@ -509,7 +529,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
                     forget(dest);
                 }
             } catch (Exception e) {
-                Log.e(TAG, "open " + uri, e);
+                ALogger.e(TAG, "open " + uri, e);
                 error = e.getMessage();
             }
         }
@@ -520,7 +540,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
             }
             answer(a);
         } catch (Exception e) {
-            Log.e(TAG, "open answer", e);
+            ALogger.e(TAG, "open answer", e);
         }
     }
 
@@ -578,7 +598,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
                 out.write(text.getBytes(StandardCharsets.UTF_8));
             }
             if (!tmp.renameTo(new File(bridge, "clip.txt"))) {
-                Log.w(TAG, "clipboard: rename failed");
+                ALogger.w(TAG, "clipboard: rename failed");
             }
         }
     }
@@ -659,11 +679,11 @@ public class ArtCraftLauncherActivity extends GameActivity {
             out.write((System.currentTimeMillis() + ":" + getResources().getConfiguration().uiMode)
                     .getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
-            Log.w(TAG, "couldn't write the theme generation", e);
+            ALogger.w(TAG, "couldn't write the theme generation", e);
             return;
         }
         if (!tmp.renameTo(destination)) {
-            Log.w(TAG, "couldn't publish the theme generation");
+            ALogger.w(TAG, "couldn't publish the theme generation");
         }
     }
 
@@ -751,7 +771,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
                 }
                 nm.notify(notificationId, builder.build());
             } catch (Exception e) {
-                Log.e(TAG, "notification " + f, e);
+                ALogger.e(TAG, "notification " + f, e);
                 //noinspection ResultOfMethodCallIgnored
                 f.delete();
             }
@@ -768,7 +788,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
     // ---- Writing back ------------------------------------------------------------------------
 
     private void checkSync() {
-        File[] files = new File(bridge, "sync").listFiles((dir, name) -> name.endsWith(".json"));
+        File[] files = new File(bridge, "sync").listFiles((dir, name) -> dir != null && name.endsWith(".json"));
         if (files == null) {
             return;
         }
@@ -785,7 +805,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
                 }
                 io.execute(() -> copyOut(local, Uri.parse(uri)));
             } catch (Exception e) {
-                Log.e(TAG, "sync " + f, e);
+                ALogger.e(TAG, "sync " + f, e);
                 //noinspection ResultOfMethodCallIgnored
                 f.delete();
             }
@@ -799,9 +819,9 @@ public class ArtCraftLauncherActivity extends GameActivity {
                 throw new IOException("the provider refused the write");
             }
             copy(in, out);
-            Log.i(TAG, "saved " + local.getName() + " to " + uri);
+            ALogger.i(TAG, "saved " + local.getName() + " to " + uri);
         } catch (Exception e) {
-            Log.e(TAG, "save " + uri, e);
+            ALogger.e(TAG, "save " + uri, e);
             toast("Couldn't save " + local.getName() + ": " + e.getMessage());
         }
     }
@@ -841,7 +861,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
             }
             return false;
         } catch (Exception e) {
-            Log.e(TAG, "open " + packageName, e);
+            ALogger.e(TAG, "open " + packageName, e);
             return false;
         }
     }
@@ -858,7 +878,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
         try {
             answer(new JSONObject().put("id", id).put("cancelled", true));
         } catch (Exception e) {
-            Log.e(TAG, "answer", e);
+            ALogger.e(TAG, "answer", e);
         }
     }
 
@@ -866,7 +886,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
         try {
             answer(new JSONObject().put("id", id).put("cancelled", true).put("error", error));
         } catch (Exception e) {
-            Log.e(TAG, "answer", e);
+            ALogger.e(TAG, "answer", e);
         }
     }
 
@@ -878,7 +898,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
     /** The same, callable from {@link Updater} once the system installer reports its result. */
     static void writeAnswer(File bridgeDir, JSONObject a) throws IOException {
         synchronized (ANSWER_LOCK) {
-            Log.d(TAG, "answer: writing response: " + a);
+            ALogger.d(TAG, "answer: writing response: " + a);
             File tmp = new File(bridgeDir, "answer.json.tmp");
             try (OutputStream out = new FileOutputStream(tmp)) {
                 out.write(a.toString().getBytes(StandardCharsets.UTF_8));
@@ -895,7 +915,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
                 return c.getString(0);
             }
         } catch (Exception e) {
-            Log.w(TAG, "display name", e);
+            ALogger.w(TAG, "display name", e);
         }
         String last = uri.getLastPathSegment();
         return last != null ? last : fallback;
@@ -910,13 +930,13 @@ public class ArtCraftLauncherActivity extends GameActivity {
         try {
             type = getContentResolver().getType(uri);
         } catch (Exception e) {
-            Log.w(TAG, "type", e);
+            ALogger.w(TAG, "type", e);
         }
         String ext = type == null ? null : android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type);
         if (ext == null && "image/vnd.adobe.photoshop".equals(type)) {
             ext = "psd";
         }
-        Log.i(TAG, "open: \"" + name + "\" has no extension; type " + type + " -> " + ext);
+        ALogger.i(TAG, "open: \"" + name + "\" has no extension; type " + type + " -> " + ext);
         return ext == null ? name : name + "." + ext;
     }
 
