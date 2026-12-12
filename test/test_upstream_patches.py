@@ -94,6 +94,8 @@ class TestUpstreamPatches(unittest.TestCase):
                 "        assert_eq!(acts, [Action::Nothing, Action::Nothing, Action::Scroll, Action::Scroll, Action::Fling]);\n"
                 "    }\n"
             )
+            theme_file = tmp_src / "crates" / "coiman-ide" / "src" / "ui" / "theme.rs"
+            theme_file.write_text("        job.left_to_right = true;\n")
             cmd = [
                 sys.executable,
                 str(PATCHES_SCRIPT),
@@ -107,6 +109,7 @@ class TestUpstreamPatches(unittest.TestCase):
             patched = target_file.read_text()
             self.assertIn("(G::Selecting, A::PlaceCursor)", patched)
             self.assertNotIn("A::Scroll", patched)
+            self.assertIn("job.halign_min_is_start = false;", theme_file.read_text())
 
             # Idempotent on a second run.
             result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell

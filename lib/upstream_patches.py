@@ -3614,6 +3614,29 @@ elif app == "coimanide":
     ):
         fixed.append("crates/coiman-ide/src/ui/touch.rs (drag test follows the new gesture)")
 
+    # Upstream now uses the egui fork's newer `LayoutJob.left_to_right` (every row flush
+    # left). The builder's pinned fork rev expresses that with halign_min_is_start = false
+    # on the default left alignment.
+    for rel, old, new in (
+        (
+            "crates/coiman-ide/src/ui/theme.rs",
+            "        job.left_to_right = true;\n",
+            "        job.halign_min_is_start = false;\n",
+        ),
+        (
+            "crates/coiman-ide/src/ui/editor_view.rs",
+            "    let mut job = LayoutJob { left_to_right: true, ..Default::default() };",
+            "    let mut job = LayoutJob { halign_min_is_start: false, ..Default::default() };",
+        ),
+        (
+            "crates/coiman-ide/src/ui/search_panel.rs",
+            "    let mut job = LayoutJob { left_to_right: true, ..Default::default() };",
+            "    let mut job = LayoutJob { halign_min_is_start: false, ..Default::default() };",
+        ),
+    ):
+        if fix(rel, old, new):
+            fixed.append(f"{rel} (LayoutJob.left_to_right -> halign_min_is_start for the pinned egui fork)")
+
 elif app == "transit":
     if fix(
         "crates/rt/Cargo.toml",
