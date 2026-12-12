@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Fetch the latest contributor snapshots from upstream craftapp Release workflow runs."""
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
