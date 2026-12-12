@@ -115,24 +115,22 @@ vendor_dependencies() {
         local wgpu_target="$src_dir/vendor/egui/crates/egui-wgpu"
         [[ -d "$wgpu_target" ]] || wgpu_target="$src_dir/vendor/egui-wgpu"
         python3 "$ROOT/lib/cargo_patches.py" patch-egui-wgpu-surface "$wgpu_target"
-    elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" || "$APP" == "vectorcraft" ]]; then
-        # VectorCraft: upstream's own [patch] pins egui-wgpu to its storytold/egui fork rev,
-        # the same rev as its eframe. Replacing it with the builder copy broke the build when
-        # upstream bumped the fork rev (eframe gained has_surface / Option<f32> expectations).
+    elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" || "$APP" == "vectorcraft" || "$APP" == "cadcraft" ]]; then
+        # VectorCraft/CadCraft: upstream's own [patch] pins egui-wgpu to its storytold/egui
+        # fork rev, the same rev as its eframe. Replacing it with the builder copy broke the
+        # build when upstream bumped the fork rev (eframe gained has_surface / Option<f32>
+        # expectations the crates.io copy does not have).
         echo "Skipping builder egui-wgpu copy for $APP (handled by prepare.sh / upstream patch)"
 
     elif [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
         rm -rf "$src_dir/vendor/egui-wgpu"
         cp -a "$ROOT/vendor/egui-wgpu-0.36" "$src_dir/vendor/egui-wgpu"
-    # CadCraft deliberately falls through to the standard copy: its pinned eframe
-    # (storytold/egui b9770908) expects `paint_and_update_textures` to return `f32`,
-    # not the 0.37fork crate's `Option<f32>` (which broke eframe with E0308).
     else
         rm -rf "$src_dir/vendor/egui-wgpu"
         cp -a "$ROOT/vendor/egui-wgpu" "$src_dir/vendor/egui-wgpu"
     fi
 
-    if [[ "$APP" != "solidcraft" && "$APP" != "fieldcraft" && "$APP" != "pcbcraft" && "$APP" != "ferrite" && "$APP" != "rustgis" && "$APP" != "vectorcraft" ]]; then
+    if [[ "$APP" != "solidcraft" && "$APP" != "fieldcraft" && "$APP" != "pcbcraft" && "$APP" != "ferrite" && "$APP" != "rustgis" && "$APP" != "vectorcraft" && "$APP" != "cadcraft" ]]; then
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" egui-wgpu "vendor/egui-wgpu" "https://github.com/storytold/egui.git"
     fi
 

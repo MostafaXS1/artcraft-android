@@ -1954,7 +1954,7 @@ if "public String termuxStatus()" not in text:
             result.put("paths", paths);
             results.offer(result.toString());
         } catch (Throwable t) {
-            Log.e(TAG, "Failed to open Termux tree", t);
+            ALogger.e(TAG, "Failed to open Termux tree", t);
             enqueueError(id, "folder", "Could not open Termux folder: " + t.getMessage());
         }
     }
@@ -1994,7 +1994,7 @@ if "public String termuxStatus()" not in text:
         try (FileOutputStream out = new FileOutputStream(mountsFile)) {
             out.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         } catch (Exception e) {
-            Log.w(TAG, "Could not write mounts.tsv", e);
+            ALogger.w(TAG, "Could not write mounts.tsv", e);
         }
     }
 
@@ -2021,7 +2021,7 @@ if "public String termuxStatus()" not in text:
                     }
                 }
             } catch (Throwable t) {
-                Log.w(TAG, "Could not restore Termux mounts", t);
+                ALogger.w(TAG, "Could not restore Termux mounts", t);
             }
         });
     }
@@ -2080,11 +2080,11 @@ if "public String termuxStatus()" not in text:
                     mount.files.put(rel, new TermuxEntry(
                             docUri, docId, local.lastModified(), local.length(), remoteMtime, remoteSize));
                 } catch (Exception e) {
-                    Log.w(TAG, "Skipping unreadable Termux file " + rel + ": " + e.getMessage());
+                    ALogger.w(TAG, "Skipping unreadable Termux file " + rel + ": " + e.getMessage());
                 }
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Could not list Termux directory " + relPrefix + ": " + t.getMessage());
+            ALogger.w(TAG, "Could not list Termux directory " + relPrefix + ": " + t.getMessage());
         }
     }
 
@@ -2147,7 +2147,7 @@ if "public String termuxStatus()" not in text:
                 long[] remoteMeta = queryDocStamp(docUri);
                 mount.files.put(rel, new TermuxEntry(docUri, docId, lm, ls, remoteMeta[0], remoteMeta[1]));
             } catch (Exception e) {
-                Log.w(TAG, "Could not push " + rel + " to Termux: " + e.getMessage());
+                ALogger.w(TAG, "Could not push " + rel + " to Termux: " + e.getMessage());
             }
         }
     }
@@ -2190,7 +2190,7 @@ if "public String termuxStatus()" not in text:
                     }
                 }
             } catch (Throwable t) {
-                Log.w(TAG, "Termux mount sync failed", t);
+                ALogger.w(TAG, "Termux mount sync failed", t);
             } finally {
                 termuxSyncBusy.set(false);
             }
@@ -2205,7 +2205,7 @@ if "public String termuxStatus()" not in text:
         try {
             String[] names = getAssets().list("coiman-themes");
             if (names == null || names.length == 0) {
-                Log.e(TAG, "extractThemes: assets/coiman-themes is missing or empty");
+                ALogger.e(TAG, "extractThemes: assets/coiman-themes is missing or empty");
                 return;
             }
             File target = new File(getFilesDir(), "coiman-themes");
@@ -2223,9 +2223,9 @@ if "public String termuxStatus()" not in text:
                     copied++;
                 }
             }
-            Log.i(TAG, "extractThemes: " + copied + " theme(s) added, " + names.length + " asset(s) found");
+            ALogger.i(TAG, "extractThemes: " + copied + " theme(s) added, " + names.length + " asset(s) found");
         } catch (Throwable t) {
-            Log.e(TAG, "extractThemes failed", t);
+            ALogger.e(TAG, "extractThemes failed", t);
         }
     }
 
@@ -2274,7 +2274,7 @@ if "public String termuxStatus()" not in text:
             imeInset = height;
             if (height == lastImeHeight) return;
             lastImeHeight = height;
-            Log.i(TAG, "keyboard height: " + height + " px");
+            ALogger.i(TAG, "keyboard height: " + height + " px");
             wakeNativeLoop();
         });
     }
