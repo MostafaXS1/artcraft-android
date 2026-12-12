@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Android platform fixes (signing, SAF, associations, export folders)."""
 
+import json
 import re
 import subprocess
 import sys
@@ -12,6 +13,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 
 import file_associations  # noqa: E402
+
+
+def _between(text, start, end):
+    """The slice of `text` from `start` up to the following `end` (for region assertions)."""
+    begin = text.index(start)
+    return text[begin : text.index(end, begin + len(start))]
 
 
 class TestWindowInsets(unittest.TestCase):
@@ -623,6 +630,117 @@ class TestSolidCraftAndSignatureFixes(unittest.TestCase):
         self.assertIn("signature_mismatch", updater)
         self.assertIn("SIGNATURE_MISMATCH", bridge)
         self.assertIn("SIGNATURE_MISMATCH", backend)
+
+
+class TestLauncherInstallJobs(unittest.TestCase):
+    """Regression tests for the launcher being unable to install apps, or to download several
+    at once. One worker thread used to run every download and installer prompt in series (a
+    queued install showed no progress, Pause/Cancel could not reach it, and duplicate taps
+    queued duplicate downloads); detection queued behind install prompts on the bridge lock;
+    the unknown-apps permission was answered before the user came back from Settings; and two
+    apps' renamed GitHub repos made their releases unfindable. The behavior is covered by the
+    Rust tests in the Android crate (bridge/jobs/catalog); these tests pin the wiring that
+    lives in the Android-only backend and the Java bridge, which host builds cannot compile."""
+
+    @classmethod
+    def setUpClass(cls):
+        launcher = ROOT / "launcher" / "apps" / "artcraft-launcher-android"
+        cls.backend = (launcher / "src" / "backend.rs").read_text()
+        cls.bridge = (launcher / "src" / "bridge.rs").read_text()
+        cls.catalog_rs = (launcher / "src" / "catalog.rs").read_text()
+        cls.catalog_json = json.loads((launcher / "app-catalog.json").read_text())
+        cls.updater = (
+            launcher / "android" / "app" / "src" / "main" / "java" / "com" / "artcraft" / "launcher" / "Updater.java"
+        ).read_text()
+
+    def test_installs_start_on_their_own_threads(self):
+        # No single worker draining a job channel again: that serialized every download and
+        # every (up to five-minute) installer prompt behind the previous app's.
+        self.assertNotIn("fn worker_main", self.backend)
+        self.assertNotIn("enum Job", self.backend)
+        self.assertNotIn("jobs.send", self.backend)
+        self.assertNotIn("mpsc::channel", self.backend)
+
+    def test_a_job_is_claimed_before_its_thread_starts(self):
+        # Registration must happen on the UI thread, before the spawn: a job still downloading
+        # or queued for the installer has to be visible to Pause/Cancel and to the duplicate
+        # check, or it looks dead and a second tap queues a second download.
+        for arm, following in (
+            ("Command::Install { app }", "Command::Uninstall { app }"),
+            ("Command::Uninstall { app }", "Command::Launch { app, args: _ }"),
+        ):
+            region = _between(self.backend, arm, following)
+            self.assertIn("jobs.claim(&app)", region, arm)
+            self.assertIn("thread::spawn", region, arm)
+            self.assertLess(region.index("jobs.claim(&app)"), region.index("thread::spawn"), arm)
+            self.assertIn("JobGuard::new", region, arm)
+        self.assertEqual(self.backend.count("JobGuard::new"), 2)
+
+    def test_only_the_installer_step_is_serialized(self):
+        # Downloads run outside the queue (in parallel); the PackageInstaller confirmation,
+        # which Android shows one at a time, is the only serialized step, for installs and
+        # uninstalls alike. The queue is cancellable while waiting, hence the Waiting phase.
+        self.assertGreaterEqual(self.backend.count("INSTALLER.alone"), 2)
+        self.assertIn("JobPhase::Waiting", self.backend)
+        install = _between(self.backend, "fn install(shared:", "fn percent(")
+        self.assertLess(install.index("http.download"), install.index("INSTALLER.alone"))
+        uninstall = _between(self.backend, "fn uninstall(shared:", "fn now_seconds(")
+        self.assertIn("INSTALLER.alone", uninstall)
+
+    def test_checks_and_detection_do_not_block_installs(self):
+        check = _between(self.backend, "Command::CheckForUpdates { force }", "Command::Detect =>")
+        self.assertIn("checking.swap(true", check)
+        self.assertIn("thread::spawn", check)
+        self.assertIn("fn coordinator_main", self.backend)
+        self.assertIn("request_detect(&self.shared, &self.bridge)", self.backend)
+        # Detection gives up quickly while an install prompt holds the bridge, instead of
+        # queueing behind it for minutes; the coordinator retries.
+        versions = _between(self.bridge, "pub fn installed_versions", "pub fn install_apk")
+        self.assertIn("ask_with_lock_timeout", versions)
+        self.assertIn("TryLockError::WouldBlock", self.bridge)
+
+    def test_bridge_requests_are_published_atomically(self):
+        # Java polls request.json every 150 ms; a direct write could be read half-written.
+        region = _between(self.bridge, "fn write_request", "fn wait_for_response")
+        self.assertIn("request.json.tmp", region)
+        self.assertIn("fs::rename(&tmp, &path)", region)
+
+    def test_unknown_apps_permission_answer_waits_for_the_user(self):
+        # Answering "permission" up front made Rust report failure (and drop the eventual
+        # success) even though Java then installed the app on return from Settings.
+        install = _between(self.updater, "void installApkFile", "private void startAppInstall")
+        self.assertNotIn('answerBridge(false, "permission")', install)
+        self.assertIn("ACTION_MANAGE_UNKNOWN_APP_SOURCES", install)
+        resume = _between(self.updater, "void resumePendingInstalls", "void installApkFile")
+        self.assertIn('answerBridge(false, "permission")', resume)
+        self.assertIn("canRequestPackageInstalls", resume)
+        # The session handed to PackageInstaller carries the size and reason like the other
+        # install paths in this file.
+        session = _between(self.updater, "private void startAppInstall", "private void registerAppReceiver")
+        self.assertIn("params.setSize(apk.length())", session)
+        self.assertIn("setInstallReason", session)
+
+    def test_catalog_release_repos_match_the_generated_rust(self):
+        # catalog.rs is generated from app-catalog.json; a repo rename (or any edit) applied
+        # to only one silently breaks that app's release lookup in the launcher.
+        expected = {}
+        for section in ("official_apps", "community_apps"):
+            for app in self.catalog_json[section]:
+                if app.get("release"):
+                    expected[app["id"]] = (app["release"]["repo"], app["release"]["asset"])
+        generated = {
+            app_id: (repo, asset)
+            for app_id, repo, asset in re.findall(
+                r'\("([^"]+)", ReleaseSource \{ repo: "([^"]+)", asset_pattern: Some\("([^"]+)"\) \}\)',
+                self.catalog_rs,
+            )
+        }
+        self.assertEqual(generated, expected)
+        # ProCraft/CapCraft's org was renamed on GitHub (artcraft-android/* 301s). Under the
+        # old name the lookup drops every asset on URL-prefix mismatch and the apps can
+        # never be installed from the launcher.
+        self.assertEqual(expected["procraft"], ("bearcraft-studios/procraft", "procraft-*-android-arm64.apk"))
+        self.assertEqual(expected["capcraft"], ("bearcraft-studios/capcraft-android", "capcraft-android-*.apk"))
 
 
 if __name__ == "__main__":

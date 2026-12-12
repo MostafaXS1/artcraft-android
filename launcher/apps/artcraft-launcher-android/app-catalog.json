@@ -505,11 +505,11 @@
         163,
         55
       ],
-      "repo": "artcraft-android/procraft",
+      "repo": "bearcraft-studios/procraft",
       "publisher": "Bearinmind",
       "bundle": null,
       "release": {
-        "repo": "artcraft-android/procraft",
+        "repo": "bearcraft-studios/procraft",
         "asset": "procraft-*-android-arm64.apk"
       },
       "package": "io.github.artcraftandroid.procraft",
@@ -525,11 +525,11 @@
         25,
         25
       ],
-      "repo": "artcraft-android/capcraft-android",
+      "repo": "bearcraft-studios/capcraft-android",
       "publisher": "Bearinmind",
       "bundle": null,
       "release": {
-        "repo": "artcraft-android/capcraft-android",
+        "repo": "bearcraft-studios/capcraft-android",
         "asset": "capcraft-android-*.apk"
       },
       "package": "io.github.artcraftandroid.capcraft",

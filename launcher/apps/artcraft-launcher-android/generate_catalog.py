@@ -458,6 +458,11 @@ mod tests {
         let photocraft = release_source_for(app_by_id("photocraft").unwrap());
         assert_eq!(photocraft.repo, ANDROID_REPO);
         assert_eq!(photocraft.asset_pattern, None);
+        // These repos were renamed on GitHub (artcraft-android/* 301s to bearcraft-studios/*):
+        // the release lookup validates download URLs against the catalog repo's prefix, so the
+        // old name would drop every asset and leave the app uninstallable.
+        assert_eq!(release_source_for(app_by_id("procraft").unwrap()).repo, "bearcraft-studios/procraft");
+        assert_eq!(release_source_for(app_by_id("capcraft").unwrap()).repo, "bearcraft-studios/capcraft-android");
     }
 
     #[test]

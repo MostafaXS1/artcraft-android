@@ -228,9 +228,17 @@ final class Updater {
 
     void resumePendingInstalls() {
         // The launcher asked to install an app while the "install unknown apps" permission was
-        // missing: the user may have granted it while away.
-        if (pendingApk != null && activity.getPackageManager().canRequestPackageInstalls()) {
-            startAppInstall();
+        // missing: the user may have granted it while away. The bridge request is still open
+        // (installApkFile did not answer), so either start the install now and answer with its
+        // result, or—back without granting—answer "permission" instead of leaving Rust waiting.
+        if (pendingApk != null) {
+            if (activity.getPackageManager().canRequestPackageInstalls()) {
+                startAppInstall();
+            } else {
+                pendingApk = null;
+                pendingPkg = null;
+                answerBridge(false, "permission");
+            }
         }
         File[] apks = activity.getCacheDir().listFiles((dir, name) -> name.endsWith(".apk"));
         if (apks == null) return;
@@ -257,7 +265,9 @@ final class Updater {
     /**
      * Installs a downloaded APK and answers the bridge request {@code bridgeId} when the system
      * installer reports its final status. Without the "install unknown apps" permission the
-     * answer says so at once, and the install starts by itself once the user grants it.
+     * Settings page opens and the answer waits: {@link #resumePendingInstalls} starts the install
+     * once the user grants it (and answers with its real result), or answers "permission" if
+     * they come back without granting it.
      */
     void installApkFile(String packageName, String apkPath, long bridgeId) {
         pendingApk = apkPath;
@@ -265,7 +275,6 @@ final class Updater {
         pendingBridgeId = bridgeId;
         if (!activity.getPackageManager().canRequestPackageInstalls()) {
             toast("Allow ArtCraft Launcher to install apps, then come back to finish.");
-            answerBridge(false, "permission");
             activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + activity.getPackageName())));
             return;
@@ -289,6 +298,10 @@ final class Updater {
                 PackageInstaller installer = activity.getPackageManager().getPackageInstaller();
                 PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 params.setAppPackageName(packageName);
+                params.setSize(apk.length());
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    params.setInstallReason(PackageManager.INSTALL_REASON_USER);
+                }
                 int id = installer.createSession(params);
                 try (PackageInstaller.Session session = installer.openSession(id)) {
                     try (InputStream in = new FileInputStream(apk); OutputStream out = session.openWrite("app.apk", 0, apk.length())) {
