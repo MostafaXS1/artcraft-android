@@ -200,7 +200,14 @@ def ensure_section(header_line, content_line):
         s = s.rstrip() + "\n\n" + header_line + "\n" + content_line + "\n"
         return
     match = re.search(rf"(?ms)^{re.escape(header_line)}\n(.*?)(?=^\[|\Z)", s)
-    if match and content_line not in match.group(1):
+    if not match:
+        return
+    # Key-aware: upstream may already carry this dependency (its own zip entry), in which
+    # case inserting ours again is a duplicate-key TOML error.
+    key = content_line.split("=", 1)[0].strip()
+    if re.search(rf"(?m)^\s*{re.escape(key)}\s*=", match.group(1)):
+        return
+    if content_line not in match.group(1):
         s = s[: match.start(1)] + content_line + "\n" + match.group(1) + s[match.end(1):]
 
 
