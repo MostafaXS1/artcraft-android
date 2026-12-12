@@ -179,7 +179,7 @@ package_and_sign_apk() {
     echo "  -> packaging and signing with Gradle ($gradle_task)"
     local gradle_status=0
     local gradle_attempt=1
-    while (( gradle_attempt <= 3 )); do
+    while (( gradle_attempt <= 5 )); do
         gradle_status=0
         (
             cd "$ANDROID_DIR/android" && \
@@ -193,9 +193,9 @@ package_and_sign_apk() {
         if [[ "$gradle_status" -eq 0 ]]; then
             break
         fi
-        if (( gradle_attempt < 3 )); then
-            echo "  -> Gradle $gradle_task failed (attempt $gradle_attempt/3, exit $gradle_status); retrying in 15s (transient Maven Central 429/network error)..." | tee -a "$ROOT/$LOG"
-            sleep 15
+        if (( gradle_attempt < 5 )); then
+            echo "  -> Gradle $gradle_task failed (attempt $gradle_attempt/5, exit $gradle_status); retrying in 30s (transient Maven Central 429/network error)..." | tee -a "$ROOT/$LOG"
+            sleep 30
         fi
         gradle_attempt=$((gradle_attempt + 1))
     done

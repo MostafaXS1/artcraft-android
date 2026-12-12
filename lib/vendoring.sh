@@ -117,9 +117,10 @@ vendor_dependencies() {
         python3 "$ROOT/lib/cargo_patches.py" patch-egui-wgpu-surface "$wgpu_target"
     elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" ]]; then
         echo "Skipping builder egui-wgpu copy for $APP (handled by prepare.sh)"
-    elif [[ "$APP" == "cadcraft" ]]; then
-        # CadCraft's eframe (storytold/egui fork) expects the fork's newer Painter API
-        # (has_surface, Option-returning paint); use the fork crate at that rev.
+    elif [[ "$APP" == "cadcraft" || "$APP" == "notecraft" ]]; then
+        # CadCraft's and NoteCraft's eframe (storytold/egui fork) expect the fork's newer
+        # Painter API (has_surface, Option-returning paint); use the fork crate at that rev.
+        # (The default egui-wgpu copy targets egui 0.36 and mismatches their epaint.)
         rm -rf "$src_dir/vendor/egui-wgpu"
         cp -a "$ROOT/vendor/egui-wgpu-0.37fork" "$src_dir/vendor/egui-wgpu"
     elif [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
