@@ -80,6 +80,40 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(result2.stdout.strip(), "")
             self.assertEqual(target_file.read_text(), patched_content)
 
+    def test_coimanide_touch_drag_places_cursor_and_selects(self):
+        # A finger dragged over Coiman IDE's editor text must slide the cursor and extend
+        # the selection (like a mouse drag), not scroll the view.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            target_file = tmp_src / "crates" / "coiman-ide" / "src" / "ui" / "touch.rs"
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            target_file.write_text(
+                "            (G::Idle, true) | (G::Waiting, true) if f.moved > SLOP => (G::Scrolling, A::Scroll),\n"
+                "    fn a_drag_scrolls_and_never_selects() {\n"
+                "        let acts = run(&[down(0.0, 0.0), down(4.0, 0.05), down(30.0, 0.1), down(200.0, 0.9), UP]);\n"
+                "        assert_eq!(acts, [Action::Nothing, Action::Nothing, Action::Scroll, Action::Scroll, Action::Fling]);\n"
+                "    }\n"
+            )
+            cmd = [
+                sys.executable,
+                str(PATCHES_SCRIPT),
+                str(tmp_src),
+                "coimanide",
+                "Coiman IDE",
+            ]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("touch drag on text selects like a mouse", result.stdout)
+            patched = target_file.read_text()
+            self.assertIn("(G::Selecting, A::PlaceCursor)", patched)
+            self.assertNotIn("A::Scroll", patched)
+
+            # Idempotent on a second run.
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result2.returncode, 0)
+            self.assertEqual(result2.stdout.strip(), "")
+            self.assertEqual(target_file.read_text(), patched)
+
     def test_wordcraft_autosave_save_in_place_patch(self):
         for rel_path, indent in (
             ("crates/ui-egui/src/chrome/title_bar.rs", "            "),

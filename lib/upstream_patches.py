@@ -3591,6 +3591,29 @@ elif app == "coimanide":
     ):
         fixed.append("crates/coiman-ide/src/app/shell/window.rs (disable pinch UI zoom on Android, keep terminal zoom)")
 
+    # Touch on the editor text: a drag puts the cursor where the finger has reached and then
+    # extends the selection from there, like a mouse drag, instead of scrolling the view.
+    # Scrolling stays available on the scrollbar/minimap and via wheel/two-finger gestures;
+    # a tap still places the cursor and a long press still selects the word.
+    if fix(
+        "crates/coiman-ide/src/ui/touch.rs",
+        "            (G::Idle, true) | (G::Waiting, true) if f.moved > SLOP => (G::Scrolling, A::Scroll),",
+        "            (G::Idle, true) | (G::Waiting, true) if f.moved > SLOP => (G::Selecting, A::PlaceCursor),",
+    ):
+        fixed.append("crates/coiman-ide/src/ui/touch.rs (touch drag on text selects like a mouse, no scroll)")
+    if fix(
+        "crates/coiman-ide/src/ui/touch.rs",
+        "    fn a_drag_scrolls_and_never_selects() {\n"
+        "        let acts = run(&[down(0.0, 0.0), down(4.0, 0.05), down(30.0, 0.1), down(200.0, 0.9), UP]);\n"
+        "        assert_eq!(acts, [Action::Nothing, Action::Nothing, Action::Scroll, Action::Scroll, Action::Fling]);\n"
+        "    }",
+        "    fn a_drag_places_the_cursor_and_selects() {\n"
+        "        let acts = run(&[down(0.0, 0.0), down(4.0, 0.05), down(30.0, 0.1), down(200.0, 0.9), UP]);\n"
+        "        assert_eq!(acts, [Action::Nothing, Action::Nothing, Action::PlaceCursor, Action::ExtendSelection, Action::Nothing]);\n"
+        "    }",
+    ):
+        fixed.append("crates/coiman-ide/src/ui/touch.rs (drag test follows the new gesture)")
+
 elif app == "transit":
     if fix(
         "crates/rt/Cargo.toml",
