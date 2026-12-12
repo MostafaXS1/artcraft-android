@@ -2,6 +2,7 @@ pluginManagement {
     repositories {
         gradlePluginPortal()
         google()
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
         mavenCentral()
     }
 }
@@ -9,6 +10,7 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
         google()
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
         mavenCentral()
         maven {
             url = "https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/"

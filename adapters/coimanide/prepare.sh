@@ -77,11 +77,12 @@ egui_rev = "6d518fc799681571963842f95b55a6b68431b15a"
 # fork's epaint it would be a second, crates.io copy of the type.
 for crate in ("egui", "eframe", "epaint", "ecolor", "emath"):
     patch_line = f'{crate} = {{ git = "https://github.com/storytold/egui.git", rev = "{egui_rev}" }}'
-    existing = re.search(rf"(?m)^\s*{re.escape(crate)}\s*=\s*\{{.*?\}}\s*$", s)
-    if existing:
-        s = s[: existing.start()] + patch_line + s[existing.end():]
-    else:
-        s = s.replace(header, header + "\n" + patch_line, 1)
+    # Remove every existing entry for this crate (workspace.dependencies and any earlier
+    # [patch.crates-io] line build-common.sh added, in any form), then add the fork patch
+    # exactly once. Replacing only the first match left a duplicate key behind when
+    # upstream gained its own vendor patch for one of these crates.
+    s = re.sub(rf"(?m)^\s*{re.escape(crate)}\s*=.*\n", "", s)
+    s = s.replace(header, header + "\n" + patch_line, 1)
 tomllib.loads(s)
 p.write_text(s)
 print("workspace: added apps/coimanide-android, the trash patch and the egui fork")

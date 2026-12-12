@@ -108,12 +108,12 @@ while :; do
     if ./gradlew assembleRelease --no-daemon; then
         break
     fi
-    if [[ $gradle_attempt -ge 3 ]]; then
+    if [[ $gradle_attempt -ge 5 ]]; then
         echo "error: Gradle assembleRelease failed after $gradle_attempt attempts" >&2
         exit 1
     fi
-    echo "Gradle assembleRelease failed (attempt $gradle_attempt/3); retrying in 15s..." >&2
-    sleep 15
+    echo "Gradle assembleRelease failed (attempt $gradle_attempt/5); retrying in 30s..." >&2
+    sleep 30
     gradle_attempt=$((gradle_attempt + 1))
 done
 
