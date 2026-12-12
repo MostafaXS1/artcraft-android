@@ -38,9 +38,15 @@ if m:
     patch_sec = after[:next_sec.start()] if next_sec else after
     rest = after[next_sec.start():] if next_sec else ""
     existing = set(re.findall(r'(?m)^\s*([A-Za-z0-9_-]+)\s*=', patch_sec))
-    eframe_line = next(l for l in entries if l.startswith("eframe ="))
-    patch_sec = re.sub(r'(?m)^\s*eframe\s*=.*\n?', '', patch_sec)
-    existing.discard("eframe")
+    # Upstream patches `eframe` and (since v0.0.34) `epaint` to local vendor copies.
+    # Both must be replaced by the git fork entries: a crates-io patch to a path copy
+    # does not rewrite the copies inside the git egui checkout, so egui-wgpu would end
+    # up with two different `epaint` crates (ColorImage type mismatch, E0308) — and
+    # with two different `eframe`s. This drops NoteCraft's vendored-epaint RTL layout
+    # fix (#857) on Android until the fork carries it.
+    for replaced in ("eframe", "epaint"):
+        patch_sec = re.sub(rf'(?m)^\s*{replaced}\s*=.*\n?', '', patch_sec)
+        existing.discard(replaced)
     to_add = [line for line in entries if line.split("=", 1)[0].strip() not in existing]
     if to_add:
         s = s[:m.end()] + "\n" + "\n".join(to_add) + patch_sec + rest
