@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Android platform fixes (signing, SAF, associations, export folders)."""
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -543,6 +544,52 @@ class TestSafCommitAndMirror(unittest.TestCase):
             )
             self.assertIn("fos.getChannel().truncate(0)", text, path)
             self.assertIn("fd.sync()", text, path)
+
+    @staticmethod
+    def _method(text, signature):
+        start = text.index(signature)
+        end = text.index("\n    }\n", start)
+        return text[start:end]
+
+    def test_sibling_writes_only_resolve_to_save_targets(self):
+        """A sidecar beside an opened document (RAW Develop's photo.xmp beside photo.CR2) must
+        never be committed into it; only a Save target may take a sibling write."""
+        java_files = [
+            ROOT / "templates" / "android" / "SafActivity.java",
+            ROOT / "templates" / "android" / "__CLASS__.java",
+            *sorted((ROOT / "adapters").glob("*/java/**/*Activity.java")),
+        ]
+        checked = 0
+        for path in java_files:
+            text = path.read_text()
+            if "uriForSibling(" not in text:
+                continue
+            checked += 1
+            flat = lambda s: re.sub(r"\s+", " ", s)  # noqa: E731
+            sibling = flat(self._method(text, "private String uriForSibling(String path)"))
+            # Every candidate is classified by its save mark, an opened one blocks the answer,
+            # and nothing is returned from inside the scan.
+            self.assertIn("if (!all.containsKey(SAVE_TARGET_KEY + staged)) { opened = staged; }", sibling, path)
+            self.assertIn("if (extended != null && opened == null) return extended;", sibling, path)
+            self.assertIn("if (opened != null) { Log.w(TAG,", sibling, path)
+            self.assertIn("targetParent.equals(stagedParent)", sibling, path)
+            loop = sibling[sibling.index("for (Map.Entry"):sibling.index("} catch (Exception e)")]
+            self.assertNotIn("return", loop, path)
+            remember = flat(self._method(text, "private void rememberUri(File path, Uri uri, boolean saveTarget)"))
+            self.assertIn("edit.putBoolean(SAVE_TARGET_KEY + path.getAbsolutePath(), true)", remember, path)
+            self.assertIn("edit.remove(SAVE_TARGET_KEY + path.getAbsolutePath())", remember, path)
+            self.assertIn("rememberUri(path, uri, false);", self._method(text, "private void rememberUri(File path, Uri uri)"), path)
+            # Exactly one mapping is a Save target: the Save picker's result.
+            saves = re.findall(r"rememberUri\([^)]*, true\);\s*enqueue(?:Save\(|Paths\(id, \"save\")", text)
+            self.assertEqual(len(saves), 1, path)
+            self.assertEqual(len(re.findall(r"rememberUri\([^)]*, true\)", text)), 1, path)
+            # PhotoCraft never rewrites the extension of a picked save path: no different-extension
+            # answer at all.
+            if path.name == "PhotoCraftActivity.java":
+                self.assertNotIn("return replaced", sibling)
+            else:
+                self.assertIn("if (replacedCount == 1) return replaced;", sibling, path)
+        self.assertGreaterEqual(checked, 20)
 
     def test_save_mirrors_have_settle_flush_and_family(self):
         rust_files = [
