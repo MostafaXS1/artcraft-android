@@ -634,15 +634,21 @@ elif input_fn in s:
 else:
     raise SystemExit("palette.rs no longer has input_ui's opening")
 
+# Upstream gained tab-group inputs (may_be_empty) after this patch was written; anchor on the
+# current shape. (Upstream's opening_press guard only covers the show_with() path.)
 input_close = """        self.close_on_click_outside(ctx, area.response.rect);
-        if enter && !self.query.trim().is_empty() {
+        // A tab group's color is enough to tell it: its name may be left out.
+        let may_be_empty = matches!(kind, InputKind::TabGroupNew | InputKind::TabGroupRename);
+        if enter && (may_be_empty || !self.query.trim().is_empty()) {
 """
 input_close_patched = """        // On Android the tap that opened the field is a press in this same frame, and it is
         // outside the just-drawn area: it must not close the field.
         if !just_opened {
             self.close_on_click_outside(ctx, area.response.rect);
         }
-        if enter && !self.query.trim().is_empty() {
+        // A tab group's color is enough to tell it: its name may be left out.
+        let may_be_empty = matches!(kind, InputKind::TabGroupNew | InputKind::TabGroupRename);
+        if enter && (may_be_empty || !self.query.trim().is_empty()) {
 """
 if input_close_patched in s:
     print("palette.rs: the input already ignores its opening press")
