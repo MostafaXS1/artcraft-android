@@ -448,6 +448,8 @@ fn android_main(android_app: AndroidApp) {
             if device_is_high_density(app_bridge.android_app()) == Some(true) {
                 cc.egui_ctx.set_zoom_factor(0.75);
             }
+            // As the desktop `main` does: restore the persisted theme, accent and font scale first.
+            capsuleos_native::theme::load();
             capsuleos_native::theme::apply(&cc.egui_ctx);
             let mut launch = capsuleos_native::cli::Launch::default();
             if let Some(vault_path) = vault_dir {
@@ -458,6 +460,7 @@ fn android_main(android_app: AndroidApp) {
                 "CapsuleCraft".to_string(),
                 "2.1.0".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                resolve_media_dir(app_bridge.android_app()),
             );
             Ok(Box::new(CapsuleCraftAndroidApp {
                 inner: app,

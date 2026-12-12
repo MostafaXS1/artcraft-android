@@ -1645,13 +1645,14 @@ impl AndroidShell {
     /// app. `close_requested` is the desktop's own check — the desktop runs it when its window
     /// closes — so the app opens the same "Do you want to quit without saving unsaved changes?"
     /// prompt it shows on the desktop instead of vanishing with unsaved work.
-    fn request_close(&mut self) {
+    fn request_close(&mut self, ctx: &egui::Context) {
         if self.closing {
             return;
         }
         log::info!("Android: the app asked to close");
-        self.closing = true;
-        finish_activity(&self.app);
+        // SolidCraft fields the desktop window-close path itself (dirty checks, on_exit):
+        // send a real viewport Close and let it decide, instead of finishing behind its back.
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
     }
 
     /// Emit egui `Copy`/`Cut`/`Paste` events for Ctrl/Cmd+C/X/V key presses.
@@ -1727,7 +1728,7 @@ impl eframe::App for AndroidShell {
                     // dismissed); don't ask it again straight away.
                     self.close_asked = false;
                 } else {
-                    self.request_close();
+                    self.request_close(ui.ctx());
                 }
             }
         }
@@ -1735,7 +1736,7 @@ impl eframe::App for AndroidShell {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         mobile_text_bar::process_raw_input(ctx, raw);
-        touch_gestures::process_raw_input(ctx, raw);
+        touch_gestures::process_taps_only(ctx, raw); // native pinch/pan via winit PanGesture; builder layer only adds tap undo/redo
         self.probe.observe(raw);
         self.refresh_fullscreen(raw);
         apply_android_modifiers(&mut self.modifiers, raw);
@@ -1793,7 +1794,7 @@ fn android_main(android_app: android_activity::AndroidApp) {
     let (control_tx, control_rx) = std::sync::mpsc::channel();
     if let Ok(mut g) = CONTROL_TX.lock() { *g = Some(control_tx); }
     let inner = SolveApp::new(Session::default(), platform_services).with_control(control_rx);
-    let _mcp_endpoint = mcp_http::start_mcp_service("SolidCraft".into(), "0.40.0-rc.3".into(), Arc::new(|| ALIVE.load(Ordering::Relaxed)));
+    let _mcp_endpoint = mcp_http::start_mcp_service("SolidCraft".into(), "0.40.0-rc.3".into(), Arc::new(|| ALIVE.load(Ordering::Relaxed)), app_data_dir(&android_app));
     let mut shell = AndroidShell::new(inner, android_app.clone(), saf_bridge, saf_state, saf_inbox);
     let mut options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,

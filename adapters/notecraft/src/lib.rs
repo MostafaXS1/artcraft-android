@@ -81,6 +81,7 @@ fn install_persist_env(app: &AndroidApp) {
         std::env::set_var("NOTECRAFT_NOTEBOOKS", &notebooks);
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        std::env::set_var("XDG_DATA_HOME", &base);
     }
 }
 
@@ -444,6 +445,7 @@ fn android_main(android_app: AndroidApp) {
                 "NoteCraft".to_string(),
                 "0.0.9".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                resolve_media_dir(app_bridge.android_app()),
             );
             Ok(Box::new(NoteCraftAndroidApp {
                 inner,

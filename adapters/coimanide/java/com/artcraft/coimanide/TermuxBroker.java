@@ -58,7 +58,7 @@ final class TermuxBroker {
 
     /** The settings the "always ignore" choice is remembered in. */
     private static final String PREFS = "coiman_termux";
-    private static final String KEY_NEVER_ASK = "never_ask_to_install";
+    private static final String PREF_NEVER_ASK = "never_ask_to_install";
 
     private static final String EXTRA_COMMAND_PATH = "com.termux.RUN_COMMAND_PATH";
     private static final String EXTRA_ARGUMENTS = "com.termux.RUN_COMMAND_ARGUMENTS";
@@ -283,7 +283,7 @@ final class TermuxBroker {
      */
     private void maybeAskToInstallTermux() {
         SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
-        if (prefs.getBoolean(KEY_NEVER_ASK, false)) {
+        if (prefs.getBoolean(PREF_NEVER_ASK, false)) {
             return;
         }
         activity.runOnUiThread(() -> {
@@ -303,7 +303,7 @@ final class TermuxBroker {
                         .setNegativeButton("Always ignore", new android.content.DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(android.content.DialogInterface dialog, int which) {
-                                prefs.edit().putBoolean(KEY_NEVER_ASK, true).apply();
+                                prefs.edit().putBoolean(PREF_NEVER_ASK, true).apply();
                                 Log.i(TAG, "not asking about Termux again");
                             }
                         })

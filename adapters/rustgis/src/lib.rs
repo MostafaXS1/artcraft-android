@@ -350,11 +350,37 @@ impl eframe::App for RustGisAndroidApp {
         mobile_text_bar::show_text_bar(ui.ctx());
     }
 
+    /// eframe calls this only once the close went ahead: RustGIS's own guard (in `logic`) cancels
+    /// a close while the project has unsaved changes and asks first. Then the app ends here: this
+    /// adapter runs on crates.io winit, whose Android backend reports nothing when eframe drops
+    /// its window, so eframe's loop would wait for the next touch before it returns (#203).
     fn on_exit(&mut self) {
         self.state.mirror.flush(&self.bridge);
         self.inner.end_exports();
         self.inner.end_autosave();
+        finish_activity(&self.app);
     }
+}
+
+/// Finish the Activity, ending the app; `RustGISActivity.onDestroy` ends the process once it is
+/// finishing. `Activity.finish()` must be called on the Java main thread.
+fn finish_activity(app: &AndroidApp) {
+    use jni::{jni_sig, jni_str, JavaVM, objects::JObject};
+    let app_clone = app.clone();
+    app.run_on_java_main_thread(Box::new(move || {
+        // SAFETY: AndroidApp owns the live VM pointer for the lifetime of the activity.
+        let jvm = unsafe { JavaVM::from_raw(app_clone.vm_as_ptr() as *mut _) };
+        let result = jvm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity_raw = app_clone.activity_as_ptr() as jni::sys::jobject;
+            // SAFETY: AndroidApp retains this global Activity reference; as_cast_raw borrows it.
+            let activity = unsafe { env.as_cast_raw::<JObject>(&activity_raw)? };
+            env.call_method(&*activity, jni_str!("finish"), jni_sig!("()V"), &[])?;
+            Ok(())
+        });
+        if let Err(error) = result {
+            log::error!("Could not finish the activity: {error}");
+        }
+    }));
 }
 
 
@@ -452,10 +478,74 @@ fn android_main(android_app: AndroidApp) {
             }
             let mut app = RustGisApp::with_sample();
             app.session.in_place_wait = false;
+            // Preferences, as the desktop main wires them (apps/rustgis/src/main.rs `prefs`):
+            // load/save/update go through the engine prefs file in the persistent config
+            // dir, so settings (language, theme, data sources) survive restarts.
+            let services = rustgis_ui_egui::Services {
+                load_pref: Some(Box::new(|key: &str| {
+                    rustgis_engine::prefs::pending(key).or_else(|| {
+                        rustgis_engine::prefs::read()
+                            .ok()
+                            .and_then(|m| m.get(key).and_then(|v| v.as_str()).map(str::to_string))
+                    })
+                })),
+                save_pref: Some(Box::new(|key: &str, value: &str| {
+                    if let Err(error) = rustgis_engine::prefs::write(key, value) {
+                        log::warn!("could not save RustGIS preference {key}: {error}");
+                    }
+                })),
+                update_pref: Some(Box::new(|key: &str, value: &mut dyn FnMut(Option<&str>) -> Option<String>| {
+                    use rustgis_ui_egui::PrefUpdate;
+                    match rustgis_engine::prefs::update(key, value) {
+                        Ok(rustgis_engine::prefs::Updated::Saved(_)) => PrefUpdate::Saved,
+                        Ok(rustgis_engine::prefs::Updated::Unchanged) => PrefUpdate::Unchanged,
+                        Ok(rustgis_engine::prefs::Updated::Busy) => PrefUpdate::Busy,
+                        Ok(rustgis_engine::prefs::Updated::Newer) => PrefUpdate::Refused,
+                        Err(error) => {
+                            log::warn!("could not save RustGIS preference {key}: {error}");
+                            PrefUpdate::Failed
+                        }
+                    }
+                })),
+                retry_prefs: Some(Box::new(|wait: std::time::Duration| {
+                    let (results, left) = rustgis_engine::prefs::retry_pending(wait);
+                    for result in results {
+                        if let Err(error) = match result {
+                            rustgis_engine::prefs::Retried::Saved(_) | rustgis_engine::prefs::Retried::Overtaken(_) => Ok(()),
+                            rustgis_engine::prefs::Retried::Failed(error) => Err(error),
+                        } {
+                            log::warn!("could not save RustGIS preferences on retry: {error}");
+                        }
+                    }
+                    left.map(|why| match why {
+                        rustgis_engine::prefs::Left::Busy => rustgis_ui_egui::PrefsLeft::Busy,
+                        rustgis_engine::prefs::Left::Failed => rustgis_ui_egui::PrefsLeft::Failed,
+                    })
+                })),
+                overtaken_prefs: Some(Box::new(rustgis_engine::prefs::take_overtaken)),
+                load_access_pref: Some(Box::new(|key: &str| {
+                    if let Some(value) = rustgis_engine::prefs::pending(key) {
+                        return Some(value);
+                    }
+                    match rustgis_engine::prefs::read() {
+                        Ok(m) => m.get(key).map(|v| v.as_str().unwrap_or_default().to_owned()),
+                        Err(_) => Some("ask".to_string()),
+                    }
+                })),
+                ..Default::default()
+            };
+            let mut app = app.with_services(services);
+            app.session.on_window_thread = true;
+            app.reads_off_frame = true;
+            app.watch_files = true;
+            if let Err(error) = app.start(&rustgis_ui_egui::Start::default()) {
+                log::warn!("RustGIS start-up: {error}");
+            }
             let _mcp = mcp_http::start_mcp_service(
                 "RustGIS".to_string(),
                 "0.5.0".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                resolve_media_dir(app_bridge.android_app()),
             );
             Ok(Box::new(RustGisAndroidApp {
                 inner: app,

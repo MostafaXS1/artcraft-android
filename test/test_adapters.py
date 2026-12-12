@@ -171,6 +171,105 @@ class TestAdapters(unittest.TestCase):
         ):
             self.assertIn(symbol, pc_java, f"Missing {symbol} in PhotoCraftActivity.java")
 
+    def test_bimcraft_keeps_settings_and_recent_files(self):
+        """Verify BIMCraft wires the desktop's settings/recent/templates files beside the favorites (#220)."""
+        lib_rs = (ADAPTERS_DIR / "bimcraft" / "src" / "lib.rs").read_text()
+        prepare_sh = (ADAPTERS_DIR / "bimcraft" / "prepare.sh").read_text()
+
+        self.assertIn("bimcraft_core::favorites::default_path()", lib_rs)
+        self.assertIn("bimcraft_ui_egui::settings::beside", lib_rs)
+        self.assertIn("bimcraft_ui_egui::settings::language_in", lib_rs)
+        self.assertIn("app.use_settings(path);", lib_rs)
+        self.assertIn("app.keep_recent_in(bimcraft_ui_egui::recent::beside(path));", lib_rs)
+        # The settings path must be handed over after the start page is set up, as the desktop does.
+        self.assertLess(lib_rs.index("app.show_start_page();"), lib_rs.index("app.use_settings(path);"))
+        # XDG_CONFIG_HOME (where default_path() looks on Android) must point at persistent storage.
+        self.assertIn('std::env::set_var("XDG_CONFIG_HOME", &config);', lib_rs)
+        # The blank project starts in the interface's language, as on the desktop.
+        self.assertIn('session.execute("new", &serde_json::json!({ "language": language.project().code() }))', lib_rs)
+        self.assertIn("session.reset(model, path);", lib_rs)
+        # A project reopened from Open Recent in a later run must be watched for saves too.
+        self.assertIn("self.state.mirror.track(0, &path.to_string_lossy());", lib_rs)
+
+        # keep_templates_in only exists after v0.12.0: enabled by prepare.sh, guarded on the upstream API.
+        self.assertIn("// ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES ", lib_rs)
+        self.assertNotIn("app.keep_templates_in(", lib_rs)
+        self.assertIn('grep -qs "pub fn keep_templates_in"', prepare_sh)
+        sed = re.search(r"sed -i '(s\|// ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES [^']*)'", prepare_sh)
+        self.assertIsNotNone(sed, "prepare.sh must enable the templates marker with sed")
+        try:
+            gnu_sed = "GNU" in subprocess.run(["sed", "--version"], capture_output=True, text=True).stdout
+        except OSError:
+            gnu_sed = False
+        if not gnu_sed:
+            self.skipTest("GNU sed is not available to run the prepare.sh templates step")
+        out = subprocess.run(
+            ["sed", sed.group(1)], input=lib_rs, capture_output=True, text=True, check=True
+        ).stdout
+        self.assertIn(
+            "                app.keep_templates_in(bimcraft_ui_egui::project_templates::beside(path));\n",
+            out,
+        )
+        self.assertNotIn("ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES", out)
+
+    def test_transit_keeps_prefs_between_runs(self):
+        """Verify Transit loads its UiState prefs at startup and saves them periodically/on exit."""
+        lib_rs = (ADAPTERS_DIR / "transit" / "src" / "lib.rs").read_text()
+
+        # Startup: saved prefs replace the default UiState, autosave mirrors the desktop wiring.
+        self.assertIn("if let Some(ui) = transit_load_prefs(&dir) {", lib_rs)
+        self.assertIn("app.ui = ui;", lib_rs)
+        self.assertIn('app.autosave_dir = Some(dir.join("Autosave"));', lib_rs)
+        self.assertIn("app.apply_middle_c();", lib_rs)
+        # Saving: periodic poll in logic() and a final save in on_exit(), before shutdown.
+        self.assertEqual(lib_rs.count("transit_save_prefs(&dir, &self.inner.ui);"), 2)
+        self.assertLess(lib_rs.index("transit_save_prefs(&dir, &self.inner.ui);"), lib_rs.index("self.inner.shut_down();"))
+        # The prefs folder is the persistent XDG config dir the adapter installs at startup.
+        self.assertIn('std::env::set_var("XDG_CONFIG_HOME", &config);', lib_rs)
+        self.assertIn('var_os("XDG_CONFIG_HOME")', lib_rs)
+    def test_ferrite_applies_saved_language_on_startup(self):
+        """Verify Ferrite applies its saved interface language at startup, as the desktop main does."""
+        lib_rs = (ADAPTERS_DIR / "ferrite" / "src" / "lib.rs").read_text()
+
+        self.assertIn("let settings = ferrite::config::load_config();", lib_rs)
+        self.assertIn("rust_i18n::set_locale(settings.language.locale_code());", lib_rs)
+        self.assertLess(
+            lib_rs.index("rust_i18n::set_locale(settings.language.locale_code());"),
+            lib_rs.index("let inner = FerriteApp::new(cc, false);"),
+        )
+
+    def test_rustgis_wires_prefs_services(self):
+        """Verify RustGIS hands the app the desktop prefs services (load/save/update) on Android."""
+        lib_rs = (ADAPTERS_DIR / "rustgis" / "src" / "lib.rs").read_text()
+
+        self.assertIn("let mut app = app.with_services(services);", lib_rs)
+        self.assertIn("rustgis_engine::prefs::pending(key)", lib_rs)
+        self.assertIn("rustgis_engine::prefs::write(key, value)", lib_rs)
+        self.assertIn("rustgis_engine::prefs::update(key, value)", lib_rs)
+        self.assertIn("app.start(&rustgis_ui_egui::Start::default())", lib_rs)
+
+    def test_adapter_saf_activity_template_sync_is_scoped(self):
+        """Verify build-common syncs the SAF Activity template only for unmodified-copy adapters."""
+        build_common = (ROOT / "lib" / "build-common.sh").read_text()
+
+        self.assertIn('templates/android/__CLASS__.java', build_common)
+        self.assertIn("synced $saf_cls.java from the SAF template", build_common)
+        self.assertIn("templates/android/saf_bridge.rs", build_common)
+        self.assertIn("synced {dst.name} from the SAF bridge template", build_common)
+        self.assertIn("adapter-specific bridge methods", build_common)
+        for app in ("anicraft", "earthcraft", "ferrite", "fieldcraft", "mapcraft", "papercraft", "pcbcraft", "pixelcraft", "prowave", "rustgis", "solidcraft", "transit"):
+            self.assertIn(f'*" {app} "*', build_common)
+        # Customized Activities are not overwritten by the template sync.
+        self.assertNotIn('*" photocraft "*', build_common)
+        self.assertNotIn('*" vectorcraft "*', build_common)
+        self.assertNotIn('*" subcraft "*', build_common)
+
+    def test_prowave_loads_saved_recent_projects(self):
+        """Verify ProWave's synthesized create_app loads the saved recent list, as desktop main does."""
+        prepare_sh = (ADAPTERS_DIR / "prowave" / "prepare.sh").read_text()
+
+        self.assertIn("app.ui.recent = recent_files::Recent::load();", prepare_sh)
+
     def test_vectorcraft_saf_folder_picker_and_save_export(self):
         """Verify VectorCraft wires PickRequest::Folder and handles SAF save filename suffixes."""
         vc_lib = (ADAPTERS_DIR / "vectorcraft" / "src" / "lib.rs").read_text()
@@ -463,7 +562,7 @@ class TestAdapters(unittest.TestCase):
             self.assertNotIn(".strips()", popup_rs.read_text())
             self.assertIn("craft_touch_scroll", scroll_rs.read_text())
             self.assertIn("craft_touch_scroll", hooks_rs.read_text())
-            self.assertIn("reach: size.hit.target.max(24.0),", targets_rs.read_text())
+            self.assertIn("reach: size.hit.target.max(44.0),", targets_rs.read_text())
             self.assertNotIn("divider.bar.intersect(rect)", divider_rs.read_text())
             self.assertIn("PressPhase::DragStart", tool_host_rs.read_text())
     def test_photocraft_starts_gpu_compositor_and_checks_rw_permissions(self):

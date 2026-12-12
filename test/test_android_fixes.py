@@ -14,6 +14,32 @@ sys.path.insert(0, str(ROOT / "lib"))
 import file_associations  # noqa: E402
 
 
+class TestWindowInsets(unittest.TestCase):
+    def test_android_insets_applied_once_in_egui_winit(self):
+        # #236: screen_rect is pre-inset on Android; also reporting safe_area_insets
+        # made egui subtract them again for content_rect, shifting every
+        # content_rect consumer one bar height below the panel UI in windowed mode.
+        for rel in (
+            "vendor/egui-winit/src/lib.rs",
+            "vendor/egui-winit-0.36/src/lib.rs",
+            "vendor/egui-winit-0.34/src/lib.rs",
+        ):
+            text = (ROOT / rel).read_text()
+            self.assertIn(
+                "Pos2::new(safe_insets_points.left, safe_insets_points.top)", text, rel
+            )
+            self.assertNotIn(
+                "self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(safe_insets_points))",
+                text,
+                rel,
+            )
+        patch = (ROOT / "lib" / "patch_egui_winit_safe_area.py").read_text()
+        self.assertNotIn(
+            "self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(safe_insets_points))",
+            patch,
+        )
+
+
 class TestSigning(unittest.TestCase):
     def test_signing_validates_the_key_before_building(self):
         text = (ROOT / "lib" / "signing.sh").read_text()
@@ -173,7 +199,7 @@ class TestAppCrashes(unittest.TestCase):
 
     def test_designcraft_uses_rfd_dialogs_and_no_download_service(self):
         text = (ROOT / "lib" / "launcher_generator.py").read_text()
-        self.assertIn('rfd_dep = \'rfd = "0.17"\\n\' if re.search(r"\\brfd::", ui_text) or app in ("pdfcraft", "wordcraft", "materialcraft", "texturecraft", "designcraft")', text)
+        self.assertIn('rfd_dep = \'rfd = "0.17"\\n\' if re.search(r"\\brfd::", ui_text) or app in ("pdfcraft", "materialcraft", "texturecraft", "designcraft") or (app == "wordcraft" and not wordcraft_islahi_recipe)', text)
         self.assertIn('self.inner.show_file_dialogs(Some(&*frame));', text)
         # Ensure browser-download bypass (`download: Some(...)` / `open_async: Some(...)`) is removed from DesignCraft's SAF recipe.
         dc_section = text.split('"designcraft": {', 1)[1].split('"deckcraft": {', 1)[0]
@@ -181,6 +207,103 @@ class TestAppCrashes(unittest.TestCase):
         self.assertNotIn("open_async:", dc_section)
         self.assertIn("RFD_SAF_SETUP", dc_section)
         self.assertIn("RFD_SAF_POLL", dc_section)
+
+    def test_wordcraft_host_files_reach_the_system_picker(self):
+        """WordCraft 0.20 picks through `host.files()`; the default host answers every pick cancelled (#237)."""
+        text = (ROOT / "lib" / "launcher_generator.py").read_text()
+        wc_section = text.split('    "wordcraft": {\n        "activity"', 1)[1].split('    "effectcraft": {', 1)[0]
+        # The recipe an older tree (no `WordApp::with_host`) gets is unchanged: no host code in it.
+        self.assertNotIn("craft::host", wc_section)
+        self.assertIn("RFD_SAF_SETUP", wc_section)
+        host = text.split("WORDCRAFT_HOST_FILES = '''", 1)[1].split("'''", 1)[0]
+        self.assertIn("impl craft::host::Files for AndroidFiles {", host)
+        self.assertIn(".files(Arc::new(AndroidFiles { bridge, state }))", host)
+        # WordCraft's pick ids never meet rfd's (rfd::artcraft_saf counts from 1).
+        self.assertIn("const SAF_HOST_PICKS: u64 = 1 << 48;", host)
+        self.assertIn("let id = SAF_HOST_PICKS + saf_next_id(&self.state);", host)
+        poll = text.split("WORDCRAFT_HOST_FILES_POLL = '''", 1)[1].split("'''", 1)[0]
+        # The picker's answers are taken off its queue and handed to the pick that asked...
+        self.assertIn("bridge.poll()", poll)
+        self.assertIn("saf_lock(&state.answers).insert(id, picked);", poll)
+        self.assertIn("craft::host::Picked::Saved {", poll)
+        # ...an rfd dialog started by RFD_SAF_SETUP still gets its answer...
+        self.assertIn("if id < SAF_HOST_PICKS {", poll)
+        self.assertIn("rfd::artcraft_saf::deliver(id,", poll)
+        # ...a forgotten pick's late answer is dropped before anything is tracked...
+        forgotten = "let Some(pick) = saf_lock(&state.picks).remove(&id) else { continue };"
+        self.assertIn(forgotten, poll)
+        host_part = poll.split(forgotten, 1)[1]
+        self.assertIn("state.mirror.track(id, path);", host_part)
+        # ...and a single-file Open keeps only the first of the picker's paths.
+        self.assertLess(host_part.index("paths.truncate(1);"), host_part.index("state.mirror.track(id, path);"))
+        # The host, its fields and its poll are added only where the source lets the launcher replace the host.
+        guard = text.split('if app == "wordcraft" and not wordcraft_islahi_recipe and re.search(r"pub fn with_host\\b", ui_text):', 1)[1].split("\n\n", 1)[0]
+        self.assertIn("WORDCRAFT_HOST_FILES_FIELDS", guard)
+        self.assertIn("+ WORDCRAFT_HOST_FILES\n", guard)
+        self.assertIn('_wordcraft["poll"] = WORDCRAFT_HOST_FILES_POLL', guard)
+        self.assertIn("inner = inner.with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state)));", guard)
+
+    def test_wordcraft_applies_its_theme_language_and_settings(self):
+        """WordCraft's Interface theme and language reach the craft runtime, as on the desktop (#247)."""
+        text = (ROOT / "lib" / "launcher_generator.py").read_text()
+        # Only a tree with every entry point the launcher calls gets the new code; any other keeps
+        # the recipe it had.
+        gate = text.split("wordcraft_settings = (\n", 1)[1].split("\n)\n", 1)[0]
+        self.assertIn('app == "wordcraft"', gate)
+        for entry in ("with_host", "with_settings", "frame_input", "legacy_ui_json_slots", "lang_from_tag"):
+            self.assertIn(f'r"pub fn {entry}\\b"', gate)
+        self.assertIn("r'\"WORDCRAFT_LANGUAGE\"'", gate)
+        # Every frame starts with WordCraft's input, which carries the theme and binds the language.
+        frame = text.split("    if wordcraft_settings and not wordcraft_islahi_recipe:\n        inner_hook = ", 1)[1].split("\n    # The Android back button", 1)[0]
+        self.assertIn('"self.before_input(ctx, raw);"', frame)
+        self.assertIn("craft::ui::shell::embed::before_input(ctx, |out| {", frame)
+        self.assertIn("let input = self.inner.frame_input(out);", frame)
+        # Android's light/dark mode reaches the runtime as the desktop's integration reports it...
+        self.assertIn("raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));", frame)
+        # ...and egui (so the system bars) follows the theme the runtime draws.
+        self.assertIn("craft::theme::ModeChoice::Dark => egui::Theme::Dark,", frame)
+        self.assertIn("ctx.set_theme(drawn);", frame)
+        # The settings live in WordCraft's own store, where the desktop keeps them, and a launcher's
+        # old ui.json is imported once rather than overwritten.
+        settings = text.split("WORDCRAFT_SETTINGS = '''", 1)[1].split("'''", 1)[0]
+        self.assertIn("wordcraft_control_key::settings_dir()", settings)
+        self.assertIn("OpenOptions::new(Location::Dir(dir)).legacy(legacy)", settings)
+        self.assertIn("for folder in launcher_dir.iter().chain(std::iter::once(&dir))", settings)
+        self.assertIn('LegacyFile { paths: vec![folder.join("ui.json")], parse: legacy_ui_json_slots }', settings)
+        self.assertIn('std::env::set_var("WORDCRAFT_LANGUAGE", tag);', settings)
+        self.assertIn('jni_str!("android/os/LocaleList")', settings)
+        # Saving goes through the store, and says whether it reached the disk.
+        self.assertIn("WORDCRAFT_SETTINGS_FROM_FILE.store(report.source == Source::File,", settings)
+        saver = settings.split("fn save_wordcraft_settings(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("store.set(prefs);", saver)
+        self.assertIn("if store.is_read_only() {\n        return false;", saver)
+        self.assertIn("match store.flush() {\n        Ok(()) => true,", saver)
+        host =text.split("WORDCRAFT_SETTINGS_HOST = '''", 1)[1].split("'''", 1)[0]
+        self.assertIn(".settings(Arc::new(settings.clone()))", host)
+        self.assertIn(".lang(lang.craft_lang())", host)
+        self.assertNotIn("Lang::EN", host)
+        applied = text.split("if wordcraft_settings and not wordcraft_islahi_recipe:\n    _wordcraft = SAF_RECIPES", 1)[1].split("\n\n", 1)[0]
+        self.assertIn(".with_settings(word_settings);", applied)
+        persist = text.split('if wordcraft_settings and not wordcraft_islahi_recipe:\n    PERSIST_RECIPES["wordcraft"] = {', 1)[1].split("\n\n", 1)[0]
+        self.assertNotIn('"ui.json"', persist)
+        self.assertIn("let _ = save_wordcraft_settings(inner.prefs());", persist)
+        self.assertIn('del UI_SCALE_BOOTSTRAP["wordcraft"]', persist)
+        # Any size saved before #247 (chosen while it had no effect) goes back to Auto, once, and
+        # the marker is written only after that reset is saved.
+        self.assertIn("let before_247 = !WORDCRAFT_SETTINGS_FROM_FILE.load(", persist)
+        self.assertIn("if before_247 && inner.ui.interface_size != @UI@::theme::InterfaceSize::AUTO {", persist)
+        self.assertNotIn("Some(150)", persist)
+        reset = persist.index("saved = save_wordcraft_settings(inner.prefs());")
+        marker = persist.index('if saved {\n            persist_write(dir, "wordcraft_interface_size", b"auto");')
+        self.assertLess(reset, marker)
+        # The density probe's only caller was the bootstrap, so it is left out with it.
+        self.assertIn('platform.index("fn device_is_high_density(", _start)', text)
+        self.assertIn('persist_env_call += "    wordcraft_system_language(&android_app);\\n"', text)
+        self.assertIn('"settings"] }\\n\'', text.split("    elif wordcraft_settings:\n        # `craft::settings`", 1)[1].split("\n\n", 1)[0])
+        # The runtime starts from the system's real mode and the saved language's fonts.
+        install = text.split("    if wordcraft_settings and not wordcraft_islahi_recipe:\n        # The system reader starts", 1)[1].split("    theme_line = (", 1)[0]
+        self.assertIn('"system.report_theme(if dark_mode {",', install)
+        self.assertIn('"&wordcraft_ui_egui::ui_fonts(wordcraft_lang()),",', install)
 
     def test_coiman_defaults_home_and_prefix(self):
         text = (ROOT / "adapters" / "coimanide" / "shim" / "termux_shim.c").read_text()
@@ -224,6 +347,52 @@ class TestBuildPatches(unittest.TestCase):
             text = (ROOT / rel).read_text()
             self.assertIn("pub fn mouse_motion_needs_repaint(&self) -> bool", text, rel)
 
+    def test_vendored_winit_reports_a_dropped_window_as_destroyed(self):
+        # eframe leaves its event loop after a closed root viewport only on the next window event:
+        # without `Destroyed` on Android, File > Exit waited for another tap (#203).
+        text = (ROOT / "vendor" / "winit" / "src" / "platform_impl" / "android" / "mod.rs").read_text()
+        self.assertIn("impl Drop for Window {\n    fn drop(&mut self) {\n        self.drop_notifier.notify();", text)
+        check = text.index("if self.window_dropped.get_and_reset() && self.window_present {")
+        destroyed = text.index("event: event::WindowEvent::Destroyed,", check)
+        # The close frame drops the window inside `RedrawRequested`, so the report must come after
+        # that dispatch in the same iteration, and before `AboutToWait`.
+        redraw = text.rindex("event: event::WindowEvent::RedrawRequested,", 0, check)
+        about_to_wait = text.index("callback(event::Event::AboutToWait", destroyed)
+        self.assertLess(redraw, check)
+        self.assertLess(destroyed, about_to_wait)
+        # Nothing is reported before the first `InitWindow` (`window_present` starts false), and a
+        # second run of the same event loop starts without a stale drop.
+        self.assertIn("window_present: false,", text)
+        self.assertIn("self.cause = StartCause::Init;\n            // A window dropped as the last run ended", text)
+
+    def test_rustgis_finishes_the_activity_once_eframe_closes(self):
+        # RustGIS runs on crates.io winit, so it ends the Activity itself, from `on_exit` (only a
+        # close its unsaved-changes guard let through gets there), not on `quit_requested`.
+        text = (ROOT / "adapters" / "rustgis" / "src" / "lib.rs").read_text()
+        on_exit = text[text.index("    fn on_exit(&mut self) {"):]
+        self.assertIn("        finish_activity(&self.app);\n    }\n}", on_exit)
+        self.assertIn('env.call_method(&*activity, jni_str!("finish"), jni_sig!("()V"), &[])?;', text)
+    def test_vendored_egui_stack_builds_with_the_newer_fork_eframe(self):
+        """eframe at storytold/egui 6efc3174 (PhotoCraft 0.24.3, VectorCraft 0.25.3) is built against these copies."""
+        winit = (ROOT / "vendor/egui-winit/src/lib.rs").read_text(encoding="utf-8")
+        # ViewportBuilder fields that only some egui builds have (`tool_window`) must not break the destructure.
+        self.assertRegex(winit, r"\.\.\s*\}\s*=\s*viewport_builder;")
+        recreated = (ROOT / "vendor/egui-winit/src/recreated_window.rs").read_text(encoding="utf-8")
+        self.assertIn("pub struct RecreatedWindowBounds", recreated)
+        for name in (
+            "has_window_state_command",
+            "recreated_window_visibility",
+            "replacement_window_visibility",
+            "take_window_positioning_commands",
+        ):
+            # Defined in the copied module and re-exported from the crate root, where eframe looks.
+            self.assertRegex(recreated, rf"pub fn {name}\b")
+            self.assertIn(name, winit)
+        self.assertIn("RecreatedWindowBounds", winit)
+        wgpu = (ROOT / "vendor/egui-wgpu/src/winit.rs").read_text(encoding="utf-8")
+        self.assertIn("pub fn set_viewport_transparent(", wgpu)
+        self.assertIn("pub fn viewport_transparent(", wgpu)
+
     def test_craft_platform_clipboard_is_gated_off_android(self):
         with tempfile.TemporaryDirectory() as tmp:
             cargo_home = Path(tmp) / "cargo"
@@ -253,6 +422,102 @@ class TestBuildPatches(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(offer.read_text(), before)
+
+    def test_craft_font_catalog_discovers_android_fonts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cargo_home = Path(tmp) / "cargo"
+            env_rs = cargo_home / "git" / "checkouts" / "craft-libs-abc" / "476e89c" / "crates" / "font-catalog" / "src" / "env.rs"
+            env_rs.parent.mkdir(parents=True)
+            env_rs.write_text(
+                'impl Os {\n'
+                '    pub fn current() -> Self {\n'
+                '        if cfg!(target_arch = "wasm32") || cfg!(target_os = "android") || cfg!(target_os = "ios") {\n'
+                '            Self::None\n'
+                '        } else {\n'
+                '            Self::Unix\n'
+                '        }\n'
+                '    }\n'
+                '}\n'
+                'pub fn font_dirs(env: &FontEnv) -> Vec<PathBuf> {\n'
+                '    match env.os {\n'
+                '        Os::Unix => {\n'
+                '            dirs.extend(\n'
+                '                ["/usr/share/fonts", "/usr/local/share/fonts", "/run/host/fonts", "/run/host/local-fonts", "/run/host/user-fonts"]\n'
+                '                    .map(|d| env.rooted(d)),\n'
+                '            );\n'
+                '        }\n'
+                '    }\n'
+                '}\n'
+            )
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            text = env_rs.read_text()
+            self.assertIn('if cfg!(target_arch = "wasm32") || cfg!(target_os = "ios") {', text)
+            self.assertNotIn('|| cfg!(target_os = "android") ||', text)
+            self.assertIn('"/storage/emulated/0/Fonts"', text)
+            self.assertIn('cfg.join("wordcraft/fonts")', text)
+            # Idempotent: a second run leaves the file unchanged.
+            before = text
+            result2 = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result2.returncode, 0, result2.stderr)
+            self.assertEqual(env_rs.read_text(), before)
+
+    def test_patch_craft_libs_keeps_tab_in_document_canvas_editor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cargo_home = Path(tmp) / "cargo"
+            canvas_mod = (
+                cargo_home
+                / "git"
+                / "checkouts"
+                / "craft-libs-abc123"
+                / "rev1"
+                / "crates"
+                / "ui-canvas"
+                / "src"
+                / "canvas"
+                / "mod.rs"
+            )
+            canvas_mod.parent.mkdir(parents=True)
+            canvas_mod.write_text(
+                "    fn keys(&self) -> KeyUse {\n"
+                "        let keys = match self.editor {\n"
+                "            Some(_) => {\n"
+                "                let keys = KeyUse::of(Input::Editor).with_chrome_key(true).with_moves().with_inactive(self.inactive_edits);\n"
+                "                if self.editor_command_keys { keys.with_command_keys() } else { keys }\n"
+                "            }\n"
+                "            None => Self::KEYS,\n"
+                "        };\n"
+                "        keys\n"
+                "    }\n"
+            )
+
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            patched = canvas_mod.read_text()
+            self.assertIn(
+                "KeyUse::of(Input::Editor).with_chrome_key(true).with_keep(crate::runtime::focus::KeepKeys::Tab).with_moves().with_inactive(self.inactive_edits)",
+                patched,
+            )
+            # Idempotent on second run.
+            result2 = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-craft-libs", str(cargo_home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result2.returncode, 0, result2.stderr)
+            self.assertEqual(canvas_mod.read_text(), patched)
 
 
     def test_ffmpeg_downloads_retry_transient_errors(self):

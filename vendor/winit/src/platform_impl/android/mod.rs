@@ -238,6 +238,26 @@ impl RedrawRequester {
     }
 }
 
+/// Tells the event loop that the application dropped a [`Window`], so it can report
+/// `WindowEvent::Destroyed` the way the desktop backends do when a window is dropped.
+///
+/// eframe relies on that event: when its root viewport closes (File > Exit) it drops its window
+/// and leaves the event loop on the next window event. Nothing on Android reported the drop, so
+/// the loop slept on with the app frozen on screen until the next touch.
+#[derive(Clone)]
+struct DropNotifier {
+    flag: SharedFlagSetter,
+    waker: AndroidAppWaker,
+}
+
+impl DropNotifier {
+    fn notify(&self) {
+        if self.flag.set() {
+            self.waker.wake();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct KeyEventExtra {}
 
@@ -245,10 +265,23 @@ pub struct EventLoop<T: 'static> {
     pub(crate) android_app: AndroidApp,
     window_target: event_loop::ActiveEventLoop,
     redraw_flag: SharedFlag,
+    /// Set when the application drops a [`Window`]; see [`DropNotifier`].
+    window_dropped: SharedFlag,
     user_events_sender: mpsc::Sender<T>,
     user_events_receiver: PeekableReceiver<T>, // must wake looper whenever something gets sent
     loop_running: bool,                        // Dispatched `NewEvents<Init>`
     running: bool,
+    /// The first `InitWindow` has been delivered as `Resumed`, so the application has had its
+    /// chance to create its window. Window events sent before that have no window to go to:
+    /// eframe treats a window event that arrives while it has no window as "the app is closing"
+    /// and exits, which is what killed apps whose launch got a `ConfigChanged` (Android desktop
+    /// mode moving a new task from freeform bounds to fullscreen) ahead of `InitWindow`.
+    window_created: bool,
+    /// There is a native window right now (between `InitWindow` and `TerminateWindow`).
+    window_present: bool,
+    /// Focus was gained while there was no native window. The application (re)creates its
+    /// window state at `InitWindow`, unfocused, so that gain is reported again then.
+    focus_change_pending: bool,
     pending_redraw: bool,
     cause: StartCause,
     ignore_volume_keys: bool,
@@ -371,6 +404,7 @@ impl<T: 'static> EventLoop<T> {
         android_app.enable_motion_axis(Axis::Vscroll);
         android_app.enable_motion_axis(Axis::Hscroll);
         let redraw_flag = SharedFlag::new();
+        let window_dropped = SharedFlag::new();
 
         Ok(Self {
             android_app: android_app.clone(),
@@ -383,14 +417,22 @@ impl<T: 'static> EventLoop<T> {
                         &redraw_flag,
                         android_app.create_waker(),
                     ),
+                    drop_notifier: DropNotifier {
+                        flag: window_dropped.setter(),
+                        waker: android_app.create_waker(),
+                    },
                 },
                 _marker: PhantomData,
             },
             redraw_flag,
+            window_dropped,
             user_events_sender,
             user_events_receiver: PeekableReceiver::from_recv(user_events_receiver),
             loop_running: false,
             running: false,
+            window_created: false,
+            window_present: false,
+            focus_change_pending: false,
             pending_redraw: false,
             cause: StartCause::Init,
             ignore_volume_keys: attributes.ignore_volume_keys,
@@ -434,9 +476,24 @@ impl<T: 'static> EventLoop<T> {
 
             match event {
                 MainEvent::InitWindow { .. } => {
+                    self.window_created = true;
+                    self.window_present = true;
                     callback(event::Event::Resumed, self.window_target());
+                    // egui-winit starts a new window unfocused, so only a gain needs repeating.
+                    if std::mem::take(&mut self.focus_change_pending)
+                        && HAS_FOCUS.load(Ordering::Relaxed)
+                    {
+                        callback(
+                            event::Event::WindowEvent {
+                                window_id: window::WindowId(WindowId),
+                                event: event::WindowEvent::Focused(true),
+                            },
+                            self.window_target(),
+                        );
+                    }
                 }
                 MainEvent::TerminateWindow { .. } => {
+                    self.window_present = false;
                     callback(event::Event::Suspended, self.window_target());
                 }
                 MainEvent::WindowResized { .. } => resized = true,
@@ -446,13 +503,22 @@ impl<T: 'static> EventLoop<T> {
                 }
                 MainEvent::GainedFocus => {
                     HAS_FOCUS.store(true, Ordering::Relaxed);
-                    callback(
-                        event::Event::WindowEvent {
-                            window_id: window::WindowId(WindowId),
-                            event: event::WindowEvent::Focused(true),
-                        },
-                        self.window_target(),
-                    );
+                    if !self.window_present {
+                        self.focus_change_pending = true;
+                    }
+                    if self.window_created {
+                        callback(
+                            event::Event::WindowEvent {
+                                window_id: window::WindowId(WindowId),
+                                event: event::WindowEvent::Focused(true),
+                            },
+                            self.window_target(),
+                        );
+                    }
+                }
+                MainEvent::LostFocus if !self.window_created => {
+                    HAS_FOCUS.store(false, Ordering::Relaxed);
+                    self.modifiers_state = ModifiersState::empty();
                 }
                 MainEvent::LostFocus => {
                     HAS_FOCUS.store(false, Ordering::Relaxed);
@@ -475,6 +541,11 @@ impl<T: 'static> EventLoop<T> {
                             self.window_target(),
                         );
                     }
+                }
+                MainEvent::ConfigChanged { .. } if !self.window_created => {
+                    // Nothing to rescale yet: the window is created from the current
+                    // configuration when `InitWindow` arrives.
+                    debug!("ConfigChanged before the first InitWindow (ignored)");
                 }
                 MainEvent::ConfigChanged { .. } => {
                     let monitor = MonitorHandle::new(self.android_app.clone());
@@ -544,8 +615,16 @@ impl<T: 'static> EventLoop<T> {
         // Process input events
         match android_app.input_events_iter() {
             Ok(mut input_iter) => loop {
-                let read_event =
-                    input_iter.next(|event| self.handle_input_event(&android_app, event, callback));
+                // Input that arrives before the first window exists is drained and dropped
+                // rather than sent to an application that has no window yet.
+                let window_created = self.window_created;
+                let read_event = input_iter.next(|event| {
+                    if window_created {
+                        self.handle_input_event(&android_app, event, callback)
+                    } else {
+                        InputStatus::Unhandled
+                    }
+                });
 
                 if !read_event {
                     break;
@@ -563,7 +642,8 @@ impl<T: 'static> EventLoop<T> {
             }
         }
 
-        if self.running {
+        // `pending_redraw` is kept until the window exists, so the first frame is still drawn.
+        if self.running && self.window_created {
             if resized {
                 let size = if let Some(native_window) = self.android_app.native_window().as_ref() {
                     let width = native_window.width() as _;
@@ -588,6 +668,19 @@ impl<T: 'static> EventLoop<T> {
                 };
                 callback(event, self.window_target());
             }
+        }
+
+        // The application dropped its window in one of the events above (eframe does when its
+        // root viewport closed): report it as the desktop backends do, so a loop waiting for it
+        // ends now. Not before the first `InitWindow` (no window event is sent then), nor while
+        // suspended: eframe drops its window for `Suspended` but keeps running, so there it would
+        // only be noise.
+        if self.window_dropped.get_and_reset() && self.window_present {
+            let event = event::Event::WindowEvent {
+                window_id: window::WindowId(WindowId),
+                event: event::WindowEvent::Destroyed,
+            };
+            callback(event, self.window_target());
         }
 
         // This is always the last event we dispatch before poll again
@@ -1009,6 +1102,11 @@ impl<T: 'static> EventLoop<T> {
                     Classification::Pinch => PadGesture::Pinch,
                     _ => PadGesture::None,
                 };
+                if pad_gesture == PadGesture::None
+                    && matches!(motion_event.action(), MotionAction::Down | MotionAction::ButtonPress)
+                {
+                    android_app.reset_ime_composing_if_dirty();
+                }
                 if pad_gesture != PadGesture::None {
                     if self.secondary_pointer_down {
                         self.secondary_pointer_down = false;
@@ -1953,6 +2051,30 @@ impl<T: 'static> EventLoop<T> {
                             _ => event::ElementState::Released,
                         };
 
+                        if state == event::ElementState::Pressed
+                            && !matches!(
+                                keycode,
+                                Keycode::Unknown
+                                    | Keycode::ShiftLeft
+                                    | Keycode::ShiftRight
+                                    | Keycode::CtrlLeft
+                                    | Keycode::CtrlRight
+                                    | Keycode::AltLeft
+                                    | Keycode::AltRight
+                                    | Keycode::MetaLeft
+                                    | Keycode::MetaRight
+                                    | Keycode::CapsLock
+                                    | Keycode::NumLock
+                                    | Keycode::ScrollLock
+                                    | Keycode::Function
+                                    | Keycode::Sym
+                                    | Keycode::SwitchCharset
+                                    | Keycode::LanguageSwitch
+                            )
+                        {
+                            android_app.reset_ime_composing_if_dirty();
+                        }
+
                         let key_char = keycodes::character_map_and_combine_key(
                             android_app,
                             key,
@@ -2087,6 +2209,8 @@ impl<T: 'static> EventLoop<T> {
             // than once
             self.pending_redraw = false;
             self.cause = StartCause::Init;
+            // A window dropped as the last run ended was reported then (or never needs to be).
+            let _ = self.window_dropped.get_and_reset();
 
             // run the initial loop iteration
             self.single_iteration(None, &mut callback);
@@ -2114,10 +2238,16 @@ impl<T: 'static> EventLoop<T> {
     {
         let start = Instant::now();
 
-        self.pending_redraw |= self.redraw_flag.get_and_reset();
+        self.pending_redraw |=
+            self.redraw_flag.get_and_reset() || android_activity::take_ime_wake_pending();
 
         timeout =
-            if self.running && (self.pending_redraw || self.user_events_receiver.has_incoming()) {
+            // A redraw held back until the first window exists must not turn the wait for
+            // `InitWindow` into a busy loop: `InitWindow` wakes the looper anyway.
+            if self.running
+                && ((self.pending_redraw && self.window_created)
+                    || self.user_events_receiver.has_incoming())
+            {
                 // If we already have work to do then we don't want to block on the next poll
                 Some(Duration::ZERO)
             } else {
@@ -2138,11 +2268,20 @@ impl<T: 'static> EventLoop<T> {
 
             match poll_event {
                 android_activity::PollEvent::Wake => {
-                    self.pending_redraw = true;
-                    let _ = self.redraw_flag.get_and_reset();
+                    let ime_wake = android_activity::take_ime_wake_pending();
+                    let redraw_requested = self.redraw_flag.get_and_reset();
+                    let has_user_events = self.user_events_receiver.has_incoming();
                     if !self.running {
+                        self.pending_redraw |= ime_wake || redraw_requested;
                         return;
                     }
+                    if !ime_wake && !redraw_requested && !has_user_events && !self.pending_redraw {
+                        // Stale wake left over from a `RedrawRequester::request_redraw()` that
+                        // was already consumed inside the previous `single_iteration()`. Skip
+                        // the redundant back-to-back redraw frame.
+                        return;
+                    }
+                    self.pending_redraw |= ime_wake || redraw_requested;
                 }
                 android_activity::PollEvent::Timeout => {}
                 android_activity::PollEvent::Main(event) => {
@@ -2227,6 +2366,7 @@ pub struct ActiveEventLoop {
     control_flow: Cell<ControlFlow>,
     exit: Cell<bool>,
     redraw_requester: RedrawRequester,
+    drop_notifier: DropNotifier,
 }
 
 impl ActiveEventLoop {
@@ -2351,6 +2491,13 @@ pub struct PlatformSpecificWindowAttributes;
 pub(crate) struct Window {
     app: AndroidApp,
     redraw_requester: RedrawRequester,
+    drop_notifier: DropNotifier,
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        self.drop_notifier.notify();
+    }
 }
 
 impl Window {
@@ -2363,6 +2510,7 @@ impl Window {
         Ok(Self {
             app: el.app.clone(),
             redraw_requester: el.redraw_requester.clone(),
+            drop_notifier: el.drop_notifier.clone(),
         })
     }
 
@@ -2528,10 +2676,8 @@ impl Window {
     }
 
     pub fn reset_ime_with_request(&self, _request_id: u64) {
-        // On NativeActivity the IME is driven by the system input method framework; asking the
-        // IME to reset its state is done by toggling `set_ime_allowed` off and on again.
-        self.set_ime_allowed(false);
-        self.set_ime_allowed(true);
+        // Clear any stale composing span and shadow buffer without hiding/flashing the keyboard.
+        self.app.reset_ime_composing();
     }
 
     pub fn reset_ime(&self) {

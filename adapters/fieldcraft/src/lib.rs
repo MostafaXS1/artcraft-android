@@ -75,6 +75,7 @@ fn install_persist_env(app: &AndroidApp) -> Option<PathBuf> {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        std::env::set_var("XDG_DATA_HOME", &base);
     }
     log::info!("settings directory: {}", config.display());
     log::info!("autosave directory: {}", autosave.display());
@@ -261,6 +262,11 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>) -> fieldcraft_ui_egui
                 _ => None,
             }
         })),
+        // As the desktop `main` does: beside the recovery folder in the per-user data folder, so the
+        // recent files and the preferences outlast the session.
+        recent_path: fieldcraft_io::recovery::default_dir().and_then(|d| d.parent().map(|p| p.join("recent.json"))),
+        prefs: fieldcraft_io::recovery::default_dir()
+            .and_then(|d| d.parent().map(|p| fieldcraft_ui_egui::files::PrefsStore::file(p.join("prefs.json")))),
         ..Default::default()
     }
 }
@@ -272,6 +278,8 @@ struct FieldCraftAndroidApp {
     state: Arc<SafState>,
     modifiers: egui::Modifiers,
     intent_warmup: i64,
+    /// The model file last seen open, so a newly opened one is watched for saves.
+    doc_path: Option<String>,
     _mcp: Option<mcp_http::Endpoint>,
 }
 
@@ -307,11 +315,20 @@ impl eframe::App for FieldCraftAndroidApp {
             }
         }
         self.inner.logic(ctx);
+        // A model reopened from the recent files was staged in an earlier run, so no picker tracked
+        // it: watch it too, so its saves still reach the original document. Tracking starts from the
+        // file as it is now (only later writes are committed); a path with no SAF mapping is a no-op.
+        if self.inner.session.path != self.doc_path {
+            self.doc_path = self.inner.session.path.clone();
+            if let Some(path) = &self.doc_path {
+                self.state.mirror.track(0, path);
+            }
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         mobile_text_bar::process_raw_input(ctx, raw);
-        touch_gestures::process_raw_input(ctx, raw);
+        touch_gestures::process_taps_only(ctx, raw); // native pinch/pan via winit PanGesture; builder layer only adds tap undo/redo
         ensure_screen_rect(&self.app, ctx, raw);
         apply_android_modifiers(&mut self.modifiers, raw);
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
@@ -437,6 +454,7 @@ fn android_main(android_app: AndroidApp) {
                 "FieldCraft".to_string(),
                 "0.8.1".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                app_bridge.android_app().external_data_path().map(|p| std::path::PathBuf::from(p.to_string_lossy().replace("/Android/data/", "/Android/media/"))),
             );
             Ok(Box::new(FieldCraftAndroidApp {
                 inner,
@@ -445,6 +463,7 @@ fn android_main(android_app: AndroidApp) {
                 state: app_state,
                 modifiers: egui::Modifiers::default(),
                 intent_warmup: 2,
+                doc_path: None,
                 _mcp,
             }))
         }),

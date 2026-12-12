@@ -12,7 +12,20 @@ vulnerability = "deny"
 unmaintained = "warn"
 unsound = "warn"
 yanked = "warn"
-ignore = []
+ignore = [
+    # glib 0.18.5 (RUSTSEC-2024-0429) and proc-macro-error 1.0.4 (RUSTSEC-2024-0370,
+    # unmaintained, no patched release) enter the launcher lockfile only through the
+    # Linux desktop build's GTK3 tray stack (libappindicator 0.9 -> gtk 0.18 ->
+    # glib-macros). They are not compiled into the Android launcher APK, and no
+    # compatible versions exist yet: libappindicator is unmaintained and pins gtk 0.18.
+    # Revisit when tray-icon drops the libappindicator feature or gtk3 bindings move.
+    { id = "RUSTSEC-2024-0429", reason = "glib 0.18.5 via gtk3/libappindicator (Linux desktop tray only, not in Android build); no patched compatible release" },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained via glib-macros 0.18 (Linux desktop tray only, not in Android build); no patched release" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono marked unmaintained (INFO, no patched versions); transitive via launcher deps, replaced by jiff/time upstream over time" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant marked unmaintained (INFO, no patched versions); merged into zbus 6, still pulled by zbus 5 on the Linux desktop path" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names marked unmaintained (INFO, no patched versions); same zbus 5 desktop-path pin as zvariant" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive marked unmaintained (INFO, no patched versions); same zbus 5 desktop-path pin as zvariant" },
+]
 
 [bans]
 multiple-versions = "warn"

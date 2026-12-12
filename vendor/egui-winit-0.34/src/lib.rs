@@ -286,10 +286,16 @@ impl State {
                 )
             });
 
-        #[cfg(target_os = "android")]
-        {
-            self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(safe_insets_points));
-        }
+        // Android insets are applied exactly once, above, by insetting `screen_rect`
+        // itself. Do not also report them as `safe_area_insets`: egui subtracts those
+        // from `screen_rect` again for `content_rect`, so every `content_rect`
+        // consumer (floating windows/areas constrained to it, modals, popups, the
+        // background area, the craft runtime root) sat one status/caption-bar height
+        // lower than the panel UI in non-fullscreen windows — taps landed one bar
+        // height off (#236). Upstream egui-winit leaves `screen_rect` full-size and
+        // reports only `safe_area_insets`, which works there because its root `Ui`
+        // follows `content_rect`; eframe's `run_ui` root follows `viewport_rect`
+        // (= `screen_rect`), so the single application has to happen here.
 
         // Tell egui which viewport is now active:
         self.egui_input.viewport_id = self.viewport_id;
@@ -303,42 +309,41 @@ impl State {
         #[cfg(target_os = "android")]
         {
             if self.allow_ime {
-                self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
-            }
-            for ev in crate::ime::android::poll_all_ime_events() {
-                if ev == "\x08" {
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Backspace,
-                        physical_key: Some(egui::Key::Backspace),
-                        pressed: true,
-                        repeat: false,
-                        modifiers: self.egui_input.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Backspace,
-                        physical_key: Some(egui::Key::Backspace),
-                        pressed: false,
-                        repeat: false,
-                        modifiers: self.egui_input.modifiers,
-                    });
-                } else if ev == "\n" {
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Enter,
-                        physical_key: Some(egui::Key::Enter),
-                        pressed: true,
-                        repeat: false,
-                        modifiers: self.egui_input.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Enter,
-                        physical_key: Some(egui::Key::Enter),
-                        pressed: false,
-                        repeat: false,
-                        modifiers: self.egui_input.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Text("\n".to_string()));
-                } else {
-                    self.egui_input.events.push(egui::Event::Text(ev));
+                for ev in crate::ime::android::poll_all_ime_events() {
+                    if ev == "\x08" {
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            physical_key: Some(egui::Key::Backspace),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: self.egui_input.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            physical_key: Some(egui::Key::Backspace),
+                            pressed: false,
+                            repeat: false,
+                            modifiers: self.egui_input.modifiers,
+                        });
+                    } else if ev == "\n" {
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Enter,
+                            physical_key: Some(egui::Key::Enter),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: self.egui_input.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Enter,
+                            physical_key: Some(egui::Key::Enter),
+                            pressed: false,
+                            repeat: false,
+                            modifiers: self.egui_input.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Text("\n".to_string()));
+                    } else {
+                        self.egui_input.events.push(egui::Event::Text(ev));
+                    }
                 }
             }
         }
@@ -1955,6 +1960,7 @@ pub fn create_winit_window_attributes(
 
         mouse_passthrough: _, // handled in `apply_viewport_builder_to_window`
         clamp_size_to_monitor_size: _, // Handled in `viewport_builder` in `epi_integration.rs`
+        .. // newer egui adds fields; ignore the rest
     } = viewport_builder;
 
     let mut window_attributes = winit::window::WindowAttributes::default()

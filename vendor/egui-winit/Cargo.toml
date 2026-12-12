@@ -134,6 +134,8 @@ optional = true
 
 [dependencies.winit]
 version = "0.30.13"
+# `rwh_06`: `recreated_window.rs` calls `display_handle()` on winit's Window and event loop.
+features = ["rwh_06"]
 default-features = false
 
 [target.'cfg(any(target_os="linux", target_os="dragonfly", target_os="freebsd", target_os="netbsd", target_os="openbsd"))'.dependencies.smithay-clipboard]

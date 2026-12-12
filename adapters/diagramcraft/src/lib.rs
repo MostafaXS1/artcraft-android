@@ -74,6 +74,7 @@ fn install_persist_env(app: &AndroidApp) {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        std::env::set_var("XDG_DATA_HOME", &base);
     }
 }
 
@@ -199,6 +200,7 @@ impl DiagramCraftApp {
             "DiagramCraft".to_string(),
             "0.1.0".to_string(),
             Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+            resolve_media_dir(&app),
         );
         Self {
             app,
@@ -355,8 +357,9 @@ fn android_main(android_app: AndroidApp) {
     // Publish Activity and VM for egui-winit bridges
     #[cfg(target_os = "android")]
     {
-        egui_winit::android_activity::set_activity(android_app.activity_as_ptr());
-        egui_winit::android_activity::set_vm(android_app.vm_as_ptr());
+        // Full-matrix verification: DiagramCraft on the registry egui 0.38 stack.
+        // eframe 0.38 receives the Android app via NativeOptions; the builder-vendor
+        // egui_winit::android_activity setters do not exist in the registry stack.
     }
 
     let bridge = saf::Bridge::new(&android_app);

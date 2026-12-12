@@ -30,6 +30,7 @@ candidates = [
     src / "apps" / "earthcraft" / "src",
     src / "crates" / "ac-app" / "src",
     src / "crates" / "picasso-ui" / "src",
+    src / "crates" / "pixelcraft-desktop" / "src",
     src / "crates" / "photonic-gui" / "src",
     src / "crates" / "dc-ui" / "src",
     src / "crates" / "ui" / "src",
@@ -127,9 +128,38 @@ elif app == "gridcraft":
 elif app == "deckcraft":
     try_replace(
         "crates/ui-egui/src/backstage/info.rs",
-        "                .response\n                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, \"Appearance\"));\n        });",
-        "                .response\n                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, \"Appearance\"));\n            ui.add_space(6.0);\n            crate::android_fullscreen::ui(ui);\n        });",
+        ".widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, \"Appearance\"));",
+        ".widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, \"Appearance\"));\n            ui.add_space(6.0);\n            crate::android_fullscreen::ui(ui);",
     )
+elif app == "wordcraft":
+    options_rs = src / "crates/ui-egui/src/options.rs"
+    if options_rs.is_file():
+        opt_text = options_rs.read_text(encoding="utf-8", errors="ignore")
+        if "android_fullscreen::ui" not in opt_text and 'RowSpec::new("general.defaultApp"' in opt_text:
+            old_row = (
+                '                        RowSpec::new("general.defaultApp", "", RowKind::CustomRows)\n'
+                '                            .keywords(tl!("Make WordCraft the default for Word documents…"))\n'
+                "                            .visible(can_default),"
+            )
+            new_row = (
+                '                        RowSpec::new("general.fullscreen", "", RowKind::CustomRows)\n'
+                '                            .keywords(tl!("Fullscreen Immersive Mode")),\n'
+                '                        RowSpec::new("general.defaultApp", "", RowKind::CustomRows)\n'
+                '                            .keywords(tl!("Make WordCraft the default for Word documents…"))\n'
+                "                            .visible(can_default),"
+            )
+            old_arm = '            "general.defaultApp" => default_app_row(self.app, ui),'
+            new_arm = (
+                '            "general.fullscreen" => {\n'
+                "                crate::android_fullscreen::ui(ui);\n"
+                "                false\n"
+                "            }\n"
+                '            "general.defaultApp" => default_app_row(self.app, ui),'
+            )
+            if old_row in opt_text and old_arm in opt_text:
+                opt_text = opt_text.replace(old_row, new_row, 1).replace(old_arm, new_arm, 1)
+                options_rs.write_text(opt_text, encoding="utf-8")
+                injected.append("crates/ui-egui/src/options.rs")
 elif app == "tracedraw":
     try_replace(
         "apps/tracedraw/src/ui/options.rs",
@@ -161,21 +191,15 @@ elif app == "figcraft":
         "    ui.label(tr(\"Theme\"));\n    crate::android_fullscreen::ui(ui);\n",
     )
 elif app == "pixelcraft":
-    try_replace(
-        "src/productivity_ui/settings.rs",
-        "\"Theme\"",
-        "\"Theme\"",
-    )
-    # Try after Theme section/label
-    p_pix = src / "src/productivity_ui/settings.rs"
+    # The app moved to crates/pixelcraft-desktop; its settings page is there now, and the
+    # toggle module is injected into that same crate, so `crate::` reaches it.
+    p_pix = src / "crates" / "pixelcraft-desktop" / "src" / "productivity_ui" / "settings.rs"
     if p_pix.is_file() and not injected:
         t_pix = p_pix.read_text(encoding="utf-8", errors="ignore")
-        new_t, n = re.subn(r'(ui\.label\([^\n]*"Theme"[^\n]*\);)', r'\1\n            crate::android_fullscreen::ui(ui);', t_pix, count=1)
-        if n == 0:
-            new_t, n = re.subn(r'("Appearance",[\s\S]{0,120}?=>\s*\{)', r'\1\n                crate::android_fullscreen::ui(ui);', t_pix, count=1)
+        new_t, n = re.subn(r'(\n\s+self\.settings_control\(ui, "settings-theme")', r'\n                crate::android_fullscreen::ui(ui);\1', t_pix, count=1)
         if n > 0:
             p_pix.write_text(new_t, encoding="utf-8")
-            injected.append("src/productivity_ui/settings.rs")
+            injected.append("crates/pixelcraft-desktop/src/productivity_ui/settings.rs")
 elif app == "humanmotioncraft":
     try_replace(
         "crates/ac-app/src/app/shell/settings.rs",

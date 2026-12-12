@@ -112,7 +112,7 @@ else
         fi
         export CFLAGS="-fPIC -O2"
         export CXXFLAGS="-fPIC -O2"
-        export LDFLAGS=""
+        export LDFLAGS="-Wl,-z,max-page-size=16384"
         case "$name" in
             x264)
                 ./configure \
@@ -175,7 +175,7 @@ else
     rm -f "$ffmpeg_archive"
     export CFLAGS="-fPIC -O2"
     export CXXFLAGS="-fPIC -O2"
-    export LDFLAGS=""
+    export LDFLAGS="-Wl,-z,max-page-size=16384"
     ./configure \
         --prefix="$PREFIX" \
         --enable-cross-compile \
@@ -191,7 +191,7 @@ else
         --pkg-config=pkg-config \
         --pkg-config-flags=--static \
         --extra-cflags="-fPIC -I$PREFIX/include" \
-        --extra-ldflags="-L$PREFIX/lib -static-libstdc++" \
+        --extra-ldflags="-L$PREFIX/lib -static-libstdc++ -Wl,-z,max-page-size=16384" \
         --enable-static \
         --disable-shared \
         --enable-pic \

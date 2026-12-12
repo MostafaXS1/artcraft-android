@@ -27,12 +27,30 @@ vendor_dependencies() {
     fi
 
     # rfd
-    if grep -rqE '\brfd::' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null || grep -qE '^\s*rfd\s*=' "$src_dir/Cargo.toml" 2>/dev/null || grep -rqE '\brfd\b' "$ROOT/adapters/$APP" 2>/dev/null; then
+    if grep -rqE '\brfd::' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null || grep -qE '^\s*rfd\s*=' "$src_dir/Cargo.toml" 2>/dev/null || grep -qE '^name = "rfd"' "$src_dir/Cargo.lock" 2>/dev/null || grep -rqE '\brfd\b' "$ROOT/adapters/$APP" 2>/dev/null; then
         echo "Vendoring an Android-compatible rfd for $TITLE (native file dialogs become no-ops)..."
         mkdir -p "$src_dir/vendor"
         rm -rf "$src_dir/vendor/rfd"
         cp -a "$ROOT/vendor/rfd" "$src_dir/vendor/rfd"
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" rfd "vendor/rfd"
+    fi
+
+    # trash
+    if grep -qE '^name = "trash"' "$src_dir/Cargo.lock" 2>/dev/null || grep -rqE '^\s*trash\s*=' "$src_dir"/Cargo.toml "$src_dir"/crates/*/Cargo.toml 2>/dev/null; then
+        echo "Vendoring an Android-compatible trash for $TITLE (the system trash is refused)..."
+        mkdir -p "$src_dir/vendor"
+        rm -rf "$src_dir/vendor/trash"
+        cp -a "$ROOT/vendor/trash" "$src_dir/vendor/trash"
+        python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" trash "vendor/trash"
+    fi
+
+    # display-info
+    if grep -qE '^name = "display-info"' "$src_dir/Cargo.lock" 2>/dev/null; then
+        echo "Vendoring an Android-compatible display-info for $TITLE (no desktop Wayland/X11 linkage)..."
+        mkdir -p "$src_dir/vendor"
+        rm -rf "$src_dir/vendor/display-info"
+        cp -a "$ROOT/vendor/display-info" "$src_dir/vendor/display-info"
+        python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" display-info "vendor/display-info"
     fi
 
     # arboard
@@ -63,9 +81,6 @@ vendor_dependencies() {
     fi
 
     # winit
-    if [[ "$APP" == "rustgis" ]]; then
-        echo "Skipping builder winit copy for $APP (uses crates.io egui-winit 0.38)"
-    else
         echo "Vendoring the mouse/scroll-aware winit for $TITLE..."
         mkdir -p "$src_dir/vendor"
         if [[ -d "$src_dir/vendor/winit/src/platform_impl" ]]; then
@@ -77,7 +92,6 @@ vendor_dependencies() {
         fi
 
         python3 "$ROOT/lib/cargo_patches.py" patch-winit-ime "$src_dir"
-    fi
 
     # egui_dock
     if grep -rqE '\begui_dock\b' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null; then
@@ -93,9 +107,7 @@ vendor_dependencies() {
 
     # accesskit_winit in subcraft
     python3 "$ROOT/lib/cargo_patches.py" patch-subcraft-accesskit "$src_dir"
-    if [[ "$APP" != "rustgis" ]]; then
-        python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" winit "vendor/winit"
-    fi
+    python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" winit "vendor/winit"
 
     # egui-wgpu
     echo "Vendoring the surface-fixing egui-wgpu for $TITLE..."
@@ -108,6 +120,9 @@ vendor_dependencies() {
     elif [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
         rm -rf "$src_dir/vendor/egui-wgpu"
         cp -a "$ROOT/vendor/egui-wgpu-0.36" "$src_dir/vendor/egui-wgpu"
+    # CadCraft deliberately falls through to the standard copy: its pinned eframe
+    # (storytold/egui b9770908) expects `paint_and_update_textures` to return `f32`,
+    # not the 0.37fork crate's `Option<f32>` (which broke eframe with E0308).
     else
         rm -rf "$src_dir/vendor/egui-wgpu"
         cp -a "$ROOT/vendor/egui-wgpu" "$src_dir/vendor/egui-wgpu"

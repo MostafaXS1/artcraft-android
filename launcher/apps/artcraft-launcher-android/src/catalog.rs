@@ -194,6 +194,7 @@ pub static SUITE_ANDROID: [CraftApp; 45] = [
     official("materialcraft", "MaterialCraft", "Materials and textures for 3D work", [23, 138, 156], "storytold/materialcraft", Some("https://discord.gg/artcraft")),
     official("texturecraft", "TextureCraft", "3D texture painting", [194, 103, 43], "storytold/texturecraft", Some("https://discord.gg/artcraft")),
     official("anicraft", "AniCraft", "Frame-by-frame 2D animation", [223, 202, 0], "storytold/anicraft", Some("https://discord.gg/artcraft")),
+    official("notecraft", "NoteCraft", "Notebooks and notes on local files", [157, 40, 255], "AlienTechSoftware/notecraft", Some("https://discord.gg/artcraft")),
     community(
         "subcraft",
         "SubCraft",
@@ -281,17 +282,6 @@ pub static SUITE_ANDROID: [CraftApp; 45] = [
         Some("https://mapcraft.site"),
         None,
         None,
-    ),
-    community(
-        "notecraft",
-        "NoteCraft",
-        "Notebooks and notes on local files",
-        [157, 40, 255],
-        "AlienTechSoftware/notecraft",
-        "AlienTechSoftware",
-        None,
-        None,
-        Some("https://discord.com/invite/artcraft"),
     ),
     community(
         "paintcraft",

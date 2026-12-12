@@ -8,7 +8,7 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [dependencies]
-pixelcraft = { path = "../.." }
+pixelcraft-desktop = { path = "../../crates/pixelcraft-desktop" }
 eframe = { version = "0.36.2", default-features = false, features = ["glow", "persistence"] }
 egui = "0.36"
 egui-winit = "0.36"

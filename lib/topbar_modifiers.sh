@@ -83,36 +83,45 @@ if app == "photocraft":
             old_left = "            if app.services.native_menu.is_none() {\n                crate::menus::menu_bar(app, ui);\n            }"
             new_left = (
                 "            if app.services.native_menu.is_none() {\n"
-                "                let tight = crate::topbar_modifiers::is_tight(ui.ctx(), \"photocraft\");\n"
                 "                let row_w = ui.ctx().content_rect().width();\n"
-                "                if tight {\n"
-                "                    let avail = (ui.available_width() - crate::topbar_modifiers::modifier_bar_width_compact() - 104.0).max(80.0);\n"
-                "                    ui.allocate_ui_with_layout(\n"
-                "                        egui::vec2(avail, ui.available_height()),\n"
-                "                        egui::Layout::left_to_right(egui::Align::Center),\n"
-                "                        |ui| {\n"
-                "                            egui::ScrollArea::horizontal()\n"
-                "                                .id_salt(\"photocraft_topbar_scroll\")\n"
-                "                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)\n"
-                "                                .show(ui, |ui| {\n"
-                "                                    crate::menus::menu_bar(app, ui);\n"
-                "                                });\n"
-                "                        },\n"
-                "                    );\n"
-                "                    crate::topbar_modifiers::update_tight_measured(ui.ctx(), \"photocraft\", row_w, None, 180.0);\n"
-                "                } else {\n"
-                "                    let before = ui.cursor().min.x;\n"
-                "                    crate::menus::menu_bar(app, ui);\n"
-                "                    let used = (ui.min_rect().right() - before).abs();\n"
-                "                    crate::topbar_modifiers::update_tight_measured(ui.ctx(), \"photocraft\", row_w, Some(used), 180.0);\n"
-                "                }\n"
+                "                let full_w = crate::topbar_modifiers::modifier_bar_width_full();\n"
+                "                let compact_w = crate::topbar_modifiers::modifier_bar_width_compact();\n"
+                "                // Follow v0.7.2: labels stay while the measured menu bar fits beside them;\n"
+                "                // otherwise the keys turn into square icons and the menu keeps its own\n"
+                "                // scrollable slot, so no title is hidden underneath the keys.\n"
+                "                let tight = crate::topbar_modifiers::is_tight(ui.ctx(), \"photocraft\");\n"
+                "                let mod_w = if tight { compact_w } else { full_w };\n"
+                "                let room = (ui.available_width() - mod_w - 16.0).max(120.0);\n"
+                "                let menu = ui.allocate_ui_with_layout(\n"
+                "                    egui::vec2(room, ui.available_height()),\n"
+                "                    egui::Layout::left_to_right(egui::Align::Center),\n"
+                "                    |ui| {\n"
+                "                        // Stop at the ends instead of rubber-banding into blank space.\n"
+                "                        ui.spacing_mut().scroll.kinetic.rubber_band = false;\n"
+                "                        egui::ScrollArea::horizontal()\n"
+                "                            .id_salt(\"photocraft_topbar_scroll\")\n"
+                "                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)\n"
+                "                            .show(ui, |ui| {\n"
+                "                                crate::menus::menu_bar(app, ui);\n"
+                "                            })\n"
+                "                            .content_size\n"
+                "                            .x\n"
+                "                    },\n"
+                "                );\n"
+                "                crate::topbar_modifiers::update_tight_measured(\n"
+                "                    ui.ctx(),\n"
+                "                    \"photocraft\",\n"
+                "                    row_w,\n"
+                "                    if tight { None } else { Some(menu.inner) },\n"
+                "                    180.0,\n"
+                "                );\n"
                 "            }"
             )
             old_right = "        |_, _| {},\n    );"
             new_right = (
                 "        |ui, _| {\n"
-                "            let tight = crate::topbar_modifiers::is_tight(ui.ctx(), \"photocraft\");\n"
-                "            crate::topbar_modifiers::render_topbar_modifiers_for(ui, tight);\n"
+                "            // The leading branch measured the menu row and updated `tight` for this pass.\n"
+                "            crate::topbar_modifiers::render_topbar_modifiers_pinned(ui, crate::topbar_modifiers::is_tight(ui.ctx(), \"photocraft\"));\n"
                 "        },\n    );"
             )
             if old_right in text:
@@ -143,6 +152,8 @@ if app == "photocraft":
             "                        egui::vec2(avail, full.height()),\n"
             "                        if rtl { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) },\n"
             "                        |ui| {\n"
+            "                            // Stop at the ends instead of rubber-banding into blank space.\n"
+            "                            ui.spacing_mut().scroll.kinetic.rubber_band = false;\n"
             "                            egui::ScrollArea::horizontal()\n"
             "                                .id_salt(\"photocraft_topbar_scroll\")\n"
             "                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)\n"
@@ -152,11 +163,13 @@ if app == "photocraft":
             "                        },\n"
             "                    );\n"
             "                    crate::topbar_modifiers::update_tight_measured(ui.ctx(), \"photocraft\", row_w, None, 180.0);\n"
+                "                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(\"photocraft_menus_end\"), ui.min_rect().right()));\n"
             "                    if rtl { resp.response.rect.left() } else { resp.response.rect.right() }\n"
             "                } else {\n"
             "                    let edge = crate::menus::menu_bar(app, ui);\n"
             "                    let menus_w = if rtl { (full.right() - lead_used - edge).max(0.0) } else { (edge - full.left() - lead_used).max(0.0) };\n"
             "                    crate::topbar_modifiers::update_tight_measured(ui.ctx(), \"photocraft\", row_w, Some(menus_w), 180.0);\n"
+                "                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(\"photocraft_menus_end\"), ui.min_rect().right()));\n"
             "                    edge\n"
             "                };"
         )
@@ -226,6 +239,20 @@ if app == "photocraft":
             custom_rows_rs.write_text(ctext.replace(ctarget, crepl, 1), encoding="utf-8")
             print(f"  Added Topbar Buttons page under Preferences (v0.24+) in {title}")
 
+    # The title bar is a version-cached shell region: while its version holds, the shell
+    # replays the last run instead of re-running the bar, so a one-shot button's flash
+    # stays painted (the press runs the region because input reaches it, but nothing
+    # re-runs it when the flash ends). Fold the flash state into the region version.
+    regions_rs = ui_egui_src / "panels" / "region_versions.rs"
+    if regions_rs.is_file():
+        rtext = regions_rs.read_text(encoding="utf-8")
+        old_tuple = "            super::title_bar::title_text(app),\n"
+        new_tuple = "            super::title_bar::title_text(app),\n            crate::topbar_modifiers::any_action_flash_active(app.ctx()),\n"
+        if old_tuple in rtext and "any_action_flash_active" not in rtext:
+            rtext = rtext.replace(old_tuple, new_tuple, 1)
+            regions_rs.write_text(rtext, encoding="utf-8")
+            print(f"  Folded action-flash state into {title} title-bar region version")
+
 elif app == "vectorcraft":
     bar_rs = ui_egui_src / "menus" / "bar.rs"
     if bar_rs.is_file():
@@ -268,12 +295,13 @@ elif app == "vectorcraft":
             "        let mut opened = false;\n"
             "        if tight {\n"
             "            let mod_w = crate::topbar_modifiers::modifier_bar_width_compact();\n"
-            "            let avail = (row_w - mod_w - 200.0).max(80.0);\n"
+            "            let avail = (row_w - mod_w - 300.0).max(80.0);\n"
             "            let mut scroll_w = 0.0f32;\n"
             "            ui.allocate_ui_with_layout(\n"
             "                egui::vec2(avail, ui.available_height().max(24.0)),\n"
             "                egui::Layout::left_to_right(egui::Align::Center),\n"
             "                |ui| {\n"
+            "                    ui.spacing_mut().scroll.kinetic.rubber_band = false;\n"
             "                    let out = egui::ScrollArea::horizontal()\n"
             "                        .id_salt(\"vectorcraft_topbar_scroll\")\n"
             "                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)\n"
@@ -283,12 +311,11 @@ elif app == "vectorcraft":
             "                    scroll_w = out.content_size.x;\n"
             "                },\n"
             "            );\n"
-            "            crate::topbar_modifiers::update_tight_measured(ui.ctx(), \"vectorcraft\", row_w, None, 200.0);\n"
+            "            crate::topbar_modifiers::update_tight_measured(ui.ctx(), \"vectorcraft\", row_w, Some(scroll_w), 300.0);\n"
             "        } else {\n"
-            "            let x0 = ui.cursor().min.x;\n"
-            "            opened = MenuBarUi::new(&app.menus.laid).show(ui).opened;\n"
-            "            let left_w = (ui.min_rect().max.x - x0).max(0.0);\n"
-            "            crate::topbar_modifiers::update_tight_measured(ui.ctx(), \"vectorcraft\", row_w, Some(left_w), 200.0);\n"
+            "            let shown = MenuBarUi::new(&app.menus.laid).show(ui);\n"
+            "            opened = shown.opened;\n"
+            "            crate::topbar_modifiers::update_tight_measured(ui.ctx(), \"vectorcraft\", row_w, Some(shown.natural), 300.0);\n"
             "        }\n"
             "        if opened {\n"
             "            // A menu opened: File › Scripts lists the Scripts folder as it is now.\n"
@@ -296,11 +323,24 @@ elif app == "vectorcraft":
             "        }\n"
             "    }"
         )
+        old_leading_alt_keys = (
+            "    if app.services.native_menu.is_none() && MenuBarUi::new(&app.menus.laid).alt_keys(alt_keys).show(ui).opened {\n"
+            "        // A menu opened: File › Scripts lists the Scripts folder as it is now.\n"
+            "        crate::scripts_menu::refresh(app, ui.ctx());\n"
+            "    }"
+        )
+        new_leading_alt_keys = new_leading.replace(
+            "MenuBarUi::new(&app.menus.laid).show(ui)",
+            "MenuBarUi::new(&app.menus.laid).alt_keys(alt_keys).show(ui)",
+        )
         if old_leading in text:
             text = text.replace(old_leading, new_leading, 1)
             changed = True
         elif old_leading_alt in text:
             text = text.replace(old_leading_alt, new_leading, 1)
+            changed = True
+        elif old_leading_alt_keys in text:
+            text = text.replace(old_leading_alt_keys, new_leading_alt_keys, 1)
             changed = True
 
         old_trailing = (
@@ -430,52 +470,28 @@ elif app == "designcraft":
     app_bar_rs = ui_egui_src / "chrome" / "app_bar.rs"
     if app_bar_rs.is_file():
         text = app_bar_rs.read_text(encoding="utf-8")
-        changed = False
-        old_scrolled = "let scrolled = egui::Rect::from_min_max(full.min, egui::pos2(full.max.x - caption_w, full.max.y));"
-        new_scrolled = (
-            "let tight_mod = crate::topbar_modifiers::is_tight(ui.ctx(), \"designcraft\");\n"
-            "            let pinned_mod_w = if tight_mod { crate::topbar_modifiers::modifier_bar_width_compact() } else { 0.0 };\n"
-            "            if pinned_mod_w > 0.0 {\n"
-            "                let mod_rect = egui::Rect::from_min_max(egui::pos2((full.max.x - caption_w - pinned_mod_w).max(full.min.x), full.min.y), egui::pos2(full.max.x - caption_w, full.max.y));\n"
-            "                ui.scope_builder(egui::UiBuilder::new().max_rect(mod_rect).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {\n"
-            "                    crate::topbar_modifiers::render_topbar_modifiers_for(ui, true);\n"
-            "                });\n"
-            "            }\n"
-            "            let scrolled = egui::Rect::from_min_max(full.min, egui::pos2((full.max.x - caption_w - pinned_mod_w).max(full.min.x + 80.0), full.max.y));"
+        old_right = (
+            '                |ui, _| {\n'
+            '                    // Always one click away: the ArtCraft community Discord.\n'
+            '                    if crate::about::discord_framework(ui, "Discord".to_owned(), "app_bar_discord") {\n'
+            '                        asks.borrow_mut().push(Ask::Run("help.discord", json!({})));\n'
+            '                    }'
         )
-        old_tools = "let tools = ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {\n                            ui.add_space(4.0);"
-        new_tools = (
-            "let tools = ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {\n"
-            "                            ui.add_space(4.0);\n"
-            "                            if !tight_mod {\n"
-            "                                crate::topbar_modifiers::render_topbar_modifiers_for(ui, false);\n"
-            "                            }"
+        new_right = (
+            '                |ui, _| {\n'
+            '                    // Android port: the modifier keys take the topbar right slot (the\n'
+            '                    // Discord button that stood here is removed on Android; it remains\n'
+            '                    // in the About dialog). Full labels when the bar has room, squares\n'
+            '                    // when the menus + search leave it tight.\n'
+            '                    let compact_mod = crate::topbar_modifiers::update_tight(ui.ctx(), "designcraft", ui.ctx().content_rect().width(), 500.0, 340.0);\n'
+            '                    crate::topbar_modifiers::render_topbar_modifiers_for(ui, compact_mod);'
         )
-        old_tools_end = (
-            "                        if (tools.inner - tools_w).abs() > 0.5 {\n"
-            "                            ui.data_mut(|d| d.insert_temp(tools_w_id, tools.inner));\n"
-            "                            ui.ctx().request_discard(\"app bar: the right-hand controls changed width\");\n"
-            "                        }"
-        )
-        new_tools_end = (
-            "                        if (tools.inner - tools_w).abs() > 0.5 {\n"
-            "                            ui.data_mut(|d| d.insert_temp(tools_w_id, tools.inner));\n"
-            "                            ui.ctx().request_discard(\"app bar: the right-hand controls changed width\");\n"
-            "                        }\n"
-            "                        let base_tools = if !tight_mod { (tools.inner - crate::topbar_modifiers::modifier_bar_width_full()).max(0.0) } else { tools.inner };\n"
-            "                        let left_measured = if !tight_mod { Some((menus_end - full.min.x).max(0.0)) } else { None };\n"
-            "                        crate::topbar_modifiers::update_tight_measured(ui.ctx(), \"designcraft\", full.width() - caption_w, left_measured, base_tools + 16.0);"
-        )
-        if old_scrolled in text and "render_topbar_modifiers_for" not in text:
-            text = text.replace(old_scrolled, new_scrolled, 1)
-            if old_tools in text:
-                text = text.replace(old_tools, new_tools, 1)
-            if old_tools_end in text:
-                text = text.replace(old_tools_end, new_tools_end, 1)
-            changed = True
-        if changed:
+        if old_right in text and "render_topbar_modifiers_for" not in text:
+            text = text.replace(old_right, new_right, 1)
             app_bar_rs.write_text(text, encoding="utf-8")
-            print(f"  Integrated topbar modifiers and compact pinned layout into {title}")
+            print(f"  Integrated topbar modifiers and removed the Discord button in {title} app bar")
+        elif "app_bar_discord" in text:
+            print(f"  WARNING: {title} app bar right side moved; topbar buttons not integrated")
 
     # Settings UI under Preferences > Interface > Panels
     dialogs_rs = ui_egui_src / "dialogs.rs"
@@ -538,7 +554,7 @@ elif app == "wordcraft":
                 "                        };\n"
                 "                        egui::ScrollArea::horizontal()\n"
                 "                            .id_salt(\"wordcraft_topbar_scroll\")\n"
-                "                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)\n"
+                "                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)\n"
                 "                            .hscroll(compact_scroll)\n"
                 "                            .show(ui, |ui| {\n"
                 "                        ui.with_layout(tabs_layout, |ui| {",
@@ -574,6 +590,152 @@ elif app == "wordcraft":
             ribbon_rs.write_text(text, encoding="utf-8")
             print(f"  Integrated topbar modifiers and responsive scrollable ribbon tabs into {title}")
 
+    # The ribbon body scrolls like GridCraft's scrollable card instead of folding groups
+    # into dropdown buttons (RibbonFit::Reduce, the default) on narrow windows.
+    ribbon_rs = ui_egui_src / "ribbon.rs"
+    if ribbon_rs.is_file():
+        text = ribbon_rs.read_text(encoding="utf-8")
+        old_look = "        .look(RIBBON_LOOK)\n"
+        if old_look in text and "RibbonFit::Scroll" not in text:
+            text = text.replace(old_look, "        .look(RIBBON_LOOK.fit(craft::menu::ribbon::RibbonFit::Scroll))\n", 1)
+            ribbon_rs.write_text(text, encoding="utf-8")
+            print(f"  Set {title} ribbon body to the scrolling fit like GridCraft")
+
+    # WordCraft v0.20+ draws its title bar via craft::ui::shell::TitleBar and its tab row
+    # (File/Home/Insert…) via craft::menu::Ribbon, so there is no legacy ribbon strip to patch.
+    # Replace the strip's drawn tabs with a horizontally scrollable row of tab names (as the old
+    # strip scrolled) and pin the modifier buttons at its end, clear of the tabs. The strip's
+    # trailing buttons (Comments, Editing, Share) keep the row's rect after the last end item.
+    ribbon_rs = ui_egui_src / "ribbon.rs"
+    if ribbon_rs.is_file():
+        text = ribbon_rs.read_text(encoding="utf-8")
+        if "let out = Ribbon::new(" in text:
+            text = text.replace("let out = Ribbon::new(", "let mut out = Ribbon::new(", 1)
+        anchor = "    if !ui.is_sizing_pass() {\n        app.chrome.ribbon_context_menu = context_open.get();\n    }\n"
+        insert = (
+            "    // ArtCraft: draw the touch tab row over the native strip: the tabs scroll sideways\n"
+            "    // and the modifier buttons sit pinned at the row's end, clear of the tabs.\n"
+            "    if !ui.is_sizing_pass() && let Some(strip) = out.tabs {\n"
+            "        let ends_left = out\n"
+            "            .controls\n"
+            "            .as_ref()\n"
+            "            .and_then(|record| {\n"
+            "                record\n"
+            "                    .elements\n"
+            "                    .iter()\n"
+            "                    .filter(|element| element.part.is_some_and(|part| part.key.name() == \"end\"))\n"
+            "                    .map(|element| element.rect.left())\n"
+            "                    .reduce(f32::min)\n"
+            "            })\n"
+            "            .unwrap_or(strip.right());\n"
+            "        let current = app.ui.tab.clone();\n"
+            "        let (picked, collapse) = artcraft_tab_row(ui, &names, &current, strip, ends_left);\n"
+            "        if let Some(tab) = picked {\n"
+            "            out.picked = Some(tab);\n"
+            "        }\n"
+            "        // A press on the shown tab folds the ribbon away, as the strip's own tabs do.\n"
+            "        if collapse {\n"
+            "            collapsed = !collapsed;\n"
+            "        }\n"
+            "    }\n"
+        )
+        helper_anchor = "\n/// The groups of the built-in tab `tab`.\n"
+        helper = (
+            "\n/// ArtCraft: the touch tab row. The native strip's tabs are covered by a row of tab\n"
+            "/// names that scrolls sideways when they do not fit, with the keyboard-modifier buttons\n"
+            "/// pinned at its end, clear of the tabs; the strip's trailing buttons (Comments, Editing,\n"
+            "/// Share) stay as the strip drew them after `ends_left`. The buttons show their full labels\n"
+            "/// when the row has room for them, as the old strip did, and square icons when it does not.\n"
+            "fn artcraft_tab_row(\n"
+            "    ui: &mut Ui,\n"
+            "    names: &[(String, bool)],\n"
+            "    current: &str,\n"
+            "    strip: egui::Rect,\n"
+            "    ends_left: f32,\n"
+            ") -> (Option<String>, bool) {\n"
+            "    // With no end items drawn (a width too narrow for them) the whole strip is ours.\n"
+            "    let ends_left = ends_left.clamp(strip.left(), strip.right());\n"
+            "    let cover = egui::Rect::from_min_max(strip.min, egui::pos2(ends_left, strip.max.y));\n"
+            "    ui.painter().rect_filled(cover, 0.0, ui.visuals().panel_fill);\n"
+            "    let font = egui::TextStyle::Button.resolve(ui.style());\n"
+            "    // One laid-out label per tab: its id, its shown text and its width.\n"
+            "    let labels: Vec<(String, String, f32)> = names\n"
+            "        .iter()\n"
+            "        .map(|(name, custom)| {\n"
+            "            let label = if *custom { name.clone() } else { crate::tl!(name.as_str()).to_string() };\n"
+            "            let w = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font.clone(), egui::Color32::WHITE)).size().x + 2.0;\n"
+            "            (name.clone(), label, w)\n"
+            "        })\n"
+            "        .collect();\n"
+            "    let spacing = 9.0;\n"
+            "    let content_w: f32 = labels.iter().map(|(_, _, w)| *w).sum::<f32>() + spacing * labels.len().saturating_sub(1) as f32;\n"
+            "    let ends_w = (strip.right() - cover.right()).max(0.0);\n"
+            "    // The old strip's buttons showed their labels when the row had the room; a narrow row\n"
+            "    // (a phone in portrait) keeps the square icons so the tabs keep as much room as possible.\n"
+            "    let compact_w = crate::topbar_modifiers::modifier_bar_width_compact();\n"
+            "    let full_w = crate::topbar_modifiers::modifier_bar_width_full();\n"
+            "    let full = compact_w > 0.0 && strip.width() >= content_w + ends_w + full_w + 10.0;\n"
+            "    let mod_w = if full { full_w } else { compact_w };\n"
+            "    let gap = if mod_w > 0.0 { 6.0 } else { 0.0 };\n"
+            "    let viewport = egui::Rect::from_min_max(\n"
+            "        egui::pos2(cover.left(), cover.top() + 1.0),\n"
+            "        egui::pos2((cover.right() - mod_w - gap).max(cover.left()), cover.bottom() - 3.0),\n"
+            "    );\n"
+            "    // One interaction over the row takes every press: a tap picks the tab under it, a drag\n"
+            "    // scrolls the row, even when it starts on a tab's label (the labels are painted text, not\n"
+            "    // widgets, so a swipe is never eaten by the label it started on).\n"
+            "    let response = ui.interact(viewport, ui.scope_id().with(\"artcraft_tab_row\"), egui::Sense::click_and_drag());\n"
+            "    let offset_id = ui.scope_id().with(\"artcraft_tab_scroll\");\n"
+            "    let max_offset = (content_w - viewport.width()).max(0.0);\n"
+            "    let mut offset = ui.ctx().data(|d| d.get_temp::<f32>(offset_id)).unwrap_or(0.0).clamp(0.0, max_offset);\n"
+            "    if response.dragged() {\n"
+            "        offset = (offset - response.drag_delta().x).clamp(0.0, max_offset);\n"
+            "    }\n"
+            "    let mut picked = None;\n"
+            "    let mut collapse = false;\n"
+            "    if response.clicked() && let Some(pos) = response.interact_pointer_pos() {\n"
+            "        let mut x = viewport.left() - offset;\n"
+            "        for (name, _, w) in &labels {\n"
+            "            let r = egui::Rect::from_min_size(egui::pos2(x, viewport.top()), egui::vec2(*w, viewport.height()));\n"
+            "            if r.contains(pos) {\n"
+            "                if name == current {\n"
+            "                    collapse = true;\n"
+            "                } else {\n"
+            "                    picked = Some(name.clone());\n"
+            "                }\n"
+            "                break;\n"
+            "            }\n"
+            "            x += w + spacing;\n"
+            "        }\n"
+            "    }\n"
+            "    ui.ctx().data_mut(|d| d.insert_temp(offset_id, offset));\n"
+            "    let painter = ui.painter().with_clip_rect(viewport);\n"
+            "    let mut x = viewport.left() - offset;\n"
+            "    for (name, label, w) in &labels {\n"
+            "        let selected = name == current;\n"
+            "        let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };\n"
+            "        painter.text(egui::pos2(x, viewport.center().y), egui::Align2::LEFT_CENTER, label, font.clone(), color);\n"
+            "        if selected {\n"
+            "            let accent = ui.visuals().selection.bg_fill;\n"
+            "            let y = cover.bottom() - 2.0;\n"
+            "            painter.line_segment([egui::pos2(x, y), egui::pos2(x + w, y)], egui::Stroke::new(2.0, accent));\n"
+            "        }\n"
+            "        x += w + spacing;\n"
+            "    }\n"
+            "    if mod_w > 0.0 {\n"
+            "        let pos = egui::pos2(cover.right() - mod_w - 4.0, cover.center().y - 13.0);\n"
+            "        crate::topbar_modifiers::render_topbar_modifiers_at_for(ui, pos, !full);\n"
+            "    }\n"
+            "    (picked, collapse)\n"
+            "}\n"
+        )
+        if anchor in text and "fn artcraft_tab_row(" not in text:
+            text = text.replace(anchor, insert + anchor, 1)
+            if helper_anchor in text:
+                text = text.replace(helper_anchor, helper + helper_anchor, 1)
+            ribbon_rs.write_text(text, encoding="utf-8")
+            print(f"  Added the scrollable ArtCraft tab row with pinned modifier buttons to {title}")
+
     # Settings UI under File > Options > General > Interface
     options_rs = ui_egui_src / "options.rs"
     if options_rs.is_file():
@@ -592,8 +754,20 @@ elif app == "wordcraft":
         else:
             t_def = '                        custom("general.defaultApp", tl!("Make WordCraft the default for Word documents…")).visible(can_default),'
             r_def = t_def + '\n                        custom("general.topbarButtons", tl!("Topbar Buttons")),'
+            t_def_v20 = (
+                '                        RowSpec::new("general.defaultApp", "", RowKind::CustomRows)\n'
+                '                            .keywords(tl!("Make WordCraft the default for Word documents…"))\n'
+                '                            .visible(can_default),'
+            )
+            r_def_v20 = (
+                t_def_v20
+                + '\n                        RowSpec::new("general.topbarButtons", tl!("Topbar Buttons"), RowKind::Custom),'
+            )
             if t_def in otext and '"general.topbarButtons"' not in otext:
                 otext = otext.replace(t_def, r_def, 1)
+                changed_o = True
+            elif t_def_v20 in otext and '"general.topbarButtons"' not in otext:
+                otext = otext.replace(t_def_v20, r_def_v20, 1)
                 changed_o = True
             t_row = '            "general.defaultApp" => default_app_row(self.app, ui),'
             r_row = t_row + '\n            "general.topbarButtons" => { crate::topbar_modifiers::settings_ui(ui); false }'
@@ -671,87 +845,152 @@ elif app == "gridcraft":
             print(f"  Added Topbar Buttons settings under File > Options in {title}")
 
 elif app == "deckcraft":
+    # The File/Home/... tab row is drawn by a custom scrollable row over the native strip
+    # (the GridCraft/WordCraft pattern): the tabs scroll sideways when they do not fit and
+    # the modifier buttons sit pinned at the row's end in their own slot, clear of the
+    # tabs. The ribbon body below is the strip's own and keeps the full width. Phone
+    # widths never fit every body group, so the upstream Scroll fit would keep the side
+    # groups hidden behind a swipe; Reduce folds each overflowing group into a visible
+    # dropdown button instead (identical to Scroll when everything fits).
     ribbon_rs = ui_egui_src / "ribbon.rs"
     if ribbon_rs.is_file():
         text = ribbon_rs.read_text(encoding="utf-8")
         changed = False
-        old_section = (
-            "        // Tabs. File comes first and opens the File tab's full-window view (Backstage), as in\n"
-            "        // PowerPoint.\n"
-            "        let mut x = rect.min.x + 12.0;\n"
-            "        let y = rect.min.y + 2.0;\n"
+        if "let out = Ribbon::new(" in text:
+            text = text.replace("let out = Ribbon::new(", "let mut out = Ribbon::new(", 1)
+        elif "let output = Ribbon::new(" in text:
+            text = text.replace("let output = Ribbon::new(", "let mut output = Ribbon::new(", 1)
+        anchor = "    if collapsed != app.ui.ribbon_collapsed {"
+        insert = (
+            "    // ArtCraft: draw the touch tab row over the native strip: the tabs scroll sideways\n"
+            "    // and the modifier buttons sit pinned at its end, clear of the tabs.\n"
+            "    if !ui.is_sizing_pass() && let Some(strip) = output.tabs {\n"
+            "        let entries = tab_entries(app);\n"
+            "        let current = current_key(app);\n"
+            "        let (picked, collapse) = artcraft_tab_row(ui, &entries, current, strip);\n"
+            "        if let Some(key) = picked {\n"
+            "            output.picked = Some(key);\n"
+            "        }\n"
+            "        // A press on the shown tab folds the ribbon away, as the strip's own tabs do.\n"
+            "        if collapse {\n"
+            "            collapsed = !collapsed;\n"
+            "        }\n"
+            "    }\n"
         )
-        old_tail = "            x += w + 2.0;\n        }\n        if app.ui.ribbon_collapsed {"
-        if old_section in text and "deckcraft_topbar_scroll" not in text and old_tail in text:
-            start_i = text.index(old_section)
-            end_i = text.index(old_tail) + len("            x += w + 2.0;\n        }")
-            compact_tabs_block = """        // Tabs. File comes first and opens the File tab's full-window view (Backstage), as in PowerPoint.
-        let y = rect.min.y + 2.0;
-        let compact_mod = crate::topbar_modifiers::is_tight(ui.ctx(), "deckcraft");
-        let mod_w = if compact_mod { crate::topbar_modifiers::modifier_bar_width_compact() } else { crate::topbar_modifiers::modifier_bar_width_full() };
-        let scroll_rect = Rect::from_min_size(pos2(rect.min.x + 8.0, y), vec2((rect.width() - mod_w - 16.0).max(80.0), 26.0));
-        let mut content_w = 0.0f32;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(scroll_rect), |ui| {
-            let out = egui::ScrollArea::horizontal()
-                .id_salt("deckcraft_topbar_scroll")
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .hscroll(compact_mod)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        {
-                            let w = ui.fonts_mut(|f| f.layout_no_wrap("File".to_string(), theme::font(13.0), t.text).size().x) + 18.0;
-                            let (r, resp) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
-                            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "File"));
-                            if resp.hovered() {
-                                ui.painter().rect_filled(r.shrink2(vec2(2.0, 2.0)), CornerRadius::same(4), t.hover);
-                            }
-                            ui.painter().text(r.center(), Align2::CENTER_CENTER, "File", theme::font(13.0), t.text);
-                            if resp.on_hover_text("File (Alt+F)").clicked() {
-                                app.open_backstage(crate::backstage::Page::Home);
-                            }
-                        }
-                        let all: Vec<(&str, bool)> = TABS.iter().map(|s| (*s, false)).chain(ctx_tabs.iter().map(|s| (*s, true))).collect();
-                        for (name, contextual) in all {
-                            let label = tab_label(name);
-                            let font = theme::font(13.0);
-                            let w = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font.clone(), t.text).size().x) + 18.0;
-                            let (r, resp) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
-                            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-                            let active = app.ui.tab == name;
-                            if resp.hovered() && !active {
-                                ui.painter().rect_filled(r.shrink2(vec2(2.0, 2.0)), CornerRadius::same(4), t.hover);
-                            }
-                            let col = if contextual { t.contextual } else { t.text };
-                            let f = if active { theme::bold(13.0) } else { font };
-                            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, f, col);
-                            if active {
-                                let uw = (w - 20.0).max(16.0);
-                                ui.painter().rect_filled(Rect::from_center_size(pos2(r.center().x, r.max.y - 1.0), vec2(uw, 3.0)), CornerRadius::same(1), t.accent);
-                            }
-                            if resp.clicked() {
-                                if active {
-                                    app.ui.ribbon_collapsed = !app.ui.ribbon_collapsed;
-                                } else {
-                                    app.ui.tab = name.to_string();
-                                    app.ui.ribbon_collapsed = false;
-                                }
-                            }
-                            if resp.double_clicked() {
-                                app.ui.ribbon_collapsed = !app.ui.ribbon_collapsed;
-                            }
-                        }
-                    });
-                });
-            content_w = out.content_size.x;
-        });
-        crate::topbar_modifiers::update_tight(ui.ctx(), "deckcraft", rect.width(), content_w, 24.0);
-        crate::topbar_modifiers::render_topbar_modifiers_at_for(ui, egui::pos2(ui.max_rect().max.x - mod_w - 8.0, y - 1.0), compact_mod);"""
-            text = text[:start_i] + compact_tabs_block + text[end_i:]
+        helper_anchor = "\n/// Tab row and the ribbon card.\n"
+        helper = (
+            "\n/// ArtCraft: the touch tab row. The native strip's tabs are covered by a row of tab\n"
+            "/// names that scrolls sideways when they do not fit, with the keyboard-modifier\n"
+            "/// buttons pinned at its end in their own slot, clear of the tabs. The buttons show\n"
+            "/// their full labels when the row has room for them and square icons when it does not.\n"
+            "fn artcraft_tab_row(\n"
+            "    ui: &mut Ui,\n"
+            "    entries: &[TabEntry],\n"
+            "    current: TabKey,\n"
+            "    strip: egui::Rect,\n"
+            ") -> (Option<TabKey>, bool) {\n"
+            "    let cover = strip;\n"
+            "    ui.painter().rect_filled(cover, 0.0, ui.visuals().panel_fill);\n"
+            "    let font = egui::TextStyle::Button.resolve(ui.style());\n"
+            "    // One laid-out label per tab: its key, its shown text and its width.\n"
+            "    let labels: Vec<(TabKey, String, f32)> = entries\n"
+            "        .iter()\n"
+            "        .map(|entry| {\n"
+            "            let label = tl!(entry.label).to_string();\n"
+            "            let w = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font.clone(), egui::Color32::WHITE)).size().x + 2.0;\n"
+            "            (entry.key, label, w)\n"
+            "        })\n"
+            "        .collect();\n"
+            "    let spacing = 9.0;\n"
+            "    let content_w: f32 = labels.iter().map(|(_, _, w)| *w).sum::<f32>() + spacing * labels.len().saturating_sub(1) as f32;\n"
+            "    // The old strip's buttons showed their labels when the row had the room; a narrow row\n"
+            "    // (a phone in portrait) keeps the square icons so the tabs keep as much room as possible.\n"
+            "    let compact_w = crate::topbar_modifiers::modifier_bar_width_compact();\n"
+            "    let full_w = crate::topbar_modifiers::modifier_bar_width_full();\n"
+            "    let full = compact_w > 0.0 && strip.width() >= content_w + full_w + 10.0;\n"
+            "    let mod_w = if full { full_w } else { compact_w };\n"
+            "    let gap = if mod_w > 0.0 { 6.0 } else { 0.0 };\n"
+            "    let viewport = egui::Rect::from_min_max(\n"
+            "        egui::pos2(cover.left(), cover.top() + 1.0),\n"
+            "        egui::pos2((cover.right() - mod_w - gap).max(cover.left()), cover.bottom() - 3.0),\n"
+            "    );\n"
+            "    // One interaction over the row takes every press: a tap picks the tab under it, a drag\n"
+            "    // scrolls the row, even when it starts on a tab's label (the labels are painted text, not\n"
+            "    // widgets, so a swipe is never eaten by the label it started on).\n"
+            "    let response = ui.interact(viewport, ui.scope_id().with(\"artcraft_tab_row\"), egui::Sense::click_and_drag());\n"
+            "    let offset_id = ui.scope_id().with(\"artcraft_tab_scroll\");\n"
+            "    let max_offset = (content_w - viewport.width()).max(0.0);\n"
+            "    let mut offset = ui.ctx().data(|d| d.get_temp::<f32>(offset_id)).unwrap_or(0.0).clamp(0.0, max_offset);\n"
+            "    if response.dragged() {\n"
+            "        offset = (offset - response.drag_delta().x).clamp(0.0, max_offset);\n"
+            "    }\n"
+            "    let mut picked = None;\n"
+            "    let mut collapse = false;\n"
+            "    if response.clicked() && let Some(pos) = response.interact_pointer_pos() {\n"
+            "        let mut x = viewport.left() - offset;\n"
+            "        for (key, _, w) in &labels {\n"
+            "            let r = egui::Rect::from_min_size(egui::pos2(x, viewport.top()), egui::vec2(*w, viewport.height()));\n"
+            "            if r.contains(pos) {\n"
+            "                if *key == current {\n"
+            "                    collapse = true;\n"
+            "                } else {\n"
+            "                    picked = Some(*key);\n"
+            "                }\n"
+            "                break;\n"
+            "            }\n"
+            "            x += w + spacing;\n"
+            "        }\n"
+            "    }\n"
+            "    ui.ctx().data_mut(|d| d.insert_temp(offset_id, offset));\n"
+            "    let painter = ui.painter().with_clip_rect(viewport);\n"
+            "    let mut x = viewport.left() - offset;\n"
+            "    for (key, label, w) in &labels {\n"
+            "        let selected = *key == current;\n"
+            "        let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };\n"
+            "        painter.text(egui::pos2(x, viewport.center().y), egui::Align2::LEFT_CENTER, label, font.clone(), color);\n"
+            "        if selected {\n"
+            "            let accent = ui.visuals().selection.bg_fill;\n"
+            "            let y = viewport.bottom() - 2.0;\n"
+            "            painter.line_segment([egui::pos2(x, y), egui::pos2(x + w, y)], egui::Stroke::new(2.0, accent));\n"
+            "        }\n"
+            "        x += w + spacing;\n"
+            "    }\n"
+            "    if mod_w > 0.0 {\n"
+            "        let pos = egui::pos2(cover.right() - mod_w - 4.0, cover.center().y - 13.0);\n"
+            "        crate::topbar_modifiers::render_topbar_modifiers_at_for(ui, pos, !full);\n"
+            "    }\n"
+            "    (picked, collapse)\n"
+            "}\n"
+        )
+        if anchor in text and "fn artcraft_tab_row(" not in text:
+            text = text.replace(anchor, insert + anchor, 1)
+            changed = True
+            if helper_anchor in text:
+                text = text.replace(helper_anchor, helper + helper_anchor, 1)
+        if ".fit(RibbonFit::Scroll))" in text:
+            text = text.replace(".fit(RibbonFit::Scroll))", ".fit(RibbonFit::Reduce))", 1)
             changed = True
         if changed:
             ribbon_rs.write_text(text, encoding="utf-8")
-            print(f"  Integrated topbar modifiers and responsive scrollable ribbon tabs into {title}")
+            print(f"  Added the scrollable ArtCraft tab row with pinned modifier buttons to {title}")
+
+    # Settings UI in the modern Preferences dialog (RowSpec/custom_row), with older fallbacks below.
+    prefs_rs = ui_egui_src / "dialogs" / "preferences.rs"
+    if prefs_rs.is_file():
+        ptext = prefs_rs.read_text(encoding="utf-8")
+        pchanged = False
+        target_dark = 'RowSpec::new("dark", tl!("Dark appearance"), RowKind::Bool(d.dark)),'
+        if target_dark in ptext and '"topbarButtons"' not in ptext:
+            ptext = ptext.replace(target_dark, target_dark + '\n                RowSpec::new("topbarButtons", tl!("Topbar Buttons"), RowKind::Custom),', 1)
+            pchanged = True
+        target_scale = '            "uiScale" => {'
+        repl_scale = '            "topbarButtons" => {\n                crate::topbar_modifiers::settings_ui(ui);\n                false\n            }\n' + target_scale
+        if target_scale in ptext and '"topbarButtons" => {' not in ptext:
+            ptext = ptext.replace(target_scale, repl_scale, 1)
+            pchanged = True
+        if pchanged:
+            prefs_rs.write_text(ptext, encoding="utf-8")
+            print(f"  Added Topbar Buttons settings under Preferences in {title}")
 
     # Settings UI under File > Options (dialogs/body.rs) and File > About > Appearance (backstage/info.rs)
     body_rs = ui_egui_src / "dialogs" / "body.rs"

@@ -184,8 +184,10 @@ patched = False
 
 if app == "wordcraft":
     dispatch_rs = src / "crates" / "ui-egui" / "src" / "dialogs" / "dispatch.rs"
-    target = "_ => {\n            ui.label(egui::RichText::new(tl!(\"WordCraft\")).font(semibold(22.0)));"
-    replacement = f"""_ => {{
+    credits_rs = src / "crates" / "ui-egui" / "src" / "credits.rs"
+    if dispatch_rs.is_file():
+        target = "_ => {\n            ui.label(egui::RichText::new(tl!(\"WordCraft\")).font(semibold(22.0)));"
+        replacement = f"""_ => {{
             ui.add(egui::Label::new(egui::RichText::new("You are using an unofficial android port of {title}").font(semibold(18.0))).wrap());
             ui.add_space(4.0);
             ui.add(egui::Label::new("{DISCLAIMER_P1}").wrap());
@@ -197,12 +199,62 @@ if app == "wordcraft":
             ui.separator();
             ui.add_space(8.0);
             ui.label(egui::RichText::new(tl!("WordCraft")).font(semibold(22.0)));"""
-    patched = patch_file(dispatch_rs, target, replacement)
+        patched = patch_file(dispatch_rs, target, replacement)
 
-    chrome_rs = src / "crates" / "ui-egui" / "src" / "dialogs" / "chrome.rs"
-    fr_target = "pub fn show(app: &mut WordApp, ctx: &egui::Context) {\n    let Some(mut d) = app.dialog.take() else {"
-    fr_repl = 'pub fn show(app: &mut WordApp, ctx: &egui::Context) {\n    if app.dialog.is_none() && is_first_run("wordcraft") {\n        app.dialog = Some(Dialog::About { tab: 0 });\n    }\n    let Some(mut d) = app.dialog.take() else {'
-    inject_first_run(chrome_rs, fr_target, fr_repl)
+        chrome_rs = src / "crates" / "ui-egui" / "src" / "dialogs" / "chrome.rs"
+        fr_target = "pub fn show(app: &mut WordApp, ctx: &egui::Context) {\n    let Some(mut d) = app.dialog.take() else {"
+        fr_repl = 'pub fn show(app: &mut WordApp, ctx: &egui::Context) {\n    if app.dialog.is_none() && is_first_run("wordcraft") {\n        app.dialog = Some(Dialog::About { tab: 0 });\n    }\n    let Some(mut d) = app.dialog.take() else {'
+        inject_first_run(chrome_rs, fr_target, fr_repl)
+    elif credits_rs.is_file():
+        # WordCraft v0.20+ renders About through craft::ui::patterns::form_dialogs::HostedAbout
+        # populated from credits::about_text and credits::about_info_for.
+        c_content = credits_rs.read_text(encoding="utf-8")
+        c_changed = False
+        if MARKER not in c_content:
+            old_blurb = (
+                '                tl!("A free, open-source word processor written from scratch in Rust.\\nPart of the Crafting Apps from the ArtCraft team.")\n'
+                "                    .to_string(),"
+            )
+            new_blurb = (
+                f'                format!(\n'
+                f'                    "You are using an unofficial android port of {title}\\n\\n'
+                f'{DISCLAIMER_P1}\\n\\n'
+                f'{DISCLAIMER_P2}\\n\\n{{}}",\n'
+                f'                    tl!("A free, open-source word processor written from scratch in Rust.\\nPart of the Crafting Apps from the ArtCraft team."),\n'
+                f'                ),'
+            )
+            if old_blurb in c_content:
+                c_content = c_content.replace(old_blurb, new_blurb, 1)
+                c_changed = True
+            old_links = (
+                "    AboutInfo::new(name, blurb, version)\n"
+                "        .links([\n"
+                '            AboutLink::new(tl!("getartcraft.com/apps/wordcraft").to_string(), "https://getartcraft.com/apps/wordcraft"),'
+            )
+            new_links = (
+                "    AboutInfo::new(name, blurb, version)\n"
+                "        .links([\n"
+                f'            AboutLink::new("{DISCLAIMER_LINK_TEXT}".to_string(), "{DISCLAIMER_URL}"),\n'
+                '            AboutLink::new(tl!("getartcraft.com/apps/wordcraft").to_string(), "https://getartcraft.com/apps/wordcraft"),'
+            )
+            if old_links in c_content:
+                c_content = c_content.replace(old_links, new_links, 1)
+                c_changed = True
+            if c_changed:
+                credits_rs.write_text(c_content, encoding="utf-8")
+                print(f"  Applied unofficial disclaimer to {title} in {credits_rs.relative_to(src)}")
+                patched = True
+
+        frame_rs = src / "crates" / "ui-egui" / "src" / "app" / "frame.rs"
+        fr_target = "        updates_ui::run(self);\n        crate::dialogs::host::prepare(self);"
+        fr_repl = (
+            "        updates_ui::run(self);\n"
+            '        if self.dialog_host.is_empty() && is_first_run("wordcraft") {\n'
+            '            let _ = crate::dialogs::open(self, "about", &serde_json::json!({}));\n'
+            "        }\n"
+            "        crate::dialogs::host::prepare(self);"
+        )
+        inject_first_run(frame_rs, fr_target, fr_repl)
 
 elif app == "soundcraft":
     about_rs = src / "crates" / "ui-egui" / "src" / "panels" / "about.rs"
@@ -307,6 +359,7 @@ elif app == "filmcraft":
 
 elif app == "photocraft":
     dialogs_rs = src / "crates" / "ui-egui" / "src" / "dialogs.rs"
+    credits_rs = src / "crates" / "ui-egui" / "src" / "dialogs" / "credits.rs"
     target = """\
     match tab {
         "contributors" => crate::credits::contributors_ui(app, ui),
@@ -327,11 +380,49 @@ elif app == "photocraft":
             ui.add_space(8.0);
             ui.separator();
             ui.add_space(8.0);"""
-    patched = patch_file(dialogs_rs, target, replacement)
+    if dialogs_rs.is_file() and target in dialogs_rs.read_text(encoding="utf-8"):
+        patched = patch_file(dialogs_rs, target, replacement)
 
-    fr_target = "pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {\n"
-    fr_repl = 'pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {\n    if app.ui.dialogs.is_empty() && is_first_run("photocraft") {\n        app.ui.open_dialog(crate::state::DialogKind::About, Default::default());\n    }\n'
-    inject_first_run(dialogs_rs, fr_target, fr_repl)
+        fr_target = "pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {\n"
+        fr_repl = 'pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {\n    if app.ui.dialogs.is_empty() && is_first_run("photocraft") {\n        app.ui.open_dialog(crate::state::DialogKind::About, Default::default());\n    }\n'
+        inject_first_run(dialogs_rs, fr_target, fr_repl)
+    elif credits_rs.is_file():
+        # PhotoCraft v0.24+ renders About through HostedAbout populated from dialogs/credits.rs
+        # (about_info_for), opened via credits::open_about from the dialogs::run pass.
+        c_content = credits_rs.read_text(encoding="utf-8")
+        c_changed = False
+        if MARKER not in c_content:
+            old_blurb = 'tl!("PhotoCraft — an open-source, native image editor written in Rust.")'
+            new_blurb = (
+                f'format!(\n            "You are using an unofficial android port of {title}\n\n'
+                f'{DISCLAIMER_P1}\n\n'
+                f'{DISCLAIMER_P2}\n\n{{}}",\n            tl!("PhotoCraft — an open-source, native image editor written in Rust."),\n        )'
+            )
+            if old_blurb in c_content:
+                c_content = c_content.replace(old_blurb, new_blurb, 1)
+                c_changed = True
+            old_links = (
+                "    let mut links = vec![\n"
+                '        AboutLink::new(tl!("PhotoCraft website"), crate::links::APP_PAGE),'
+            )
+            new_links = (
+                "    let mut links = vec![\n"
+                f'        AboutLink::new("{DISCLAIMER_LINK_TEXT}".to_string(), "{DISCLAIMER_URL}"),\n'
+                '        AboutLink::new(tl!("PhotoCraft website"), crate::links::APP_PAGE),'
+            )
+            if old_links in c_content:
+                c_content = c_content.replace(old_links, new_links, 1)
+                c_changed = True
+            if c_changed:
+                credits_rs.write_text(c_content, encoding="utf-8")
+                print(f"  Applied unofficial disclaimer to {title} in {credits_rs.relative_to(src)}")
+                patched = True
+        elif MARKER in c_content:
+            patched = True
+
+        fr_target = "pub fn run(app: &mut PhotocraftApp, ui: &mut egui::Ui) {\n"
+        fr_repl = 'pub fn run(app: &mut PhotocraftApp, ui: &mut egui::Ui) {\n    if app.framework.dialogs.open_dialogs().is_empty() && is_first_run("photocraft") {\n        let _ = crate::credits::open_about(app, Default::default());\n    }\n'
+        inject_first_run(dialogs_rs, fr_target, fr_repl)
 
 elif app == "effectcraft":
     dialogs_rs = src / "crates" / "ui-egui" / "src" / "panels" / "dialogs.rs"
@@ -435,17 +526,75 @@ elif app == "deckcraft":
 
 elif app == "pdfcraft":
     dialogs_rs = src / "crates" / "ui-egui" / "src" / "dialogs.rs"
+    about_rs = src / "crates" / "ui-egui" / "src" / "dialogs" / "about.rs"
     target = "match tab {\n        1 => crate::credits::contributors_ui(ui),\n        2 => crate::credits::models_ui(ui),\n        _ => {"
     replacement = f"""match tab {{
         1 => crate::credits::contributors_ui(ui),
         2 => crate::credits::models_ui(ui),
         _ => {{
             {code_block}"""
-    patched = patch_file(dialogs_rs, target, replacement)
+    if dialogs_rs.is_file() and target in dialogs_rs.read_text(encoding="utf-8"):
+        patched = patch_file(dialogs_rs, target, replacement)
 
-    fr_target = "fn dialogs(app: &mut PdfCraftApp, ctx: &egui::Context) {\n    password(app, ctx);"
-    fr_repl = 'fn dialogs(app: &mut PdfCraftApp, ctx: &egui::Context) {\n    if app.dialog.is_none() && is_first_run("pdfcraft") {\n        app.dialog = Some(Dialog::About);\n    }\n    password(app, ctx);'
-    inject_first_run(dialogs_rs, fr_target, fr_repl)
+        fr_target = "fn dialogs(app: &mut PdfCraftApp, ctx: &egui::Context) {\n    password(app, ctx);"
+        fr_repl = 'fn dialogs(app: &mut PdfCraftApp, ctx: &egui::Context) {\n    if app.dialog.is_none() && is_first_run("pdfcraft") {\n        app.dialog = Some(Dialog::About);\n    }\n    password(app, ctx);'
+        inject_first_run(dialogs_rs, fr_target, fr_repl)
+    elif about_rs.is_file():
+        # PdfCraft v0.23+ renders About through craft::ui::patterns::form_dialogs::HostedAbout
+        # populated from dialogs/about.rs (`info()`) and opened via `dialogs/host.rs`.
+        a_content = about_rs.read_text(encoding="utf-8")
+        a_changed = False
+        if MARKER not in a_content:
+            old_blurb = (
+                '        "PdfCraft",\n'
+                '        tl!("A clean-room, open-source PDF application written in Rust. MIT OR Apache-2.0."),'
+            )
+            new_blurb = (
+                '        "PdfCraft",\n'
+                f'        format!(\n'
+                f'            "You are using an unofficial android port of {title}\\n\\n'
+                f'{DISCLAIMER_P1}\\n\\n'
+                f'{DISCLAIMER_P2}\\n\\n{{}}",\n'
+                f'            tl!("A clean-room, open-source PDF application written in Rust. MIT OR Apache-2.0."),\n'
+                f'        ),'
+            )
+            if old_blurb in a_content:
+                a_content = a_content.replace(old_blurb, new_blurb, 1)
+                a_changed = True
+            old_links = (
+                "    info.links(pdfcraft_engine::links::LINKS.iter().enumerate().map(|(i, l)| {\n"
+                '        let label = if i == 0 { tl!("Join our Discord") } else { tl!(l.label) };\n'
+                "        AboutLink::new(label.to_string(), l.url).icon(IconId::new(l.icon))\n"
+                "    }))"
+            )
+            new_links = (
+                "    info.links(\n"
+                f'        std::iter::once(AboutLink::new("{DISCLAIMER_LINK_TEXT}".to_string(), "{DISCLAIMER_URL}"))\n'
+                "            .chain(pdfcraft_engine::links::LINKS.iter().enumerate().map(|(i, l)| {\n"
+                '                let label = if i == 0 { tl!("Join our Discord") } else { tl!(l.label) };\n'
+                "                AboutLink::new(label.to_string(), l.url).icon(IconId::new(l.icon))\n"
+                "            })),\n"
+                "    )"
+            )
+            if old_links in a_content:
+                a_content = a_content.replace(old_links, new_links, 1)
+                a_changed = True
+            if a_changed:
+                about_rs.write_text(a_content, encoding="utf-8")
+                print(f"  Applied unofficial disclaimer to {title} in {about_rs.relative_to(src)}")
+                patched = True
+
+        host_rs = src / "crates" / "ui-egui" / "src" / "dialogs" / "host.rs"
+        fr_target = "pub(crate) fn run(app: &mut PdfCraftApp, ui: &mut egui::Ui) {\n    let ctx = ui.ctx().clone();\n    app.dialogs.run(ui);"
+        fr_repl = (
+            "pub(crate) fn run(app: &mut PdfCraftApp, ui: &mut egui::Ui) {\n"
+            "    let ctx = ui.ctx().clone();\n"
+            '    if app.dialogs.open_dialogs().is_empty() && is_first_run("pdfcraft") {\n'
+            "        app.open_about(craft::ui::patterns::form_dialogs::AboutTab::default());\n"
+            "    }\n"
+            "    app.dialogs.run(ui);"
+        )
+        inject_first_run(host_rs, fr_target, fr_repl)
 
 elif app == "solidcraft":
     help_rs = src / "crates" / "ui-egui" / "src" / "help.rs"
@@ -478,12 +627,54 @@ elif app == "materialcraft":
         let tk = Tokens::get(ui.ctx());
         ui.vertical_centered(|ui| {{
             {code_block}"""
-    patched = patch_file(windows_rs, target, replacement)
+    if windows_rs.is_file() and target in windows_rs.read_text(encoding="utf-8"):
+        patched = patch_file(windows_rs, target, replacement)
 
-    fr_target = "    if app.ui.windows.preferences {\n        preferences(app, ctx);\n    }\n    if app.ui.windows.about {\n        about(app, ctx);\n    }"
-    fr_repl = '    if app.ui.windows.preferences {\n        preferences(app, ctx);\n    }\n    if !app.ui.windows.about && is_first_run("materialcraft") {\n        app.ui.windows.about = true;\n    }\n    if app.ui.windows.about {\n        about(app, ctx);\n    }'
-    inject_first_run(windows_rs, fr_target, fr_repl)
+        fr_target = "    if app.ui.windows.preferences {\n        preferences(app, ctx);\n    }\n    if app.ui.windows.about {\n        about(app, ctx);\n    }"
+        fr_repl = '    if app.ui.windows.preferences {\n        preferences(app, ctx);\n    }\n    if !app.ui.windows.about && is_first_run("materialcraft") {\n        app.ui.windows.about = true;\n    }\n    if app.ui.windows.about {\n        about(app, ctx);\n    }'
+        inject_first_run(windows_rs, fr_target, fr_repl)
+    elif windows_rs.is_file():
+        # MaterialCraft v0.5+ renders About through AboutInfo/AboutDialog built inline in
+        # windows.rs (about()); patch its blurb/links and open About on first run from show().
+        w_content = windows_rs.read_text(encoding="utf-8")
+        w_changed = False
+        if MARKER not in w_content:
+            old_blurb = (
+                '        format!("{} {}", tr("Node-based procedural materials, built in pure Rust."), tr("An open-source Crafting App by the ArtCraft team and community."));'
+            )
+            new_blurb = (
+                f'        format!(\n            "You are using an unofficial android port of {title}\\n\\n'
+                f'{DISCLAIMER_P1}\\n\\n'
+                f'{DISCLAIMER_P2}\\n\\n{{}} {{}}",\n'
+                '            tr("Node-based procedural materials, built in pure Rust."),\n'
+                '            tr("An open-source Crafting App by the ArtCraft team and community.")\n'
+                '        );'
+            )
+            if old_blurb in w_content:
+                w_content = w_content.replace(old_blurb, new_blurb, 1)
+                w_changed = True
+            old_links = (
+                "    let mut links = vec![\n"
+                '        AboutLink::new("getartcraft.com/apps/materialcraft", "https://getartcraft.com/apps/materialcraft"),'
+            )
+            new_links = (
+                "    let mut links = vec![\n"
+                f'        AboutLink::new("{DISCLAIMER_LINK_TEXT}".to_string(), "{DISCLAIMER_URL}"),\n'
+                '        AboutLink::new("getartcraft.com/apps/materialcraft", "https://getartcraft.com/apps/materialcraft"),'
+            )
+            if old_links in w_content:
+                w_content = w_content.replace(old_links, new_links, 1)
+                w_changed = True
+            if w_changed:
+                windows_rs.write_text(w_content, encoding="utf-8")
+                print(f"  Applied unofficial disclaimer to {title} in {windows_rs.relative_to(src)}")
+                patched = True
+        elif MARKER in w_content:
+            patched = True
 
+        fr_target = "    if app.ui.windows.preferences {\n        crate::preferences::show(app, ui);\n    }\n    if app.ui.windows.about {"
+        fr_repl = '    if app.ui.windows.preferences {\n        crate::preferences::show(app, ui);\n    }\n    if !app.ui.windows.about && is_first_run("materialcraft") {\n        app.ui.windows.about = true;\n    }\n    if app.ui.windows.about {'
+        inject_first_run(windows_rs, fr_target, fr_repl)
 elif app == "texturecraft":
     windows_rs = src / "crates" / "ui-egui" / "src" / "windows.rs"
     target = 'dialog("about", tr("About TextureCraft"), &mut open).show(ctx, |ui| {\n        ui.vertical_centered(|ui| {'
@@ -492,6 +683,14 @@ elif app == "texturecraft":
         ui.vertical_centered(|ui| {{
             {code_block}"""
     patched = patch_file(windows_rs, target, replacement)
+    if not patched:
+        # TextureCraft now builds the About title generically: dialog(ctx, "about", &title, ...).
+        target_new = 'dialog(ctx, "about", &title, &mut open).show(ctx, |ui| {\n        ui.vertical_centered(|ui| {'
+        replacement_new = f"""dialog(ctx, "about", &title, &mut open).show(ctx, |ui| {{
+        ui.set_width(520.0);
+        ui.vertical_centered(|ui| {{
+            {code_block}"""
+        patched = patch_file(windows_rs, target_new, replacement_new)
 
     fr_target = "fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {\n    let tk = Tokens::get(ctx);\n    let mut open = app.ui.windows.about;"
     fr_repl = 'fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {\n    if !app.ui.windows.about && is_first_run("texturecraft") {\n        app.ui.windows.about = true;\n    }\n    let tk = Tokens::get(ctx);\n    let mut open = app.ui.windows.about;'

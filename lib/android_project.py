@@ -39,6 +39,7 @@ GRADLE_PLUGIN_VERSION = "8.7.3"
 ACTIVITY_ATTRS = (
     ("label", "android:label"),
     ("launch_mode", "android:launchMode"),
+    ("task_affinity", "android:taskAffinity"),
     ("orientation", "android:screenOrientation"),
     ("config_changes", "android:configChanges"),
     ("window_soft_input_mode", "android:windowSoftInputMode"),
@@ -162,9 +163,17 @@ def manifest_xml(android_meta):
         # ships names its Activity, so this only mirrors the default for completeness.
         attrs = [f'android:name="{_esc(activity.get("name", ""))}"']
         attrs.append('android:hardwareAccelerated="true"')
+        # StrandHogg 2.0: a task affinity shared with other apps lets a malicious activity be
+        # placed on top of ours. An empty affinity keeps the task private; apps that genuinely
+        # need one can still set `task_affinity` in their metadata.
+        if activity.get("task_affinity") is None:
+            attrs.append('android:taskAffinity=""')
         for key, attr in ACTIVITY_ATTRS:
-            if activity.get(key) is not None:
-                attrs.append(f'{attr}="{_esc(activity[key])}"')
+            value = activity.get(key)
+            if key == "orientation" and value in (None, "unspecified"):
+                value = "user"
+            if value is not None:
+                attrs.append(f'{attr}="{_esc(value)}"')
         if activity.get("exported") is not None:
             attrs.append(f'android:exported="{"true" if activity["exported"] else "false"}"')
         lines.append(f'        <activity {" ".join(attrs)}>')

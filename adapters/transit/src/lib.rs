@@ -67,6 +67,69 @@ fn resolve_media_dir(app: &AndroidApp) -> Option<PathBuf> {
 }
 
 #[allow(unused_unsafe)]
+fn transit_prefs_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from)
+}
+
+/// The desktop app's `load_prefs`/`save_prefs` (apps/transit/src/main.rs + config.rs),
+/// reimplemented against the same `ui.json` format: bounded read, the verified audio
+/// choice preserved across saves, plugin window state not persisted, and an unchanged
+/// file left untouched. Unlike the desktop decoder this does not recover individual
+/// fields from a malformed file, and unknown future fields are not preserved on save.
+fn transit_load_prefs(dir: &std::path::Path) -> Option<transit_ui_studio::UiState> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(dir.join("ui.json")).ok()?;
+    let mut bytes = Vec::new();
+    file.take((4 << 20) + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > (4 << 20) {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn transit_save_prefs(dir: &std::path::Path, ui: &transit_ui_studio::UiState) -> bool {
+    let mut saved = ui.clone();
+    saved.audio = transit_load_prefs(dir).map(|previous| previous.audio).unwrap_or_default();
+    saved.plugin_windows.clear();
+    let new_value = match serde_json::to_value(&saved) {
+        Ok(value) => value,
+        Err(error) => {
+            log::warn!("Transit preferences could not be serialised: {error}");
+            return false;
+        }
+    };
+    let path = dir.join("ui.json");
+    if let Ok(existing) = std::fs::read(&path) {
+        if serde_json::from_slice::<serde_json::Value>(&existing).ok().as_ref() == Some(&new_value) {
+            return true;
+        }
+    }
+    let bytes = match serde_json::to_vec_pretty(&new_value) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            log::warn!("Transit preferences could not be serialised: {error}");
+            return false;
+        }
+    };
+    if bytes.len() as u64 > (4 << 20) {
+        log::warn!("Transit preferences exceed the 4 MiB limit");
+        return false;
+    }
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let temporary = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), nonce));
+    let written = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(&temporary, &bytes)?;
+        std::fs::rename(&temporary, &path)
+    })();
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temporary);
+        log::warn!("Transit preferences could not be saved: {error}");
+        return false;
+    }
+    true
+}
+
 fn install_persist_env(app: &AndroidApp) -> Option<PathBuf> {
     let base = resolve_media_dir(app)?;
     let config = base.join("config");
@@ -317,6 +380,7 @@ struct TransitAndroidApp {
     modifiers: egui::Modifiers,
     intent_warmup: i64,
     _mcp: Option<mcp_http::Endpoint>,
+    prefs_last_save: std::time::Instant,
 }
 
 impl Drop for TransitAndroidApp {
@@ -336,6 +400,12 @@ impl EframeApp for TransitAndroidApp {
         watch_incoming(&self.bridge, ctx);
         drain_incoming(&self.bridge, &self.state, &mut self.intent_warmup);
         self.inner.logic(ctx);
+        if self.prefs_last_save.elapsed() >= std::time::Duration::from_secs(2) {
+            self.prefs_last_save = std::time::Instant::now();
+            if let Some(dir) = transit_prefs_dir() {
+                transit_save_prefs(&dir, &self.inner.ui);
+            }
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -355,6 +425,9 @@ impl EframeApp for TransitAndroidApp {
 
     fn on_exit(&mut self) {
         self.state.mirror.flush(&self.bridge);
+        if let Some(dir) = transit_prefs_dir() {
+            transit_save_prefs(&dir, &self.inner.ui);
+        }
         self.inner.shut_down();
     }
 }
@@ -497,11 +570,21 @@ fn android_main(android_app: AndroidApp) {
             if let Ok(mut g) = EGUI_CTX.lock() { *g = Some(cc.egui_ctx.clone()); }
             let (control_tx, control_rx) = std::sync::mpsc::channel();
             if let Ok(mut g) = CONTROL_TX.lock() { *g = Some(control_tx); }
-            let app = StudioApp::new(transit_engine::Engine::default(), None, services).with_control(control_rx);
+            let mut app = StudioApp::new(transit_engine::Engine::default(), None, services).with_control(control_rx);
+            if let Some(dir) = transit_prefs_dir() {
+                if let Some(ui) = transit_load_prefs(&dir) {
+                    app.ui = ui;
+                }
+                app.autosave_dir = Some(dir.join("Autosave"));
+                app.leftovers = app.autosave_dir.as_deref().map(transit_engine::autosave::leftovers).unwrap_or_default();
+                app.apply_middle_c();
+                transit_ui_studio::plugin_scan::start(&app.ui.plugin_dirs, Some(&dir), std::env::current_exe().ok());
+            }
             let _mcp = mcp_http::start_mcp_service(
                 "Transit".to_string(),
                 "0.6.2".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                resolve_media_dir(app_bridge.android_app()),
             );
             Ok(Box::new(TransitAndroidApp {
                 inner: app,
@@ -511,6 +594,7 @@ fn android_main(android_app: AndroidApp) {
                 intent_warmup: 2,
                 bridge: app_bridge.clone_ref(),
                 _mcp,
+                prefs_last_save: std::time::Instant::now(),
             }))
         }),
     );

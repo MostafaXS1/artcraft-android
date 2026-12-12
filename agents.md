@@ -1026,6 +1026,7 @@ Apps with unsaved changes:
 - `onConfigurationChanged()`: Refresh window insets
 - `onWindowFocusChanged()`: Re-assert insets on focus
 - `onDestroy()`: If finishing, shutdown executor, wait 20s for staged copies, kill process (prevents winit ANR)
+- App's own Exit/Quit (eframe closes its root viewport and drops the window): the vendored winit reports the drop as `WindowEvent::Destroyed`, so eframe leaves its loop at once, `android_main` returns and the glue finishes the Activity. RustGIS runs on crates.io winit, so its adapter finishes the Activity from `on_exit`, which eframe reaches only when the app's unsaved-changes guard let the close through
 
 ## 26. Fullscreen and Edge-to-Edge
 

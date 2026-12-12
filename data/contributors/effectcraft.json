@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "b3add525a64c683d2df6b9e358dec4796faf09cf",
-  "head_date": "2026-12-09T19:15:25Z",
-  "commits": 6463,
+  "head": "92b60146a0c2fc2cf2110975a1e831242121f78f",
+  "head_date": "2026-12-10T06:45:28Z",
+  "commits": 6489,
   "unattributed_commits": 14,
   "contributors": [
     {
@@ -37,14 +37,14 @@
       "login": "vangel76",
       "people_entry": true,
       "github_name": null,
-      "prs": 252,
-      "commits": 776,
-      "lines_added": 161792,
-      "lines_deleted": 18848,
+      "prs": 258,
+      "commits": 791,
+      "lines_added": 162475,
+      "lines_deleted": 18989,
       "binary_added": 3,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T09:11:25Z",
-      "last_commit": "2026-12-09T00:54:03Z"
+      "last_commit": "2026-12-10T02:20:17Z"
     },
     {
       "login": "arnav-hiwarkar",
@@ -64,13 +64,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 88,
-      "commits": 433,
+      "commits": 443,
       "lines_added": 70154,
       "lines_deleted": 29570,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T20:25:40Z",
-      "last_commit": "2026-12-09T19:15:25Z"
+      "last_commit": "2026-12-10T06:45:28Z"
     },
     {
       "login": "dylanmtaylor",
@@ -1178,6 +1178,19 @@
       "last_commit": "2026-10-16T13:13:08Z"
     },
     {
+      "login": "justanshh",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 3,
+      "commits": 3,
+      "lines_added": 1289,
+      "lines_deleted": 107,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-05T10:35:54Z",
+      "last_commit": "2026-12-09T17:08:35Z"
+    },
+    {
       "login": "Krueels",
       "people_entry": true,
       "github_name": "Krueels",
@@ -1449,19 +1462,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-13T21:45:17Z",
       "last_commit": "2026-10-18T20:48:07Z"
-    },
-    {
-      "login": "justanshh",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 2,
-      "commits": 2,
-      "lines_added": 1250,
-      "lines_deleted": 102,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-05T10:35:54Z",
-      "last_commit": "2026-11-09T09:49:53Z"
     },
     {
       "login": "kler",

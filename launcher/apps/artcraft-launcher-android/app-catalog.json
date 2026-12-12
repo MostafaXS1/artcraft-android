@@ -194,6 +194,18 @@
       ],
       "repo": "storytold/anicraft",
       "discord": "https://discord.gg/artcraft"
+    },
+    {
+      "id": "notecraft",
+      "name": "NoteCraft",
+      "tagline": "Notebooks and notes on local files",
+      "color": [
+        157,
+        40,
+        255
+      ],
+      "repo": "AlienTechSoftware/notecraft",
+      "discord": "https://discord.gg/artcraft"
     }
   ],
   "community_apps": [
@@ -311,21 +323,6 @@
       "site": "https://mapcraft.site",
       "bundle": null,
       "image": "mapcraft.png"
-    },
-    {
-      "id": "notecraft",
-      "name": "NoteCraft",
-      "tagline": "Notebooks and notes on local files",
-      "color": [
-        157,
-        40,
-        255
-      ],
-      "repo": "AlienTechSoftware/notecraft",
-      "publisher": "AlienTechSoftware",
-      "bundle": null,
-      "image": "notecraft.png",
-      "discord": "https://discord.com/invite/artcraft"
     },
     {
       "id": "paintcraft",

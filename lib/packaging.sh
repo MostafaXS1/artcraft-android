@@ -82,7 +82,7 @@ build_native_library() {
     cargo fetch --manifest-path "$ANDROID_DIR/Cargo.toml" || true
 
     echo "  -> patching wgpu for Adreno Vulkan swapchain support across the suite"
-    python3 "$ROOT/lib/cargo_patches.py" patch-wgpu-registry
+    python3 "$ROOT/lib/cargo_patches.py" patch-wgpu-registry "${CARGO_HOME:-}" "$APP"
 
     # craft-platform compiles its Wayland/X11 clipboard backend on every Unix target, Android
     # included, and that backend needs the Linux-only wl_clipboard_rs crate. Route Android to
@@ -177,16 +177,28 @@ package_and_sign_apk() {
     fi
 
     echo "  -> packaging and signing with Gradle ($gradle_task)"
-    (
-        cd "$ANDROID_DIR/android" && \
-        JAVA_HOME="$gradle_jdk" \
-        ARTCRAFT_KEYSTORE="$KEY" \
-        ARTCRAFT_KEYSTORE_PASSWORD="$KEY_PASSWORD" \
-        ARTCRAFT_KEY_ALIAS="$KEY_ALIAS" \
-        ARTCRAFT_KEY_PASSWORD="$KEY_PASSWORD" \
-        ./gradlew --console=plain "$gradle_task"
-    ) 2>&1 | tee -a "$ROOT/$LOG"
-    local gradle_status="${PIPESTATUS[0]}"
+    local gradle_status=0
+    local gradle_attempt=1
+    while (( gradle_attempt <= 3 )); do
+        gradle_status=0
+        (
+            cd "$ANDROID_DIR/android" && \
+            JAVA_HOME="$gradle_jdk" \
+            ARTCRAFT_KEYSTORE="$KEY" \
+            ARTCRAFT_KEYSTORE_PASSWORD="$KEY_PASSWORD" \
+            ARTCRAFT_KEY_ALIAS="$KEY_ALIAS" \
+            ARTCRAFT_KEY_PASSWORD="$KEY_PASSWORD" \
+            ./gradlew --console=plain "$gradle_task"
+        ) 2>&1 | tee -a "$ROOT/$LOG" || gradle_status="${PIPESTATUS[0]}"
+        if [[ "$gradle_status" -eq 0 ]]; then
+            break
+        fi
+        if (( gradle_attempt < 3 )); then
+            echo "  -> Gradle $gradle_task failed (attempt $gradle_attempt/3, exit $gradle_status); retrying in 15s (transient Maven Central 429/network error)..." | tee -a "$ROOT/$LOG"
+            sleep 15
+        fi
+        gradle_attempt=$((gradle_attempt + 1))
+    done
     if [[ "$gradle_status" -ne 0 ]]; then
         fail "Gradle $gradle_task failed (exit $gradle_status). Log: $ROOT/$LOG"
     fi

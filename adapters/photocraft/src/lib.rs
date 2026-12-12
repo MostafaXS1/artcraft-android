@@ -1008,6 +1008,7 @@ struct PhotoCraftAndroidApp {
     staged_sweep_at: Option<std::time::Instant>,
     persist_last: Option<std::time::Instant>,
     focus_lost_flush: bool,
+    system_theme: Option<egui::Theme>,
     _mcp: Option<mcp_http::Endpoint>,
 }
 
@@ -1267,8 +1268,6 @@ impl eframe::App for PhotoCraftAndroidApp {
                 self.inner.set_theme(ctx, target_kind);
             }
         }
-        let is_phone = ctx.content_rect().width() < 600.0;
-        self.inner.compact_layout = is_phone;
         self.inner.logic(ctx, frame);
         if self.focus_lost_flush {
             self.focus_lost_flush = false;
@@ -1287,6 +1286,12 @@ impl eframe::App for PhotoCraftAndroidApp {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Android's egui-winit only fills `RawInput::system_theme`; raise the event egui resolves
+        // its System choice from.
+        if raw.system_theme.is_some() && raw.system_theme != self.system_theme {
+            self.system_theme = raw.system_theme;
+            raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));
+        }
         mobile_text_bar::process_raw_input(ctx, raw);
         touch_gestures::process_taps_only(ctx, raw);
         apply_android_modifiers(&mut self.modifiers, raw);
@@ -1459,7 +1464,12 @@ fn android_main(android_app: AndroidApp) {
                 photocraft_ui_egui::theme::AppTheme::pro()
             };
             PhotocraftApp::setup_context(&cc.egui_ctx, initial_theme);
-            let mut app = PhotocraftApp::new(
+            // The app must run on eframe's context: `new` would give it a context of its own, and
+            // every `app.ctx()` read (the tool host's gesture, pointer and frame services) would
+            // then see an empty context — the Type tool lost its press on release, and with it no
+            // text was ever created on touch. The desktop app builds itself the same way.
+            let mut app = PhotocraftApp::with_context(
+                cc.egui_ctx.clone(),
                 Session::new(),
                 services(
                     app_bridge.clone_for_services(),
@@ -1517,6 +1527,7 @@ fn android_main(android_app: AndroidApp) {
                 "PhotoCraft".to_string(),
                 "0.21.0".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                app_bridge.app.external_data_path().map(|p| std::path::PathBuf::from(p.to_string_lossy().replace("/Android/data/", "/Android/media/"))).or_else(|| app_bridge.app.internal_data_path()),
             );
             let app_clip = app_bridge.app.clone();
             mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));
@@ -1536,6 +1547,7 @@ fn android_main(android_app: AndroidApp) {
                 staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
                 persist_last: None,
                 focus_lost_flush: false,
+                system_theme: egui_winit::system_theme::system_theme(),
                 _mcp,
             }))
         }),

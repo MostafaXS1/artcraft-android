@@ -79,8 +79,8 @@ def patch_arboard(root_toml: Path, src_root: Path) -> None:
             if re.search(r"arboard\s*=\s*\{[^}]*workspace\s*=\s*true", txt):
                 uses_workspace = True
                 break
-        except Exception:
-            pass
+        except Exception as error:
+            print(f"  -> best-effort step skipped: {error}")
 
     entry_path = 'arboard = { path = "vendor/arboard" }'
 
@@ -350,7 +350,8 @@ def ensure_workspace_dependencies(src: Path, app: str) -> None:
     ]:
         try:
             text = (src / "Cargo.toml").read_text()
-        except OSError:
+        except OSError as error:
+            print(f"  -> best-effort step skipped: {error}")
             continue
         if "[workspace.dependencies]" not in text:
             continue
@@ -483,8 +484,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 (mod_rs.parent / "android.rs").write_text(android_stub)
                 mod_rs.write_text(text)
                 print(f"  -> patched craft-platform clipboard for Android in {mod_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # Backport scrollable menu behavior for touchscreens:
         # 1. Replace hover-only scroll strips on Menu with a standard vertical scrollbar.
@@ -496,8 +497,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     text = text.replace(".scroll(Scroll::vertical().strips())", ".scroll(Scroll::vertical())")
                     popup_rs.write_text(text)
                     print(f"  -> patched craft-ui-widgets menu scrollbar in {popup_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 2. Allow single-finger touch drag-to-scroll inside all scrollable containers & collections.
         for scroll_rs in base.glob("craft-libs-*/**/contract/body/scroll.rs"):
@@ -506,22 +507,35 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 text = scroll_rs.read_text()
                 anchor = "        if let Some(range) = core.scroll_moved(SCROLL_Y) {\n            offset.y = range.start;\n        }\n"
                 marker = "craft_touch_scroll"
-                if anchor in text and marker not in text:
-                    drag_patch = anchor + """        if let Some(view_rect) = self.last.view.map(|at| self.shown_view(scroll, rect_of(at))) {
-            let events = ctx.input(|i| i.events.clone());
-            let thumb_pressed = core.part_if_declared(SCROLL_Y).is_some_and(|p| p.pressed())
-                || core.part_if_declared(SCROLL_X).is_some_and(|p| p.pressed());
-            let mut active_touches = 0usize;
-            let mut has_touch_ev = false;
-            for ev in &events {
-                if let egui::Event::Touch { phase, .. } = ev {
-                    has_touch_ev = true;
-                    if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) {
-                        active_touches += 1;
+                if marker not in text:
+                    drag_body = """        if let Some(view_rect) = self.last.view.map(|at| self.shown_view(scroll, rect_of(at))) {
+            let frame_nr = ctx.cumulative_pass_nr();
+            let cache_key = egui::Id::unique("craft_touch_scroll_cache");
+            let touches: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = match ctx.data(|d| d.get_temp::<(u64, Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)>)>(cache_key)) {
+                Some((f, v)) if f == frame_nr => v,
+                _ => {
+                    let v: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = ctx.input(|i| {
+                        i.events
+                            .iter()
+                            .filter_map(|ev| match ev {
+                                egui::Event::Touch { id, phase, pos, .. } => Some((*id, *phase, *pos)),
+                                _ => None,
+                            })
+                            .collect()
+                    });
+                    ctx.data_mut(|d| d.insert_temp(cache_key, (frame_nr, v.clone())));
+                    v
+                }
+            };
+            if !touches.is_empty() {
+                let thumb_pressed = core.part_if_declared(SCROLL_Y).is_some_and(|p| p.pressed())
+                    || core.part_if_declared(SCROLL_X).is_some_and(|p| p.pressed());
+                let mut seen: Vec<egui::TouchId> = Vec::new();
+                for (id, phase, _) in &touches {
+                    if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) && !seen.contains(id) {
+                        seen.push(*id);
                     }
                 }
-            }
-            if has_touch_ev {
                 #[derive(Clone, Copy, Default)]
                 struct TouchScrollState {
                     id: Option<egui::TouchId>,
@@ -531,19 +545,18 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 }
                 let key = egui::Id::unique((core.id, "craft_touch_scroll"));
                 let claim_key = egui::Id::unique("craft_touch_scroll_claim");
-                let frame_nr = ctx.cumulative_pass_nr();
                 let claimed_by_child = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(claim_key))
                     .is_some_and(|(f, owner)| f == frame_nr && owner != core.id);
-                let multi = active_touches > 1 || ctx.input(|i| i.multi_touch().is_some());
+                let multi = seen.len() > 1 || ctx.input(|i| i.multi_touch().is_some());
                 let mut st = ctx.data(|d| d.get_temp::<TouchScrollState>(key)).unwrap_or_default();
                 let view_size = view_rect.size();
                 let can_v = scroll.vertical_on() && self.last_extent.1 > view_size.y + 0.5;
                 let can_h = scroll.horizontal_on() && self.last_extent.0 > view_size.x + 0.5;
-                if multi || thumb_pressed || ctx.dragged_id().is_some() || claimed_by_child {
+                if multi || thumb_pressed || claimed_by_child {
                     st = TouchScrollState::default();
                 } else if can_v || can_h {
-                    for ev in &events {
-                        let egui::Event::Touch { id, phase, pos, .. } = *ev else { continue };
+                    for (id, phase, pos) in &touches {
+                        let (id, phase, pos) = (*id, *phase, *pos);
                         match phase {
                             egui::TouchPhase::Start => {
                                 if view_rect.contains(pos) {
@@ -560,15 +573,20 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                                         st.scrolling = true;
                                     }
                                     if st.scrolling {
+                                        let mut applied = false;
                                         if can_v && delta.y != 0.0 {
                                             offset.y -= f64::from(delta.y);
+                                            applied = true;
                                         }
                                         if can_h && delta.x != 0.0 {
                                             offset.x -= f64::from(delta.x);
+                                            applied = true;
                                         }
-                                        crate::runtime::pointer::cancel_press(&ctx, craft_behavior::PressCancel::Gesture);
-                                        ctx.stop_dragging();
-                                        ctx.data_mut(|d| d.insert_temp(claim_key, (frame_nr, core.id)));
+                                        if applied {
+                                            crate::runtime::pointer::cancel_press(&ctx, craft_behavior::PressCancel::Host);
+                                            ctx.stop_dragging();
+                                            ctx.data_mut(|d| d.insert_temp(claim_key, (frame_nr, core.id)));
+                                        }
                                     }
                                     st.last = pos;
                                 }
@@ -576,7 +594,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                             egui::TouchPhase::End | egui::TouchPhase::Cancel => {
                                 if st.id == Some(id) {
                                     if st.scrolling {
-                                        crate::runtime::pointer::cancel_press(&ctx, craft_behavior::PressCancel::Gesture);
+                                        crate::runtime::pointer::cancel_press(&ctx, craft_behavior::PressCancel::Host);
                                         ctx.stop_dragging();
                                     }
                                     st = TouchScrollState::default();
@@ -589,10 +607,16 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             }
         }
 """
-                    scroll_rs.write_text(text.replace(anchor, drag_patch, 1))
-                    print(f"  -> patched craft-ui-contract touch drag-to-scroll in {scroll_rs}")
-            except Exception:
-                pass
+                    alt_anchor = "        if let Some(range) = cx.scroll_moved(SCROLL_Y) {\n            offset.y = range.start;\n        }\n"
+                    if anchor in text:
+                        scroll_rs.write_text(text.replace(anchor, anchor + drag_body, 1))
+                        print(f"  -> patched craft-ui-contract touch drag-to-scroll in {scroll_rs}")
+                    elif alt_anchor in text:
+                        alt_body = drag_body.replace("core.id", "cx.core.id").replace("core.part_if_declared", "cx.core.part_if_declared")
+                        scroll_rs.write_text(text.replace(alt_anchor, alt_anchor + alt_body, 1))
+                        print(f"  -> patched craft-ui-contract touch drag-to-scroll (cx anchor) in {scroll_rs}")
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         for hooks_rs in base.glob("craft-libs-*/**/contract/items/hooks.rs"):
             try:
@@ -601,19 +625,26 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 anchor = "    if let Some(range) = core.scroll_moved(SCROLL) {\n        offset = range.start;\n    }\n"
                 marker = "craft_touch_scroll"
                 if anchor in text and marker not in text:
-                    hooks_patch = anchor + """    if scrolls && maximum > 0.5 && !core.memory.is_peek() && !crate::runtime::measure::active(&core.ctx) {
-        let events = core.ctx.input(|i| i.events.clone());
-        let mut active_touches = 0usize;
-        let mut has_touch_ev = false;
-        for ev in &events {
-            if let egui::Event::Touch { phase, .. } = ev {
-                has_touch_ev = true;
-                if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) {
-                    active_touches += 1;
-                }
+                    hooks_patch = anchor + """    if scrolls && !core.memory.is_peek() && !crate::runtime::measure::active(&core.ctx) {
+        let frame_nr = core.ctx.cumulative_pass_nr();
+        let cache_key = egui::Id::unique("craft_touch_scroll_cache");
+        let touches: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = match core.ctx.data(|d| d.get_temp::<(u64, Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)>)>(cache_key)) {
+            Some((f, v)) if f == frame_nr => v,
+            _ => {
+                let v: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = core.ctx.input(|i| {
+                    i.events
+                        .iter()
+                        .filter_map(|ev| match ev {
+                            egui::Event::Touch { id, phase, pos, .. } => Some((*id, *phase, *pos)),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                core.ctx.data_mut(|d| d.insert_temp(cache_key, (frame_nr, v.clone())));
+                v
             }
-        }
-        if has_touch_ev {
+        };
+        if !touches.is_empty() {
             #[derive(Clone, Copy, Default)]
             struct TouchScrollState {
                 id: Option<egui::TouchId>,
@@ -623,16 +654,21 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             }
             let key = egui::Id::unique((core.id, "craft_touch_scroll"));
             let claim_key = egui::Id::unique("craft_touch_scroll_claim");
-            let frame_nr = core.ctx.cumulative_pass_nr();
             let claimed_by_child = core.ctx.data(|d| d.get_temp::<(u64, egui::Id)>(claim_key))
                 .is_some_and(|(f, owner)| f == frame_nr && owner != core.id);
-            let multi = active_touches > 1 || core.ctx.input(|i| i.multi_touch().is_some());
+            let mut seen: Vec<egui::TouchId> = Vec::new();
+            for (id, phase, _) in &touches {
+                if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) && !seen.contains(id) {
+                    seen.push(*id);
+                }
+            }
+            let multi = seen.len() > 1 || core.ctx.input(|i| i.multi_touch().is_some());
             let mut st = core.ctx.data(|d| d.get_temp::<TouchScrollState>(key)).unwrap_or_default();
-            if multi || core.ctx.dragged_id().is_some() || claimed_by_child {
+            if multi || claimed_by_child {
                 st = TouchScrollState::default();
             } else {
-                for ev in &events {
-                    let egui::Event::Touch { id, phase, pos, .. } = *ev else { continue };
+                for (id, phase, pos) in &touches {
+                    let (id, phase, pos) = (*id, *phase, *pos);
                     match phase {
                         egui::TouchPhase::Start => {
                             if rect.contains(pos) {
@@ -648,10 +684,10 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                                 if st.scrolling {
                                     if dy != 0.0 {
                                         offset -= f64::from(dy);
+                                        crate::runtime::pointer::cancel_press(&core.ctx, craft_behavior::PressCancel::Host);
+                                        core.ctx.stop_dragging();
+                                        core.ctx.data_mut(|d| d.insert_temp(claim_key, (frame_nr, core.id)));
                                     }
-                                    crate::runtime::pointer::cancel_press(&core.ctx, craft_behavior::PressCancel::Gesture);
-                                    core.ctx.stop_dragging();
-                                    core.ctx.data_mut(|d| d.insert_temp(claim_key, (frame_nr, core.id)));
                                 }
                                 st.last = pos;
                             }
@@ -659,7 +695,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                         egui::TouchPhase::End | egui::TouchPhase::Cancel => {
                             if st.id == Some(id) {
                                 if st.scrolling {
-                                    crate::runtime::pointer::cancel_press(&core.ctx, craft_behavior::PressCancel::Gesture);
+                                    crate::runtime::pointer::cancel_press(&core.ctx, craft_behavior::PressCancel::Host);
                                     core.ctx.stop_dragging();
                                 }
                                 st = TouchScrollState::default();
@@ -674,35 +710,41 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
 """
                     hooks_rs.write_text(text.replace(anchor, hooks_patch, 1))
                     print(f"  -> patched craft-ui-contract collection touch drag-to-scroll in {hooks_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 3. Widen sidebar/panel divider hit target for touch resizing.
         for targets_rs in base.glob("craft-libs-*/**/docking/targets.rs"):
             try:
                 targets_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 text = targets_rs.read_text()
-                if "reach: size.hit.target," in text:
-                    text = text.replace("reach: size.hit.target,", "reach: size.hit.target.max(24.0),", 1)
+                reach_re = re.compile(r"(?m)^(\s*)reach: size\.hit\.target,$")
+                text, reach_n = reach_re.subn(r"\1reach: size.hit.target.max(44.0),", text, count=1)
+                if reach_n:
                     targets_rs.write_text(text)
                     print(f"  -> patched craft-ui-panels divider reach in {targets_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         for divider_rs in base.glob("craft-libs-*/**/docking/divider.rs"):
             try:
                 divider_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 text = divider_rs.read_text()
-                if "divider.bar = divider.bar.intersect(rect);" in text:
+                # Keep the bar inside the column (the upstream intersect) and clamp
+                # its reach to half the column width: with the 44pt reach above and
+                # no intersect, the bar spanned the whole ~22pt tools strip and ate
+                # every toolbar press (toolbar taps dead, keyboard shortcuts fine).
+                anchor = "    pub(crate) fn column_edge(rect: Rect, edge: DockEdge, (least, most): (f32, f32), reach: f32) -> Self {\n"
+                if anchor in text and "column reach clamped" not in text:
                     text = text.replace(
-                        "divider.bar = divider.bar.intersect(rect);",
-                        "// keep full touch reach across column edge",
+                        anchor,
+                        anchor + "        let reach = reach.min((rect.width() * 0.5).max(6.0)); // column reach clamped\n",
                         1,
                     )
                     divider_rs.write_text(text)
-                    print(f"  -> patched craft-ui-panels column_edge bar in {divider_rs}")
-            except Exception:
-                pass
+                    print(f"  -> patched craft-ui-panels column_edge reach clamp in {divider_rs}")
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 4. Trigger canvas context menu on touch long-press (cancelling any in-progress stroke).
         for tool_host_rs in base.glob("craft-libs-*/**/canvas/tool_host.rs"):
@@ -757,32 +799,114 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     self.every_move(start, press);
                 }
             }
-            PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. } => {
-                if !self.state.spent
-                    && start.button == PointerButton::Primary
-                    && self.time - start.time >= 0.5
-                    && pos.distance(start.origin) <= 16.0
-                    && self.ctx.input(|i| i.any_touches())
-                {
-                    self.cancel(CancelReason::HostChanged);
-                    self.state.spent = true;
-                    self.response.context = Some(ContextRequest {
-                        at: start.origin,
-                        mods: press.mods,
-                        momentary: self.momentary,
-                        source: ContextSource::Pointer,
-                    });
-                    return;
-                }"""
+            PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. } => {"""
                 if old_held in text:
                     tool_host_rs.write_text(text.replace(old_held, new_held, 1))
                     print(f"  -> patched craft-ui-canvas touch long-press context menu in {tool_host_rs}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
+        # 5. Let craft-font-catalog discover Android system and user fonts (/storage/emulated/0/Fonts,
+        #    /sdcard/Fonts, $HOME/.fonts, $FONTCONFIG_FILE, $XDG_CONFIG_HOME/wordcraft/fonts)
+        #    instead of returning Os::None (which leaves Catalog::global() empty of external fonts
+        #    in WordCraft v0.20+ and other craft-font-manager pickers).
+        for env_rs in base.glob("craft-libs-*/**/font-catalog/src/env.rs"):
+            try:
+                env_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = env_rs.read_text()
+                changed = False
+                old_os = 'if cfg!(target_arch = "wasm32") || cfg!(target_os = "android") || cfg!(target_os = "ios") {'
+                new_os = 'if cfg!(target_arch = "wasm32") || cfg!(target_os = "ios") {'
+                if old_os in text:
+                    text = text.replace(old_os, new_os, 1)
+                    changed = True
+                old_unix = (
+                    "        Os::Unix => {\n"
+                    "            dirs.extend(\n"
+                    '                ["/usr/share/fonts", "/usr/local/share/fonts", "/run/host/fonts", "/run/host/local-fonts", "/run/host/user-fonts"]\n'
+                    "                    .map(|d| env.rooted(d)),\n"
+                    "            );"
+                )
+                new_unix = (
+                    "        Os::Unix => {\n"
+                    "            dirs.extend(\n"
+                    '                ["/usr/share/fonts", "/usr/local/share/fonts", "/run/host/fonts", "/run/host/local-fonts", "/run/host/user-fonts"]\n'
+                    "                    .map(|d| env.rooted(d)),\n"
+                    "            );\n"
+                    '            if cfg!(target_os = "android") {\n'
+                    "                dirs.extend(\n"
+                    '                    ["/system/fonts", "/product/fonts", "/storage/emulated/0/Fonts", "/sdcard/Fonts"]\n'
+                    "                        .map(|d| env.rooted(d)),\n"
+                    "                );\n"
+                    "                if let Some(cfg) = env.config_home() {\n"
+                    '                    dirs.push(cfg.join("wordcraft/fonts"));\n'
+                    '                    dirs.push(cfg.join("deckcraft/fonts"));\n'
+                    '                    dirs.push(cfg.join("gridcraft/fonts"));\n'
+                    '                    dirs.push(cfg.join("pdfcraft/fonts"));\n'
+                    '                    dirs.push(cfg.join("fonts"));\n'
+                    "                }\n"
+                    "            }"
+                )
+                if old_unix in text and '"/storage/emulated/0/Fonts"' not in text:
+                    text = text.replace(old_unix, new_unix, 1)
+                    changed = True
+                if changed:
+                    env_rs.write_text(text)
+                    print(f"  -> patched craft-font-catalog Android font discovery in {env_rs}")
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
-def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
-    """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support."""
+        # 6. Keep Tab and Shift+Tab inside document canvas editors (`Canvas::editor(...)`, e.g.
+        #    WordCraft v0.20+ PageView). Without `KeepKeys::Tab`, pressing Tab on a hardware
+        #    keyboard triggers focus traversal (jumping focus from the page to the ruler) instead
+        #    of delivering `EditorInput::Tab` / `EditorInput::BackTab` (`text.tab` / `text.backTab`).
+        for canvas_mod_rs in base.glob("craft-libs-*/**/ui-canvas/src/canvas/mod.rs"):
+            try:
+                canvas_mod_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = canvas_mod_rs.read_text()
+                old_keys = (
+                    "            Some(_) => {\n"
+                    "                let keys = KeyUse::of(Input::Editor).with_chrome_key(true).with_moves().with_inactive(self.inactive_edits);"
+                )
+                new_keys = (
+                    "            Some(_) => {\n"
+                    "                let keys = KeyUse::of(Input::Editor).with_chrome_key(true).with_keep(crate::runtime::focus::KeepKeys::Tab).with_moves().with_inactive(self.inactive_edits);"
+                )
+                if old_keys in text:
+                    canvas_mod_rs.write_text(text.replace(old_keys, new_keys, 1))
+                    print(f"  -> patched craft-ui-canvas document editor KeepKeys::Tab in {canvas_mod_rs}")
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
+
+        # 6. Keep Tab and Shift+Tab inside document canvas editors (`Canvas::editor(...)`, e.g.
+        #    WordCraft v0.20+ PageView). Without `KeepKeys::Tab`, pressing Tab on a hardware
+        #    keyboard triggers focus traversal (jumping focus from the page to the ruler) instead
+        #    of delivering `EditorInput::Tab` / `EditorInput::BackTab` (`text.tab` / `text.backTab`).
+        for canvas_mod_rs in base.glob("craft-libs-*/**/ui-canvas/src/canvas/mod.rs"):
+            try:
+                canvas_mod_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = canvas_mod_rs.read_text()
+                old_keys = (
+                    "            Some(_) => {\n"
+                    "                let keys = KeyUse::of(Input::Editor).with_chrome_key(true).with_moves().with_inactive(self.inactive_edits);"
+                )
+                new_keys = (
+                    "            Some(_) => {\n"
+                    "                let keys = KeyUse::of(Input::Editor).with_chrome_key(true).with_keep(crate::runtime::focus::KeepKeys::Tab).with_moves().with_inactive(self.inactive_edits);"
+                )
+                if old_keys in text:
+                    canvas_mod_rs.write_text(text.replace(old_keys, new_keys, 1))
+                    print(f"  -> patched craft-ui-canvas document editor KeepKeys::Tab in {canvas_mod_rs}")
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
+
+def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) -> None:
+    """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support.
+
+    `app` gates the egui-winit 0.38 patch (step 4): RustGIS builds against upstream
+    winit (no ImeResetCompleted variant), so the patch is reversed there instead of
+    applied -- this also repairs a registry cache poisoned by an earlier app's patch.
+    """
     if cargo_home is None:
         cargo_home = Path(os.environ.get("CARGO_HOME", os.path.expanduser("~/.cargo")))
     search_dirs = [cargo_home / "registry" / "src", Path.home() / ".cargo" / "registry" / "src"]
@@ -807,8 +931,8 @@ def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
                     )
                     p.write_text(txt.replace(old, new))
                     print(f"  -> patched wgpu-hal swapchain latency in {p.name}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 2. Patch wgpu-core clamp panic guard
         for p in base.glob("**/wgpu-core-*/src/device/resource.rs"):
@@ -832,8 +956,8 @@ def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
                     )
                     p.write_text(txt.replace(old, new))
                     print(f"  -> patched wgpu-core clamp guard in {p.name}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
         # 3. Patch wgpu-hal to enable VK_ANDROID_external_memory_android_hardware_buffer
         for p in base.glob("**/wgpu-hal-*/src/vulkan/adapter.rs"):
@@ -851,8 +975,54 @@ def patch_wgpu_registry(cargo_home: Path | None = None) -> None:
                     )
                     p.write_text(txt.replace(old, new, 1))
                     print(f"  -> patched wgpu-hal android_hardware_buffer extension in {p.name}")
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
+
+        # 4. Patch egui-winit 0.38 exhaustive WindowEvent matches for the builder winit's
+        # ImeResetCompleted variant (added by patch-winit-ime; upstream 0.38.0 predates it).
+        for p in base.glob("**/egui-winit-0.38.0/src/lib.rs"):
+            try:
+                p.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                txt = p.read_text()
+                if "ImeResetCompleted" in txt:
+                    continue
+                changed = False
+                old_tail = """                EventResponse {
+                    repaint: true,
+                    consumed: self.egui_ctx.egui_wants_pointer_input(),
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]"""
+                new_tail = """                EventResponse {
+                    repaint: true,
+                    consumed: self.egui_ctx.egui_wants_pointer_input(),
+                }
+            }
+
+            WindowEvent::ImeResetCompleted { .. } => EventResponse {
+                repaint: false,
+                consumed: false,
+            },
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]"""
+                if old_tail in txt:
+                    txt = txt.replace(old_tail, new_tail, 1)
+                    changed = True
+                old_desc = '        WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",\n    }\n}'
+                new_desc = '        WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",\n        WindowEvent::ImeResetCompleted { .. } => "WindowEvent::ImeResetCompleted",\n    }\n}'
+                if old_desc in txt:
+                    txt = txt.replace(old_desc, new_desc, 1)
+                    changed = True
+                if changed:
+                    p.write_text(txt)
+                    print(f"  -> patched egui-winit 0.38 ImeResetCompleted arms in {p.name}")
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
 
 
 
@@ -864,6 +1034,8 @@ def install_updater(
     txt = source.read_text()
     txt = (
         txt.replace("__BUILDER_VERSION__", version)
+        .replace("__UPDATE_RELEASE_ENDPOINT__", api_url)
+        .replace("__UPDATE_DOWNLOAD_PAGE__", page_url)
         .replace("__UPDATE_API_URL__", api_url)
         .replace("__UPDATE_PAGE_URL__", page_url)
     )
@@ -877,9 +1049,12 @@ def resolve_app_version(root: Path, app: str) -> str:
     app_key = normalize(app)
 
     def read_version(path: Path) -> str | None:
+        if not path.is_file():
+            return None
         try:
             data = tomllib.loads(path.read_text())
-        except (OSError, tomllib.TOMLDecodeError):
+        except (OSError, tomllib.TOMLDecodeError) as error:
+            print(f"  -> best-effort step skipped: {error}")
             return None
         version = data.get("workspace", {}).get("package", {}).get("version")
         if not version:
@@ -894,7 +1069,8 @@ def resolve_app_version(root: Path, app: str) -> str:
     for path in sorted(root.glob("crates/*/Cargo.toml")):
         try:
             name = tomllib.loads(path.read_text()).get("package", {}).get("name", "")
-        except (OSError, tomllib.TOMLDecodeError):
+        except (OSError, tomllib.TOMLDecodeError) as error:
+            print(f"  -> best-effort step skipped: {error}")
             continue
         if name and (normalize(name) == app_key or normalize(name).startswith(app_key)):
             version = read_version(path)
@@ -966,7 +1142,10 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit("Usage: strip-winit-wayland <src_root>")
         strip_winit_wayland(Path(argv[1]))
     elif cmd == "patch-wgpu-registry":
-        patch_wgpu_registry(Path(argv[1]) if len(argv) > 1 else None)
+        patch_wgpu_registry(
+            Path(argv[1]) if len(argv) > 1 and argv[1] else None,
+            argv[2] if len(argv) > 2 else None,
+        )
     elif cmd == "patch-craft-libs":
         patch_craft_libs(Path(argv[1]) if len(argv) > 1 else None)
     elif cmd == "install-updater":

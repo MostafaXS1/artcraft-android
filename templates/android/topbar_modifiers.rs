@@ -367,7 +367,7 @@ pub fn modifier_bar_width_compact() -> f32 {
     if count == 0 {
         0.0
     } else {
-        24.0 * count as f32 + 3.0 * (count.saturating_sub(1)) as f32 + 8.0
+        24.0 * count as f32 + 2.0 * (count.saturating_sub(1)) as f32
     }
 }
 
@@ -394,10 +394,26 @@ pub fn update_tight_measured(
         .data(|d| d.get_temp::<f32>(w_key))
         .unwrap_or_else(|| measured_left_w.unwrap_or(0.0));
     let mod_full = modifier_bar_width_full();
-    let tight = mod_full > 0.0 && left_w > 0.0 && (left_w + right_reserved_w + mod_full + 12.0 > bar_width);
+    // Hysteresis: enter tight when the full bar overflows, leave only with slack to
+    // spare. Without it the form flips frame-to-frame near the threshold (the left
+    // width is measured from a layout the buttons themselves just changed), making
+    // the buttons disappear/reappear while resizing.
+    let needed = left_w + right_reserved_w + mod_full + 12.0;
     let key = egui::Id::new(("topbar_mod_tight", id));
-    let prev = ctx.data(|d| d.get_temp::<bool>(key));
-    if prev != Some(tight) {
+    let prev = ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    let tight = if prev {
+        needed > bar_width - 32.0
+    } else {
+        needed > bar_width
+    };
+    if mod_full <= 0.0 || left_w <= 0.0 {
+        let key0 = egui::Id::new(("topbar_mod_tight", id));
+        if ctx.data(|d| d.get_temp::<bool>(key0)) != Some(false) {
+            ctx.data_mut(|d| d.insert_temp(key0, false));
+        }
+        return false;
+    }
+    if prev != tight {
         ctx.data_mut(|d| d.insert_temp(key, tight));
         ctx.request_repaint();
     }
@@ -480,40 +496,45 @@ pub fn render_topbar_modifiers_for(ui: &mut Ui, compact: bool) {
         return;
     }
     ensure_modifier_fonts(ui.ctx());
+    // A rotation (or any window resize) reaches the first pass before the title bar has
+    // remeasured its trailing room, so the buttons can be laid out against the previous width
+    // and end up past the window's edge. Ask one more pass so they are placed for the new size;
+    // the apps idle otherwise and the wrong layout would stick until the next touch.
+    let size = ui.ctx().content_rect().size();
+    let size_id = egui::Id::new("artcraft_topbar_row_size");
+    if ui.ctx().data(|d| d.get_temp::<egui::Vec2>(size_id)) != Some(size) {
+        ui.ctx().data_mut(|d| d.insert_temp(size_id, size));
+        ui.ctx().request_repaint();
+    }
     let mask = enabled_mask();
     let rtl = ui.layout().prefer_right_to_left();
 
-    ui.horizontal_centered(|ui| {
-        if compact {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            ui.spacing_mut().button_padding = vec2(0.0, 0.0);
-            ui.add_space(2.0);
-        } else {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.spacing_mut().button_padding = vec2(6.0, 3.0);
-            ui.add_space(4.0);
-        }
+    if compact {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().button_padding = vec2(0.0, 0.0);
+    } else {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().button_padding = vec2(6.0, 3.0);
+        ui.add_space(4.0);
+    }
 
-        if rtl {
-            for spec in BUTTONS.iter().rev() {
-                if (mask & spec.bit) != 0 {
-                    render_spec_button(ui, spec, compact);
-                }
-            }
-        } else {
-            for spec in &BUTTONS {
-                if (mask & spec.bit) != 0 {
-                    render_spec_button(ui, spec, compact);
-                }
+    if rtl {
+        for spec in BUTTONS.iter().rev() {
+            if (mask & spec.bit) != 0 {
+                render_spec_button(ui, spec, compact);
             }
         }
-
-        if compact {
-            ui.add_space(2.0);
-        } else {
-            ui.add_space(4.0);
+    } else {
+        for spec in &BUTTONS {
+            if (mask & spec.bit) != 0 {
+                render_spec_button(ui, spec, compact);
+            }
         }
-    });
+    }
+
+    if !compact {
+        ui.add_space(4.0);
+    }
 }
 
 /// Renders enabled topbar buttons inline, auto-detecting compact mode from available width.
@@ -559,6 +580,9 @@ pub fn render_topbar_modifiers_at_for(ui: &mut Ui, pos: Pos2, compact: bool) {
             .max_rect(rect)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
         |ui| {
+            // The bar's own slot may clip to a width measured before a rotation; the buttons
+            // are placed against the window, so they take the window's clip too.
+            ui.set_clip_rect(ui.ctx().content_rect());
             render_topbar_modifiers_for(ui, compact);
         },
     );
@@ -567,6 +591,43 @@ pub fn render_topbar_modifiers_at_for(ui: &mut Ui, pos: Pos2, compact: bool) {
 /// Renders enabled topbar buttons at a specific coordinate inside a parent container.
 pub fn render_topbar_modifiers_at(ui: &mut Ui, pos: Pos2) {
     render_topbar_modifiers_at_for(ui, pos, is_compact(ui.ctx()));
+}
+
+/// Renders the enabled buttons pinned to the live window's top-right on the bar's row, for a
+/// title bar's trailing slot. The slot's width can still be the previous layout's for a pass after
+/// a rotation (the bar's end region is measured a pass ahead), which placed the buttons against a
+/// stale edge and pushed some of them off screen; the live content rect cannot be stale. The slot
+/// clips its child, so the buttons take the window's own clip.
+pub fn render_topbar_modifiers_pinned(ui: &mut Ui, compact: bool) {
+    if bar_disabled() {
+        return;
+    }
+    let w = if compact {
+        modifier_bar_width_compact()
+    } else {
+        modifier_bar_width_full()
+    };
+    if w <= 0.0 {
+        return;
+    }
+    let bar = ui.max_rect();
+    let right = ui.ctx().content_rect().right();
+    let pos = Pos2::new(right - w - 8.0, bar.center().y - 13.0);
+    let rect = Rect::from_min_size(pos, vec2(w, 26.0));
+    // A Ui of its own, not a child of the bar's slot: a child is measured into the bar's
+    // layout, and the buttons placed against the window edge would make the slot claim most
+    // of the bar - the menu bar then collapses to its "..." overflow though there is room.
+    // This one paints and interacts on the same layer without being part of the bar's layout.
+    let mut buttons = Ui::new(
+        ui.ctx().clone(),
+        ui.id().with(("artcraft_pinned_modifiers", compact, w.to_bits())),
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::right_to_left(egui::Align::Center))
+            .layer_id(ui.layer_id()),
+    );
+    buttons.set_clip_rect(ui.ctx().content_rect());
+    render_topbar_modifiers_for(&mut buttons, compact);
 }
 
 /// Settings panel UI allowing the user to toggle each of the 11 topbar buttons.
@@ -618,35 +679,50 @@ fn lerp_color_premul(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
+/// How long an action button stays coloured after a tap, in seconds.
+const ACTION_FLASH_SECS: f64 = 0.160;
+
+/// Whether any one-shot action button is inside its flash window right now. Hosts whose
+/// title bar is a version-cached region (PhotoCraft) include this in the region version:
+/// the click runs the region (input reaches it), but while the version holds the shell
+/// replays the last run instead of re-running the bar, so without it the blue pill would
+/// stay painted until some unrelated change re-rendered the bar. Toggling this in the
+/// version makes the bar re-run when the flash starts and, crucially, when it ends.
+pub fn any_action_flash_active(ctx: &egui::Context) -> bool {
+    let now = ctx.input(|i| i.time);
+    BUTTONS.iter().any(|b| {
+        !matches!(b.bit, BIT_SPACE | BIT_SHIFT | BIT_CTRL | BIT_ALT)
+            && ctx
+                .data(|d| d.get_temp::<f64>(egui::Id::new(("topbar_action_highlight", b.bit))))
+                .map_or(false, |until| now < until)
+    })
+}
+
 fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Response {
     let visuals = ui.visuals().clone();
     let anim_id = egui::Id::new(("topbar_action_highlight", bit));
     let now = ui.input(|i| i.time);
-    let (was_down, flash_until) = ui
-        .ctx()
-        .data(|d| d.get_temp::<(bool, f64)>(anim_id))
-        .unwrap_or((false, 0.0));
+    // A tap fires the action once and shows a coloured pill for a moment (white on the accent
+    // fill, as the latched modifiers do). It is never a key held down, so the colour must not
+    // outlive the press: a release that misses the widget used to leave Undo/Redo lit and keep
+    // asking for frames.
+    let flash_until = ui.ctx().data(|d| d.get_temp::<f64>(anim_id)).unwrap_or(0.0);
 
-    let highlight_t = if was_down {
-        1.0
-    } else if now < flash_until {
-        let rem = (flash_until - now) as f32;
-        // Hold full active highlight briefly, then fade smoothly back to resting style.
-        (rem / 0.12).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    // Lay the button out before choosing its colours: a click on this very pass shows the
+    // full pill at once instead of a frame later.
+    let resp = allocate_topbar_button(ui, label, compact);
+    let clicked = resp.clicked();
+    let flash = now < flash_until;
+    // Undo, Delete and the other one-shot actions stay fully blue for their short flash
+    // after the finger lifts, then drop it: a fade read as a snap on the phone.
+    let highlight_t = if clicked || flash { 1.0 } else { 0.0 };
 
     let (base_bg, base_fg, base_stroke) = if compact {
-        (
-            visuals.widgets.inactive.weak_bg_fill,
-            visuals.widgets.inactive.fg_stroke.color,
-            Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color),
-        )
+        (Color32::TRANSPARENT, visuals.strong_text_color(), Stroke::NONE)
     } else {
         (
             Color32::TRANSPARENT,
-            visuals.widgets.inactive.fg_stroke.color,
+            visuals.strong_text_color(),
             Stroke::NONE,
         )
     };
@@ -667,27 +743,33 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
     } else {
         (base_bg, base_fg, base_stroke)
     };
+    paint_topbar_button_at(ui, resp.rect, label, bg_fill, fg_color, stroke);
 
-    let resp = paint_topbar_button(ui, label, bg_fill, fg_color, stroke, compact);
-    let down_now = resp.is_pointer_button_down_on();
-    let clicked_now = resp.clicked();
-    let next_flash_until = if clicked_now {
-        (now + 0.18).max(flash_until)
-    } else if now >= flash_until {
-        0.0
-    } else {
-        flash_until
-    };
-
-    if down_now != was_down || next_flash_until != flash_until || now < next_flash_until || down_now {
+    if clicked {
+        let next_flash_until = (now + ACTION_FLASH_SECS).max(flash_until);
+        ui.ctx().data_mut(|d| d.insert_temp(anim_id, next_flash_until));
+        // Schedule the frame that ends the flash. Without this the click frame's own check
+        // below still sees the old (expired) flash_until and schedules nothing, so the blue
+        // pill stays on screen until some later input happens to draw a frame.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis((ACTION_FLASH_SECS * 1000.0) as u64));
+    } else if now < flash_until {
+        // Keep the 160 ms flash filling until it ends; time-driven, so it always ends.
+        let remaining_ms = if now < flash_until { ((flash_until - now) * 1000.0) as u64 } else { 16 };
         ui.ctx()
-            .data_mut(|d| d.insert_temp(anim_id, (down_now, next_flash_until)));
-        if down_now != was_down || clicked_now || now < next_flash_until {
-            ui.ctx().request_repaint();
-        }
+            .request_repaint_after(std::time::Duration::from_millis(remaining_ms.min(16).max(1)));
     }
 
     resp
+}
+
+/// Allocates an action button of the size its label asks for, without painting it.
+fn allocate_topbar_button(ui: &mut Ui, label: &str, compact: bool) -> Response {
+    let font_id = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, Color32::WHITE);
+    let pad = if compact { vec2(4.0, 2.0) } else { vec2(8.0, 4.0) };
+    let min_size = if compact { vec2(24.0, 24.0) } else { vec2(40.0, 32.0) };
+    let size = (galley.size() + pad * 2.0).max(min_size);
+    ui.allocate_exact_size(size, egui::Sense::click()).1
 }
 
 fn paint_topbar_button(
@@ -698,21 +780,37 @@ fn paint_topbar_button(
     stroke: Stroke,
     compact: bool,
 ) -> Response {
+    let resp = allocate_topbar_button(ui, label, compact);
+    paint_topbar_button_at(ui, resp.rect, label, bg_fill, fg_color, stroke);
+    resp
+}
+
+fn paint_topbar_button_at(ui: &mut Ui, rect: Rect, label: &str, bg_fill: Color32, fg_color: Color32, stroke: Stroke) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let radius = CornerRadius::same(4);
+    ui.painter().rect_filled(rect, radius, bg_fill);
+    if stroke != Stroke::NONE {
+        ui.painter().rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+    }
     let font_id = egui::TextStyle::Button.resolve(ui.style());
     let galley = ui.painter().layout_no_wrap(label.to_string(), font_id.clone(), fg_color);
-    let pad = if compact { vec2(5.0, 3.0) } else { vec2(8.0, 4.0) };
-    let min_size = if compact { vec2(26.0, 24.0) } else { vec2(32.0, 24.0) };
-    let size = (galley.size() + pad * 2.0).max(min_size);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let radius = CornerRadius::same(4);
-        ui.painter().rect_filled(rect, radius, bg_fill);
-        if stroke != Stroke::NONE {
-            ui.painter().rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+    let ink_center = galley
+        .rows
+        .first()
+        .map(|row| row.visuals.mesh_bounds)
+        .filter(|bounds| bounds.width() > 0.0 && bounds.height() > 0.0)
+        .map(|bounds| bounds.center());
+    match ink_center {
+        Some(ink_center) => {
+            let pos = rect.center() - (ink_center - galley.rect.min);
+            ui.painter().galley(pos, galley, Color32::TRANSPARENT);
         }
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font_id, fg_color);
+        None => {
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font_id, fg_color);
+        }
     }
-    resp
 }
 
 fn render_toggle_button(ui: &mut Ui, label: &str, state: &AtomicBool, compact: bool) -> Response {
@@ -720,12 +818,14 @@ fn render_toggle_button(ui: &mut Ui, label: &str, state: &AtomicBool, compact: b
     let visuals = ui.visuals().clone();
 
     let (bg_fill, fg_color, stroke) = if active {
-        (Color32::from_rgb(56, 132, 244), Color32::WHITE, Stroke::NONE)
+        (visuals.selection.bg_fill, Color32::WHITE, Stroke::NONE)
+    } else if compact {
+        (Color32::TRANSPARENT, visuals.strong_text_color(), Stroke::NONE)
     } else {
         (
-            Color32::from_rgba_unmultiplied(128, 128, 128, 28),
-            visuals.text_color(),
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(160, 160, 160, 100)),
+            Color32::TRANSPARENT,
+            visuals.strong_text_color(),
+            Stroke::NONE,
         )
     };
 

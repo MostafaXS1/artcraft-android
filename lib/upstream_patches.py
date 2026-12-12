@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def read(rel: str) -> str:
     """The text of `rel`, or `""` when the checkout does not have it (a partial fixture)."""
     try:
-        return (src / rel).read_text()
+        return (src / rel).read_text(encoding="utf-8")
     except OSError:
         return ""
 
@@ -33,12 +33,12 @@ def fix(rel: str, old: str, new: str) -> bool:
     """Replace the single `old` in `rel` with `new`, unless it is already gone or already fixed."""
     path = src / rel
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
     except OSError:
         return False
     if old not in text or new in text or text.count(old) != 1:
         return False
-    path.write_text(text.replace(old, new, 1))
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
     return True
 
 
@@ -46,17 +46,54 @@ def fix_all(rel: str, old: str, new: str) -> bool:
     """Replace all occurrences of `old` in `rel` with `new`, unless it is already gone."""
     path = src / rel
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
     except OSError:
         return False
     if old not in text:
         return False
-    path.write_text(text.replace(old, new))
+    path.write_text(text.replace(old, new), encoding="utf-8")
     return True
 
 
 fixed = []
 if app == "photocraft":
+    # Resizing a dock writes its section every pointer move. `remember` clones the shortcut
+    # tables and every section to decide what changed; on the phone that cost tens of
+    # milliseconds per frame and made the divider lag behind the finger. Sections have their
+    # own revisions and cannot change the catalog, so update just them.
+    if fix(
+        "crates/engine-core/src/prefs/store.rs",
+        '    /// Revision of catalog-affecting preferences.\n'
+        '    pub fn catalog_rev(&self) -> u64 {',
+        '    /// Store remembered sections only: bumps the revision frontends persist on, and each\n'
+        '    /// changed section\'s own revision, without cloning the shortcut tables for a change\n'
+        '    /// they cannot affect.\n'
+        '    pub fn remember_sections(&mut self, changed: impl IntoIterator<Item = (String, Value)>) {\n'
+        '        self.rev = self.rev.wrapping_add(1);\n'
+        '        for (key, value) in changed {\n'
+        '            if self.values.sections.get(&key) == Some(&value) {\n'
+        '                continue;\n'
+        '            }\n'
+        '            self.values.sections.insert(key.clone(), value);\n'
+        '            let revision = self.section_revs.entry(key).or_default();\n'
+        '            *revision = revision.wrapping_add(1);\n'
+        '        }\n'
+        '    }\n'
+        '\n'
+        '    /// Revision of catalog-affecting preferences.\n'
+        '    pub fn catalog_rev(&self) -> u64 {',
+    ):
+        fixed.append("crates/engine-core/src/prefs/store.rs (section-only remember)")
+    if fix(
+        "crates/ui-egui/src/app/framework.rs",
+        '            if !changed.is_empty() {\n'
+        '                session.prefs.remember(|p| p.sections.extend(changed));\n'
+        '            }',
+        '            if !changed.is_empty() {\n'
+        '                session.prefs.remember_sections(changed);\n'
+        '            }',
+    ):
+        fixed.append("crates/ui-egui/src/app/framework.rs (section-only remember)")
     # "load each persisted preset set independently" added `export_presets` to the serialised
     # `Persisted` set and to its write path, but not to the read initialiser, so the crate no
     # longer compiles. Fill in the missing field; the code below it already reads it back.
@@ -114,6 +151,14 @@ if app == "photocraft":
         )
     if mem_applied:
         fixed.append("crates/engine/src/memory.rs (Android physical_memory)")
+    # The persistence flush below calls the preset-store extension; current main stopped
+    # importing it in app.rs, so bring it into scope for the added calls.
+    if fix(
+        "crates/ui-egui/src/app.rs",
+        "use super::services::{",
+        "use photocraft_engine::preset_store::PresetStoreExt;\nuse super::services::{",
+    ):
+        fixed.append("crates/ui-egui/src/app.rs (PresetStoreExt import)")
     # If `GpuCanvas::composite` falls back to synchronous compositor creation (e.g. before
     # `start_compositor` finishes or without it), guard `try_new_with_format` with `catch_unwind`
     # just like `compositor_build.rs` does so a mobile GPU driver panic cannot crash the app.
@@ -272,7 +317,6 @@ if app == "photocraft":
         '        self.session.sync_preset_store();\n',
     ):
         fixed.append("crates/ui-egui/src/app.rs (flush_persistence)")
-
     # Quick Export writes via engine atomic_write on disk, bypassing Services::write / Android SAF
     # commit. Route the exported bytes through app.services.write so SAF content:// documents get
     # the exported pixels instead of remaining 0 B on Android.
@@ -311,9 +355,34 @@ elif app == "cadcraft":
         ("Cargo.toml", 'harfrust = "0.15.0"', 'harfrust = "0.12.0"'),
         ("Cargo.toml", 'quick-xml = "0.42"', 'quick-xml = "0.41"'),
         ("crates/engine/Cargo.toml", 'rstar = { version = "0.13", default-features = false }', 'rstar = { version = "0.12", default-features = false }'),
+        ("crates/engine/Cargo.toml", 'rstar = { version = "0.14", default-features = false }', 'rstar = { version = "0.12", default-features = false }'),
+        ("crates/engine/Cargo.toml", 'rstar = { version = "0.15", default-features = false }', 'rstar = { version = "0.12", default-features = false }'),
     ]:
         if fix(rel, old, new):
             fixed.append(f"{rel} ({old} -> {new})")
+
+    # Android has no /usr/share/fonts, and upstream's Chinese-interface check (theme::cjk_font)
+    # only looks in desktop font folders, so Simplified Chinese always failed with "No Chinese
+    # font is installed" even though Android ships Noto Sans CJK in /system/fonts. Look there,
+    # and in the user's own Fonts folder (which the shell links into the app's font environment),
+    # before giving up. (Ported from PR #157.)
+    if fix(
+        "crates/ui-egui/src/theme.rs",
+        '                let candidates: &[&str] = if cfg!(target_os = "macos") {\n'
+        '                    &["/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Light.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"]\n',
+        '                let candidates: &[&str] = if cfg!(target_os = "android") {\n'
+        '                    &[\n'
+        '                        "/storage/emulated/0/Fonts/NotoSansCJKsc-Regular.otf",\n'
+        '                        "/sdcard/Fonts/NotoSansCJKsc-Regular.otf",\n'
+        '                        "/system/fonts/NotoSansCJKsc-Regular.otf",\n'
+        '                        "/system/fonts/NotoSansHans-Regular.otf",\n'
+        '                        "/system/fonts/NotoSansCJK-Regular.ttc",\n'
+        '                        "/system/fonts/DroidSansFallback.ttf",\n'
+        '                    ]\n'
+        '                } else if cfg!(target_os = "macos") {\n'
+        '                    &["/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Light.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"]\n',
+    ):
+        fixed.append("crates/ui-egui/src/theme.rs (Android CJK font paths)")
 
     # Fix rstar 0.12 API (locate_in_envelope_intersecting takes &T::Envelope)
     if fix(
@@ -391,6 +460,33 @@ elif app == "gridcraft":
         '}',
     ):
         fixed.append("crates/ui-egui/src/backstage/options.rs (Interface size option)")
+    # Ensure GridCraft discovers Android system fonts, shared storage Fonts folder,
+    # and app-private fonts folders, matching DeckCraft and WordCraft.
+    if fix(
+        "crates/ui-egui/src/fonts.rs",
+        '        } else {\n'
+        '            dirs.extend(["/usr/share/fonts", "/usr/local/share/fonts", "/usr/share/fonts/TTF"].map(Into::into));\n'
+        '            if let Some(h) = &home {\n'
+        '                dirs.push(h.join(".fonts"));\n'
+        '                dirs.push(h.join(".local/share/fonts"));\n'
+        '            }\n'
+        '        }',
+        '        } else {\n'
+        '            dirs.extend(["/usr/share/fonts", "/usr/local/share/fonts", "/usr/share/fonts/TTF", "/system/fonts", "/product/fonts", "/storage/emulated/0/Fonts", "/sdcard/Fonts"].map(Into::into));\n'
+        '            if let Some(store) = std::env::var_os("CRAFT_FONT_STORE").map(PathBuf::from) {\n'
+        '                dirs.push(store);\n'
+        '            }\n'
+        '            if let Some(cfg) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {\n'
+        '                dirs.push(cfg.join("gridcraft/fonts"));\n'
+        '                dirs.push(cfg.join("fonts"));\n'
+        '            }\n'
+        '            if let Some(h) = &home {\n'
+        '                dirs.push(h.join(".fonts"));\n'
+        '                dirs.push(h.join(".local/share/fonts"));\n'
+        '            }\n'
+        '        }',
+    ):
+        fixed.append("crates/ui-egui/src/fonts.rs (Android system and user font directories)")
 
 elif app == "diagramcraft":
     # DiagramCraft's system_dict_dirs() only defines branches for linux, macos, and windows.
@@ -522,7 +618,7 @@ elif app == "wordcraft":
         fixed.append("crates/ui-egui/src/print_page.rs (hide desktop browser on Android)")
 
     # Add a Browse… folder picker button beside Clear in Options › Language › Dictionaries (#142).
-    if (src / "crates/ui-egui/src/file_dialogs.rs").is_file() and "enum FileDialogRequest" in (src / "crates/ui-egui/src/file_dialogs.rs").read_text():
+    if (src / "crates/ui-egui/src/file_dialogs.rs").is_file() and "enum FileDialogRequest" in read("crates/ui-egui/src/file_dialogs.rs"):
         if fix(
             "crates/ui-egui/src/file_dialogs.rs",
             '    Save { name: String, dir: Option<String> },\n}',
@@ -639,6 +735,402 @@ elif app == "wordcraft":
         '    });',
     ):
         fixed.append("crates/ui-egui/src/options.rs (Dictionaries folder Browse button)")
+
+    # WordCraft v0.20+ Android patches:
+    # 1. Two-finger touch panning emits point deltas directly on Android; the 4.0× Wayland
+    #    multiplier makes scrolling 4× too fast on tablets/phones.
+    if fix(
+        "crates/ui-egui/src/scroll.rs",
+        'const NORMAL_TOUCHPAD_FACTOR: f32 = if cfg!(any(target_os = "macos", target_arch = "wasm32")) { 1.0 } else { 4.0 };',
+        'const NORMAL_TOUCHPAD_FACTOR: f32 = if cfg!(any(target_os = "macos", target_os = "android", target_arch = "wasm32")) { 1.0 } else { 4.0 };',
+    ):
+        fixed.append("crates/ui-egui/src/scroll.rs (1.0x Android touch scroll speed)")
+
+    # 2. Default caret glide/fade animation off on Android for snappier physical-keyboard typing
+    #    (still user-toggleable in File > Options > Advanced > Animation).
+    if fix(
+        "crates/ui-egui/src/prefs.rs",
+        "            caret_animation: true,\n",
+        '            caret_animation: !cfg!(target_os = "android"),\n',
+    ):
+        fixed.append("crates/ui-egui/src/prefs.rs (snappier non-gliding caret default on Android)")
+
+    # 3. Render high-DPI tablet caret pages synchronously in the keystroke's own frame instead of
+    #    deferring every keystroke to a background worker thread (which added 1-2 frames of typing
+    #    lag on 2560x1600+ displays like Galaxy Tab S9).
+    if fix(
+        "crates/ui-egui/src/canvas/source.rs",
+        "const SYNC_PIXELS: f32 = 4.0e6;",
+        'const SYNC_PIXELS: f32 = if cfg!(target_os = "android") { 12.0e6 } else { 4.0e6 };',
+    ):
+        fixed.append("crates/ui-egui/src/canvas/source.rs (synchronous high-DPI caret page render on Android)")
+
+    # 4. Hide desktop-only Linux display server option and built-in file browser buttons on Android.
+    if fix(
+        "crates/ui-egui/src/options.rs",
+        '        if cfg!(all(unix, not(target_os = "macos"))) {\n            use crate::DisplayServer;',
+        '        if cfg!(all(unix, not(target_os = "macos"), not(target_os = "android"))) {\n            use crate::DisplayServer;',
+    ):
+        fixed.append("crates/ui-egui/src/options.rs (hide Linux display server on Android)")
+    if fix(
+        "crates/ui-egui/src/backstage/home.rs",
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]\n    if clicked(\n        &Button::new(label("Browse in WordCraft…"))',
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_arch = "wasm32")))]\n    if clicked(\n        &Button::new(label("Browse in WordCraft…"))',
+    ):
+        fixed.append("crates/ui-egui/src/backstage/home.rs (hide desktop Browse in WordCraft on Android)")
+    if fix(
+        "crates/ui-egui/src/backstage/pages.rs",
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]\n    if clicked(&Button::new(label("Browse in WordCraft…")).id_salt("save-as-browse-own").show(ui)) {',
+        '    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_arch = "wasm32")))]\n    if clicked(&Button::new(label("Browse in WordCraft…")).id_salt("save-as-browse-own").show(ui)) {',
+    ):
+        fixed.append("crates/ui-egui/src/backstage/pages.rs (hide desktop Save As browser on Android)")
+
+    # 5. Add a native Browse… folder picker button to WordCraft v0.20+ Options folder rows
+    #    (Language > Dictionaries folder and Advanced > User templates).
+    if (src / "crates/ui-egui/src/file_dialogs.rs").is_file() and "use craft::host::{" in read("crates/ui-egui/src/file_dialogs.rs"):
+        if fix(
+            "crates/ui-egui/src/file_dialogs.rs",
+            '    /// Import the picked Word bibliography file (`b:Sources`: Word\'s `Sources.xml`) into the\n'
+            '    /// document through Manage Sources (#2640).\n'
+            '    #[cfg(not(target_arch = "wasm32"))]\n'
+            '    Sources,\n}',
+            '    /// Import the picked Word bibliography file (`b:Sources`: Word\'s `Sources.xml`) into the\n'
+            '    /// document through Manage Sources (#2640).\n'
+            '    #[cfg(not(target_arch = "wasm32"))]\n'
+            '    Sources,\n'
+            '    /// Set a folder option in File > Options (Dictionaries folder, User templates).\n'
+            '    FolderOption { key: &\'static str },\n}',
+        ):
+            fixed.append("crates/ui-egui/src/file_dialogs.rs (AfterPick::FolderOption)")
+        if fix(
+            "crates/ui-egui/src/file_dialogs.rs",
+            '            AfterPick::Recipients => {\n'
+            '                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };\n'
+            '                self.load_recipients(json!({"path": path}))\n'
+            '            }',
+            '            AfterPick::FolderOption { key } => {\n'
+            '                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };\n'
+            '                let mut map = serde_json::Map::new();\n'
+            '                map.insert(key.to_string(), json!(path));\n'
+            '                self.run("file.options", Value::Object(map))\n'
+            '            }\n'
+            '            AfterPick::Recipients => {\n'
+            '                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };\n'
+            '                self.load_recipients(json!({"path": path}))\n'
+            '            }',
+        ):
+            fixed.append("crates/ui-egui/src/file_dialogs.rs (finish_pick FolderOption)")
+        if fix(
+            "crates/ui-egui/src/options.rs",
+            '            let clear = Button::new(tl!("Clear")).enabled(!saved.is_empty()).show(ui).clicked();\n'
+            '            if apply {\n'
+            '                self.set(key, PrefValue::Text(typed));\n'
+            '                changed = true;\n'
+            '            } else if clear {\n'
+            '                self.set(key, PrefValue::Text(String::new()));\n'
+            '                draft.text.clear();\n'
+            '                changed = true;\n'
+            '            }',
+            '            let clear = Button::new(tl!("Clear")).enabled(!saved.is_empty()).show(ui).clicked();\n'
+            '            let browse = Button::new(tl!("Browse…")).show(ui).clicked();\n'
+            '            if apply {\n'
+            '                self.set(key, PrefValue::Text(typed));\n'
+            '                changed = true;\n'
+            '            } else if clear {\n'
+            '                self.set(key, PrefValue::Text(String::new()));\n'
+            '                draft.text.clear();\n'
+            '                changed = true;\n'
+            '            } else if browse {\n'
+            '                let (purpose, option_key) = if key == "advanced.templatesFolder" {\n'
+            '                    ("templates", "userTemplatesFolder")\n'
+            '                } else {\n'
+            '                    ("dictionaries", "dictionariesFolder")\n'
+            '                };\n'
+            '                let _ = self.app.ask_file(\n'
+            '                    craft::host::PickRequest::folder(purpose),\n'
+            '                    crate::file_dialogs::AfterPick::FolderOption { key: option_key },\n'
+            '                );\n'
+            '            }',
+        ):
+            fixed.append("crates/ui-egui/src/options.rs (folder_row Browse button)")
+
+    # 6. Keep craft::font_manager::Catalog::global() (the v0.20+ font dropdown catalog) in sync
+    #    with wordcraft_fonts::FontDb::global(): rescan Catalog when Add Font… / Remove Added Font
+    #    updates FontDb, and relayout + refresh previews when Catalog finishes scanning external
+    #    Android fonts (/storage/emulated/0/Fonts, config/wordcraft/fonts).
+    if fix(
+        "crates/ui-egui/src/app/fonts.rs",
+        "    pub(crate) fn watch_fonts(&mut self, ctx: &egui::Context) {\n"
+        "        let db = wordcraft_fonts::FontDb::global();\n"
+        "        let generation = db.generation();\n"
+        "        if generation == self.font_generation {\n"
+        "            return;\n"
+        "        }\n"
+        "        self.font_generation = generation;\n"
+        "        self.session.relayout();\n"
+        "        self.previews.fonts_changed();\n"
+        "        ctx.request_repaint();\n"
+        "    }",
+        "    pub(crate) fn watch_fonts(&mut self, ctx: &egui::Context) {\n"
+        "        static LAST_CATALOG_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);\n"
+        "        let db = wordcraft_fonts::FontDb::global();\n"
+        "        let generation = db.generation();\n"
+        "        let db_changed = generation != self.font_generation;\n"
+        "        let catalog = craft::font_manager::Catalog::global();\n"
+        "        let cat_gen = if catalog.is_ready() { catalog.generation() } else { 0 };\n"
+        "        let cat_changed = cat_gen != 0 && LAST_CATALOG_GEN.swap(cat_gen, std::sync::atomic::Ordering::AcqRel) != cat_gen;\n"
+        "        if !db_changed && !cat_changed {\n"
+        "            return;\n"
+        "        }\n"
+        "        if db_changed {\n"
+        "            self.font_generation = generation;\n"
+        "            #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "            {\n"
+        "                let cat = std::sync::Arc::clone(catalog);\n"
+        "                let repaint_ctx = ctx.clone();\n"
+        "                let _ = std::thread::Builder::new().name(\"font-catalog-rescan\".into()).spawn(move || {\n"
+        "                    let _ = cat.rescan();\n"
+        "                    repaint_ctx.request_repaint();\n"
+        "                });\n"
+        "            }\n"
+        "        }\n"
+        "        self.session.relayout();\n"
+        "        self.previews.fonts_changed();\n"
+        "        ctx.request_repaint();\n"
+        "    }",
+    ):
+        fixed.append("crates/ui-egui/src/app/fonts.rs (sync Catalog::global() with external and added fonts)")
+
+    # 7. Make Home › Paragraph › Line and Paragraph Spacing toggle its menu labels dynamically
+    #    between "Add Space Before/After Paragraph" and "Remove Space Before/After Paragraph"
+    #    based on the selected paragraphs' resolved spacing (matching Word), check the active
+    #    multiple line spacing, evaluate multi-paragraph selections consistently across both UI
+    #    and engine commands, and include paragraph spacing in ribbon_slot_version so MemoView
+    #    always reflects spacing changes immediately.
+    if fix(
+        "crates/engine/src/cmd/para/format.rs",
+        "pub fn fmt(s: &mut Session, f: &dyn Fn(&mut ParaProps)) -> CmdResult {\n"
+        "    let story = s.sel.focus.story;\n"
+        "    for path in crate::cmd::selected_paths(s) {\n"
+        "        let para = s.doc.para_mut(story, &path)?;\n"
+        "        f(&mut para.props);\n"
+        "        para.touch();\n"
+        "    }\n"
+        "    sel_result(s)\n"
+        "}",
+        "pub fn fmt(s: &mut Session, f: &dyn Fn(&mut ParaProps)) -> CmdResult {\n"
+        "    let story = s.sel.focus.story;\n"
+        "    for path in crate::cmd::selected_paths(s) {\n"
+        "        let para = s.doc.para_mut(story, &path)?;\n"
+        "        f(&mut para.props);\n"
+        "        para.touch();\n"
+        "    }\n"
+        "    sel_result(s)\n"
+        "}\n"
+        "\n"
+        "/// Whether any selected paragraph has resolved space before (including automatic spacing).\n"
+        "pub fn selection_has_space_before(s: &Session) -> bool {\n"
+        "    let story = s.sel.focus.story;\n"
+        "    let paths = crate::cmd::selected_paths(s);\n"
+        "    if paths.is_empty() {\n"
+        "        let r = cur(s);\n"
+        "        return r.space_before > 0.0 || r.before_auto;\n"
+        "    }\n"
+        "    paths.iter().any(|path| {\n"
+        "        s.doc.para(story, path).is_some_and(|p| {\n"
+        "            let r = s.doc.styles.resolve_para(&p.props);\n"
+        "            r.space_before > 0.0 || r.before_auto\n"
+        "        })\n"
+        "    })\n"
+        "}\n"
+        "\n"
+        "/// Whether any selected paragraph has resolved space after (including automatic spacing).\n"
+        "pub fn selection_has_space_after(s: &Session) -> bool {\n"
+        "    let story = s.sel.focus.story;\n"
+        "    let paths = crate::cmd::selected_paths(s);\n"
+        "    if paths.is_empty() {\n"
+        "        let r = cur(s);\n"
+        "        return r.space_after > 0.0 || r.after_auto;\n"
+        "    }\n"
+        "    paths.iter().any(|path| {\n"
+        "        s.doc.para(story, path).is_some_and(|p| {\n"
+        "            let r = s.doc.styles.resolve_para(&p.props);\n"
+        "            r.space_after > 0.0 || r.after_auto\n"
+        "        })\n"
+        "    })\n"
+        "}\n"
+        "\n"
+        "pub(super) fn toggle_space_before(s: &mut Session) -> CmdResult {\n"
+        "    let has = selection_has_space_before(s);\n"
+        "    let target = if has { 0.0 } else { 12.0 };\n"
+        "    let story = s.sel.focus.story;\n"
+        "    for path in crate::cmd::selected_paths(s) {\n"
+        "        let auto = s.doc.para(story, &path).is_some_and(|p| s.doc.styles.resolve_para(&p.props).before_auto);\n"
+        "        let para = s.doc.para_mut(story, &path)?;\n"
+        "        para.props.space_before = Some(target);\n"
+        "        if auto {\n"
+        "            para.props.space_before_auto = Some(false);\n"
+        "        }\n"
+        "        para.touch();\n"
+        "    }\n"
+        "    sel_result(s)\n"
+        "}\n"
+        "\n"
+        "pub(super) fn toggle_space_after(s: &mut Session) -> CmdResult {\n"
+        "    let has = selection_has_space_after(s);\n"
+        "    let target = if has { 0.0 } else { 8.0 };\n"
+        "    let story = s.sel.focus.story;\n"
+        "    for path in crate::cmd::selected_paths(s) {\n"
+        "        let auto = s.doc.para(story, &path).is_some_and(|p| s.doc.styles.resolve_para(&p.props).after_auto);\n"
+        "        let para = s.doc.para_mut(story, &path)?;\n"
+        "        para.props.space_after = Some(target);\n"
+        "        if auto {\n"
+        "            para.props.space_after_auto = Some(false);\n"
+        "        }\n"
+        "        para.touch();\n"
+        "    }\n"
+        "    sel_result(s)\n"
+        "}",
+    ):
+        fixed.append("crates/engine/src/cmd/para/format.rs (selection paragraph spacing toggle helpers)")
+    if fix(
+        "crates/engine/src/cmd/para.rs",
+        "use format::{align, asian_typography, cur, direction, line_spacing, ls, set_align, set_props, tog};\n"
+        "pub use format::{cur as selection_para, fmt, indent, outdent};",
+        "use format::{align, asian_typography, cur, direction, line_spacing, ls, set_align, set_props, tog, toggle_space_after, toggle_space_before};\n"
+        "pub use format::{cur as selection_para, fmt, indent, outdent, selection_has_space_after, selection_has_space_before};",
+    ):
+        fixed.append("crates/engine/src/cmd/para.rs (re-export selection spacing helpers)")
+    if fix(
+        "crates/engine/src/cmd/para.rs",
+        '        CommandSpec::new("para.addSpaceBefore", "Add Space Before Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            let rp = cur(s);\n"
+        "            let has = rp.space_before > 0.0;\n"
+        "            fmt(s, &|p| {\n"
+        "                p.space_before = Some(if has { 0.0 } else { 12.0 });\n"
+        "                if rp.before_auto {\n"
+        "                    p.space_before_auto = Some(false);\n"
+        "                }\n"
+        "            })\n"
+        "        })\n"
+        '        .key("Mod+0"),\n'
+        '        CommandSpec::new("para.removeSpaceAfter", "Remove Space After Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            let rp = cur(s);\n"
+        "            let has = rp.space_after > 0.0;\n"
+        "            fmt(s, &|p| {\n"
+        "                p.space_after = Some(if has { 0.0 } else { 8.0 });\n"
+        "                if rp.after_auto {\n"
+        "                    p.space_after_auto = Some(false);\n"
+        "                }\n"
+        "            })\n"
+        "        }),",
+        '        CommandSpec::new("para.addSpaceBefore", "Add Space Before Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            toggle_space_before(s)\n"
+        "        })\n"
+        '        .key("Mod+0"),\n'
+        '        CommandSpec::new("para.removeSpaceAfter", "Remove Space After Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            toggle_space_after(s)\n"
+        "        }),",
+    ):
+        fixed.append("crates/engine/src/cmd/para.rs (consistent multi-paragraph spacing toggles)")
+    if fix(
+        "crates/ui-egui/src/ribbon/home.rs",
+        "pub(super) fn home(row: &mut RibbonRow<'_>, app: &mut WordApp) {",
+        "/// The Home \u203a Paragraph \u203a Line and Paragraph Spacing menu: marks the current multiple line\n"
+        "/// spacing and switches Add/Remove Space Before/After labels to match the selected paragraphs.\n"
+        "fn line_spacing_menu(ui: &mut Ui, app: &WordApp, rp: Option<&wordcraft_doc::resolve::ResolvedPara>) {\n"
+        "    let line_spacing = rp.map(|r| r.line_spacing);\n"
+        "    for v in [1.0_f64, 1.15, 1.5, 2.0, 2.5, 3.0] {\n"
+        "        let checked = matches!(line_spacing, Some(wordcraft_doc::props::LineSpacing::Multiple(m)) if (f64::from(m) - v).abs() < 0.01);\n"
+        '        MenuItem::command(CommandRef::with_params("para.lineSpacing", json!({"value": v})))\n'
+        '            .label(format!("{v}"))\n'
+        "            .check(checked)\n"
+        "            .show(ui);\n"
+        "    }\n"
+        "    Divider::horizontal().show(ui);\n"
+        "    let before_label = if wordcraft_engine::cmd::para::selection_has_space_before(&app.session) {\n"
+        '        "Remove Space Before Paragraph"\n'
+        "    } else {\n"
+        '        "Add Space Before Paragraph"\n'
+        "    };\n"
+        "    let after_label = if wordcraft_engine::cmd::para::selection_has_space_after(&app.session) {\n"
+        '        "Remove Space After Paragraph"\n'
+        "    } else {\n"
+        '        "Add Space After Paragraph"\n'
+        "    };\n"
+        "    for (label, id) in [\n"
+        '        (before_label, "para.addSpaceBefore"),\n'
+        '        (after_label, "para.removeSpaceAfter"),\n'
+        '        ("Line Spacing Options\u2026", "para.dialog"),\n'
+        "    ] {\n"
+        "        MenuItem::command(CommandRef::new(id)).label(tl!(label).to_string()).show(ui);\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "pub(super) fn home(row: &mut RibbonRow<'_>, app: &mut WordApp) {",
+    ):
+        fixed.append("crates/ui-egui/src/ribbon/home.rs (line_spacing_menu helper)")
+    if fix(
+        "crates/ui-egui/src/ribbon/home.rs",
+        '                    menu_button(ui, face, tl!("Line and Paragraph Spacing").to_string(), Some("para.lineSpacing"), |ui, _| {\n'
+        "                        for v in [1.0, 1.15, 1.5, 2.0, 2.5, 3.0] {\n"
+        '                            MenuItem::command(CommandRef::with_params("para.lineSpacing", json!({"value": v}))).label(format!("{v}")).show(ui);\n'
+        "                        }\n"
+        "                        Divider::horizontal().show(ui);\n"
+        "                        for (label, id) in [\n"
+        '                            ("Add Space Before Paragraph", "para.addSpaceBefore"),\n'
+        '                            ("Remove Space After Paragraph", "para.removeSpaceAfter"),\n'
+        '                            ("Line Spacing Options\u2026", "para.dialog"),\n'
+        "                        ] {\n"
+        "                            MenuItem::command(CommandRef::new(id)).label(tl!(label).to_string()).show(ui);\n"
+        "                        }\n"
+        "                    });",
+        '                    menu_button(ui, face, tl!("Line and Paragraph Spacing").to_string(), Some("para.lineSpacing"), |ui, _| {\n'
+        "                        line_spacing_menu(ui, app, rp.as_ref());\n"
+        "                    });",
+    ):
+        fixed.append("crates/ui-egui/src/ribbon/home.rs (dynamic Add/Remove Space Before/After menu labels)")
+    if fix(
+        "crates/ui-egui/src/chrome.rs",
+        "            if let Some(p) = self.session.doc.para_at(&self.session.sel.focus) {\n"
+        "                p.props.align.hash(&mut h);\n"
+        "                p.props.bidi.hash(&mut h);\n"
+        "                p.props.numbering.is_some().hash(&mut h);\n"
+        "                if let Some(n) = &p.props.numbering {\n"
+        "                    (n.num, n.level).hash(&mut h);\n"
+        "                }\n"
+        "            }",
+        "            if let Some(p) = self.session.doc.para_at(&self.session.sel.focus) {\n"
+        "                p.props.align.hash(&mut h);\n"
+        "                p.props.bidi.hash(&mut h);\n"
+        "                p.props.numbering.is_some().hash(&mut h);\n"
+        "                if let Some(n) = &p.props.numbering {\n"
+        "                    (n.num, n.level).hash(&mut h);\n"
+        "                }\n"
+        "                p.props.space_before.map(f32::to_bits).hash(&mut h);\n"
+        "                p.props.space_after.map(f32::to_bits).hash(&mut h);\n"
+        "                p.props.space_before_auto.hash(&mut h);\n"
+        "                p.props.space_after_auto.hash(&mut h);\n"
+        "                p.props.line_spacing.map(line_spacing_bits).hash(&mut h);\n"
+        "            }",
+    ):
+        fixed.append("crates/ui-egui/src/chrome.rs (hash paragraph spacing in ribbon_slot_version)")
+    if fix(
+        "crates/ui-egui/src/chrome.rs",
+        "/// Hashes a cached `format::state` JSON value without allocating.\n"
+        "fn hash_json_value(",
+        "fn line_spacing_bits(ls: wordcraft_doc::props::LineSpacing) -> (u8, u32) {\n"
+        "    match ls {\n"
+        "        wordcraft_doc::props::LineSpacing::Multiple(v) => (0, v.to_bits()),\n"
+        "        wordcraft_doc::props::LineSpacing::AtLeast(v) => (1, v.to_bits()),\n"
+        "        wordcraft_doc::props::LineSpacing::Exactly(v) => (2, v.to_bits()),\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "/// Hashes a cached `format::state` JSON value without allocating.\n"
+        "fn hash_json_value(",
+    ):
+        fixed.append("crates/ui-egui/src/chrome.rs (line_spacing_bits helper)")
 
 elif app == "lightcraft":
     # Interactive slider / curve performance on Android:
@@ -817,6 +1309,61 @@ elif app == "deckcraft":
         '        }',
     ):
         fixed.append("crates/fonts/src/fontdb.rs (Android system and user font directories)")
+    # On single-viewport Android, `ctx.show_viewport_immediate("deckcraft_presenter", ...)` embeds
+    # Presenter View as an `egui::Window` (Order::Middle) inside the root viewport. `handle_clicks`
+    # runs before `presenter_window` and only skipped the bottom bar, so tapping `◀ Previous` first
+    # advanced the audience slide (+1) and then Presenter View went back (-1), leaving the slide
+    # unchanged (and `Next ▶` skipped 2 slides). Treat any pointer over a non-Background layer as a
+    # control hit so taps inside Presenter View never bleed through to the audience slide.
+    if fix(
+        "crates/ui-egui/src/show/zoom.rs",
+        "    pub(super) fn reading_bar_hit(&self, ctx: &egui::Context) -> bool {\n"
+        "        // Clicks on the on-screen controls must not also advance.\n"
+        "        ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| {\n"
+        "            let r = ctx.content_rect();\n"
+        "            (self.reading && p.y > r.max.y - 34.0) || (!self.reading && tool_bar_rect(r).expand(8.0).contains(p))\n"
+        "        })\n"
+        "    }",
+        "    pub(super) fn reading_bar_hit(&self, ctx: &egui::Context) -> bool {\n"
+        "        // Clicks on the on-screen controls or an embedded Presenter View window must not also advance.\n"
+        "        ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| {\n"
+        "            let r = ctx.content_rect();\n"
+        "            ctx.layer_id_at(p).is_some_and(|l| l.order != egui::Order::Background)\n"
+        "                || (self.reading && p.y > r.max.y - 34.0)\n"
+        "                || (!self.reading && tool_bar_rect(r).expand(8.0).contains(p))\n"
+        "        })\n"
+        "    }",
+    ):
+        fixed.append("crates/ui-egui/src/show/zoom.rs (ignore embedded Presenter View clicks on audience slide)")
+    if fix(
+        "crates/ui-egui/src/show/ui.rs",
+        "    if secondary && !show.ended && !show.grid && show.zoom.is_none() && !show.zoom_arm {\n"
+        "        out.actions.push(show.state.prev(doc));\n"
+        "    }",
+        "    if secondary && !show.ended && !show.grid && show.zoom.is_none() && !show.zoom_arm && !show.reading_bar_hit(ctx) {\n"
+        "        out.actions.push(show.state.prev(doc));\n"
+        "    }",
+    ):
+        fixed.append("crates/ui-egui/src/show/ui.rs (ignore secondary clicks over Presenter View/controls)")
+    # Presenter View has a dark background; its A- and A+ speaker-notes font-size buttons used
+    # default light-theme buttons (dark text on dark fill). Style them to match the other buttons.
+    if fix(
+        "crates/ui-egui/src/show/presenter.rs",
+        '                    if ui.button("A-").clicked() {\n'
+        "                        show.nudge_notes(-NOTES_STEP);\n"
+        "                    }\n"
+        '                    ui.label(egui::RichText::new(format!("{}", show.notes_px as i32)).size(13.0).color(Color32::from_gray(200)));\n'
+        '                    if ui.button("A+").clicked() {',
+        '                    let note_btn = |ui: &mut Ui, s: &str| {\n'
+        "                        ui.add(egui::Button::new(egui::RichText::new(s).size(13.0).color(Color32::WHITE)).fill(Color32::from_gray(60)))\n"
+        "                    };\n"
+        '                    if note_btn(ui, "A-").clicked() {\n'
+        "                        show.nudge_notes(-NOTES_STEP);\n"
+        "                    }\n"
+        '                    ui.label(egui::RichText::new(format!("{}", show.notes_px as i32)).size(13.0).color(Color32::from_gray(200)));\n'
+        '                    if note_btn(ui, "A+").clicked() {',
+    ):
+        fixed.append("crates/ui-egui/src/show/presenter.rs (high-contrast A-/A+ notes buttons)")
 
 elif app == "effectcraft":
     # Allow touch devices to apply effects and animation presets by tapping an already-selected row (#231).
@@ -1025,6 +1572,227 @@ elif app == "effectcraft":
         '    }\n',
     ):
         fixed.append("crates/engine/src/render_queue.rs (default export dir to Movies on Android)")
+
+    # 9. Roto Brush / Face Tracking model downloads (#30): upstream runs the system `curl`, which
+    # stock Android does not ship ("downloading needs curl"). Download in-process with ureq there:
+    # the same ureq build (rustls + ring, platform verifier) craft-update already links into the
+    # Android app, so no new crate is built, and lib/vendoring.sh's rustls-platform-verifier copy
+    # checks certificates against Mozilla's roots. Same behaviour as `curl -fsSL --retry 2
+    # --connect-timeout 20 -o <tmp>`, plus read time-outs so a stalled server cannot hold the
+    # model worker forever; the unchanged code after it then verifies size and SHA-256 and writes
+    # the model atomically. Desktop keeps curl.
+    models_rs = "crates/engine/src/analysis/models.rs"
+    curl_download = (
+        '        let out = std::process::Command::new("curl")\n'
+        '            .args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o"])\n'
+        '            .arg(&tmp)\n'
+        '            .arg(m.url)\n'
+        '            .output()\n'
+        '            .map_err(|e| format!("downloading needs curl ({e}); or download {} in a browser and use Install from File", m.url))?;\n'
+        '        if !out.status.success() {\n'
+        '            let _ = std::fs::remove_file(&tmp);\n'
+        '            return Err(format!("download failed: {}", String::from_utf8_lossy(&out.stderr).trim()));\n'
+        '        }\n'
+    )
+    android_download_marker = "// ArtCraft Android: no `curl` on Android"
+    android_download = (
+        f'        {android_download_marker}; download with ureq (rustls) instead.\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        {\n'
+        '            /// One attempt; `Err((retry, why))`. As with `curl --retry 2`, two more tries follow\n'
+        '            /// time-outs, network errors and HTTP 408/429/5xx; other HTTP errors and errors\n'
+        '            /// writing the file fail at once.\n'
+        '            fn fetch(agent: &ureq::Agent, url: &str, to: &Path, max: u64) -> std::result::Result<(), (bool, String)> {\n'
+        '                use std::io::{Read, Write};\n'
+        '                let mut resp = agent.get(url).call().map_err(|e| {\n'
+        '                    let retry = matches!(e, ureq::Error::Timeout(_) | ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::StatusCode(408 | 429 | 500 | 502 | 503 | 504));\n'
+        '                    (retry, e.to_string())\n'
+        '                })?;\n'
+        '                let cannot_write = |e: std::io::Error| (false, format!("cannot write {}: {e}", to.display()));\n'
+        '                let mut file = std::fs::File::create(to).map_err(cannot_write)?;\n'
+        '                let mut body = resp.body_mut().as_reader().take(max);\n'
+        '                let mut buf = vec![0; 1 << 16];\n'
+        '                loop {\n'
+        '                    match body.read(&mut buf) {\n'
+        '                        Ok(0) => return Ok(()),\n'
+        '                        Ok(n) => file.write_all(&buf[..n]).map_err(cannot_write)?,\n'
+        '                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}\n'
+        '                        Err(e) => return Err((true, e.to_string())),\n'
+        '                    }\n'
+        '                }\n'
+        '            }\n'
+        '            let agent = ureq::Agent::config_builder()\n'
+        '                .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())\n'
+        '                .timeout_connect(Some(Duration::from_secs(20)))\n'
+        '                // A server that stops sending fails the try (and is retried) instead of blocking forever.\n'
+        '                .timeout_recv_response(Some(Duration::from_secs(60)))\n'
+        '                .timeout_per_read(Some(Duration::from_secs(30)))\n'
+        '                .build()\n'
+        '                .new_agent();\n'
+        '            // Read at most one byte past the published size: a longer file then fails the size check.\n'
+        '            let mut tries = 0;\n'
+        '            while let Err((retry, why)) = fetch(&agent, m.url, &tmp, m.size + 1) {\n'
+        '                tries += 1;\n'
+        '                if !retry || tries > 2 {\n'
+        '                    let _ = std::fs::remove_file(&tmp);\n'
+        '                    return Err(format!("download failed: {why}; or download {} in a browser and use Install from File", m.url));\n'
+        '                }\n'
+        '                std::thread::sleep(Duration::from_secs(1 << tries));\n'
+        '            }\n'
+        '        }\n'
+        '        #[cfg(not(target_os = "android"))]\n'
+        '        {\n'
+        + "".join("    " + line for line in curl_download.splitlines(True))
+        + '        }\n'
+    )
+    if fix(models_rs, curl_download, android_download):
+        fixed.append(f"{models_rs} (download models without curl on Android)")
+    elif 'Command::new("curl")' in read(models_rs) and android_download_marker not in read(models_rs):
+        print(f"  Note: {title}'s model download changed upstream; skipped the Android no-curl download patch in {models_rs}")
+    # 10. Plug-in Library downloads: library.rs runs the same system `curl` (https-only,
+    # GitHub-host allowlist checked against the final URL, size-capped). On Android, fetch
+    # with ureq instead (`https_only` enforces the proto restriction, the read is capped at
+    # max + 1 so oversized downloads still fail the size check, and the final URL goes
+    # through the same `source()` allowlist check as curl's %{url_effective}). Desktop keeps curl.
+    library_rs = "crates/engine/src/system/library.rs"
+    library_curl = (
+        '            let out = std::process::Command::new("curl")\n'
+        '                .args([\n'
+        '                    "-q",\n'
+        '                    "--globoff",\n'
+        '                    "-fsSL",\n'
+        '                    "--proto",\n'
+        '                    "=https",\n'
+        '                    "--proto-redir",\n'
+        '                    "=https",\n'
+        '                    "--max-redirs",\n'
+        '                    "5",\n'
+        '                    "-w",\n'
+        '                    "%{url_effective}",\n'
+        '                    "--retry",\n'
+        '                    "2",\n'
+        '                    "--connect-timeout",\n'
+        '                    "20",\n'
+        '                    "--max-time",\n'
+        '                    "900",\n'
+        '                ])\n'
+        '                .args(["--max-filesize", &max.to_string(), "-o"])\n'
+        '                .arg(&tmp)\n'
+        '                .arg(url)\n'
+        '                .output()\n'
+        '                .map_err(|e| format!("downloading needs curl ({e})"))?;\n'
+        "            // The size is checked before reading: `--max-filesize` can't stop a stream of unknown length.\n"
+        '            let too_big = std::fs::metadata(&tmp).is_ok_and(|m| m.len() > max);\n'
+        '            let bytes = if too_big {\n'
+        '                Err(format!("the download is larger than {} MB", max >> 20))\n'
+        '            } else if out.status.success() {\n'
+        '                // Redirects are followed, so check where the download ended up.\n'
+        '                let end = String::from_utf8_lossy(&out.stdout).trim().to_string();\n'
+        '                match source(&end, None) {\n'
+        '                    Ok(Source::Https(_)) => std::fs::read(&tmp).map_err(|e| format!("cannot read the download: {e}")),\n'
+        '                    _ => Err(format!("`{url}` redirected to `{end}`, which isn\'t on GitHub")),\n'
+        '                }\n'
+        '            } else {\n'
+        '                Err(format!("download failed: {}", String::from_utf8_lossy(&out.stderr).trim()))\n'
+        '            };\n'
+    )
+    library_android = (
+        f'        {android_download_marker}; download plug-ins with ureq (rustls) instead.\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        let bytes = {\n'
+        '            /// One attempt; `Err((retry, why))` and, on success, the final URL after redirects.\n'
+        '            fn fetch(agent: &ureq::Agent, url: &str, to: &Path, max: u64) -> std::result::Result<String, (bool, String)> {\n'
+        '                use std::io::{Read, Write};\n'
+        '                use ureq::ResponseExt as _;\n'
+        '                let mut resp = agent.get(url).call().map_err(|e| {\n'
+        '                    let retry = matches!(e, ureq::Error::Timeout(_) | ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::StatusCode(408 | 429 | 500 | 502 | 503 | 504));\n'
+        '                    (retry, e.to_string())\n'
+        '                })?;\n'
+        '                let end = resp.get_uri().to_string();\n'
+        '                let cannot_write = |e: std::io::Error| (false, format!("cannot write {}: {e}", to.display()));\n'
+        '                let mut file = std::fs::File::create(to).map_err(cannot_write)?;\n'
+        '                let mut body = resp.body_mut().as_reader().take(max);\n'
+        '                let mut buf = vec![0; 1 << 16];\n'
+        '                loop {\n'
+        '                    match body.read(&mut buf) {\n'
+        '                        Ok(0) => return Ok(end),\n'
+        '                        Ok(n) => file.write_all(&buf[..n]).map_err(cannot_write)?,\n'
+        '                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}\n'
+        '                        Err(e) => return Err((true, e.to_string())),\n'
+        '                    }\n'
+        '                }\n'
+        '            }\n'
+        '            let agent = ureq::Agent::config_builder()\n'
+        '                .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())\n'
+        '                .https_only(true)\n'
+        '                .max_redirects(5)\n'
+        '                .timeout_connect(Some(std::time::Duration::from_secs(20)))\n'
+        '                .timeout_recv_response(Some(std::time::Duration::from_secs(60)))\n'
+        '                .timeout_per_read(Some(std::time::Duration::from_secs(30)))\n'
+        '                .timeout_global(Some(std::time::Duration::from_secs(900)))\n'
+        '                .build()\n'
+        '                .new_agent();\n'
+        '            let mut tries = 0;\n'
+        '            loop {\n'
+        '                match fetch(&agent, url, &tmp, max + 1) {\n'
+        '                    Ok(end) => break if std::fs::metadata(&tmp).is_ok_and(|m| m.len() > max) {\n'
+        '                        Err(format!("the download is larger than {} MB", max >> 20))\n'
+        '                    } else {\n'
+        '                        match source(&end, None) {\n'
+        '                            Ok(Source::Https(_)) => std::fs::read(&tmp).map_err(|e| format!("cannot read the download: {e}")),\n'
+        '                            _ => Err(format!("`{url}` redirected to `{end}`, which isn\'t on GitHub")),\n'
+        '                        }\n'
+        '                    },\n'
+        '                    Err((retry, why)) => {\n'
+        '                        tries += 1;\n'
+        '                        if !retry || tries > 2 {\n'
+        '                            break Err(format!("download failed: {why}"));\n'
+        '                        }\n'
+        '                        std::thread::sleep(std::time::Duration::from_secs(1 << tries));\n'
+        '                    }\n'
+        '                }\n'
+        '            }\n'
+        '        };\n'
+        '        #[cfg(not(target_os = "android"))]\n'
+        '        let bytes = {\n'
+        + "".join("    " + line for line in library_curl.splitlines(True))
+        + '        };\n'
+    )
+    if fix(library_rs, library_curl, library_android):
+        fixed.append(f"{library_rs} (download plug-ins without curl on Android)")
+    elif 'Command::new("curl")' in read(library_rs) and android_download_marker not in read(library_rs):
+        print(f"  Note: {title}'s plug-in library download changed upstream; skipped the Android no-curl download patch in {library_rs}")
+
+    # ureq for that code, as its own `[target.'cfg(target_os = "android")'.dependencies.ureq]` table:
+    # valid whether or not the crate already has an Android dependency table. Skipped when an
+    # Android (or every-target) ureq is already declared, and when the result would not parse.
+    engine_toml = "crates/engine/Cargo.toml"
+    engine_text = read(engine_toml)
+    if (android_download_marker in read(models_rs) or android_download_marker in read(library_rs)) and engine_text:
+        import tomllib
+
+        def android_ureq(manifest: dict) -> bool:
+            tables = [manifest] + [
+                spec for cfg, spec in manifest.get("target", {}).items()
+                if "android" in cfg and not re.search(r'not\(\s*target_os\s*=\s*"android"', cfg)
+            ]
+            return any("ureq" in table.get("dependencies", {}) for table in tables)
+
+        ureq_table = (
+            "\n# ArtCraft Android: model downloads without curl (craft-update's ureq build).\n"
+            "[target.'cfg(target_os = \"android\")'.dependencies.ureq]\n"
+            'version = "3.5"\n'
+            "default-features = false\n"
+            'features = ["rustls-no-provider", "_ring", "gzip", "platform-verifier"]\n'
+        )
+        try:
+            if not android_ureq(tomllib.loads(engine_text)):
+                patched = engine_text.rstrip("\n") + "\n" + ureq_table
+                if android_ureq(tomllib.loads(patched)):
+                    (src / engine_toml).write_text(patched)
+                    fixed.append(f"{engine_toml} (ureq for Android model downloads)")
+        except tomllib.TOMLDecodeError as err:
+            print(f"  Note: could not add ureq to {title}'s {engine_toml} ({err}); the Android model download will not build")
 
 elif app == "filmcraft":
     # 0. Allow unsafe code in workspace for hardware surface interop.
@@ -2208,8 +2976,6 @@ elif app == "filmcraft":
 
     if fix(
         "crates/export/src/pipeline.rs",
-        '    /// Output frame `f` as straight sRGB RGBA8 at the output size, or for HDR exports the encoded\n'
-        '    /// R\'G\'B\' floats (3 per pixel).\n'
         '    pub fn frame(&self, f: i64, sources: &dyn SourceProvider) -> (Vec<u8>, Vec<f32>) {\n',
         '    pub fn bind_surface(&self, window_ptr: *mut std::ffi::c_void) -> bool {\n'
         '        if !self.can_surface_render() {\n'
@@ -2456,9 +3222,36 @@ elif app == "filmcraft":
         'impl Exporter {\n',
     ):
         fixed.append("crates/export/src/job.rs (Exporter Drop cleanup)")
+
+    # Smooth playback (#182): on Android cpal 0.16's AAudio backend reports
+    # AudioTrack.getMinBufferSize (a byte count) as the minimum frame count, so the 512-frame
+    # buffer FilmCraft asks for is rejected and the stream runs on the large default buffer: the
+    # audio clock then advances in ~85-110 ms steps on some devices (Snapdragon 8 Elite). The
+    # Program monitor picked its frame from that raw clock and showed ~12 pictures a second,
+    # skipping 2-3 frames each time (yellow drop dot), while the UI and the Timeline playhead
+    # (already smoothed) ran at 60 fps. Show the frame on the same smoothed clock: wall time since
+    # the last drawn position, eased 10% per UI frame toward the audio clock, never stepping back,
+    # jumping at once past 0.25 s (seeks, loops). A no-op where the audio clock is already smooth.
+    if fix(
+        "crates/ui-egui/src/app/playback.rs",
+        '            self.session.set_playhead(t);\n'
+        '            self.playback.smooth_playhead = Some((self.smooth_playhead(t, now), now));\n',
+        '            let shown = self.smooth_playhead(t, now);\n'
+        '            self.session.set_playhead(shown);\n'
+        '            self.playback.smooth_playhead = Some((shown, now));\n',
+    ):
+        fixed.append("crates/ui-egui/src/app/playback.rs (Program frame follows the smoothed playback clock)")
 elif app == "vectorcraft":
     if fix("crates/render/src/images.rs", '#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]'):
         fixed.append("crates/render/src/images.rs (Android meminfo)")
+    # nusb 0.2.9 keeps its Android usbfs backend private: `nusb::list_devices()` is compiled only
+    # for Linux, macOS, Windows and wasm, so vectorcraft-cut's Android cfg failed to build. Treat
+    # Android like the systems without a USB backend (serial, network and file ports still work)
+    # until nusb exports device listing there.
+    if fix_all("crates/cut/src/device.rs", 'target_os = "android", ', ""):
+        fixed.append("crates/cut/src/device.rs (USB cutter discovery needs nusb list_devices, absent on Android)")
+    if fix_all("crates/cut/Cargo.toml", 'target_os = "android", ', ""):
+        fixed.append("crates/cut/Cargo.toml (no nusb on Android)")
     # The Android MCP bridge names the control request type; the UI crate only imports it
     # privately, so re-export it for the shell.
     if fix(
@@ -2823,6 +3616,59 @@ elif app == "transit":
         fixed.append("crates/vst3-host/src/ffi/note_out.rs (cast c_char c.value to i8 on ARM64)")
 
 elif app == "anicraft":
+    # Memory caps for Android: the desktop-sized render cache (768MB) + history budget
+    # (512MB) + tile textures pushed the process over the device limit within seconds of
+    # launch (the render workers churn tile re-renders at startup on this SoC while the
+    # accounted budgets keep admitting more). Cap them like the web build's budgets.
+    if fix(
+        "src/platform.rs",
+        "pub fn stage_cache_bytes(os: Os) -> usize {\n    match os {",
+        "pub fn stage_cache_bytes(os: Os) -> usize {\n    // Android port: cap the render cache like the web build (see patch note).\n    if cfg!(target_os = \"android\") { return 256 * 1024 * 1024; }\n    match os {",
+    ):
+        fixed.append("src/platform.rs (Android render-cache cap)")
+    if fix(
+        "crates/engine/src/history.rs",
+        "pub const DEFAULT_BUDGET_BYTES: usize = 512 * 1024 * 1024;",
+        "pub const DEFAULT_BUDGET_BYTES: usize = 128 * 1024 * 1024;",
+    ):
+        fixed.append("crates/engine/src/history.rs (Android history budget cap)")
+    if fix(
+        "src/stage.rs",
+        "const LOOKAHEAD: u32 = 12;",
+        "const LOOKAHEAD: u32 = 0;",
+    ):
+        fixed.append("src/stage.rs (disable playback lookahead prefetch on Android)")
+    if fix(
+        "src/stage.rs",
+        "const MAX_TILE_TEXTURES: usize = 192;",
+        "const MAX_TILE_TEXTURES: usize = 96;",
+    ):
+        fixed.append("src/stage.rs (Android tile texture cap)")
+    # Startup heap growth on Android (traced with temporary logging, since removed):
+    # at launch the effective zoom (stage zoom x pixels_per_point) can make tiles_for
+    # ask for thousands of visible tiles. Every uploaded tile then stays in the stage's
+    # texture list because its key is in the current keep set, so the LRU eviction never
+    # finds a victim and textures accumulate without bound (OOM before the first frame).
+    # Bound the work and the list: visible jobs centre-first (tiles_for sorts by distance
+    # to the view centre), a short prefetch ring, and a hard cap on the texture list.
+    if fix(
+        "src/stage.rs",
+        "        let mut jobs: Vec<(TileSpec, FrameJob)> = visible.into_iter().map(|t| { let j = tile_job(&t); (t, j) }).collect();",
+        "        let mut jobs: Vec<(TileSpec, FrameJob)> = visible.into_iter().map(|t| { let j = tile_job(&t); (t, j) }).collect();\n        jobs.truncate(192); // Android: centre-first visible tiles only (see patch note)",
+    ):
+        fixed.append("src/stage.rs (Android visible tile job cap)")
+    if fix(
+        "src/stage.rs",
+        "            svc.prefetch(ahead);",
+        "            ahead.truncate(64);\n            svc.prefetch(ahead);",
+    ):
+        fixed.append("src/stage.rs (Android prefetch cap)")
+    if fix(
+        "src/stage.rs",
+        "        // Evict least recently used tiles that are not on screen.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().filter(|(_, t)| !keep.contains(&t.key)).min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }",
+        "        // Evict least recently used tiles that are not on screen.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().filter(|(_, t)| !keep.contains(&t.key)).min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }\n        // Hard cap (Android): if every kept tile is on screen the list must still not grow\n        // without bound; evict least recently used overall.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }",
+    ):
+        fixed.append("src/stage.rs (Android tile list hard cap)")
     if fix(
         "src/test_movie.rs",
         "egui::output::IMEOutput { purpose, rect: r, cursor_rect: egui::Rect::from_min_size(r.left_bottom(), egui::vec2(1.0, 1.0)), should_interrupt_composition: false }",

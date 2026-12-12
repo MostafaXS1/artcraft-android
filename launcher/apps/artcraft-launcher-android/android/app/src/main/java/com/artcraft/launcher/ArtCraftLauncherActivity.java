@@ -97,7 +97,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
     /** Soft-keyboard text, deletions and enters waiting for the Rust UI to drain. */
     private final ConcurrentLinkedQueue<String> imeQueue = new ConcurrentLinkedQueue<>();
     /** The last keyboard state asked for by Rust (`bridge/keyboard`), so it acts on changes only. */
-    private String keyboardState = "";
+    private String imeState = "";
     /** The last system theme (light/dark) to sync with Rust (`bridge/theme`). */
     private String themeState = "";
     /** The invisible field the soft keyboard types into. */
@@ -163,7 +163,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
         hideSystemBars();
         // Re-read the keyboard state after coming back: Rust keeps asking while a text field has
         // focus, and the IME should reappear with the Activity.
-        keyboardState = "?";
+        imeState = "?";
         // Also re-check theme in case it changed while we were in background.
         themeState = "?";
         handler.removeCallbacks(poll);
@@ -606,10 +606,10 @@ public class ArtCraftLauncherActivity extends GameActivity {
         } catch (IOException e) {
             return;
         }
-        if (want.equals(keyboardState)) {
+        if (want.equals(imeState)) {
             return;
         }
-        keyboardState = want;
+        imeState = want;
         if (inputView == null) {
             return;
         }

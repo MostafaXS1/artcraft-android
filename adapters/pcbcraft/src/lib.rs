@@ -73,6 +73,7 @@ fn install_persist_env(app: &AndroidApp) -> Option<PathBuf> {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        std::env::set_var("XDG_DATA_HOME", &base);
     }
     log::info!("settings directory: {}", config.display());
     log::info!("autosave directory: {}", autosave.display());
@@ -308,7 +309,7 @@ impl eframe::App for PcbCraftAndroidApp {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         mobile_text_bar::process_raw_input(ctx, raw);
-        touch_gestures::process_raw_input(ctx, raw);
+        touch_gestures::process_taps_only(ctx, raw); // native pinch/pan via winit PanGesture; builder layer only adds tap undo/redo
         ensure_screen_rect(&self.app, ctx, raw);
         apply_android_modifiers(&mut self.modifiers, raw);
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
@@ -431,6 +432,7 @@ fn android_main(android_app: AndroidApp) {
                 "PCBCraft".to_string(),
                 "0.1.0".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                app_bridge.android_app().external_data_path().map(|p| std::path::PathBuf::from(p.to_string_lossy().replace("/Android/data/", "/Android/media/"))),
             );
             Ok(Box::new(PcbCraftAndroidApp {
                 inner,

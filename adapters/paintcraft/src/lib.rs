@@ -80,6 +80,7 @@ fn install_persist_env(app: &AndroidApp) {
         std::env::set_var("PAINTCRAFT_CONFIG_DIR", &config);
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        std::env::set_var("XDG_DATA_HOME", &base);
     }
 }
 
@@ -471,6 +472,7 @@ fn android_main(android_app: AndroidApp) {
                 "PaintCraft".to_string(),
                 "0.1.1".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                resolve_media_dir(app_bridge.android_app()),
             );
             Ok(Box::new(PaintCraftAndroidApp {
                 inner: app,

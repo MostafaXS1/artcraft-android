@@ -143,8 +143,10 @@ def fetch_gh_latest_release(origin: str, timeout: float = 8.0) -> Optional[str]:
     url = f"https://github.com/{org}/{repo}/releases/latest"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "ArtCraft-Release-Check/1.0"})
-        # Open and extract final redirected URL
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        if urllib.parse.urlparse(url).scheme != "https":
+            return None
+        # Open and extract final redirected URL (url is built from a fixed https://github.com prefix above)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             final_url = resp.geturl()
             match = re.search(r"/releases/tag/([^/?#]+)", final_url)
             if match:
@@ -152,8 +154,10 @@ def fetch_gh_latest_release(origin: str, timeout: float = 8.0) -> Optional[str]:
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None
-    except Exception:
-        pass
+        print(f"  -> best-effort step skipped: {e}")
+        return None
+    except Exception as error:
+        print(f"  -> best-effort step skipped: {error}")
     return None
 
 
@@ -403,8 +407,8 @@ def main() -> int:
                 overrides_cnt = sum(1 for r in sorted_results if r.status == "MAIN_OVERRIDE")
                 desyncs_cnt = sum(1 for r in sorted_results if r.status == "DESYNC")
                 f.write(f"\n*Checked {len(sorted_results)} apps: {synced_cnt} in sync, {overrides_cnt} main-overrides, {desyncs_cnt} desynced.*\n\n")
-        except Exception:
-            pass
+        except Exception as error:
+            print(f"  -> best-effort step skipped: {error}")
 
     if desyncs > 0:
         return 1

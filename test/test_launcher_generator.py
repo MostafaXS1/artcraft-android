@@ -85,11 +85,128 @@ class TestLauncherGenerator(unittest.TestCase):
             self.assertIn("if inner.autosaves() && inner.session.dirty", lib_rs)
             self.assertNotIn("if inner.session.dirty && inner.session.path.is_some()", lib_rs)
             self.assertIn("self.saf_state.mirror.track(0, path);", lib_rs)
-            self.assertIn('self.inner.run("file.open", serde_json::json!({"path": path}))', lib_rs)
+            self.assertIn('self.inner.open_from_platform(path, None)', lib_rs)
             self.assertNotIn("saf::picker_name(path)", lib_rs)
 
             system_fonts_rs = (android_app_dir / "src" / "system_fonts.rs").read_text()
             self.assertIn('std::env::set_var("CRAFT_FONT_STORE", &font_store);', system_fonts_rs)
+            # File dialogs go through the Android file service, not the default one that cancels (#237).
+            if "pub fn with_host" in (tmp_src / "crates" / "ui-egui" / "src" / "app.rs").read_text():
+                self.assertIn("impl craft::host::Files for AndroidFiles {", lib_rs)
+                self.assertIn(".with_host(saf_host(saf_bridge.clone_ref(), std::sync::Arc::clone(&saf_state)", lib_rs)
+            else:
+                self.assertNotIn("AndroidFiles", lib_rs)
+            # The interface theme and language reach the runtime, and the settings live in
+            # WordCraft's own store (#247), where the source has the entry points for it.
+            ui_text = "\n".join(
+                p.read_text(errors="replace") for p in (tmp_src / "crates" / "ui-egui" / "src").rglob("*.rs")
+            )
+            entry_points = (
+                "pub fn with_settings", "pub fn frame_input", "pub fn legacy_ui_json_slots", "pub fn lang_from_tag",
+                '"WORDCRAFT_LANGUAGE"',
+            )
+            if "pub fn with_host" in ui_text and all(entry in ui_text for entry in entry_points):
+                self.assertIn("craft::ui::shell::embed::before_input(ctx, |out| {", lib_rs)
+                self.assertIn("let input = self.inner.frame_input(out);", lib_rs)
+                self.assertIn(".with_settings(word_settings);", lib_rs)
+                self.assertIn("wordcraft_system_language(&android_app);", lib_rs)
+                self.assertIn("&wordcraft_ui_egui::ui_fonts(wordcraft_lang()),", lib_rs)
+                self.assertIn("store.flush()", lib_rs)
+                self.assertNotIn('persist_write(dir, "ui.json"', lib_rs)
+                self.assertNotIn("let _ = (ctx, raw);", lib_rs)
+                cargo_toml = (android_app_dir / "Cargo.toml").read_text()
+                self.assertIn('features = ["ui", "window", "platform", "settings"]', cargo_toml)
+            else:
+                self.assertNotIn("embed::before_input", lib_rs)
+                self.assertNotIn("with_settings", lib_rs)
+
+    @staticmethod
+    def _generate_stub_wordcraft(tmp_dir, ui_lib):
+        """Generate the WordCraft launcher for a stub tree whose UI crate is `ui_lib`; returns its lib.rs.
+
+        Only the generator's source checks read the tree, so a workspace with the two crates is
+        enough. Icons need Pillow, so `app_icons` is replaced by a stand-in for the run.
+        """
+        src = Path(tmp_dir) / "wordcraft"
+        (src / "crates" / "engine" / "src").mkdir(parents=True)
+        (src / "crates" / "ui-egui" / "src").mkdir(parents=True)
+        (src / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*", "apps/*"]\nresolver = "2"\n')
+        for crate, name in (("engine", "wordcraft-engine"), ("ui-egui", "wordcraft-ui-egui")):
+            (src / "crates" / crate / "Cargo.toml").write_text(
+                f'[package]\nname = "{name}"\nversion = "0.20.2"\nedition = "2024"\n'
+            )
+        (src / "crates" / "engine" / "src" / "lib.rs").write_text("")
+        (src / "crates" / "ui-egui" / "src" / "lib.rs").write_text(ui_lib)
+        runner = (
+            "import runpy, sys, types\n"
+            "from pathlib import Path\n"
+            "icons = types.ModuleType('app_icons')\n"
+            "icons.generate = lambda src, app, res, explicit=None: Path(src) / 'icon.png'\n"
+            "sys.modules['app_icons'] = icons\n"
+            "sys.argv = sys.argv[1:]\n"
+            "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+        )
+        args = [str(ROOT), str(src), "wordcraft", "WordCraft", "34", "WordCraft", "com.artcraft.wordcraft", "", "false"]
+        result = subprocess.run(
+            [sys.executable, "-c", runner, str(GENERATOR_SCRIPT), *args], capture_output=True, text=True
+        )
+        if result.returncode != 0:
+            raise AssertionError(f"launcher_generator.py failed: stdout:\n{result.stdout}\nstderr:\n{result.stderr}")
+        android_dir = src / "apps" / "wordcraft-android"
+        return (android_dir / "src" / "lib.rs").read_text(), (android_dir / "Cargo.toml").read_text()
+
+    def test_wordcraft_stub_tree_with_settings_entry_points(self):
+        """A tree with WordCraft 0.20's settings entry points gets the #247 launcher; one without keeps the old one."""
+        ui_lib = (
+            "pub struct WordApp;\n"
+            "impl WordApp {\n"
+            "    pub fn with_host(self) -> Self { self }\n"
+            "    pub fn with_settings(self) -> Self { self }\n"
+            "    pub fn frame_input(&mut self) {}\n"
+            "}\n"
+            "pub fn legacy_ui_json_slots() {}\n"
+            "pub fn lang_from_tag() {}\n"
+            "pub struct FileDialogRequest;\n"
+            'const LANGUAGE: &str = "WORDCRAFT_LANGUAGE";\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lib_rs, cargo_toml = self._generate_stub_wordcraft(tmp_dir, ui_lib)
+        # Every frame starts with WordCraft's input.
+        self.assertIn("self.before_input(ctx, raw);", lib_rs)
+        self.assertIn("craft::ui::shell::embed::before_input(ctx, |out| {", lib_rs)
+        self.assertNotIn("let _ = (ctx, raw);", lib_rs)
+        # The settings store goes to the app and its host.
+        self.assertIn(".with_settings(word_settings);", lib_rs)
+        self.assertIn("&word_settings))", lib_rs)
+        self.assertIn('features = ["ui", "window", "platform", "settings"]', cargo_toml)
+        # The launcher saves through the store, never ui.json.
+        save = lib_rs.split("fn persist_save(inner: &mut WordApp", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("let _ = save_wordcraft_settings(inner.prefs());", save)
+        self.assertNotIn("ui.json", save)
+        # A size from before #247 goes back to Auto, and the marker follows a successful save only.
+        load = lib_rs.split("fn persist_load(inner: &mut WordApp", 1)[1].split("\n}\n", 1)[0]
+        reset = load.index("inner.ui.interface_size = wordcraft_ui_egui::theme::InterfaceSize::AUTO;")
+        saved = load.index("saved = save_wordcraft_settings(inner.prefs());")
+        marker = load.index('persist_write(dir, "wordcraft_interface_size", b"auto");')
+        self.assertLess(reset, saved)
+        self.assertLess(saved, marker)
+        self.assertIn("if saved {", load)
+        self.assertIn("!WORDCRAFT_SETTINGS_FROM_FILE.load(", load)
+        self.assertIn("WORDCRAFT_SETTINGS_FROM_FILE.store(report.source == Source::File,", lib_rs)
+        # No UI-scale bootstrap, and so no density probe left unused.
+        self.assertNotIn("device_scale_first_time(dir)", lib_rs)
+        self.assertNotIn("fn device_is_high_density", lib_rs)
+
+        # Without the entry points, the launcher is the one from before #247.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lib_rs, cargo_toml = self._generate_stub_wordcraft(tmp_dir, "pub struct WordApp;\n")
+        self.assertIn("let _ = (ctx, raw);", lib_rs)
+        self.assertNotIn("embed::before_input", lib_rs)
+        self.assertNotIn("with_settings", lib_rs)
+        self.assertIn('persist_write(dir, "ui.json"', lib_rs)
+        self.assertIn("device_scale_first_time(dir)", lib_rs)
+        self.assertIn("fn device_is_high_density", lib_rs)
+        self.assertNotIn('"settings"]', cargo_toml)
 
     def test_launcher_generation_on_figcraft(self):
         figcraft_src = ROOT / "source" / "figcraft"

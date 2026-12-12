@@ -214,11 +214,30 @@ fn android_main(android_app: AndroidApp) {
             if device_is_high_density(app_bridge.android_app()) == Some(true) {
                 cc.egui_ctx.set_zoom_factor(0.75);
             }
+            // First Android launch: follow the system theme instead of the desktop Light
+            // default, once (marker beside the config), so a user's own later choice in
+            // Settings is kept.
+            if let Some(config_dir) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
+                let marker = config_dir.join("ferrite_system_theme");
+                if !marker.exists() {
+                    let mut settings = ferrite::config::load_config();
+                    settings.theme = ferrite::config::Theme::System;
+                    if ferrite::config::save_config_silent(&settings) {
+                        let _ = std::fs::write(&marker, b"system");
+                    }
+                }
+            }
+            // The desktop loads the saved config before creating the app so the saved
+            // interface language is the locale the UI starts in; FerriteApp::new loads
+            // the same settings again for its own state.
+            let settings = ferrite::config::load_config();
+            rust_i18n::set_locale(settings.language.locale_code());
             let inner = FerriteApp::new(cc, false);
             let _mcp = mcp_http::start_mcp_service(
                 "Ferrite".to_string(),
                 "0.3.1".to_string(),
                 std::sync::Arc::new(|| ALIVE.load(Ordering::Relaxed)),
+                app_bridge.android_app().external_data_path().map(|p| std::path::PathBuf::from(p.to_string_lossy().replace("/Android/data/", "/Android/media/"))),
             );
             Ok(Box::new(FerriteAndroidApp {
                 inner,

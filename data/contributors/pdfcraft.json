@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/pdfcraft",
   "branch": "main",
-  "head": "5a110ea678d657344766eb77a088afb69966627b",
-  "head_date": "2026-12-09T17:33:39Z",
-  "commits": 8465,
+  "head": "deb20c391c1068e6482885b698a6f564d80c5472",
+  "head_date": "2026-12-10T08:02:58Z",
+  "commits": 8469,
   "unattributed_commits": 26,
   "contributors": [
     {
@@ -128,27 +128,27 @@
       "login": "alehel",
       "people_entry": false,
       "github_name": null,
-      "prs": 26,
-      "commits": 207,
-      "lines_added": 27861,
-      "lines_deleted": 10610,
+      "prs": 27,
+      "commits": 210,
+      "lines_added": 27957,
+      "lines_deleted": 10631,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-15T06:34:52Z",
-      "last_commit": "2026-12-04T14:07:54Z"
+      "last_commit": "2026-12-09T20:52:22Z"
     },
     {
       "login": "KenM76",
       "people_entry": false,
       "github_name": null,
-      "prs": 60,
-      "commits": 186,
-      "lines_added": 34301,
-      "lines_deleted": 3531,
+      "prs": 61,
+      "commits": 187,
+      "lines_added": 34313,
+      "lines_deleted": 3543,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-29T04:50:10Z",
-      "last_commit": "2026-12-08T10:13:59Z"
+      "last_commit": "2026-12-10T08:02:58Z"
     },
     {
       "login": "jonathanwxh-cell",
@@ -2374,6 +2374,19 @@
       "last_commit": "2026-10-15T07:52:33Z"
     },
     {
+      "login": "zdblazer",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 0,
+      "commits": 3,
+      "lines_added": 222,
+      "lines_deleted": 42,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-17T17:42:08Z",
+      "last_commit": "2026-12-10T08:02:58Z"
+    },
+    {
       "login": "alexanderalber",
       "people_entry": true,
       "github_name": null,
@@ -3087,19 +3100,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-11T20:34:25Z",
       "last_commit": "2026-10-11T22:29:48Z"
-    },
-    {
-      "login": "zdblazer",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 0,
-      "commits": 2,
-      "lines_added": 210,
-      "lines_deleted": 30,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-17T17:42:08Z",
-      "last_commit": "2026-10-26T04:00:34Z"
     },
     {
       "login": "80aa08",
@@ -5305,9 +5305,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 2422,
-      "lines_added": 633690,
-      "lines_deleted": 166285
+      "commits": 2425,
+      "lines_added": 633798,
+      "lines_deleted": 166318
     },
     {
       "id": "anthropic/claude-sonnet/5.5",

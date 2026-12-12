@@ -583,10 +583,15 @@ mod saf {
         /// directory 60 times a second; a sibling written by the app is still found within a frame
         /// or two.
         scanned: Option<Instant>,
+        /// When existing tracked paths were last `stat()`ed for changes. Throttling keeps active
+        /// typing frames off the Android FUSE filesystem when no write is settling.
+        checked: Option<Instant>,
     }
 
     /// How often the staged directory is listed for new files sharing the tracked stem.
-    const SCAN_INTERVAL: Duration = Duration::from_millis(200);
+    const SCAN_INTERVAL: Duration = Duration::from_millis(500);
+    /// How often tracked files are `stat()`ed while idle (no pending save settling).
+    const STAMP_CHECK_INTERVAL: Duration = Duration::from_millis(500);
     /// Quiet window before committing so mid-stream / chunked writes don't produce corrupt saves.
     const SETTLE_DELAY: Duration = Duration::from_millis(200);
     /// Backoff before retrying a transient SAF commit error.
@@ -629,9 +634,19 @@ mod saf {
 
         fn sync_inner(&self, bridge: &Bridge, immediate: bool) -> bool {
             let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+            if entries.is_empty() {
+                return false;
+            }
             let now = Instant::now();
             let mut waiting = false;
             for tracked in entries.values_mut() {
+                if !immediate
+                    && tracked.pending.is_empty()
+                    && tracked.checked.is_some_and(|at| at.elapsed() < STAMP_CHECK_INTERVAL)
+                {
+                    continue;
+                }
+                tracked.checked = Some(now);
                 if immediate || tracked.scanned.is_none_or(|at| at.elapsed() >= SCAN_INTERVAL) {
                     for candidate in family(&tracked.path) {
                         tracked.stamps.entry(candidate.clone()).or_insert(UNSEEN_STAMP);

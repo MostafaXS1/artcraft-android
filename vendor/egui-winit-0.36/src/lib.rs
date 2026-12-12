@@ -78,6 +78,10 @@ pub fn pixels_per_point(egui_ctx: &egui::Context, window: &Window) -> f32 {
 struct PendingPointerDown {
     touch_id: u64,
     location: winit::dpi::PhysicalPosition<f64>,
+    /// Frames (`take_egui_input` calls) this press has been pending. A press is
+    /// committed once it ages one frame (see `take_egui_input`), so a tap's press
+    /// and release land in different passes like a desktop mouse's.
+    frames: u32,
 }
 
 /// Movement (in physical pixels) that turns a finger that stayed still into a drag.
@@ -228,6 +232,8 @@ pub struct State {
     /// hit whatever lies under the finger now instead of the pressed widget. The pointer is
     /// pinned back here once, just before the input is handed to egui.
     press_origin_repin: Option<winit::dpi::PhysicalPosition<f64>>,
+    /// A synthesized tap's `PointerGone` held back a frame (see `take_egui_input`).
+    pending_pointer_gone: bool,
 
     #[cfg(feature = "accesskit")]
     pub accesskit: Option<accesskit_winit::Adapter>,
@@ -283,6 +289,7 @@ impl State {
             hold_to_right_click: None,
             pending_pointer_down: None,
             press_origin_repin: None,
+            pending_pointer_gone: false,
 
             #[cfg(feature = "accesskit")]
             accesskit: None,
@@ -389,46 +396,59 @@ impl State {
         {
             self.egui_input.system_theme = crate::system_theme::system_theme();
             if self.allow_ime {
-                self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
-            }
-            for ev in crate::ime::android::poll_all_ime_events() {
-                if ev == "\x08" {
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Backspace,
-                        physical_key: Some(egui::Key::Backspace),
-                        pressed: true,
-                        repeat: false,
-                        modifiers: self.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Backspace,
-                        physical_key: Some(egui::Key::Backspace),
-                        pressed: false,
-                        repeat: false,
-                        modifiers: self.modifiers,
-                    });
-                } else if ev == "\n" {
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Enter,
-                        physical_key: Some(egui::Key::Enter),
-                        pressed: true,
-                        repeat: false,
-                        modifiers: self.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Key {
-                        key: egui::Key::Enter,
-                        physical_key: Some(egui::Key::Enter),
-                        pressed: false,
-                        repeat: false,
-                        modifiers: self.modifiers,
-                    });
-                    self.egui_input.events.push(egui::Event::Text("\n".to_string()));
-                } else {
-                    self.egui_input.events.push(egui::Event::Text(ev));
+                for ev in crate::ime::android::poll_all_ime_events() {
+                    if ev == "\x08" {
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            physical_key: Some(egui::Key::Backspace),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: self.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            physical_key: Some(egui::Key::Backspace),
+                            pressed: false,
+                            repeat: false,
+                            modifiers: self.modifiers,
+                        });
+                    } else if ev == "\n" {
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Enter,
+                            physical_key: Some(egui::Key::Enter),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: self.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Key {
+                            key: egui::Key::Enter,
+                            physical_key: Some(egui::Key::Enter),
+                            pressed: false,
+                            repeat: false,
+                            modifiers: self.modifiers,
+                        });
+                        self.egui_input.events.push(egui::Event::Text("\n".to_string()));
+                    } else {
+                        self.egui_input.events.push(egui::Event::Text(ev));
+                    }
                 }
             }
         }
-        self.check_hold_to_right_click_timer();
+        self.check_hold_to_right_click_timer(window);
+        // Commit a still-pending press once it has aged a frame with the finger
+        // still down (see the main vendored copy): otherwise a tap's press and
+        // release land in one batch and craft's per-pass press machine strands
+        // the owed Release (toolbar/text taps dead, drags fine).
+        let aged = match &mut self.pending_pointer_down {
+            Some(pending) => {
+                pending.frames += 1;
+                pending.frames >= 2
+            }
+            None => false,
+        };
+        if aged && self.hold_to_right_click.is_none() && self.gesture_touch_ids.len() <= 1 {
+            self.commit_pending_pointer_down(window);
+        }
 
         // On Windows, a minimized window will have 0 width and height.
         // See: https://github.com/rust-windowing/winit/issues/208
@@ -464,10 +484,16 @@ impl State {
                 )
             });
 
-        #[cfg(target_os = "android")]
-        {
-            self.egui_input.safe_area_insets = Some(egui::SafeAreaInsets(safe_insets_points));
-        }
+        // Android insets are applied exactly once, above, by insetting `screen_rect`
+        // itself. Do not also report them as `safe_area_insets`: egui subtracts those
+        // from `screen_rect` again for `content_rect`, so every `content_rect`
+        // consumer (floating windows/areas constrained to it, modals, popups, the
+        // background area, the craft runtime root) sat one status/caption-bar height
+        // lower than the panel UI in non-fullscreen windows — taps landed one bar
+        // height off (#236). Upstream egui-winit leaves `screen_rect` full-size and
+        // reports only `safe_area_insets`, which works there because its root `Ui`
+        // follows `content_rect`; eframe's `run_ui` root follows `viewport_rect`
+        // (= `screen_rect`), so the single application has to happen here.
 
         // Tell egui which viewport is now active:
         self.egui_input.viewport_id = self.viewport_id;
@@ -483,6 +509,24 @@ impl State {
         // event, so a burst of moves that arrived after the press cannot move the hit test
         // off the widget the finger actually pressed (a panel divider, a slider, a
         // scrollbar). The drag's own delta starts from the next frame's moves.
+        // Flush a tap's deferred `PointerGone` (set in `on_touch`): same-batch Gone
+        // marks the press as having left the window, which cancels its click in
+        // craft's per-pass press machine (toolbar/canvas taps dead, drags fine).
+        // Hold it while a touch is down or a new press is queued this frame, so it
+        // lands only after the owed Release pass has reported.
+        if self.pending_pointer_gone
+            && self.pointer_touch_id.is_none()
+            && self.pending_pointer_down.is_none()
+            && !self
+                .egui_input
+                .events
+                .iter()
+                .any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
+        {
+            self.pending_pointer_gone = false;
+            self.egui_input.events.push(egui::Event::PointerGone);
+        }
+
         if let Some(pos) = self.press_origin_repin.take() {
             self.on_cursor_moved(window, pos);
         }
@@ -1042,7 +1086,7 @@ impl State {
                 } else {
                     self.any_pointer_button_down = false;
 
-                    self.egui_input.events.push(egui::Event::PointerGone);
+                    self.pending_pointer_gone = true;
 
                     self.egui_input.events.push(egui::Event::Touch {
                         device_id: egui::TouchDeviceId(0),
@@ -1111,26 +1155,11 @@ impl State {
         }
     }
 
-    fn fire_hold_to_right_click(&mut self) {
+    fn fire_hold_to_right_click(&mut self, _window: &Window) {
         if let Some(ref mut hold) = self.hold_to_right_click {
             if !hold.fired {
                 hold.fired = true;
-                // A hold is a right-click and never a left-click.
-                //
-                // A finger's primary press is only sent once the finger moves (see
-                // `pending_pointer_down`), so a finger that stays still has no press to
-                // cancel: drop the pending press and send no primary release at all. Nothing
-                // under the finger is activated — not the widget, not a drag, not a stroke.
                 self.pending_pointer_down = None;
-                if self.pointer_touch_id.is_some() {
-                    // A press that was already sent: release it so it does not stay down. The
-                    // hold only fires once that press is too old to become a click, so this
-                    // release cannot activate anything either.
-                    self.on_mouse_button_input(
-                        winit::event::ElementState::Released,
-                        winit::event::MouseButton::Left,
-                    );
-                }
                 // Emit Right button Pressed and Released at current pointer position
                 self.on_mouse_button_input(
                     winit::event::ElementState::Pressed,
@@ -1166,12 +1195,16 @@ impl State {
         true
     }
 
-    fn check_hold_to_right_click_timer(&mut self) {
+    fn check_hold_to_right_click_timer(&mut self, window: &Window) {
         if let Some(hold) = self.hold_to_right_click {
             if !hold.fired {
                 if self.hold_may_fire(&hold) {
-                    self.fire_hold_to_right_click();
+                    self.fire_hold_to_right_click(window);
                 } else {
+                    // Poll while the finger is down: Android may never wake the
+                    // looper for a single 500ms repaint_after, which would strand
+                    // both the hold-to-right-click timer and craft's owed Release
+                    // pass (text creation, long-press menus) until the next touch.
                     self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 }
             }
@@ -1274,6 +1307,7 @@ impl State {
                     self.pending_pointer_down = Some(PendingPointerDown {
                         touch_id: touch.id,
                         location: touch.location,
+                        frames: 0,
                     });
                     // The hold is timed from the touch-down, so a long press is
                     // HOLD_DURATION_MS of holding.
@@ -1283,7 +1317,7 @@ impl State {
                         false,
                     ));
                     self.on_cursor_moved(window, touch.location);
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(HoldToRightClick::HOLD_DURATION_MS));
                 }
                 winit::event::TouchPhase::Moved => {
                     // Move the pointer to where the finger is now, then commit the press
@@ -1303,7 +1337,7 @@ impl State {
                     // Check hold-to-right-click: fire right-click if hold duration exceeded
                     if let Some(hold) = self.hold_to_right_click {
                         if hold.should_fire(touch.location) && self.hold_may_fire(&hold) {
-                            self.fire_hold_to_right_click();
+                            self.fire_hold_to_right_click(window);
                         } else if hold.is_cancelled(touch.location) {
                             self.hold_to_right_click = None;
                         }
@@ -1312,7 +1346,9 @@ impl State {
                 winit::event::TouchPhase::Ended => {
                     // A release ends the gesture: never re-pin the pointer after it.
                     self.press_origin_repin = None;
+                    let mut tapped = false;
                     if let Some(pending) = self.pending_pointer_down.take() {
+                        tapped = true;
                         // The finger never moved and no hold fired: a tap. Press and release
                         // right away so it behaves like an ordinary click.
                         let hold_fired = self.hold_to_right_click.as_ref().map_or(false, |h| h.fired);
@@ -1342,9 +1378,12 @@ impl State {
                         }
                     }
                     // The pointer should vanish completely to not get any
-                    // hover effects
+                    // hover effects. A tap's Gone is deferred a frame instead (see
+                    // take_egui_input): same-batch Gone kills its click in craft's
+                    // per-pass press machine.
                     self.pointer_pos_in_points = None;
-                    self.egui_input.events.push(egui::Event::PointerGone);
+                    self.pending_pointer_gone = true;
+                    self.egui_ctx.request_repaint();
                 }
                 winit::event::TouchPhase::Cancelled => {
                     self.press_origin_repin = None;
@@ -1598,20 +1637,19 @@ impl State {
         }
 
         if let Some(ime) = ime {
-            // Android uses GameActivity's native IME (the shell polls the text state); it has no
-            // editable Java view, and toggling `set_ime_allowed` off then on to interrupt a
-            // composition would map to an actual hide followed by a show of the soft keyboard — a
-            // visible flash. Android integrations interrupt composition by replacing the pre-edit
-            // text instead, so skip the toggle on Android.
-            if !cfg!(target_os = "android")
-                && !is_toggling_ime
-                && ime.should_interrupt_composition
-            {
-                // TODO(umajho): use a more proper way to interrupt composition
-                // if `winit` provides one in the future.
+            if !is_toggling_ime && ime.should_interrupt_composition {
+                #[cfg(target_os = "android")]
+                // Clear the Activity's IME shadow buffer and restart input cleanly without
+                // calling `imeHide`/`imeShow` (which would flash the soft keyboard).
+                crate::ime::android::reset_composing();
 
-                window.set_ime_allowed(false);
-                window.set_ime_allowed(true);
+                #[cfg(not(target_os = "android"))]
+                {
+                    // TODO(umajho): use a more proper way to interrupt composition
+                    // if `winit` provides one in the future.
+                    window.set_ime_allowed(false);
+                    window.set_ime_allowed(true);
+                }
             }
 
             if ime.purpose != self.old_ime_purpose {
@@ -2536,6 +2574,7 @@ pub fn create_winit_window_attributes(
         mouse_passthrough: _, // handled in `apply_viewport_builder_to_window`
         clamp_size_to_monitor_size: _, // Handled in `viewport_builder` in `epi_integration.rs`
         monitor: _, // Handled in `create_window` (needs ActiveEventLoop for monitor handle)
+        .. // newer egui adds fields (e.g. tool_window); ignore the rest
     } = viewport_builder;
 
     let mut window_attributes = winit::window::WindowAttributes::default()

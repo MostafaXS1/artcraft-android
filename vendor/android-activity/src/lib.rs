@@ -452,6 +452,20 @@ pub use activity_impl::StateSaver;
 #[cfg(any(feature = "native-activity", feature = "game-activity"))]
 pub use activity_impl::set_nonblocking_callbacks;
 
+static IME_WAKE_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "native-activity")]
+pub(crate) fn mark_ime_wake_pending() {
+    IME_WAKE_PENDING.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Returns `true` (and clears the flag) if the Android IME bridge (`ArtCraftIme.wake()`)
+/// woke the native looper since the last check.
+pub fn take_ime_wake_pending() -> bool {
+    IME_WAKE_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
+
 /// An application event delivered during [`AndroidApp::poll_events`]
 #[non_exhaustive]
 #[derive(Debug)]
@@ -1084,6 +1098,19 @@ impl AndroidApp {
             .read()
             .unwrap()
             .hide_soft_input(hide_implicit_only);
+    }
+
+    /// Clear any active IME composing span and shadow buffer without hiding or flashing the
+    /// soft keyboard (used when cursor navigation or selection changes move away from the
+    /// active word).
+    pub fn reset_ime_composing(&self) {
+        self.inner.read().unwrap().reset_ime_composing();
+    }
+
+    /// Like [`Self::reset_ime_composing`], but skips the JNI call when no IME text has been
+    /// delivered since the last reset.
+    pub fn reset_ime_composing_if_dirty(&self) {
+        self.inner.read().unwrap().reset_ime_composing_if_dirty();
     }
 
     /// Fetch the current input text state, as updated by any active IME.
