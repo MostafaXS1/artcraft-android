@@ -40,6 +40,13 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
             self.assertIn("BaseInputConnection.removeComposingSpans(editable);", text, rel)
             self.assertIn("imm.restartInput(inputView);", text, rel)
 
+            # Backspace must queue directly, not via a mirror-Editable diff: the mirror only
+            # holds IME-typed text since the last reset, so document backspaces vanished.
+            self.assertIn("public boolean deleteSurroundingText(int beforeLength, int afterLength)", text, rel)
+            self.assertIn("onImeDelete(beforeLength);", text, rel)
+            self.assertIn("public void onImeDelete(int count)", text, rel)
+            self.assertNotIn("case KeyEvent.KEYCODE_DEL:", text, rel)
+
             # Hardware keyboards should disable predictive-text suggestions while keeping TYPE_CLASS_TEXT
             # so non-Latin / CJK / Hangul hardware IMEs still work.
             self.assertIn("InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS", text, rel)

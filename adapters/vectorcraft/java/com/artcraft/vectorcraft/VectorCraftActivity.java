@@ -165,8 +165,16 @@ public final class VectorCraftActivity extends NativeActivity {
     }
 
     public void onImeDelete() {
-        imeQueue.add("\b");
-        wakeNativeLoop();
+        onImeDelete(1);
+    }
+
+    public void onImeDelete(int count) {
+        for (int i = 0; i < count; i++) {
+            imeQueue.add("\b");
+        }
+        if (count > 0) {
+            wakeNativeLoop();
+        }
     }
 
     public void onImeEnter() {
@@ -397,24 +405,51 @@ public final class VectorCraftActivity extends NativeActivity {
                 }
 
                 @Override
-                public boolean sendKeyEvent(KeyEvent event) {
-                    if (event != null && !isFromSoftKeyboard(event)) {
-                        return super.sendKeyEvent(event);
+                public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                    // The mirror Editable only holds text typed through the IME since the last
+                    // reset, not the document: a backspace over document text deletes nothing
+                    // in the mirror and the watcher diff stays silent, so the editor never sees
+                    // it. Delete from the mirror ourselves (watcher suppressed there) and queue
+                    // the deletions directly, one \b per code point.
+                    for (int i = 0; i < beforeLength; i++) {
+                        deleteLastFromEditable();
                     }
-                    if (event != null && isFromSoftKeyboard(event)) {
-                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                            if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
-                                deleteLastFromEditable();
-                                onImeDelete();
-                                return true;
-                            } else if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
-                                onImeEnter();
-                                return true;
-                            }
-                        } else if (event.getAction() == KeyEvent.ACTION_UP) {
-                            if (event.getKeyCode() == KeyEvent.KEYCODE_DEL || event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
-                                return true;
-                            }
+                    if (beforeLength > 0) {
+                        onImeDelete(beforeLength);
+                    }
+                    if (afterLength > 0) {
+                        suppressingWatcher = true;
+                        try {
+                            super.deleteSurroundingText(0, afterLength);
+                        } finally {
+                            suppressingWatcher = false;
+                        }
+                    }
+                    return true;
+                }
+
+                @Override
+                public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
+                    return deleteSurroundingText(beforeLength, afterLength);
+                }
+
+                @Override
+                public boolean sendKeyEvent(KeyEvent event) {
+                    // DEL/ENTER from any keyboard (soft or hardware) queue directly: the mirror
+                    // may be empty or just reset, in which case letting the default
+                    // implementation delete from it queues nothing and the editor never deletes.
+                    if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+                        if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+                            deleteLastFromEditable();
+                            onImeDelete();
+                            return true;
+                        } else if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+                            onImeEnter();
+                            return true;
+                        }
+                    } else if (event != null && event.getAction() == KeyEvent.ACTION_UP) {
+                        if (event.getKeyCode() == KeyEvent.KEYCODE_DEL || event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+                            return true;
                         }
                     }
                     return super.sendKeyEvent(event);
