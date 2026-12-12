@@ -89,6 +89,24 @@ if target_file is None:
 s = target_file.read_text()
 if 'target_os = "android"' in s and 'not supported on Android' in s:
     print(f"{target_file.name} already patched for Android")
+elif '        #[cfg(not(target_arch = "wasm32"))]\n        {' in s:
+    # Current upstream shape: the OS-openers live in a `not(wasm32)` block after the
+    # wasm `open_url` branch. Give Android its own early return ahead of that block and
+    # exclude Android from it.
+    new_anchor = '        #[cfg(not(target_arch = "wasm32"))]\n        {'
+    android_block = (
+        '        #[cfg(target_os = "android")]\n'
+        '        {\n'
+        '            // On Android there is no process to hand the link to; the app shell handles\n'
+        '            // VIEW/SEND intents instead.\n'
+        '            self.status = crate::i18n::strs().msg_could_not_open_address_e(address, "not supported on Android".to_string());\n'
+        '            return;\n'
+        '        }\n'
+        '        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]\n'
+        '        {'
+    )
+    target_file.write_text(s.replace(new_anchor, android_block, 1))
+    print(f"Patched {target_file.name} for Android")
 else:
     pattern = r'(fn follow_hyperlink\(&mut self, address: &str, sub: &str\) \{.*?)(\n        #\[cfg\(target_os = "linux"\)\]\n        let open = "xdg-open";.*?\n        match cmd\.arg\(&address\)\.spawn\(\) \{.*?\n        \})'
     replacement = r"""\1
