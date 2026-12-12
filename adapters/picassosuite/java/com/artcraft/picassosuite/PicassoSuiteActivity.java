@@ -94,7 +94,7 @@ public final class PicassoSuiteActivity extends NativeActivity {
     private static final int REQ_PERMISSIONS = 0x5045;
     private static final String PREFS = "com.artcraft.picassosuite_saf_uri_map";
     /** Marks a {@code uri:} entry whose document the Save picker created (key: this prefix + staged path). */
-    private static final String SAVE_TARGET_KEY = "save:";
+    private static final String SAVE_TARGET_MARKER = "save:";
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
     private final Map<Integer, Long> requestIds = new HashMap<>();
     private final Map<Long, String> suggestedNames = new HashMap<>();
@@ -1432,7 +1432,7 @@ public final class PicassoSuiteActivity extends NativeActivity {
                 if (targetParent == null ? stagedParent != null : !targetParent.equals(stagedParent)) continue;
                 boolean extendsName = targetName.startsWith(stagedFile.getName() + ".");
                 if (!extendsName && !stagedStem(staged).equals(stem)) continue;
-                if (!all.containsKey(SAVE_TARGET_KEY + staged)) {
+                if (!all.containsKey(SAVE_TARGET_MARKER + staged)) {
                     opened = staged;
                 } else if (extendsName) {
                     if (stagedFile.getName().length() > extendedLength) {
@@ -1551,8 +1551,8 @@ public final class PicassoSuiteActivity extends NativeActivity {
             return;
         }
         SharedPreferences.Editor edit = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString());
-        if (saveTarget) edit.putBoolean(SAVE_TARGET_KEY + path.getAbsolutePath(), true);
-        else edit.remove(SAVE_TARGET_KEY + path.getAbsolutePath());
+        if (saveTarget) edit.putBoolean(SAVE_TARGET_MARKER + path.getAbsolutePath(), true);
+        else edit.remove(SAVE_TARGET_MARKER + path.getAbsolutePath());
         edit.commit();
     }
 

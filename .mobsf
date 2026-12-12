@@ -1,0 +1,17 @@
+---
+# mobsfscan tuning for this repo (see .github/workflows/security-scan.yml).
+# Ignored rules are pure noise here:
+# - android_logging: the Activity templates intentionally log diagnostics (paths,
+#   picker errors) to logcat; no secrets/tokens are logged. One template is copied
+#   into 25 files, so this rule alone produced ~585 alerts.
+# - The remaining rules are generic mobile-app hardening checklist items
+#   (tapjacking, root detection, screenshots, cert pinning/transparency,
+#   SafetyNet) that do not apply to these offline, sideloaded creative apps.
+ignore-rules:
+  - android_logging
+  - android_detect_tapjacking
+  - android_root_detection
+  - android_prevent_screenshot
+  - android_certificate_pinning
+  - android_certificate_transparency
+  - android_safetynet_api

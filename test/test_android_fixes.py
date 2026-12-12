@@ -569,15 +569,15 @@ class TestSafCommitAndMirror(unittest.TestCase):
             sibling = flat(self._method(text, "private String uriForSibling(String path)"))
             # Every candidate is classified by its save mark, an opened one blocks the answer,
             # and nothing is returned from inside the scan.
-            self.assertIn("if (!all.containsKey(SAVE_TARGET_KEY + staged)) { opened = staged; }", sibling, path)
+            self.assertIn("if (!all.containsKey(SAVE_TARGET_MARKER + staged)) { opened = staged; }", sibling, path)
             self.assertIn("if (extended != null && opened == null) return extended;", sibling, path)
             self.assertIn("if (opened != null) { Log.w(TAG,", sibling, path)
             self.assertIn("targetParent.equals(stagedParent)", sibling, path)
             loop = sibling[sibling.index("for (Map.Entry"):sibling.index("} catch (Exception e)")]
             self.assertNotIn("return", loop, path)
             remember = flat(self._method(text, "private void rememberUri(File path, Uri uri, boolean saveTarget)"))
-            self.assertIn("edit.putBoolean(SAVE_TARGET_KEY + path.getAbsolutePath(), true)", remember, path)
-            self.assertIn("edit.remove(SAVE_TARGET_KEY + path.getAbsolutePath())", remember, path)
+            self.assertIn("edit.putBoolean(SAVE_TARGET_MARKER + path.getAbsolutePath(), true)", remember, path)
+            self.assertIn("edit.remove(SAVE_TARGET_MARKER + path.getAbsolutePath())", remember, path)
             self.assertIn("rememberUri(path, uri, false);", self._method(text, "private void rememberUri(File path, Uri uri)"), path)
             # Exactly one mapping is a Save target: the Save picker's result.
             saves = re.findall(r"rememberUri\([^)]*, true\);\s*enqueue(?:Save\(|Paths\(id, \"save\")", text)
