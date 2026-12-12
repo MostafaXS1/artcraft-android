@@ -99,7 +99,7 @@ public final class PhotoCraftActivity extends NativeActivity {
     private static final int REQ_FOLDER = 0x5046;
     private static final String PREFS = "photocraft_saf_uri_map";
     /** Marks a {@code uri:} entry whose document the Save picker created (key: this prefix + staged path). */
-    private static final String SAVE_TARGET_PREFIX = "save:";
+    private static final String SAVE_TARGET_MARKER = "save:";
     private final ConcurrentLinkedQueue<String> results = new ConcurrentLinkedQueue<>();
     /** Font import results (File > Add Font File… / Add Font Folder…), kept apart from document picks. */
     private final ConcurrentLinkedQueue<String> fontResults = new ConcurrentLinkedQueue<>();
@@ -1435,7 +1435,7 @@ public final class PhotoCraftActivity extends NativeActivity {
                 if (targetParent == null ? stagedParent != null : !targetParent.equals(stagedParent)) continue;
                 boolean extendsName = targetName.startsWith(stagedFile.getName() + ".");
                 if (!extendsName && !stagedStem(staged).equals(stem)) continue;
-                if (!all.containsKey(SAVE_TARGET_PREFIX + staged)) {
+                if (!all.containsKey(SAVE_TARGET_MARKER + staged)) {
                     opened = staged;
                 } else if (extendsName) {
                     if (stagedFile.getName().length() > extendedLength) {
@@ -1576,8 +1576,8 @@ public final class PhotoCraftActivity extends NativeActivity {
             return;
         }
         SharedPreferences.Editor edit = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("uri:" + path.getAbsolutePath(), uri.toString());
-        if (saveTarget) edit.putBoolean(SAVE_TARGET_PREFIX + path.getAbsolutePath(), true);
-        else edit.remove(SAVE_TARGET_PREFIX + path.getAbsolutePath());
+        if (saveTarget) edit.putBoolean(SAVE_TARGET_MARKER + path.getAbsolutePath(), true);
+        else edit.remove(SAVE_TARGET_MARKER + path.getAbsolutePath());
         edit.commit();
     }
 

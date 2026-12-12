@@ -234,9 +234,8 @@ final class Updater {
                     Intent status = new Intent(INSTALL_ACTION).setPackage(activity.getPackageName());
                     // The package installer fills the status extras, so this pending intent must
                     // stay mutable.
-                    // nosemgrep: android_pending_intent_not_immutable
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-                    session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender());
+                    session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender()); // mobsf-ignore: android_pending_intent_not_immutable
                 }
             } catch (Exception e) {
                 ALogger.w(TAG, "app install " + appId, e);
@@ -321,9 +320,8 @@ final class Updater {
                     Intent status = new Intent(APP_INSTALL_ACTION).setPackage(activity.getPackageName());
                     // The package installer fills the status extras, so this pending intent must
                     // stay mutable.
-                    // nosemgrep: android_pending_intent_not_immutable
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-                    session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender());
+                    session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender()); // mobsf-ignore: android_pending_intent_not_immutable
                 }
             } catch (Exception e) {
                 ALogger.w(TAG, "app install " + packageName, e);
@@ -644,9 +642,8 @@ final class Updater {
                     Intent status = new Intent(INSTALL_ACTION).setPackage(activity.getPackageName());
                     // The package installer fills the status extras, so this pending intent must
                     // stay mutable.
-                    // nosemgrep: android_pending_intent_not_immutable
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-                    session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender());
+                    session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender()); // mobsf-ignore: android_pending_intent_not_immutable
                 }
             } catch (Exception e) {
                 ALogger.w(TAG, "launcher update install", e);
