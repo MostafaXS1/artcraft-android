@@ -1136,7 +1136,8 @@ if "open_termux_explorer" not in wc:
     else:
         old_init = "        let mut cmd = None;\n        let mut recent_click = None;\n"
         new_init = "        let mut cmd = None;\n        let mut recent_click = None;\n        let mut termux_open_folder = false;\n        let mut termux_open_file = false;\n"
-        old_tiles_end = '''                    ui.horizontal(|ui| {
+        # Upstream's RTL refactor turned the tiles row into theme::reading_row.
+        old_tiles_end = '''                    theme::reading_row(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = gap;
                         for (icon, title, line, k, c) in tiles {
                             if tile(ui, tile_w, icon, title, line, &k) {
