@@ -3,8 +3,8 @@
 //! GameActivity loads this cdylib and calls `android_main`. The UI is `artcraft-launcher-ui-egui`,
 //! driven by an `AndroidBackend` that implements the same OS seam the desktop and web shells use.
 
-// The host build exists only for the catalog and bridge tests: the UI, backend and their helpers
-// are Android-only, so on other targets they look unused.
+// The host build exists only for the catalog, bridge and jobs tests: the UI, backend and their
+// helpers are Android-only, so on other targets they look unused.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
 mod about;
@@ -14,6 +14,7 @@ mod app;
 mod backend;
 mod bridge;
 mod catalog;
+mod jobs;
 mod paths;
 #[cfg(target_os = "android")]
 mod settings;

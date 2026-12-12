@@ -2,13 +2,13 @@
 //! release, downloads the chosen APK over HTTPS (verified against the digest GitHub publishes),
 //! and hands it to the system installer through the Java bridge.
 //!
-//! All work happens on one worker thread so a 150 MB download never stalls a frame; the UI sends
-//! [`Command`]s and drains [`Event`]s.
+//! Downloads run in parallel, one thread per app, so a 150 MB download never stalls a frame and
+//! several apps can download at once; only the system-installer step is serialized (Android shows
+//! one confirmation at a time). The UI sends [`Command`]s and drains [`Event`]s.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -22,10 +22,12 @@ use artcraft_launcher_core::version;
 use artcraft_launcher_core::{Arch, Os, Platform};
 use artcraft_launcher_native::http::{self, Fetched, Http, Stop, Transfer};
 use artcraft_launcher_native::paths::Paths;
+use artcraft_launcher_native::queue::Queue;
 use artcraft_launcher_native::screenshots;
 
 use crate::bridge::{Bridge, SIGNATURE_MISMATCH};
 use crate::catalog::{self, SUITE_ANDROID};
+use crate::jobs::{JobGuard, JobRegistry};
 
 /// The platform the launcher runs on.
 const PLATFORM: Platform = Platform { os: Os::Android, arch: Arch::Arm64 };
@@ -36,13 +38,10 @@ const CAPABILITIES: Capabilities = Capabilities { manage_apps: true, reveal_labe
 /// The exit the system installer needs for the user to read the confirmation prompt.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-/// Work handed from the UI thread to the worker.
-enum Job {
-    Detect,
-    Check { force: bool },
-    Install(String),
-    Uninstall(String),
-}
+/// One system installer at a time: downloads run in parallel on their own threads, but Android
+/// shows one PackageInstaller confirmation at a time, so that step queues here (the desktop
+/// backend's installer queue does the same for apt/MSI).
+static INSTALLER: Queue = Queue::new();
 
 /// The answer to "what Android builds are published?".
 enum Outcome {
@@ -69,8 +68,9 @@ struct Shared {
     /// The per-app release the install command uses, as last shown to the UI.
     latest: Mutex<HashMap<String, Release>>,
     installed: Mutex<HashMap<String, Installed>>,
-    /// Pause/cancel flags of the running download, per app.
-    stops: Mutex<HashMap<String, Arc<Stop>>>,
+    /// Running app jobs (installs and uninstalls): their stop points, and the one-job-per-app
+    /// claim that keeps a duplicate tap from starting a second download.
+    jobs: Arc<JobRegistry>,
     files_dir: PathBuf,
     /// Posts Android notifications (download progress, available updates).
     bridge: Bridge,
@@ -81,6 +81,12 @@ struct Shared {
     redetect: AtomicBool,
     /// GitHub API rate limit reset time (Unix seconds), if we've been rate limited.
     rate_limited_until: Mutex<Option<i64>>,
+    /// A detection round trip is in flight, on its own thread.
+    detect_in_flight: AtomicBool,
+    /// Detection has answered at least once, so installed apps are known.
+    detection_ready: AtomicBool,
+    /// A release check is running, on its own thread.
+    checking: AtomicBool,
 }
 
 impl Shared {
@@ -163,13 +169,13 @@ fn update_summary(names: &[&str]) -> String {
     }
 }
 
-/// The Android backend: shared state, the bridge to Java, and the worker that does the network and
-/// installer work.
+/// The Android backend: shared state, the bridge to Java, and the HTTP client. Checks,
+/// detections, downloads and installs each run on threads of their own; a coordinator thread
+/// only retries detection and watches for theme changes.
 pub struct AndroidBackend {
     shared: Arc<Shared>,
     bridge: Bridge,
     http: Option<Http>,
-    jobs: Sender<Job>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -182,7 +188,6 @@ impl AndroidBackend {
                 None
             }
         };
-        let (jobs, _) = mpsc::channel();
         let notified_updates = load_notified_updates(&files_dir);
         Self {
             shared: Arc::new(Shared {
@@ -190,29 +195,27 @@ impl AndroidBackend {
                 waker,
                 latest: Mutex::new(HashMap::new()),
                 installed: Mutex::new(HashMap::new()),
-                stops: Mutex::new(HashMap::new()),
+                jobs: Arc::new(JobRegistry::new()),
                 files_dir,
                 bridge: bridge.clone(),
                 notified_updates: Mutex::new(notified_updates),
                 redetect: AtomicBool::new(false),
                 rate_limited_until: Mutex::new(None),
+                detect_in_flight: AtomicBool::new(false),
+                detection_ready: AtomicBool::new(false),
+                checking: AtomicBool::new(false),
             }),
             bridge,
             http,
-            jobs,
             worker: None,
         }
     }
 
-    /// Starts the worker thread. The UI keeps polling [`Backend::poll`] for its events.
+    /// Starts the coordinator thread. The UI keeps polling [`Backend::poll`] for its events.
     pub fn start(&mut self) {
-        let (jobs, work) = mpsc::channel();
-        self.jobs = jobs;
         let shared = self.shared.clone();
         let bridge = self.bridge.clone();
-        let http = self.http.clone();
-        let files_dir = self.shared.files_dir.clone();
-        self.worker = Some(thread::spawn(move || worker_main(shared, bridge, http, files_dir, work)));
+        self.worker = Some(thread::spawn(move || coordinator_main(shared, bridge)));
     }
 
     /// The path a release's APK is downloaded to (finished or partial).
@@ -225,20 +228,50 @@ impl Backend for AndroidBackend {
     fn send(&mut self, command: Command) {
         match command {
             Command::CheckForUpdates { force } => {
-                // The UI asks on open and every twelve minutes (`CheckEvery`); the worker only
-                // checks when asked, so "Only when I ask" stays quiet.
+                // The UI asks on open and every twelve minutes (`CheckEvery`), so "Only when I
+                // ask" stays quiet. On its own thread: a check against a rate-limited GitHub
+                // can take minutes and must never hold up an install queued behind it. One at
+                // a time—a check already running answers the same question.
                 log::info!("AndroidBackend: sending CheckForUpdates force={}", force);
-                let _ = self.jobs.send(Job::Check { force });
+                if self.shared.checking.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+                let shared = self.shared.clone();
+                let http = self.http.clone();
+                let files_dir = self.shared.files_dir.clone();
+                thread::spawn(move || {
+                    check_for_updates(&shared, http.as_ref(), &Paths::under(&files_dir), force);
+                    shared.checking.store(false, Ordering::SeqCst);
+                });
             }
             Command::Detect => {
-                // Detection is a bridge round trip: let the worker do it, not the UI thread.
-                let _ = self.jobs.send(Job::Detect);
+                // Detection is a bridge round trip: let a thread of its own do it, not the UI
+                // thread. While an install prompt holds the bridge it gives up quickly and the
+                // coordinator retries.
+                request_detect(&self.shared, &self.bridge);
             }
             Command::Install { app } => {
-                let _ = self.jobs.send(Job::Install(app));
+                // Registered before the thread starts, so Pause/Cancel and a duplicate tap find
+                // the job even while its download is still queued behind the system installer.
+                // Each app's thread downloads in parallel with the others'; only the
+                // PackageInstaller step queues (see `install`).
+                let Some(stop) = self.shared.jobs.claim(&app) else { return };
+                let shared = self.shared.clone();
+                let bridge = self.bridge.clone();
+                let http = self.http.clone();
+                thread::spawn(move || {
+                    let _job = JobGuard::new(shared.jobs.clone(), app.clone());
+                    install(&shared, &bridge, http.as_ref(), &app, &stop);
+                });
             }
             Command::Uninstall { app } => {
-                let _ = self.jobs.send(Job::Uninstall(app));
+                let Some(stop) = self.shared.jobs.claim(&app) else { return };
+                let shared = self.shared.clone();
+                let bridge = self.bridge.clone();
+                thread::spawn(move || {
+                    let _job = JobGuard::new(shared.jobs.clone(), app.clone());
+                    uninstall(shared.clone(), &bridge, &app, &stop);
+                });
             }
             Command::Launch { app, args: _ } => {
                 let Some(def) = catalog::app_by_id(&app) else { return };
@@ -260,12 +293,12 @@ impl Backend for AndroidBackend {
                 thread::spawn(move || bridge.app_info(&package));
             }
             Command::Pause { app } => {
-                if let Some(stop) = self.shared.stops.lock().unwrap_or_else(PoisonError::into_inner).get(&app) {
+                if let Some(stop) = self.shared.jobs.stop_for(&app) {
                     stop.pause();
                 }
             }
             Command::Cancel { app } => {
-                let running = self.shared.stops.lock().unwrap_or_else(PoisonError::into_inner).get(&app).cloned();
+                let running = self.shared.jobs.stop_for(&app);
                 match running {
                     Some(stop) => stop.cancel(),
                     // No job: a paused or kept download. Throw the file away.
@@ -333,34 +366,21 @@ impl Backend for AndroidBackend {
     }
 }
 
-fn worker_main(shared: Arc<Shared>, bridge: Bridge, http: Option<Http>, files_dir: PathBuf, jobs: Receiver<Job>) -> ! {
-    let paths = Paths::under(&files_dir);
-    log::info!("worker started");
-    // Detect first, so installed apps don't sit on "Checking" while the release lookup runs. The
-    // bridge only answers once the Activity is polling, which can be after this thread starts;
-    // an unanswered first call is retried below rather than being taken as "nothing installed".
-    let mut detection_ready = detect(&shared, &bridge);
-    if !detection_ready {
-        log::info!("the bridge isn't answering yet; will retry detection");
-    }
+/// The coordinator: keeps detection trying until the Activity answers, re-detects after installs
+/// and uninstalls, and wakes the UI when the system theme changes. Everything else—checks,
+/// downloads, installs—runs on threads of its own, so a minutes-long download or a check against
+/// a rate-limited GitHub never freezes the rest.
+fn coordinator_main(shared: Arc<Shared>, bridge: Bridge) -> ! {
+    log::info!("coordinator started");
     // Java bumps this file on every configuration change (light/dark, resize); waking egui
     // makes the next frame re-read the Activity before any touch arrives.
     let mut theme_generation = bridge.system_theme_generation();
     loop {
-        while let Ok(job) = jobs.try_recv() {
-            match job {
-                Job::Detect => detection_ready = detect(&shared, &bridge) || detection_ready,
-                Job::Check { force } => {
-                    log::info!("Worker: processing CheckForUpdates force={}", force);
-                    check_for_updates(&shared, http.as_ref(), &paths, force);
-                }
-                Job::Install(app) => install(&shared, &bridge, http.as_ref(), &app),
-                Job::Uninstall(app) => uninstall(shared.clone(), &bridge, &app),
-            }
-        }
-
-        if shared.redetect.swap(false, Ordering::SeqCst) {
-            detection_ready = detect(&shared, &bridge);
+        // Detect first, so installed apps don't sit on "Checking" while the release lookup runs.
+        // The bridge only answers once the Activity is polling, which can be after this thread
+        // starts; an unanswered call is retried rather than being taken as "nothing installed".
+        if shared.redetect.swap(false, Ordering::SeqCst) || !shared.detection_ready.load(Ordering::SeqCst) {
+            request_detect(&shared, &bridge);
         }
 
         let generation = bridge.system_theme_generation();
@@ -369,17 +389,28 @@ fn worker_main(shared: Arc<Shared>, bridge: Bridge, http: Option<Http>, files_di
             shared.waker.wake();
         }
 
-        // Keep trying until the Activity answers once, so installed apps never show Install just
-        // because the first request arrived before Java started polling.
-        if !detection_ready {
-            detection_ready = detect(&shared, &bridge);
-            if detection_ready {
-                shared.waker.wake();
-            }
-        }
-
         thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// Runs one detection round trip on its own thread, unless one is already in flight. One in
+/// flight is enough: its answer may predate whatever asked for a new one, so the request is
+/// remembered (`redetect`) and the coordinator asks again when it lands.
+fn request_detect(shared: &Arc<Shared>, bridge: &Bridge) {
+    if shared.detect_in_flight.swap(true, Ordering::SeqCst) {
+        shared.redetect.store(true, Ordering::SeqCst);
+        return;
+    }
+    let shared = shared.clone();
+    let bridge = bridge.clone();
+    thread::spawn(move || {
+        if detect(&shared, &bridge) {
+            shared.detection_ready.store(true, Ordering::SeqCst);
+        } else {
+            log::info!("the bridge isn't answering yet; detection will be retried");
+        }
+        shared.detect_in_flight.store(false, Ordering::SeqCst);
+    });
 }
 
 /// Asks Java which of the suite's packages are installed and at what version, then tells the UI.
@@ -723,8 +754,10 @@ fn publish(shared: &Shared, answer: Answer, repo: &str) {
     shared.emit_all(events);
 }
 
-/// Downloads and installs (or updates) one app's latest APK.
-fn install(shared: &Shared, bridge: &Bridge, http: Option<&Http>, app_id: &str) {
+/// Downloads and installs (or updates) one app's latest APK, on this job's own thread. The
+/// download runs in parallel with every other app's; the PackageInstaller step queues on
+/// [`INSTALLER`] so only one system confirmation is ever up at a time.
+fn install(shared: &Shared, bridge: &Bridge, http: Option<&Http>, app_id: &str, stop: &Stop) {
     let Some(app) = catalog::app_by_id(app_id) else {
         shared.emit(Event::JobFinished { app: app_id.to_string(), result: Err("this app isn't part of the Android suite".into()) });
         return;
@@ -752,8 +785,6 @@ fn install(shared: &Shared, bridge: &Bridge, http: Option<&Http>, app_id: &str) 
     };
 
     let dest = AndroidBackend::download_path(&shared.files_dir, &asset);
-    let stop = Arc::new(Stop::default());
-    shared.stops.lock().unwrap_or_else(PoisonError::into_inner).insert(app_id.to_string(), stop.clone());
     let done = http::partial_bytes(&dest, asset.size).unwrap_or(0);
     shared.emit(Event::Progress { app: app_id.to_string(), phase: JobPhase::Downloading { done, total: asset.size } });
     bridge.notify(
@@ -789,53 +820,76 @@ fn install(shared: &Shared, bridge: &Bridge, http: Option<&Http>, app_id: &str) 
                 );
             }
         };
-        http.download(&asset.url, &dest, asset.size, sha256, &stop, &mut report)
+        http.download(&asset.url, &dest, asset.size, sha256, stop, &mut report)
     };
-    shared.stops.lock().unwrap_or_else(PoisonError::into_inner).remove(app_id);
 
     match result {
         Ok(()) => {
             shared.emit(Event::Progress { app: app_id.to_string(), phase: JobPhase::Installing });
             bridge.notify(&notify_id, &format!("Installing {app_name}"), "Confirm the system prompt to finish.", "downloads", None, true);
             let package = catalog::package_for(app_id);
-            let outcome = match bridge.install_apk(&package, &dest, INSTALL_TIMEOUT) {
-                Err(why) if why == SIGNATURE_MISMATCH => {
-                    // Older releases (such as v0.6.0 and earlier) used a different signing key.
-                    // Android forbids an in-place upgrade across keys, so prompt an uninstall and
-                    // immediately install the already-downloaded APK once removed.
-                    bridge.notify(
-                        &notify_id,
-                        &format!("Replace {app_name} to update"),
-                        "Existing install uses an older signing key. Confirm uninstall to continue.",
-                        "downloads",
-                        None,
-                        true,
-                    );
-                    match bridge.uninstall(&package, INSTALL_TIMEOUT) {
-                        Ok(true) => {
-                            shared.redetect.store(true, Ordering::SeqCst);
-                            bridge.notify(&notify_id, &format!("Installing {app_name}"), "Confirm the system prompt to finish.", "downloads", None, true);
-                            bridge.install_apk(&package, &dest, INSTALL_TIMEOUT)
+            // One system confirmation at a time, however many apps downloaded in parallel: the
+            // queue waits here (cancellable while it does). The signature-mismatch uninstall +
+            // reinstall stays inside the same turn so nothing interleaves between the two.
+            let outcome = {
+                let cancelled = || stop.check().is_err_and(|e| e == CANCELLED);
+                let mut turn = |waiting: bool| {
+                    shared.emit(Event::Progress { app: app_id.to_string(), phase: if waiting { JobPhase::Waiting } else { JobPhase::Installing } });
+                };
+                INSTALLER.alone(&cancelled, &mut turn, || match bridge.install_apk(&package, &dest, INSTALL_TIMEOUT) {
+                    Err(why) if why == SIGNATURE_MISMATCH => {
+                        // Older releases (such as v0.6.0 and earlier) used a different signing key.
+                        // Android forbids an in-place upgrade across keys, so prompt an uninstall and
+                        // immediately install the already-downloaded APK once removed.
+                        bridge.notify(
+                            &notify_id,
+                            &format!("Replace {app_name} to update"),
+                            "Existing install uses an older signing key. Confirm uninstall to continue.",
+                            "downloads",
+                            None,
+                            true,
+                        );
+                        match bridge.uninstall(&package, INSTALL_TIMEOUT) {
+                            Ok(true) => {
+                                shared.redetect.store(true, Ordering::SeqCst);
+                                bridge.notify(
+                                    &notify_id,
+                                    &format!("Installing {app_name}"),
+                                    "Confirm the system prompt to finish.",
+                                    "downloads",
+                                    None,
+                                    true,
+                                );
+                                bridge.install_apk(&package, &dest, INSTALL_TIMEOUT)
+                            }
+                            Ok(false) => Err(INSTALL_CANCELLED.into()),
+                            Err(why) => Err(format!("Installed version uses a different signing key; uninstall it first ({why}).")),
                         }
-                        Ok(false) => Err(INSTALL_CANCELLED.into()),
-                        Err(why) => Err(format!("Installed version uses a different signing key; uninstall it first ({why}).")),
                     }
-                }
-                other => other,
+                    other => other,
+                })
             };
             match outcome {
-                Ok(()) => {
+                // Cancelled while queued for the installer: the download is thrown away, like a
+                // download cancelled mid-transfer.
+                None => {
+                    http::discard(&dest, asset.size);
+                    bridge.cancel_notification(&notify_id);
+                    shared.emit(Event::Paused { app: app_id.to_string(), download: None });
+                    shared.emit(Event::JobFinished { app: app_id.to_string(), result: Err(CANCELLED.into()) });
+                }
+                Some(Ok(())) => {
                     let _ = std::fs::remove_file(&dest);
                     shared.redetect.store(true, Ordering::SeqCst);
                     bridge.notify(&notify_id, &format!("{app_name} is installed"), &format!("Version {version_label}"), "downloads", None, false);
                     shared.emit(Event::JobFinished { app: app_id.to_string(), result: Ok(format!("{app_name} is installed.")) });
                 }
-                Err(why) if why == INSTALL_CANCELLED => {
+                Some(Err(why)) if why == INSTALL_CANCELLED => {
                     // The user dismissed the system prompt: the downloaded APK stays for next time.
                     bridge.cancel_notification(&notify_id);
                     shared.emit(Event::JobFinished { app: app_id.to_string(), result: Err(INSTALL_CANCELLED.into()) });
                 }
-                Err(why) => {
+                Some(Err(why)) => {
                     bridge.notify(&notify_id, &format!("Couldn't install {app_name}"), &why, "downloads", None, false);
                     shared.emit(Event::JobFinished { app: app_id.to_string(), result: Err(why) });
                 }
@@ -869,25 +923,34 @@ fn percent(done: u64, total: u64) -> u8 {
     (done.saturating_mul(100) / total).min(100) as u8
 }
 
-/// Asks the system to uninstall the app. The worker waits for the user's decision in the system
-/// prompt (like an install waits for it), then re-detects and reports what happened.
-fn uninstall(shared: Arc<Shared>, bridge: &Bridge, app_id: &str) {
+/// Asks the system to uninstall the app, on this job's own thread. The prompt waits for the
+/// user's decision like an install prompt does, then re-detects and reports what happened; the
+/// installer queue keeps it from overlapping an install confirmation.
+fn uninstall(shared: Arc<Shared>, bridge: &Bridge, app_id: &str, stop: &Stop) {
     let package = catalog::package_for(app_id);
     let name = catalog::app_by_id(app_id).map(|def| def.name).unwrap_or(app_id);
     shared.emit(Event::Progress { app: app_id.to_string(), phase: JobPhase::Removing });
-    match bridge.uninstall(&package, INSTALL_TIMEOUT) {
-        Ok(true) => {
+    let cancelled = || stop.check().is_err_and(|e| e == CANCELLED);
+    let mut turn = |waiting: bool| {
+        shared.emit(Event::Progress { app: app_id.to_string(), phase: if waiting { JobPhase::Waiting } else { JobPhase::Removing } });
+    };
+    match INSTALLER.alone(&cancelled, &mut turn, || bridge.uninstall(&package, INSTALL_TIMEOUT)) {
+        // Cancelled while queued for the installer: nothing was removed.
+        None => {
+            shared.emit(Event::JobFinished { app: app_id.to_string(), result: Err(CANCELLED.into()) });
+        }
+        Some(Ok(true)) => {
             shared.redetect.store(true, Ordering::SeqCst);
             shared.waker.wake();
             shared.emit(Event::JobFinished { app: app_id.to_string(), result: Ok(format!("{name} is uninstalled.")) });
         }
         // The user dismissed the prompt: the app is still there.
-        Ok(false) => {
+        Some(Ok(false)) => {
             shared.redetect.store(true, Ordering::SeqCst);
             shared.waker.wake();
             shared.emit(Event::JobFinished { app: app_id.to_string(), result: Err(CANCELLED.into()) });
         }
-        Err(why) => {
+        Some(Err(why)) => {
             shared.emit(Event::JobFinished { app: app_id.to_string(), result: Err(why) });
         }
     }

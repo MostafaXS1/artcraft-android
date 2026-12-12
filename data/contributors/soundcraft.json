@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/soundcraft",
   "branch": "main",
-  "head": "3d5944aa7cd8cd4d63bac050bf5c1cb31dc1f7cd",
-  "head_date": "2026-12-11T02:20:45Z",
-  "commits": 2082,
+  "head": "81c7eedb1542b497b48568f145d76cc387ef4c76",
+  "head_date": "2026-12-12T00:16:55Z",
+  "commits": 2123,
   "unattributed_commits": 18,
   "contributors": [
     {
@@ -24,14 +24,14 @@
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 21,
-      "commits": 173,
-      "lines_added": 15908,
-      "lines_deleted": 1294,
+      "prs": 22,
+      "commits": 177,
+      "lines_added": 15978,
+      "lines_deleted": 1352,
       "binary_added": 1,
       "binary_deleted": 0,
       "first_commit": "2026-11-02T17:23:48Z",
-      "last_commit": "2026-12-11T02:20:45Z"
+      "last_commit": "2026-12-11T16:02:35Z"
     },
     {
       "login": "aiongg",
@@ -50,14 +50,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 100,
-      "commits": 128,
-      "lines_added": 14409,
-      "lines_deleted": 29188,
+      "prs": 104,
+      "commits": 132,
+      "lines_added": 14527,
+      "lines_deleted": 29283,
       "binary_added": 5,
       "binary_deleted": 10,
       "first_commit": "2026-10-11T15:52:00Z",
-      "last_commit": "2026-12-10T12:09:39Z"
+      "last_commit": "2026-12-12T00:16:55Z"
     },
     {
       "login": "grovebit",
@@ -76,14 +76,14 @@
       "login": "Silvertree2010",
       "people_entry": true,
       "github_name": null,
-      "prs": 89,
-      "commits": 102,
-      "lines_added": 3867,
-      "lines_deleted": 300,
+      "prs": 90,
+      "commits": 108,
+      "lines_added": 5081,
+      "lines_deleted": 344,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T06:52:59Z",
-      "last_commit": "2026-11-18T09:36:33Z"
+      "last_commit": "2026-12-01T11:13:17Z"
     },
     {
       "login": "dotCooCoo",
@@ -188,6 +188,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-17T18:07:12Z",
       "last_commit": "2026-12-04T11:23:01Z"
+    },
+    {
+      "login": "MintTee",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 6,
+      "commits": 30,
+      "lines_added": 1987,
+      "lines_deleted": 610,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-08T09:03:26Z",
+      "last_commit": "2026-12-10T10:42:51Z"
     },
     {
       "login": "MMexicann",
@@ -515,19 +528,6 @@
       "last_commit": "2026-10-31T00:20:50Z"
     },
     {
-      "login": "MintTee",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 5,
-      "commits": 5,
-      "lines_added": 703,
-      "lines_deleted": 311,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-12-08T09:03:26Z",
-      "last_commit": "2026-12-08T17:48:20Z"
-    },
-    {
       "login": "ProdByBuddha",
       "people_entry": true,
       "github_name": "Billy Coleman III",
@@ -591,6 +591,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-12T19:53:01Z",
       "last_commit": "2026-10-13T11:56:29Z"
+    },
+    {
+      "login": "whatever-industries",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 3,
+      "commits": 5,
+      "lines_added": 2004,
+      "lines_deleted": 277,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-02T02:21:22Z",
+      "last_commit": "2026-12-10T17:23:31Z"
     },
     {
       "login": "yoriswind",
@@ -682,19 +695,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T19:03:36Z",
       "last_commit": "2026-10-10T12:23:08Z"
-    },
-    {
-      "login": "whatever-industries",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 2,
-      "commits": 4,
-      "lines_added": 1899,
-      "lines_deleted": 202,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-12-02T02:21:22Z",
-      "last_commit": "2026-12-10T15:22:43Z"
     },
     {
       "login": "ydking0911",
@@ -1152,6 +1152,19 @@
       "last_commit": "2026-11-28T22:22:25Z"
     },
     {
+      "login": "jasiek",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 39,
+      "lines_deleted": 4,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-11T16:59:11Z",
+      "last_commit": "2026-12-11T16:59:11Z"
+    },
+    {
       "login": "johnpetersa19",
       "people_entry": false,
       "github_name": null,
@@ -1457,27 +1470,27 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 346,
-      "lines_added": 108158,
-      "lines_deleted": 5707
+      "commits": 367,
+      "lines_added": 109355,
+      "lines_deleted": 5971
     },
     {
       "id": "anthropic/claude-haiku/5.5",
       "company": "Anthropic",
       "model": "Claude Haiku",
       "version": "5.5",
-      "commits": 76,
-      "lines_added": 2574,
-      "lines_deleted": 203
+      "commits": 77,
+      "lines_added": 2755,
+      "lines_deleted": 216
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 73,
-      "lines_added": 2659,
-      "lines_deleted": 385
+      "commits": 75,
+      "lines_added": 2910,
+      "lines_deleted": 456
     },
     {
       "id": "openai/gpt-luna/6",
@@ -1487,6 +1500,15 @@
       "commits": 8,
       "lines_added": 390,
       "lines_deleted": 16
+    },
+    {
+      "id": "openai/codex",
+      "company": "OpenAI",
+      "model": "Codex",
+      "version": "",
+      "commits": 5,
+      "lines_added": 182,
+      "lines_deleted": 47
     },
     {
       "id": "openai/gpt-luna/5.6",
@@ -1514,15 +1536,6 @@
       "commits": 2,
       "lines_added": 163,
       "lines_deleted": 63
-    },
-    {
-      "id": "openai/codex",
-      "company": "OpenAI",
-      "model": "Codex",
-      "version": "",
-      "commits": 2,
-      "lines_added": 95,
-      "lines_deleted": 12
     },
     {
       "id": "zhipu/glm-flash/5.3",

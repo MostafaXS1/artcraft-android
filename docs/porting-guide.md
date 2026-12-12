@@ -498,13 +498,13 @@ graph LR
 * **Process:** Document layout engine tracked via Bramble Office releases.
 
 ### 40. ProCraft (`procraft`)
-* **Repository:** [artcraft-android/procraft](https://github.com/artcraft-android/procraft)
+* **Repository:** [bearcraft-studios/procraft](https://github.com/bearcraft-studios/procraft)
 * **Asset Pattern:** `procraft-*-android-arm64.apk`
 * **Package:** `io.github.artcraftandroid.procraft`
 * **Process:** Dedicated Android port repository built with Kotlin/Compose frontend and Rust brush engine; indexed for seamless updates.
 
 ### 41. CapCraft (`capcraft`)
-* **Repository:** [artcraft-android/capcraft-android](https://github.com/artcraft-android/capcraft-android)
+* **Repository:** [bearcraft-studios/capcraft-android](https://github.com/bearcraft-studios/capcraft-android)
 * **Asset Pattern:** `capcraft-android-*.apk`
 * **Package:** `io.github.artcraftandroid.capcraft`
 * **Process:** Mobile video editor reimplementation built with Jetpack Compose and Rust core engine; indexed via GitHub Releases.

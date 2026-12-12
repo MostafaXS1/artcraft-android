@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/wordcraft",
   "branch": "main",
-  "head": "56d7f3a0947cefc53e4d79c080929b76865f1523",
-  "head_date": "2026-12-11T02:27:21Z",
-  "commits": 6317,
-  "unattributed_commits": 755,
+  "head": "286aa144262585486645b852ae64dd36ece6478b",
+  "head_date": "2026-12-12T01:33:27Z",
+  "commits": 6323,
+  "unattributed_commits": 760,
   "contributors": [
     {
       "login": "echelon",
@@ -50,14 +50,14 @@
       "login": "batistalucasv",
       "people_entry": false,
       "github_name": null,
-      "prs": 423,
-      "commits": 509,
-      "lines_added": 338463,
+      "prs": 424,
+      "commits": 510,
+      "lines_added": 338588,
       "lines_deleted": 42278,
       "binary_added": 26,
       "binary_deleted": 0,
       "first_commit": "2026-11-07T08:51:47Z",
-      "last_commit": "2026-12-10T03:02:08Z"
+      "last_commit": "2026-12-12T01:33:27Z"
     },
     {
       "login": "vangel76",
@@ -89,14 +89,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 91,
-      "commits": 220,
-      "lines_added": 30575,
-      "lines_deleted": 105852,
+      "prs": 95,
+      "commits": 224,
+      "lines_added": 30763,
+      "lines_deleted": 106017,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T15:50:38Z",
-      "last_commit": "2026-12-06T14:19:41Z"
+      "last_commit": "2026-12-12T00:17:03Z"
     },
     {
       "login": "dkhlapov",
@@ -1371,19 +1371,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-10T10:17:28Z",
       "last_commit": "2026-10-10T23:30:36Z"
-    },
-    {
-      "login": "mocenigo",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 2,
-      "commits": 5,
-      "lines_added": 24,
-      "lines_deleted": 6,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-22T21:55:54Z",
-      "last_commit": "2026-12-05T22:21:52Z"
     },
     {
       "login": "ruchirguitar",
@@ -3152,6 +3139,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-15T04:40:35Z",
       "last_commit": "2026-10-15T04:40:35Z"
+    },
+    {
+      "login": "jasiek",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 23,
+      "lines_deleted": 2,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-11T17:35:48Z",
+      "last_commit": "2026-12-11T17:35:48Z"
     },
     {
       "login": "jcagudelo12",
