@@ -5667,9 +5667,12 @@ fn install_cadcraft_io() {
         if wordcraft_islahi_recipe
         else "        self.handle_clipboard_shortcuts(raw);\n"
     )
-    # DeckCraft's generated shell has no persistence block, so the shared `app_data_dir` helper is
-    # not emitted for it; its recipe defines `deck_data_dir` instead (see the settings location).
-    mcp_dir_expr = "deck_data_dir(&app)" if app == "deckcraft" else "app_data_dir(&app)"
+    # DeckCraft on the Platform API (`deckcraft_platform_new`) has no persistence block, so the
+    # shared `app_data_dir` helper is not emitted for it; its recipe defines `deck_data_dir`
+    # instead (see the settings location). DeckCraft on the older (Session, Services) API keeps
+    # the persistence block — and its `app_data_dir` — and its recipe defines no `deck_data_dir`,
+    # so the MCP dir must use `app_data_dir` there.
+    mcp_dir_expr = "deck_data_dir(&app)" if deckcraft_platform_new else "app_data_dir(&app)"
     shell = f'''
 /// On-device input diagnostics (reported through `adb logcat`).
 ///
