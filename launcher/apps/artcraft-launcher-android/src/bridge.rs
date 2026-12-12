@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 /// Error string returned by [`Bridge::install_apk`] when Android rejects an update because the
@@ -88,7 +88,9 @@ impl Bridge {
     /// Which of `packages` are installed, and at what `versionName` (`None` when installed but the
     /// version couldn't be read). One round trip for the whole suite.
     pub fn installed_versions(&self, packages: &[String]) -> Result<HashMap<String, Option<String>>, String> {
-        self.ask(RequestKind::GetInstalledVersions { packages: packages.to_vec() }, Duration::from_secs(10))
+        // A detection must not queue behind an install prompt for minutes: if the bridge is busy,
+        // give up quickly and let the caller retry (the answer would be stale by then anyway).
+        self.ask_with_lock_timeout(RequestKind::GetInstalledVersions { packages: packages.to_vec() }, Duration::from_secs(10), Duration::from_secs(2))
             .ok_or_else(|| "the bridge didn't answer".to_string())?
             .versions
             .ok_or_else(|| "the bridge didn't answer with installed versions".to_string())
@@ -223,6 +225,36 @@ impl Bridge {
 
     fn ask(&self, kind: RequestKind, timeout: Duration) -> Option<Answer> {
         let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        self.round_trip(kind, timeout)
+    }
+
+    /// Like [`ask`](Self::ask), but returns `None` quickly when another thread is in the middle
+    /// of a round trip instead of queueing behind it (an install prompt can hold the bridge for
+    /// minutes, and the caller retries later rather than waiting).
+    fn ask_with_lock_timeout(&self, kind: RequestKind, timeout: Duration, lock_wait: Duration) -> Option<Answer> {
+        let _guard = self.acquire_lock(lock_wait)?;
+        self.round_trip(kind, timeout)
+    }
+
+    fn acquire_lock(&self, wait: Duration) -> Option<MutexGuard<'_, ()>> {
+        let start = Instant::now();
+        loop {
+            match self.lock.try_lock() {
+                Ok(guard) => return Some(guard),
+                Err(TryLockError::Poisoned(error)) => return Some(error.into_inner()),
+                Err(TryLockError::WouldBlock) => {
+                    if start.elapsed() >= wait {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
+        }
+    }
+
+    /// Writes the request and waits for its answer. The caller holds the bridge lock, so Java
+    /// only ever sees one request outstanding.
+    fn round_trip(&self, kind: RequestKind, timeout: Duration) -> Option<Answer> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request = BridgeRequest { id, kind };
         self.write_request(&request);
@@ -230,12 +262,17 @@ impl Bridge {
     }
 
     fn write_request(&self, request: &BridgeRequest) {
+        // Published by rename, like Java's answers: Java polls every 150 ms and must never read
+        // a half-written request.
         let path = self.base.join("request.json");
+        let tmp = self.base.join("request.json.tmp");
         debug!("Bridge: writing request {request:?}");
         match serde_json::to_string(request) {
             Ok(json) => {
-                if let Err(e) = fs::write(&path, json) {
-                    warn!("Bridge: couldn't write {}: {e}", path.display());
+                if let Err(e) = fs::write(&tmp, json) {
+                    warn!("Bridge: couldn't write {}: {e}", tmp.display());
+                } else if let Err(e) = fs::rename(&tmp, &path) {
+                    warn!("Bridge: couldn't publish {}: {e}", path.display());
                 }
             }
             Err(e) => warn!("Bridge: couldn't encode request: {e}"),
@@ -278,4 +315,104 @@ fn notification_file_name(id: &str) -> String {
     name.truncate(96);
     name.push_str(".json");
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_bridge() -> (Bridge, PathBuf) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let dir = std::env::temp_dir().join(format!("artcraft-bridge-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        (Bridge::new(dir.clone()), dir)
+    }
+
+    /// Stands in for the Java poll loop: answers the first request it sees.
+    fn spawn_responder(base: PathBuf) {
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                let request = base.join("request.json");
+                if let Ok(text) = fs::read_to_string(&request) {
+                    let _ = fs::remove_file(&request);
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                        let id = value.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let tmp = base.join("answer.json.tmp");
+                        let _ = fs::write(&tmp, format!(r#"{{"id":{id},"success":true,"versions":{{}}}}"#));
+                        let _ = fs::rename(&tmp, base.join("answer.json"));
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+    }
+
+    #[test]
+    fn a_round_trip_returns_the_answer_for_its_request() {
+        let (bridge, dir) = temp_bridge();
+        spawn_responder(dir.clone());
+        let answer = bridge.ask(RequestKind::MoveToBackground, Duration::from_secs(5)).expect("the responder answers");
+        assert_eq!(answer.success, Some(true));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lock_timeout_gives_up_quickly_while_another_thread_holds_the_bridge() {
+        let (bridge, dir) = temp_bridge();
+        let _held = bridge.lock.lock().unwrap();
+        let start = Instant::now();
+        let answer = bridge.ask_with_lock_timeout(RequestKind::MoveToBackground, Duration::from_secs(5), Duration::from_millis(150));
+        assert!(answer.is_none(), "a busy bridge is reported, not queued behind");
+        assert!(start.elapsed() < Duration::from_secs(2), "gave up after {:?}", start.elapsed());
+        drop(_held);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lock_timeout_still_round_trips_once_the_bridge_is_free() {
+        let (bridge, dir) = temp_bridge();
+        spawn_responder(dir.clone());
+        let answer = bridge
+            .ask_with_lock_timeout(RequestKind::GetInstalledVersions { packages: Vec::new() }, Duration::from_secs(5), Duration::from_secs(2))
+            .expect("the responder answers");
+        assert_eq!(answer.success, Some(true));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stale_answer_does_not_satisfy_a_request() {
+        let (bridge, dir) = temp_bridge();
+        // A late answer from an earlier, timed-out request: whoever waits next must discard it
+        // and keep waiting for their own answer, not take it as their result.
+        let stale_tmp = dir.join("answer.json.tmp");
+        fs::write(&stale_tmp, r#"{"id":999999,"success":false}"#).unwrap();
+        fs::rename(&stale_tmp, dir.join("answer.json")).unwrap();
+        // Answer only once the stale file has been consumed by the waiter, so the real answer
+        // can never simply overwrite it and hide the mismatch.
+        let responder_dir = dir.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut request_id = None;
+            while Instant::now() < deadline && request_id.is_none() {
+                if let Ok(text) = fs::read_to_string(responder_dir.join("request.json")) {
+                    request_id = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|value| value.get("id").and_then(|id| id.as_u64()));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            while Instant::now() < deadline && responder_dir.join("answer.json").exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if let Some(id) = request_id {
+                let tmp = responder_dir.join("answer.json.tmp");
+                let _ = fs::write(&tmp, format!(r#"{{"id":{id},"success":true}}"#));
+                let _ = fs::rename(&tmp, responder_dir.join("answer.json"));
+            }
+        });
+        let answer = bridge.ask(RequestKind::MoveToBackground, Duration::from_secs(5)).expect("the real answer, not the stale one");
+        assert_eq!(answer.success, Some(true));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

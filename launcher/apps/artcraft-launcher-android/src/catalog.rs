@@ -169,8 +169,8 @@ static RELEASE_OVERRIDES: &[(&str, ReleaseSource)] = &[
     ("keydeck", ReleaseSource { repo: "bramble-apps/bramble-office", asset_pattern: Some("Keydeck*apk") }),
     ("values", ReleaseSource { repo: "bramble-apps/bramble-office", asset_pattern: Some("Values*apk") }),
     ("letters", ReleaseSource { repo: "bramble-apps/bramble-office", asset_pattern: Some("Letters*apk") }),
-    ("procraft", ReleaseSource { repo: "artcraft-android/procraft", asset_pattern: Some("procraft-*-android-arm64.apk") }),
-    ("capcraft", ReleaseSource { repo: "artcraft-android/capcraft-android", asset_pattern: Some("capcraft-android-*.apk") }),
+    ("procraft", ReleaseSource { repo: "bearcraft-studios/procraft", asset_pattern: Some("procraft-*-android-arm64.apk") }),
+    ("capcraft", ReleaseSource { repo: "bearcraft-studios/capcraft-android", asset_pattern: Some("capcraft-android-*.apk") }),
     ("concat", ReleaseSource { repo: "jub0t/Concat", asset_pattern: Some("Concat-*-android-arm64.apk") }),
     ("shapecraft", ReleaseSource { repo: "jackharvest/shapecraft", asset_pattern: Some("shapecraft-*-android-arm64.apk") }),
 ];
@@ -398,7 +398,7 @@ pub static SUITE_ANDROID: [CraftApp; 45] = [
         "ProCraft",
         "Digital painting and illustration with pressure-sensitive brushes, layers and animation",
         [255, 163, 55],
-        "artcraft-android/procraft",
+        "bearcraft-studios/procraft",
         "Bearinmind",
         None,
         None,
@@ -409,7 +409,7 @@ pub static SUITE_ANDROID: [CraftApp; 45] = [
         "CapCraft",
         "Mobile video editing with filters, effects, transitions and captions",
         [25, 25, 25],
-        "artcraft-android/capcraft-android",
+        "bearcraft-studios/capcraft-android",
         "Bearinmind",
         None,
         None,
@@ -743,6 +743,11 @@ mod tests {
         let photocraft = release_source_for(app_by_id("photocraft").unwrap());
         assert_eq!(photocraft.repo, ANDROID_REPO);
         assert_eq!(photocraft.asset_pattern, None);
+        // These repos were renamed on GitHub (artcraft-android/* 301s to bearcraft-studios/*):
+        // the release lookup validates download URLs against the catalog repo's prefix, so the
+        // old name would drop every asset and leave the app uninstallable.
+        assert_eq!(release_source_for(app_by_id("procraft").unwrap()).repo, "bearcraft-studios/procraft");
+        assert_eq!(release_source_for(app_by_id("capcraft").unwrap()).repo, "bearcraft-studios/capcraft-android");
     }
 
     #[test]

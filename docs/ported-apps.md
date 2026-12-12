@@ -85,8 +85,8 @@ These community applications are cataloged in the ArtCraft Android Launcher (`la
 | **Keydeck** | `keydeck` | Slide presentations (Apple Keynote and PowerPoint files) | [bramble-apps/bramble-office](https://github.com/bramble-apps/bramble-office) | Bramble Apps |
 | **Values** | `values` | Spreadsheets (Apple Numbers and Excel files) | [bramble-apps/bramble-office](https://github.com/bramble-apps/bramble-office) | Bramble Apps |
 | **Letters** | `letters` | Word processing, typography and structured page layout | [bramble-apps/bramble-office](https://github.com/bramble-apps/bramble-office) | Bramble Apps |
-| **ProCraft** | `procraft` | Digital painting with pressure-sensitive brushes & layers | [artcraft-android/procraft](https://github.com/artcraft-android/procraft) | Bearinmind |
-| **CapCraft** | `capcraft` | Mobile video editor with filters, effects and captions | [artcraft-android/capcraft-android](https://github.com/artcraft-android/capcraft-android) | Bearinmind |
+| **ProCraft** | `procraft` | Digital painting with pressure-sensitive brushes & layers | [bearcraft-studios/procraft](https://github.com/bearcraft-studios/procraft) | Bearinmind |
+| **CapCraft** | `capcraft` | Mobile video editor with filters, effects and captions | [bearcraft-studios/capcraft-android](https://github.com/bearcraft-studios/capcraft-android) | Bearinmind |
 | **Concat** | `concat` | Local-first video editor scriptable through JSON-RPC | [jub0t/Concat](https://github.com/jub0t/Concat) | jub0t |
 | **ShapeCraft** | `shapecraft` | Direct-modeling 3D CAD for STEP, IGES, STL, OBJ & Shapr | [jackharvest/shapecraft](https://github.com/jackharvest/shapecraft) | jackharvest |
 
@@ -108,7 +108,7 @@ Below is an alphabetical reference list of all 44 applications with direct links
 2. [ArtCraft Launcher](https://github.com/storytold/craft-launcher) ([Android Port](https://github.com/MostafaXS1/artcraft-android)) — ArtCraft Android ecosystem launcher
 3. [BIMCraft](https://github.com/IPedrax/BIMCraft) — Building Information Modeling (BIM)
 4. [CadCraft](https://github.com/storytold/cadcraft) — 2D and 3D computer-aided design (CAD)
-5. [CapCraft](https://github.com/artcraft-android/capcraft-android) — Mobile video editor with effects and captions
+5. [CapCraft](https://github.com/bearcraft-studios/capcraft-android) — Mobile video editor with effects and captions
 6. [CapsuleCraft](https://github.com/kostyk348/CapsuleCraft) — Email and `.eml` note archives
 7. [Coiman IDE](https://github.com/ManuelCoimbra/coiman-ide) — Code editor with Termux bridge and Git
 8. [Concat](https://github.com/jub0t/Concat) — Scriptable local-first video editor
@@ -136,7 +136,7 @@ Below is an alphabetical reference list of all 44 applications with direct links
 30. [PhotoCraft](https://github.com/storytold/photocraft) — Professional image editing and manipulation
 31. [PicassoSuite](https://github.com/fabox-os/Picasso-Suite) — Multi-page video editing suite
 32. [PixelCraft](https://github.com/asad-albadi/PixelCraft) — Fast, native pixel art editor and animator
-32. [ProCraft](https://github.com/artcraft-android/procraft) — Digital painting with pressure-sensitive brushes
+32. [ProCraft](https://github.com/bearcraft-studios/procraft) — Digital painting with pressure-sensitive brushes
 33. [ProWave](https://github.com/fabox-os/Pro-Wave) — Music production and digital audio workstation
 34. [RustGIS](https://github.com/opengeos/RustGIS) — Geospatial analysis and GIS mapping
 35. [ShapeCraft](https://github.com/jackharvest/shapecraft) — Direct-modeling 3D CAD (STEP, IGES, STL)
