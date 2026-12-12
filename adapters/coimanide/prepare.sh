@@ -484,8 +484,18 @@ else:
     # out right to left, so the first widget in it is the one furthest right. Anchor on the
     # status-bar function rather than an exact block, which upstream keeps changing.
     start = s.find("pub(crate) fn status_bar(")
-    layout = "ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {"
-    idx = s.find(layout, start) if start >= 0 else -1
+    # Upstream's RTL refactor renamed the right-hand group's layout to theme::from_the_end()
+    # (same right-to-left group; hooks::status_bar_item sits there too).
+    idx = -1
+    layout = ""
+    for candidate in (
+        "ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {",
+        "ui.with_layout(theme::from_the_end(), |ui| {",
+    ):
+        idx = s.find(candidate, start) if start >= 0 else -1
+        if idx >= 0:
+            layout = candidate
+            break
     if idx < 0:
         raise SystemExit("workbench.rs no longer has the status bar's right-hand group")
     insert_at = idx + len(layout)
