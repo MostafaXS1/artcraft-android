@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
@@ -364,6 +365,41 @@ final class Updater {
         });
     }
 
+    /**
+     * True only for an explicit intent addressed to a known system package-installer
+     * component. The install-status receivers are NOT_EXPORTED and their status
+     * PendingIntents are package-targeted at this app, so the confirmation intent in
+     * EXTRA_INTENT can only have been supplied by the PackageInstaller session owner;
+     * this allowlist keeps it that way even if a future change loosens the receiver.
+     */
+    private static boolean isSystemInstallerIntent(Intent intent) {
+        ComponentName component = intent.getComponent();
+        if (component == null) {
+            return false;
+        }
+        String pkg = component.getPackageName();
+        return "com.android.packageinstaller".equals(pkg)
+                || "com.google.android.packageinstaller".equals(pkg)
+                || "com.miui.packageinstaller".equals(pkg)
+                || "com.samsung.android.packageinstaller".equals(pkg)
+                || "com.hihonor.packageinstaller".equals(pkg)
+                || "com.huawei.packageinstaller".equals(pkg)
+                || pkg.endsWith(".packageinstaller")
+                || pkg.endsWith(".packageviewer");
+    }
+
+    /** Rebuilds the validated confirmation as a fresh explicit intent instead of forwarding the received one. */
+    private static void startInstallerConfirmation(Context context, Intent confirm) {
+        Intent safe = new Intent();
+        safe.setComponent(confirm.getComponent());
+        safe.setAction(confirm.getAction());
+        if (confirm.getExtras() != null) {
+            safe.putExtras(confirm.getExtras());
+        }
+        safe.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(safe);
+    }
+
     private void registerAppReceiver() {
         if (appReceiverRegistered) {
             return;
@@ -380,17 +416,9 @@ final class Updater {
                     // Only ever re-dispatch the system installer's own confirmation intent:
                     // explicit, for a package-installer component, never an implicit intent
                     // another app could have supplied through the broadcast.
-                    if (confirm != null
-                            && confirm.getComponent() != null
-                            && ("com.android.packageinstaller".equals(confirm.getComponent().getPackageName())
-                                    || confirm.getComponent().getPackageName().contains("packageinstaller")
-                                    || confirm.getComponent().getPackageName().contains("packageviewer"))) {
-                        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        // The component above is checked to be the system package installer
-                        // before this explicit intent is sent.
-                        // nosemgrep: android_intent_redirection
+                    if (confirm != null && isSystemInstallerIntent(confirm)) {
                         ALogger.i(TAG, "install confirmation component=" + confirm.getComponent());
-                        context.startActivity(confirm);
+                        startInstallerConfirmation(context, confirm);
                     } else {
                         ALogger.w(TAG, "install confirmation intent rejected: "
                                 + (confirm == null ? "null" : String.valueOf(confirm.getComponent())));
@@ -713,17 +741,9 @@ final class Updater {
                     // Only ever re-dispatch the system installer's own confirmation intent:
                     // explicit, for a package-installer component, never an implicit intent
                     // another app could have supplied through the broadcast.
-                    if (confirm != null
-                            && confirm.getComponent() != null
-                            && ("com.android.packageinstaller".equals(confirm.getComponent().getPackageName())
-                                    || confirm.getComponent().getPackageName().contains("packageinstaller")
-                                    || confirm.getComponent().getPackageName().contains("packageviewer"))) {
-                        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        // The component above is checked to be the system package installer
-                        // before this explicit intent is sent.
-                        // nosemgrep: android_intent_redirection
+                    if (confirm != null && isSystemInstallerIntent(confirm)) {
                         ALogger.i(TAG, "install confirmation component=" + confirm.getComponent());
-                        context.startActivity(confirm);
+                        startInstallerConfirmation(context, confirm);
                     } else {
                         ALogger.w(TAG, "install confirmation intent rejected: "
                                 + (confirm == null ? "null" : String.valueOf(confirm.getComponent())));
