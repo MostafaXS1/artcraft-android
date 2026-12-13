@@ -3647,6 +3647,59 @@ elif app == "coimanide":
         if fix(rel, old, new):
             fixed.append(f"{rel} (LayoutJob.left_to_right -> halign_min_is_start for the pinned egui fork)")
 
+elif app == "materialcraft":
+    # Idle cook loop: the retained-thumbnail rebuild below re-dirties the session whenever a
+    # pinned/visible port's cooked output is still flagged as a thumbnail. On the Android GL
+    # path those outputs never graduate to full pictures, so the cook worker re-ran forever at
+    # idle (~670% CPU on device). Ordinary edits still dirty and cook normally; only this
+    # self-retrigger is disabled on Android.
+    if fix(
+        "crates/ui-egui/src/cook.rs",
+        "    if !app.session.dirty\n"
+        "        && !app.cooker.suspended\n"
+        "        && !app.cooker.stopped_by_user\n"
+        "        && app.cooker.cancelled_preview_epoch != Some(app.session.cook_epoch)\n"
+        "        && app.session.cooked.preview_source.is_some()",
+        "    if !app.session.dirty\n"
+        "        && !cfg!(target_os = \"android\")\n"
+        "        && !app.cooker.suspended\n"
+        "        && !app.cooker.stopped_by_user\n"
+        "        && app.cooker.cancelled_preview_epoch != Some(app.session.cook_epoch)\n"
+        "        && app.session.cooked.preview_source.is_some()",
+    ):
+        fixed.append("crates/ui-egui/src/cook.rs (no idle thumbnail-rebuild cook loop on Android)")
+
+elif app == "texturecraft":
+    # TAA accumulation does not converge on the Android GL driver, so the viewport repaints
+    # uncapped at idle (~240% CPU). Poll at 16ms on Android instead of immediate repaint;
+    # painting stays responsive at that cadence.
+    if fix(
+        "crates/ui-egui/src/viewport.rs",
+        "    if app.session.stroke_active() || accumulating {\n"
+        "        ui.ctx().request_repaint();\n"
+        "    }",
+        "    if app.session.stroke_active() || accumulating {\n"
+        "        #[cfg(target_os = \"android\")]\n"
+        "        ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));\n"
+        "        #[cfg(not(target_os = \"android\"))]\n"
+        "        ui.ctx().request_repaint();\n"
+        "    }",
+    ):
+        fixed.append("crates/ui-egui/src/viewport.rs (throttle accumulation repaint on Android)")
+    if fix(
+        "crates/ui-egui/src/viewport.rs",
+        "        if scene.compositor_changed || display_pending || composite_pending || bake_busy {\n"
+        "            ui.ctx().request_repaint();\n"
+        "        }",
+        "        if scene.compositor_changed || display_pending || composite_pending || bake_busy {\n"
+        "            #[cfg(target_os = \"android\")]\n"
+        "            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));\n"
+        "            #[cfg(not(target_os = \"android\"))]\n"
+        "            ui.ctx().request_repaint();\n"
+        "        }",
+    ):
+        fixed.append("crates/ui-egui/src/viewport.rs (throttle pending-composite repaint on Android)")
+
 elif app == "subcraft":
     # Android phones (<600 dpi) get the tighter 75% default UI size instead of the desktop 85%.
     # Existing saves at the old default (95) migrate through upstream's own apply_ui_size path.
