@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/cadcraft",
   "branch": "main",
-  "head": "47d9d01f98f5899a59e757d0621e01e032b28f7e",
-  "head_date": "2026-12-12T00:16:14Z",
-  "commits": 3990,
+  "head": "8273ef22d6170d81c2aeec8bcf5d53d9f8c02ff0",
+  "head_date": "2026-12-12T06:38:02Z",
+  "commits": 4001,
   "unattributed_commits": 22,
   "contributors": [
     {
@@ -24,27 +24,27 @@
       "login": "2ez4gcx",
       "people_entry": true,
       "github_name": null,
-      "prs": 114,
-      "commits": 340,
-      "lines_added": 39392,
-      "lines_deleted": 4203,
+      "prs": 117,
+      "commits": 348,
+      "lines_added": 42008,
+      "lines_deleted": 4652,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-26T08:43:58Z",
-      "last_commit": "2026-12-09T19:36:06Z"
+      "last_commit": "2026-12-12T06:38:02Z"
     },
     {
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
       "prs": 21,
-      "commits": 294,
-      "lines_added": 83870,
-      "lines_deleted": 11604,
+      "commits": 298,
+      "lines_added": 84643,
+      "lines_deleted": 11902,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-01T12:11:08Z",
-      "last_commit": "2026-12-11T05:42:43Z"
+      "last_commit": "2026-12-12T06:38:02Z"
     },
     {
       "login": "SBaksa",
@@ -320,6 +320,19 @@
       "last_commit": "2026-11-11T18:19:42Z"
     },
     {
+      "login": "nicholasgower",
+      "people_entry": true,
+      "github_name": "Nicholas Gower",
+      "prs": 20,
+      "commits": 31,
+      "lines_added": 7084,
+      "lines_deleted": 270,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-22T08:01:58Z",
+      "last_commit": "2026-12-06T20:27:15Z"
+    },
+    {
       "login": "adikshan11",
       "people_entry": false,
       "github_name": null,
@@ -331,19 +344,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-04T18:26:13Z",
       "last_commit": "2026-11-15T05:15:33Z"
-    },
-    {
-      "login": "nicholasgower",
-      "people_entry": true,
-      "github_name": "Nicholas Gower",
-      "prs": 20,
-      "commits": 30,
-      "lines_added": 6723,
-      "lines_deleted": 252,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-22T08:01:58Z",
-      "last_commit": "2026-11-02T16:49:01Z"
     },
     {
       "login": "okereke-dev",
@@ -2731,18 +2731,18 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1220,
-      "lines_added": 344260,
-      "lines_deleted": 26924
+      "commits": 1224,
+      "lines_added": 346044,
+      "lines_deleted": 27297
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 124,
-      "lines_added": 15540,
-      "lines_deleted": 1890
+      "commits": 128,
+      "lines_added": 16372,
+      "lines_deleted": 1966
     },
     {
       "id": "anthropic/claude-fable/5.2",
