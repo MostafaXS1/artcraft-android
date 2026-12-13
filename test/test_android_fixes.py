@@ -640,6 +640,9 @@ class TestLauncherInstallJobs(unittest.TestCase):
         cls.bridge = (launcher / "src" / "bridge.rs").read_text()
         cls.catalog_rs = (launcher / "src" / "catalog.rs").read_text()
         cls.catalog_json = json.loads((launcher / "app-catalog.json").read_text())
+        cls.activity = (
+            launcher / "android" / "app" / "src" / "main" / "java" / "com" / "artcraft" / "launcher" / "ArtCraftLauncherActivity.java"
+        ).read_text()
         cls.updater = (
             launcher / "android" / "app" / "src" / "main" / "java" / "com" / "artcraft" / "launcher" / "Updater.java"
         ).read_text()
@@ -732,6 +735,57 @@ class TestLauncherInstallJobs(unittest.TestCase):
         # never be installed from the launcher.
         self.assertEqual(expected["procraft"], ("bearcraft-studios/procraft", "procraft-*-android-arm64.apk"))
         self.assertEqual(expected["capcraft"], ("bearcraft-studios/capcraft-android", "capcraft-android-*.apk"))
+
+    def test_install_receivers_register_before_the_session_commits(self):
+        # Posting the registration from the worker thread raced the installer's first status
+        # broadcast: a broadcast that arrives before its receiver exists is lost for good,
+        # so no confirmation prompt is ever shown and the bridge request only times out.
+        # All three install paths register synchronously, before committing the session.
+        app_session = _between(self.updater, "private void startAppInstall", "private void registerAppReceiver")
+        self.assertIn("registerAppReceiver();", app_session)
+        self.assertNotIn("main.post(this::registerAppReceiver)", app_session)
+        self.assertLess(app_session.index("registerAppReceiver();"), app_session.index("net.execute"))
+        for start, end in (
+            ("private void installApk(File apk", "void resumePendingInstalls"),
+            ("private void installLauncherApk", "private void registerReceiver"),
+        ):
+            region = _between(self.updater, start, end)
+            self.assertIn("registerReceiver();", region, start)
+            self.assertNotIn("main.post(this::registerReceiver)", region, start)
+
+    def test_can_request_installs_is_api_guarded(self):
+        # canRequestPackageInstalls() only exists on API 26+ (the launcher's minSdk is 24);
+        # calling it below that fails to link with an Error the poll loop's catch (Exception)
+        # cannot catch, killing installs before any prompt. Every call site goes through the
+        # guarded helper; the unguarded call survives only inside it.
+        self.assertIn("private boolean canRequestInstalls()", self.updater)
+        self.assertIn("Build.VERSION_CODES.O", self.updater)
+        self.assertEqual(self.updater.count("activity.getPackageManager().canRequestPackageInstalls()"), 1)
+
+    def test_a_stuck_pending_prompt_cannot_block_the_bridge(self):
+        # checkRequest refuses to process anything while a picker/uninstall request is
+        # pending; if its result is ever lost (recreation, killed prompt), every later
+        # request—installs included—would wait forever. onResume answers a leftover pending
+        # request from current state, after onActivityResult has had its chance to arrive.
+        resume = _between(self.activity, "protected void onResume()", "public void onWindowFocusChanged")
+        self.assertIn("pendingUninstallId != -1", resume)
+        self.assertIn("pendingId != -1", resume)
+        self.assertEqual(
+            self.activity.count('answer(new JSONObject().put("id", uninstallId).put("success", removed))'), 2
+        )
+
+    def test_install_path_logs_its_steps(self):
+        # The whole prompt chain (bridge request -> permission -> session -> status ->
+        # confirmation) must be diagnosable from logcat alone; a silent no-prompt failure
+        # is otherwise undebuggable from a bug report.
+        for marker in (
+            "installApkFile pkg=",
+            "install session starting",
+            "install session committed",
+            "install status received",
+            "install confirmation component=",
+        ):
+            self.assertIn(marker, self.updater)
 
 
 if __name__ == "__main__":

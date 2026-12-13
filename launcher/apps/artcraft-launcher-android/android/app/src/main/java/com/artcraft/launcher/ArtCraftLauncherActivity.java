@@ -195,6 +195,27 @@ public class ArtCraftLauncherActivity extends GameActivity {
         themeState = "?";
         handler.removeCallbacks(poll);
         handler.post(poll);
+        // A system prompt started for result (uninstall) or a document picker that is no
+        // longer in front of us will never deliver onActivityResult now — it is delivered
+        // before onResume when it does arrive. Answer it from the current state instead, or
+        // the pending id would block every later bridge request (installs included) forever.
+        if (pendingUninstallId != -1) {
+            final long uninstallId = pendingUninstallId;
+            final String uninstallPackage = pendingUninstallPackage;
+            pendingUninstallId = -1;
+            pendingUninstallPackage = "";
+            boolean removed = uninstallPackage.isEmpty() || getInstalledVersion(uninstallPackage) == null;
+            try {
+                answer(new JSONObject().put("id", uninstallId).put("success", removed));
+            } catch (Exception e) {
+                ALogger.e(TAG, "uninstall resume answer", e);
+            }
+        }
+        if (pendingId != -1) {
+            long pickerId = pendingId;
+            pendingId = -1;
+            answerCancelled(pickerId);
+        }
         updater.resumePendingInstalls();
     }
 

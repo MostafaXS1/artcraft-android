@@ -206,13 +206,14 @@ final class Updater {
     }
 
     private void installApk(File apk, String appId) {
-        if (!activity.getPackageManager().canRequestPackageInstalls()) {
+        if (!canRequestInstalls()) {
             prefs().edit().putBoolean("awaiting-permission-" + appId, true).apply();
             toast("Allow ArtCraft Launcher to install apps, then come back to finish.");
             activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + activity.getPackageName())));
             return;
         }
+        registerReceiver();
         net.execute(() -> {
             try {
                 PackageInstaller installer = activity.getPackageManager().getPackageInstaller();
@@ -230,7 +231,6 @@ final class Updater {
                         }
                         session.fsync(out);
                     }
-                    main.post(this::registerReceiver);
                     Intent status = new Intent(INSTALL_ACTION).setPackage(activity.getPackageName());
                     // The package installer fills the status extras, so this pending intent must
                     // stay mutable.
@@ -250,7 +250,9 @@ final class Updater {
         // (installApkFile did not answer), so either start the install now and answer with its
         // result, or—back without granting—answer "permission" instead of leaving Rust waiting.
         if (pendingApk != null) {
-            if (activity.getPackageManager().canRequestPackageInstalls()) {
+            boolean granted = canRequestInstalls();
+            ALogger.i(TAG, "resumePendingInstalls pending=" + pendingApk + " granted=" + granted);
+            if (granted) {
                 startAppInstall();
             } else {
                 pendingApk = null;
@@ -263,7 +265,7 @@ final class Updater {
         for (File apk : apks) {
             String appId = apk.getName().replace(".apk", "");
             if (prefs().getBoolean("awaiting-permission-" + appId, false)
-                    && activity.getPackageManager().canRequestPackageInstalls()) {
+                    && canRequestInstalls()) {
                 prefs().edit().putBoolean("awaiting-permission-" + appId, false).apply();
                 installApk(apk, appId);
             }
@@ -281,6 +283,16 @@ final class Updater {
     private long pendingBridgeId = -1;
 
     /**
+     * Whether this app may request installs. The check only exists on API 26+; before that,
+     * installing from unknown sources needs no per-app permission (and calling it there would
+     * fail to link, killing the bridge poll thread with an Error the catch block cannot catch).
+     */
+    private boolean canRequestInstalls() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                || activity.getPackageManager().canRequestPackageInstalls();
+    }
+
+    /**
      * Installs a downloaded APK and answers the bridge request {@code bridgeId} when the system
      * installer reports its final status. Without the "install unknown apps" permission the
      * Settings page opens and the answer waits: {@link #resumePendingInstalls} starts the install
@@ -291,7 +303,9 @@ final class Updater {
         pendingApk = apkPath;
         pendingPkg = packageName;
         pendingBridgeId = bridgeId;
-        if (!activity.getPackageManager().canRequestPackageInstalls()) {
+        ALogger.i(TAG, "installApkFile pkg=" + packageName + " apk=" + apkPath + " bridgeId=" + bridgeId + " canRequest=" + canRequestInstalls());
+        if (!canRequestInstalls()) {
+            ALogger.i(TAG, "installApkFile: unknown-apps permission missing, opening Settings");
             toast("Allow ArtCraft Launcher to install apps, then come back to finish.");
             activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + activity.getPackageName())));
@@ -310,6 +324,13 @@ final class Updater {
             answerBridge(false, "the downloaded file is gone");
             return;
         }
+        ALogger.i(TAG, "install session starting pkg=" + packageName + " apk=" + apkPath);
+        // Registered here, synchronously (startAppInstall's callers are on the main thread),
+        // before the session is committed below. Posting the registration from the worker
+        // thread raced the installer's first status broadcast; a broadcast that arrives
+        // before its receiver exists is lost for good—no prompt, and the waiting bridge
+        // request only ends on its timeout.
+        registerAppReceiver();
         net.execute(() -> {
             try {
                 File apk = new File(apkPath);
@@ -329,12 +350,12 @@ final class Updater {
                         }
                         session.fsync(out);
                     }
-                    main.post(this::registerAppReceiver);
                     Intent status = new Intent(APP_INSTALL_ACTION).setPackage(activity.getPackageName());
                     // The package installer fills the status extras, so this pending intent must
                     // stay mutable.
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                     session.commit(PendingIntent.getBroadcast(activity, id, status, flags).getIntentSender()); // mobsf-ignore: android_pending_intent_not_immutable
+                    ALogger.i(TAG, "install session committed pkg=" + packageName + " session=" + id);
                 }
             } catch (Exception e) {
                 ALogger.w(TAG, "app install " + packageName, e);
@@ -352,6 +373,8 @@ final class Updater {
             @Override
             public void onReceive(Context context, Intent intent) {
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+                String statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                ALogger.i(TAG, "install status received status=" + status + " msg=" + statusMessage);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
                     // Only ever re-dispatch the system installer's own confirmation intent:
@@ -366,7 +389,11 @@ final class Updater {
                         // The component above is checked to be the system package installer
                         // before this explicit intent is sent.
                         // nosemgrep: android_intent_redirection
+                        ALogger.i(TAG, "install confirmation component=" + confirm.getComponent());
                         context.startActivity(confirm);
+                    } else {
+                        ALogger.w(TAG, "install confirmation intent rejected: "
+                                + (confirm == null ? "null" : String.valueOf(confirm.getComponent())));
                     }
                 } else if (status == PackageInstaller.STATUS_SUCCESS) {
                     answerBridge(true, null);
@@ -631,13 +658,14 @@ final class Updater {
     }
 
     private void installLauncherApk(File apk) {
-        if (!activity.getPackageManager().canRequestPackageInstalls()) {
+        if (!canRequestInstalls()) {
             prefs().edit().putBoolean("awaiting-permission-launcher", true).apply();
             toast("Allow ArtCraft Launcher to install apps, then come back to finish the update.");
             activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + activity.getPackageName())));
             return;
         }
+        registerReceiver();
         net.execute(() -> {
             try {
                 PackageInstaller installer = activity.getPackageManager().getPackageInstaller();
@@ -656,7 +684,6 @@ final class Updater {
                         }
                         session.fsync(out);
                     }
-                    main.post(this::registerReceiver);
                     Intent status = new Intent(INSTALL_ACTION).setPackage(activity.getPackageName());
                     // The package installer fills the status extras, so this pending intent must
                     // stay mutable.
@@ -679,6 +706,8 @@ final class Updater {
             @Override
             public void onReceive(Context context, Intent intent) {
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+                String statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                ALogger.i(TAG, "install status received status=" + status + " msg=" + statusMessage);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
                     // Only ever re-dispatch the system installer's own confirmation intent:
@@ -693,7 +722,11 @@ final class Updater {
                         // The component above is checked to be the system package installer
                         // before this explicit intent is sent.
                         // nosemgrep: android_intent_redirection
+                        ALogger.i(TAG, "install confirmation component=" + confirm.getComponent());
                         context.startActivity(confirm);
+                    } else {
+                        ALogger.w(TAG, "install confirmation intent rejected: "
+                                + (confirm == null ? "null" : String.valueOf(confirm.getComponent())));
                     }
                 } else if (status != PackageInstaller.STATUS_SUCCESS) {
                     String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
