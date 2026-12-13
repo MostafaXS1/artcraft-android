@@ -458,6 +458,27 @@ final class Updater {
             confirm = statusIntent.getParcelableExtra(Intent.EXTRA_INTENT);
         }
         if (confirm != null) {
+            ALogger.i(TAG, "confirmation intent action=" + confirm.getAction()
+                    + " data=" + confirm.getData() + " component=" + confirm.getComponent());
+            if (confirm.getComponent() == null) {
+                // Some installers (MIUI) send an implicit confirmation intent. Resolve it
+                // and make it explicit, so the allowlist check in the caller applies to the
+                // component that will actually run.
+                try {
+                    android.content.pm.ResolveInfo info =
+                            context.getPackageManager().resolveActivity(confirm, 0);
+                    if (info != null) {
+                        ComponentName component = new ComponentName(
+                                info.activityInfo.packageName, info.activityInfo.name);
+                        if (isSystemInstallerIntent(new Intent().setComponent(component))) {
+                            confirm.setComponent(component);
+                            ALogger.i(TAG, "confirmation implicit resolved component=" + component);
+                        }
+                    }
+                } catch (Exception e) {
+                    ALogger.w(TAG, "confirmation resolve failed", e);
+                }
+            }
             return confirm;
         }
         int sessionId = statusIntent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1);
@@ -508,7 +529,8 @@ final class Updater {
                         startInstallerConfirmation(context, confirm);
                     } else {
                         ALogger.w(TAG, "install confirmation intent rejected: "
-                                + (confirm == null ? "null" : String.valueOf(confirm.getComponent())));
+                                + (confirm == null ? "null" : "component=" + confirm.getComponent()
+                                        + " action=" + confirm.getAction()));
                     }
                 } else if (status == PackageInstaller.STATUS_SUCCESS) {
                     pendingConfirmation = null;
@@ -837,7 +859,8 @@ final class Updater {
                         startInstallerConfirmation(context, confirm);
                     } else {
                         ALogger.w(TAG, "install confirmation intent rejected: "
-                                + (confirm == null ? "null" : String.valueOf(confirm.getComponent())));
+                                + (confirm == null ? "null" : "component=" + confirm.getComponent()
+                                        + " action=" + confirm.getAction()));
                     }
                 } else if (status != PackageInstaller.STATUS_SUCCESS) {
                     pendingConfirmation = null;

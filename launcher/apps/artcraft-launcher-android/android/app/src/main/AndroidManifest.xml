@@ -136,5 +136,8 @@
         <intent>
             <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.INSTALL_PACKAGE" />
+        </intent>
     </queries>
 </manifest>
