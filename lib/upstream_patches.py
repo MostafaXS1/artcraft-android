@@ -3706,6 +3706,36 @@ elif app == "texturecraft":
         "        }",
     ):
         fixed.append("crates/ui-egui/src/viewport.rs (throttle pending-composite repaint on Android)")
+    # The material warmup never completes on the Android GL driver (GPU cache stays empty),
+    # so its 16ms-minimum poll otherwise repaints a full frame (incl. CPU compositing) forever.
+    if fix(
+        "crates/ui-egui/src/viewport.rs",
+        "        if gpu.seam_padding_pending() {\n"
+        "            ui.ctx().request_repaint_after(SEAM_PADDING_POLL);\n"
+        "        }\n"
+        "        #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "        let cache_poll = gpu.material_cache_poll_after();\n"
+        "        #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "        if let Some(delay) = cache_poll {\n"
+        "            ui.ctx().request_repaint_after(delay);\n"
+        "        }",
+        "        if gpu.seam_padding_pending() {\n"
+        "            #[cfg(target_os = \"android\")]\n"
+        "            ui.ctx().request_repaint_after(SEAM_PADDING_POLL.max(std::time::Duration::from_millis(250)));\n"
+        "            #[cfg(not(target_os = \"android\"))]\n"
+        "            ui.ctx().request_repaint_after(SEAM_PADDING_POLL);\n"
+        "        }\n"
+        "        #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "        let cache_poll = gpu.material_cache_poll_after();\n"
+        "        #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "        if let Some(delay) = cache_poll {\n"
+        "            #[cfg(target_os = \"android\")]\n"
+        "            ui.ctx().request_repaint_after(delay.max(std::time::Duration::from_millis(250)));\n"
+        "            #[cfg(not(target_os = \"android\"))]\n"
+        "            ui.ctx().request_repaint_after(delay);\n"
+        "        }",
+    ):
+        fixed.append("crates/ui-egui/src/viewport.rs (clamp warmup/seam polls to 250ms on Android)")
 
 elif app == "subcraft":
     # Android phones (<600 dpi) get the tighter 75% default UI size instead of the desktop 85%.
