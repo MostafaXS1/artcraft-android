@@ -3670,17 +3670,24 @@ elif app == "materialcraft":
         fixed.append("crates/ui-egui/src/cook.rs (no idle thumbnail-rebuild cook loop on Android)")
 
 elif app == "texturecraft":
-    # TAA accumulation does not converge on the Android GL driver, so the viewport repaints
-    # uncapped at idle (~240% CPU). Poll at 16ms on Android instead of immediate repaint;
-    # painting stays responsive at that cadence.
+    # TAA accumulation does not converge on the Android GL driver (and CPU compositing keeps
+    # the display pending), so the viewport repaints continuously at idle (~240% CPU even
+    # polled at 16ms = a full 60fps render loop). Poll accumulation/composite progress at
+    # 250ms on Android (it still converges and bakes update at that cadence); active painting
+    # strokes keep the tighter 16ms poll.
     if fix(
         "crates/ui-egui/src/viewport.rs",
         "    if app.session.stroke_active() || accumulating {\n"
         "        ui.ctx().request_repaint();\n"
         "    }",
-        "    if app.session.stroke_active() || accumulating {\n"
+        "    if app.session.stroke_active() {\n"
         "        #[cfg(target_os = \"android\")]\n"
         "        ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));\n"
+        "        #[cfg(not(target_os = \"android\"))]\n"
+        "        ui.ctx().request_repaint();\n"
+        "    } else if accumulating {\n"
+        "        #[cfg(target_os = \"android\")]\n"
+        "        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));\n"
         "        #[cfg(not(target_os = \"android\"))]\n"
         "        ui.ctx().request_repaint();\n"
         "    }",
@@ -3693,7 +3700,7 @@ elif app == "texturecraft":
         "        }",
         "        if scene.compositor_changed || display_pending || composite_pending || bake_busy {\n"
         "            #[cfg(target_os = \"android\")]\n"
-        "            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));\n"
+        "            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));\n"
         "            #[cfg(not(target_os = \"android\"))]\n"
         "            ui.ctx().request_repaint();\n"
         "        }",
