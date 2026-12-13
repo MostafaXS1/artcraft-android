@@ -122,4 +122,19 @@
         <package android:name="org.rustgis.mobile" />
     </queries>
         <!-- END GENERATED PACKAGE QUERIES -->
+
+    <!-- System package installers: visibility for resolving the install-confirmation
+         activity when an installer sends STATUS_PENDING_USER_ACTION without a usable
+         EXTRA_INTENT (see Updater.resolveConfirmationIntent). -->
+    <queries>
+        <package android:name="com.android.packageinstaller" />
+        <package android:name="com.google.android.packageinstaller" />
+        <package android:name="com.miui.packageinstaller" />
+        <package android:name="com.samsung.android.packageinstaller" />
+        <package android:name="com.hihonor.packageinstaller" />
+        <package android:name="com.huawei.packageinstaller" />
+        <intent>
+            <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
+        </intent>
+    </queries>
 </manifest>

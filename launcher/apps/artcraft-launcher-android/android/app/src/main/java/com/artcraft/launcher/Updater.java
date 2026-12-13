@@ -411,7 +411,13 @@ final class Updater {
             safe.putExtras(confirm.getExtras());
         }
         safe.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(safe);
+        try {
+            context.startActivity(safe);
+        } catch (Exception e) {
+            // ActivityNotFound for a guessed component, SecurityException from the
+            // installer: the confirmation stays stored for the next foreground dispatch.
+            ALogger.w(TAG, "install confirmation start failed component=" + safe.getComponent(), e);
+        }
     }
 
     /**
@@ -425,7 +431,32 @@ final class Updater {
         Bundle extras = statusIntent.getExtras();
         ALogger.i(TAG, "pending user action extras=" + (extras == null ? "null" : extras.keySet().toString())
                 + " session=" + statusIntent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1));
-        Intent confirm = statusIntent.getParcelableExtra(Intent.EXTRA_INTENT);
+        Intent confirm = null;
+        if (extras != null) {
+            // The key is present on the installers that omit a usable EXTRA_INTENT through
+            // the legacy getter (it returns null for this extra on current Android), so ask
+            // the Bundle itself, typed, before falling back to the deprecated getter.
+            try {
+                Object raw = extras.get(Intent.EXTRA_INTENT);
+                ALogger.i(TAG, "pending user action EXTRA_INTENT raw="
+                        + (raw == null ? "null" : raw.getClass().getName()));
+                if (raw instanceof Intent) {
+                    confirm = (Intent) raw;
+                }
+            } catch (Exception e) {
+                ALogger.w(TAG, "pending user action extras read failed", e);
+            }
+            if (confirm == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                try {
+                    confirm = extras.getParcelable(Intent.EXTRA_INTENT, Intent.class);
+                } catch (Exception e) {
+                    ALogger.w(TAG, "pending user action typed read failed", e);
+                }
+            }
+        }
+        if (confirm == null) {
+            confirm = statusIntent.getParcelableExtra(Intent.EXTRA_INTENT);
+        }
         if (confirm != null) {
             return confirm;
         }
