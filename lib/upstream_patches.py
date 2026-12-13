@@ -3637,6 +3637,16 @@ elif app == "coimanide":
         if fix(rel, old, new):
             fixed.append(f"{rel} (LayoutJob.left_to_right -> halign_min_is_start for the pinned egui fork)")
 
+elif app == "subcraft":
+    # Android phones (<600 dpi) get the tighter 75% default UI size instead of the desktop 85%.
+    # Existing saves at the old default (95) migrate through upstream's own apply_ui_size path.
+    if fix(
+        "crates/ui/src/recovery.rs",
+        "pub const DEFAULT_UI_SIZE: u32 = 85;",
+        "#[cfg(target_os = \"android\")]\npub const DEFAULT_UI_SIZE: u32 = 75;\n#[cfg(not(target_os = \"android\"))]\npub const DEFAULT_UI_SIZE: u32 = 85;",
+    ):
+        fixed.append("crates/ui/src/recovery.rs (Android default UI size 75%)")
+
 elif app == "transit":
     if fix(
         "crates/rt/Cargo.toml",

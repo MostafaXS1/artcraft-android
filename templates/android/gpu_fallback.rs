@@ -45,26 +45,6 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// How long a persisted GLES fallback is honoured before Vulkan is retried. The fallback used
-/// to be permanent: one startup kill (a force-stop while the marker was up, an OOM kill in
-/// another app's memory pressure) pinned the app to GLES forever, silently losing the Vulkan
-/// path (and, for apps with their own GPU device work, GPU compositing) on every later launch.
-const GL_RETRY_AFTER_SECS: u64 = 7 * 24 * 60 * 60;
-
-fn gl_fallback_fresh(pref: &Path) -> bool {
-    let Ok(text) = fs::read_to_string(pref) else { return false };
-    let text = text.trim();
-    let Some(stamp) = text.strip_prefix("gl:") else {
-        // Legacy format without a timestamp: retry Vulkan now (the startup marker still
-        // protects against a crash loop), then stamp the outcome.
-        return false;
-    };
-    match stamp.trim().parse::<u64>() {
-        Ok(ts) => now_secs().saturating_sub(ts) < GL_RETRY_AFTER_SECS,
-        Err(_) => false,
-    }
-}
-
 pub fn is_powervr_adapter(info: &eframe::wgpu::AdapterInfo) -> bool {
     if info.vendor == 0x1010 {
         return true;
@@ -122,8 +102,16 @@ pub fn select_adapter<R: AdapterSelectionResult>(
     )
 }
 
-/// Applies PowerVR GLES fallback, `select_adapter`, and the crash-safe startup
+/// Applies the Android backend choice, `select_adapter`, and the crash-safe startup
 /// marker to `options.wgpu_options`.
+///
+/// Android defaults to OpenGL ES. The Vulkan path's AHardwareBuffer interop fails on
+/// several shipped Adreno drivers (4x4 GraphicBuffer allocations rejected by gralloc):
+/// apps then hang in device creation, segfault in GPU worker threads, or drop their GPU
+/// canvas to a CPU compositor — while the same apps run cleanly on the GL backend.
+/// (Verified on Adreno 618 / Android 17: ClothCraft, MapCraft and SubCraft died at
+/// launch on Vulkan; TextureCraft spun compiling shaders; PhotoCraft fell back to CPU
+/// compositing. WordCraft pinned to GL rendered idle at 0% CPU.)
 pub fn configure_wgpu(options: &mut eframe::NativeOptions, state_dir: &Path) -> StartupGuard {
     let _ = fs::create_dir_all(state_dir);
     let marker = state_dir.join("gpu-startup.lock");
@@ -131,16 +119,11 @@ pub fn configure_wgpu(options: &mut eframe::NativeOptions, state_dir: &Path) -> 
     let backends = if is_powervr_device() {
         log::info!("PowerVR GPU detected; using OpenGL ES backend for stability");
         eframe::wgpu::Backends::GL
-    } else if gl_fallback_fresh(&backend_pref) {
-        log::info!("Using persisted OpenGL ES backend (recent fallback; Vulkan retry is scheduled)");
-        eframe::wgpu::Backends::GL
-    } else if marker.exists() {
-        log::warn!("Previous startup did not finish; falling back to OpenGL ES");
-        let _ = fs::write(&backend_pref, format!("gl:{}\n", now_secs()));
-        eframe::wgpu::Backends::GL
     } else {
-        eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL
+        log::info!("Using OpenGL ES backend on Android (Vulkan AHardwareBuffer interop is unstable on several Adreno drivers)");
+        eframe::wgpu::Backends::GL
     };
+    let _ = &backend_pref;
     let vulkan_enabled = backends.contains(eframe::wgpu::Backends::VULKAN);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
         create.instance_descriptor.backends = backends;

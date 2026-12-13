@@ -3796,8 +3796,6 @@ if wordcraft_settings and not wordcraft_islahi_recipe:
         let _ = inner.run("file.save", serde_json::json!({}));
     }''',
     }
-    del UI_SCALE_BOOTSTRAP["wordcraft"]
-
 if wordcraft_islahi_recipe:
     UI_SCALE_BOOTSTRAP.pop("wordcraft", None)
 
@@ -3986,13 +3984,10 @@ fn persist_write(dir: &std::path::Path, name: &str, bytes: &[u8]) {
 /// this file". A user who changes the scale by hand keeps it: the sidecar already says it was
 /// applied, so nothing is re-applied.
 #[allow(dead_code)]
-fn device_scale_first_time(dir: &std::path::Path) -> bool {
-    let marker = dir.join("device_class");
-    if std::fs::read_to_string(&marker).ok().is_some_and(|saved| saved.trim() == "scaled") {
-        return false;
-    }
-    persist_write(dir, "device_class", b"scaled");
-    true
+fn device_scale_pending(dir: &std::path::Path) -> bool {
+    // Check only: the marker is written after the bootstrapped scale has been saved, so a
+    // launch that dies in between retries the bootstrap instead of losing the scale forever.
+    !std::fs::read_to_string(dir.join("device_class")).ok().is_some_and(|saved| saved.trim() == "scaled")
 }
 '''
 
@@ -4207,10 +4202,11 @@ fn persist_save(inner: &mut {app_type}, dir: &std::path::Path) {{
             "        if let Some(dir) = &persist {\n"
             "            persist_load(&mut inner, dir);\n"
             + _after
-            + "            if device_is_high_density(&app) == Some(true) && device_scale_first_time(dir) {\n"
+            + "            if device_is_high_density(&app) == Some(true) && device_scale_pending(dir) {\n"
             f"                {_scale}\n"
             + ("                persist_write(dir, \"filmcraft_scale_150\", b\"1\");\n" if app == "filmcraft" else "")
             + "                persist_save(&mut inner, dir);\n"
+            + "                persist_write(dir, \"device_class\", b\"scaled\");\n"
             "            }\n"
             + _filmcraft_upgrade
             + "        }\n"
@@ -5369,13 +5365,6 @@ fn android_clipboard_set_html(app: &AndroidApp, text: &str, html: &str) -> bool 
     })
 }
 '''.replace("MARKER_PLACEHOLDER", shell_marker)
-    if wordcraft_v20:
-        # The UI-scale bootstrap is `device_is_high_density`'s only caller, and WordCraft no longer
-        # has one (see PERSIST_RECIPES), so the function is left out rather than left unused.
-        _start = platform.index("/// Ask the Activity whether the screen is dense enough")
-        _end = platform.index("\n}\n", platform.index("fn device_is_high_density(", _start)) + 3
-        platform = platform[:_start] + platform[_end:].lstrip("\n")
-
     # CADCraft's file-format hooks. The engine stays I/O-agnostic on purpose: the *host* installs
     # them — the desktop app does (see apps/cadcraft/src/main.rs), and the launcher now does too.
     # Without them the engine has no file formats at all, and every open fails with "file formats

@@ -1346,17 +1346,19 @@ fn device_is_high_density(app: &AndroidApp) -> Option<bool> {
 /// set for this device yet" and a user who changes the scale by hand keeps it: the sidecar already
 /// says it was applied, so nothing is re-applied.
 #[cfg(target_os = "android")]
-fn device_scale_first_time(dir: &Path) -> bool {
-    let marker = dir.join("device_class");
-    if fs::read_to_string(&marker).ok().is_some_and(|saved| saved.trim() == "scaled") {
-        return false;
-    }
+fn device_scale_pending(dir: &Path) -> bool {
+    // Check only: the marker is written after the bootstrapped scale has been saved, so a
+    // launch that dies in between retries the bootstrap instead of losing the scale forever.
+    !fs::read_to_string(dir.join("device_class")).ok().is_some_and(|saved| saved.trim() == "scaled")
+}
+
+#[cfg(target_os = "android")]
+fn mark_device_scaled(dir: &Path) {
     let path = dir.join("device_class");
     let temporary = path.with_extension("tmp");
     if let Err(error) = fs::create_dir_all(dir).and_then(|()| fs::write(&temporary, b"scaled")).and_then(|()| fs::rename(&temporary, &path)) {
         log::warn!("settings: {}: {error}", path.display());
     }
-    true
 }
 
 #[cfg(target_os = "android")]
@@ -1501,8 +1503,10 @@ fn android_main(android_app: AndroidApp) {
             // keeps it, since the sidecar already says it was applied. The app saves it through
             // `save_prefs` on its normal schedule.
             let class_dir = prefs_path.parent().unwrap_or_else(|| Path::new("."));
-            if device_is_high_density(&app_bridge.app) == Some(true) && device_scale_first_time(class_dir) {
+            if device_is_high_density(&app_bridge.app) == Some(true) && device_scale_pending(class_dir) {
                 let _ = app.session.execute("prefs.set", serde_json::json!({"values": {"interface.uiScale": "150"}}));
+                app.flush_persistence();
+                mark_device_scaled(class_dir);
             }
             // Hand the canvas the live render state when the device is a real GPU, and record the
             // adapter for Help › System Info either way — without this the canvas stays on the CPU
@@ -1512,6 +1516,7 @@ fn android_main(android_app: AndroidApp) {
                 log::info!("wgpu adapter: {} ({:?})", info.name, info.backend);
                 app.perf.gpu_info.set_adapter(&info);
                 if info.device_type != eframe::wgpu::DeviceType::Cpu && !gpu_fallback::is_powervr_adapter(&info) {
+                    app.perf.gpu_info.canvas = "gpu".into();
                     app.set_wgpu(rs);
                     app.start_compositor(&cc.egui_ctx);
                 } else {

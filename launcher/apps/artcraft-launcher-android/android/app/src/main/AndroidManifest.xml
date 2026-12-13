@@ -9,6 +9,8 @@
          "Uid <n> does not have android.permission.REQUEST_DELETE_PACKAGES". -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Required with the dataSync foreground-service type on Android 14+. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Hardware features -->
@@ -51,6 +53,12 @@
                 <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
             </intent-filter>
         </activity>
+
+        <!-- Keeps downloads (and the bridge polling that installs them) running in the background. -->
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- GameActivity meta-data -->
         <meta-data

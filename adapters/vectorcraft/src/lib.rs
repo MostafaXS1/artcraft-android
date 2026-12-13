@@ -767,13 +767,10 @@ fn persist_write(dir: &Path, name: &str, bytes: &[u8]) {
 /// sidecar (`device_class`), so "first launch" means "the scale has not been set for this device
 /// yet" and a user who changes the scale by hand keeps it: the sidecar already says it was applied,
 /// so nothing is re-applied.
-fn device_scale_first_time(dir: &Path) -> bool {
-    let marker = dir.join("device_class");
-    if fs::read_to_string(&marker).ok().is_some_and(|saved| saved.trim() == "scaled") {
-        return false;
-    }
-    persist_write(dir, "device_class", b"scaled");
-    true
+fn device_scale_pending(dir: &Path) -> bool {
+    // Check only: the marker is written after persist_save, so a launch that dies in
+    // between retries the bootstrap instead of losing the scale forever.
+    !fs::read_to_string(dir.join("device_class")).ok().is_some_and(|saved| saved.trim() == "scaled")
 }
 
 /// Read a saved `ui.json` leniently: a docking layout or hidden-panel entry this version cannot
@@ -1544,9 +1541,10 @@ fn android_main(android_app: AndroidApp) {
                 // default, Auto. Applied once (`device_scale_first_time`), which covers a first
                 // launch and an upgrade from a build without this bootstrap; a user who sets the
                 // scale by hand keeps it, since the sidecar already says it was applied.
-                if device_is_high_density(&app_bridge.app) == Some(true) && device_scale_first_time(dir) {
+                if device_is_high_density(&app_bridge.app) == Some(true) && device_scale_pending(dir) {
                     let _ = app.session.execute("prefs.set", &serde_json::json!({"key": "uiScaling", "value": 0.75}));
                     persist_save(&mut app, dir);
+                    persist_write(dir, "device_class", b"scaled");
                 }
             }
             let _mcp = mcp_http::start_mcp_service(

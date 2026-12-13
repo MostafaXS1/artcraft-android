@@ -260,8 +260,15 @@ impl Backend for AndroidBackend {
                 let bridge = self.bridge.clone();
                 let http = self.http.clone();
                 thread::spawn(move || {
-                    let _job = JobGuard::new(shared.jobs.clone(), app.clone());
+                    // Foreground service for the whole batch: downloads (and the install
+                    // hand-off behind them) keep running while the launcher is backgrounded.
+                    bridge.set_download_service(true);
+                    let job = JobGuard::new(shared.jobs.clone(), app.clone());
                     install(&shared, &bridge, http.as_ref(), &app, &stop);
+                    drop(job);
+                    if shared.jobs.active() == 0 {
+                        bridge.set_download_service(false);
+                    }
                 });
             }
             Command::Uninstall { app } => {

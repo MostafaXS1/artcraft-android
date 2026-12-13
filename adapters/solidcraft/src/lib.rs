@@ -1438,13 +1438,10 @@ fn persist_write(dir: &std::path::Path, name: &str, bytes: &[u8]) {
 /// this file". A user who changes the scale by hand keeps it: the sidecar already says it was
 /// applied, so nothing is re-applied.
 #[allow(dead_code)]
-fn device_scale_first_time(dir: &std::path::Path) -> bool {
-    let marker = dir.join("device_class");
-    if std::fs::read_to_string(&marker).ok().is_some_and(|saved| saved.trim() == "scaled") {
-        return false;
-    }
-    persist_write(dir, "device_class", b"scaled");
-    true
+fn device_scale_pending(dir: &std::path::Path) -> bool {
+    // Check only: the marker is written after the seeded scale has been saved (see
+    // AndroidShell::new), so a launch that dies in between retries instead of losing it.
+    !std::fs::read_to_string(dir.join("device_class")).ok().is_some_and(|saved| saved.trim() == "scaled")
 }
 
 fn persist_load(inner: &mut SolveApp, dir: &std::path::Path) {
@@ -1491,7 +1488,31 @@ impl AndroidShell {
     fn new(mut inner: SolveApp, app: AndroidApp, saf_bridge: saf::Bridge, saf_state: std::sync::Arc<SafState>, saf_inbox: SafInbox) -> Self {
         let persist = persist_dir(&app);
         if let Some(dir) = &persist {
+            // Seed the mobile UI scale before loading: the app applies its ui_scale
+            // preference every frame, overwriting the creation-time zoom. Only a prefs file
+            // still at the upstream default (1.0) is seeded; a user's own choice is kept.
+            // With no prefs file yet, seeding waits for the launch that creates one.
+            let mut mark_scaled = false;
+            if device_is_high_density(&app) == Some(true) && device_scale_pending(dir) {
+                if let Some(bytes) = persist_read(dir, "prefs.json") {
+                    mark_scaled = true;
+                    if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                        let current = value.get("ui_scale").and_then(|v| v.as_f64());
+                        if current.is_none() || (current.unwrap() - 1.0).abs() < 0.001 {
+                            if let Some(obj) = value.as_object_mut() {
+                                obj.insert("ui_scale".to_string(), serde_json::json!(0.75));
+                                if let Ok(encoded) = serde_json::to_vec(&value) {
+                                    persist_write(dir, "prefs.json", &encoded);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             persist_load(&mut inner, dir);
+            if mark_scaled {
+                persist_write(dir, "device_class", b"scaled");
+            }
         }
         Self { inner, app, modifiers: egui::Modifiers::default(), fullscreen_applied: false, probe: InputProbe::default(), bars_theme: None, back_pending: false, closing: false, close_asked: false, saf_bridge, saf_state, saf_inbox, intent_warmup: 2, persist, persist_last: None }
     }

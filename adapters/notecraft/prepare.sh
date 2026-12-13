@@ -83,6 +83,112 @@ if m:
     p.write_text(s)
 PY
 
+# Upstream's Android rfd stand-in (filepicker.android.rs) picks nothing: every save/open/folder
+# dialog through it silently does nothing, which breaks importing into and exporting from
+# NoteCraft. Replace it with a hookable shim and register the adapter shell's SAF bridge as the
+# hook (see install_saf_launcher in src/lib.rs), so those dialogs answer with real SAF picks.
+python3 - "$SRC_ABS/crates/ui-egui/src/filepicker.android.rs" "$SRC_ABS/crates/ui-egui/src/lib.rs" <<'PY'
+from pathlib import Path
+import sys
+
+fp = Path(sys.argv[1])
+lib = Path(sys.argv[2])
+s = fp.read_text() if fp.is_file() else ""
+if "set_picker_hook" not in s:
+    fp.write_text('''//! File and folder dialogs on Android (builder SAF picker hook).
+//!
+//! Upstream's stand-in picked nothing, breaking import/export. The Android shell registers
+//! a hook backed by the SAF bridge; without one (desktop tests) the old notice behaviour remains.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+thread_local! {
+    static NOTICE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The note left by the last dialog that could not open, taken once.
+pub fn take_notice() -> Option<String> {
+    NOTICE.with(|notice| notice.borrow_mut().take())
+}
+
+fn unavailable() {
+    let note = crate::tl_id!("ui.android_no_file_picker").to_string();
+    log::info!("file dialog requested on Android: {note}");
+    NOTICE.with(|notice| *notice.borrow_mut() = Some(note));
+}
+
+/// What kind of dialog was asked for.
+pub enum PickKind {
+    Open,
+    Save(String),
+    Folder,
+}
+
+type Hook = Box<dyn Fn(PickKind) -> Option<PathBuf> + Send + Sync>;
+
+static HOOK: OnceLock<Hook> = OnceLock::new();
+
+/// Registers the Android shell's picker. Returns `false` if one is already registered.
+pub fn set_picker_hook(hook: impl Fn(PickKind) -> Option<PathBuf> + Send + Sync + 'static) -> bool {
+    HOOK.set(Box::new(hook)).is_ok()
+}
+
+fn pick(kind: PickKind) -> Option<PathBuf> {
+    match HOOK.get() {
+        Some(hook) => hook(kind),
+        None => {
+            unavailable();
+            None
+        }
+    }
+}
+
+/// The subset of `rfd::FileDialog` that NoteCraft uses.
+#[derive(Default)]
+pub struct FileDialog {
+    name: Option<String>,
+}
+
+impl FileDialog {
+    pub fn new() -> FileDialog {
+        FileDialog::default()
+    }
+    pub fn set_title(self, _title: impl Into<String>) -> FileDialog {
+        self
+    }
+    pub fn set_directory(self, _path: impl AsRef<Path>) -> FileDialog {
+        self
+    }
+    pub fn set_file_name(mut self, name: impl Into<String>) -> FileDialog {
+        self.name = Some(name.into());
+        self
+    }
+    pub fn add_filter(self, _name: impl Into<String>, _extensions: &[impl ToString]) -> FileDialog {
+        self
+    }
+    pub fn pick_file(self) -> Option<PathBuf> {
+        pick(PickKind::Open)
+    }
+    pub fn pick_folder(self) -> Option<PathBuf> {
+        pick(PickKind::Folder)
+    }
+    pub fn save_file(self) -> Option<PathBuf> {
+        pick(PickKind::Save(self.name.unwrap_or_default()))
+    }
+}
+''')
+    print("filepicker.android.rs: SAF picker hook shim installed")
+else:
+    print("filepicker.android.rs: picker hook already present")
+
+ls = lib.read_text()
+if "pub(crate) mod filepicker;" in ls:
+    lib.write_text(ls.replace("pub(crate) mod filepicker;", "pub mod filepicker;", 1))
+    print("ui-egui lib.rs: filepicker module made pub for the adapter hook")
+PY
+
 mkdir -p "$DEST"
 cp -a "$ADAPTER/." "$DEST/"
 rm -f "$DEST/prepare.sh" "$DEST/README.md"

@@ -569,6 +569,8 @@ final class Updater {
                 .setNegativeButton("Cancel", (d, w) -> { d.dismiss(); ALogger.i(TAG, "launcher update download cancelled (button " + w + ")"); cancelled[0] = true; })
                 .show();
         busy = true;
+        // Keep downloading (and the bridge polling behind it) alive in the background.
+        DownloadService.start(activity);
         net.execute(() -> {
             File apk = new File(activity.getCacheDir(), "launcher-update.apk");
             String error = null;
@@ -614,13 +616,16 @@ final class Updater {
                 busy = false;
                 dialog.dismiss();
                 if (cancelled[0]) {
+                    DownloadService.stop(activity);
                     return;
                 }
                 if (failed != null) {
+                    DownloadService.stop(activity);
                     toast("The update couldn't be downloaded: " + failed);
                     return;
                 }
                 installLauncherApk(apk);
+                DownloadService.stop(activity);
             });
         });
     }

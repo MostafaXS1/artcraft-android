@@ -191,9 +191,10 @@ class TestLauncherGenerator(unittest.TestCase):
         self.assertIn("if saved {", load)
         self.assertIn("!WORDCRAFT_SETTINGS_FROM_FILE.load(", load)
         self.assertIn("WORDCRAFT_SETTINGS_FROM_FILE.store(report.source == Source::File,", lib_rs)
-        # No UI-scale bootstrap, and so no density probe left unused.
-        self.assertNotIn("device_scale_first_time(dir)", lib_rs)
-        self.assertNotIn("fn device_is_high_density", lib_rs)
+        # The mobile UI-scale bootstrap applies (150% absolute on <600dpi screens), after the
+        # pre-#247 reset above, and the density probe it needs is present.
+        self.assertIn("device_scale_pending(dir)", lib_rs)
+        self.assertIn("fn device_is_high_density", lib_rs)
 
         # Without the entry points, the launcher is the one from before #247.
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -202,7 +203,7 @@ class TestLauncherGenerator(unittest.TestCase):
         self.assertNotIn("embed::before_input", lib_rs)
         self.assertNotIn("with_settings", lib_rs)
         self.assertIn('persist_write(dir, "ui.json"', lib_rs)
-        self.assertIn("device_scale_first_time(dir)", lib_rs)
+        self.assertIn("device_scale_pending(dir)", lib_rs)
         self.assertIn("fn device_is_high_density", lib_rs)
         self.assertNotIn('"settings"]', cargo_toml)
 

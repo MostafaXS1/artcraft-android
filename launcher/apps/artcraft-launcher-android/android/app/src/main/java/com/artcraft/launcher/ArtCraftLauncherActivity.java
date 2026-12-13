@@ -122,6 +122,9 @@ public class ArtCraftLauncherActivity extends GameActivity {
     /** The invisible field the soft keyboard types into. */
     private ArtCraftInputView inputView;
 
+    /** Whether the Activity is resumed; bridge polling only rests when paused with no download running. */
+    private volatile boolean resumed = false;
+
     private final Runnable poll = new Runnable() {
         @Override
         public void run() {
@@ -134,10 +137,13 @@ public class ArtCraftLauncherActivity extends GameActivity {
                 checkUpdateRequest();
                 checkClipboard();
                 checkNotifications();
+                checkDownloadService();
             } catch (Exception e) {
                 ALogger.e(TAG, "bridge", e);
             }
-            handler.postDelayed(this, POLL_MS);
+            if (resumed || DownloadService.isRunning()) {
+                handler.postDelayed(this, POLL_MS);
+            }
         }
     };
 
@@ -180,6 +186,7 @@ public class ArtCraftLauncherActivity extends GameActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         hideSystemBars();
         // Re-read the keyboard state after coming back: Rust keeps asking while a text field has
         // focus, and the IME should reappear with the Activity.
@@ -224,8 +231,37 @@ public class ArtCraftLauncherActivity extends GameActivity {
 
     @Override
     protected void onPause() {
-        handler.removeCallbacks(poll);
+        resumed = false;
+        // Keep polling while a download is running (foreground service): the Rust side hands
+        // finished downloads to the system installer through this loop, and it must not stop
+        // just because the launcher went to the background.
+        if (!DownloadService.isRunning()) {
+            handler.removeCallbacks(poll);
+        }
         super.onPause();
+    }
+
+    /**
+     * Starts/stops the download foreground service from the Rust backend's
+     * {@code bridge/download-service} file ("start" when its first job begins, "stop" when
+     * its last one ends). When it stops while paused, polling rests again.
+     */
+    private void checkDownloadService() throws Exception {
+        File f = new File(bridge, "download-service");
+        if (!f.isFile()) {
+            return;
+        }
+        String state = readText(f).trim();
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+        if ("start".equals(state)) {
+            DownloadService.start(this);
+        } else if ("stop".equals(state)) {
+            DownloadService.stop(this);
+            if (!resumed) {
+                handler.removeCallbacks(poll);
+            }
+        }
     }
 
     /**
@@ -404,6 +440,9 @@ public class ArtCraftLauncherActivity extends GameActivity {
         } else if ("install_apk".equals(kind)) {
             String pkg = r.optString("package", "");
             String apkPath = r.optString("apk_path", "");
+            // Keep the process (and this poll loop) alive until the installer answers, even
+            // if the user backgrounds the launcher while the prompt is up.
+            DownloadService.start(this);
             // The answer is written once the system installer reports the final status.
             updater.installApkFile(pkg, apkPath, id);
             return;

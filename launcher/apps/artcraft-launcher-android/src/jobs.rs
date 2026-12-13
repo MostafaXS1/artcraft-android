@@ -44,6 +44,12 @@ impl JobRegistry {
         self.stops.lock().unwrap_or_else(PoisonError::into_inner).get(app).cloned()
     }
 
+    /// How many jobs are running or queued right now. The backend uses it to keep the
+    /// download foreground service up from the first job to the last.
+    pub fn active(&self) -> usize {
+        self.stops.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
     /// Frees `app`'s slot (called by [`JobGuard`] when a job's thread ends).
     pub fn release(&self, app: &str) {
         self.stops.lock().unwrap_or_else(PoisonError::into_inner).remove(app);
@@ -98,6 +104,19 @@ mod tests {
 
         jobs.stop_for("vectorcraft").unwrap().cancel();
         assert_eq!(vector.check(), Err(CANCELLED.into()));
+    }
+
+    #[test]
+    fn active_counts_running_jobs() {
+        let jobs = JobRegistry::new();
+        assert_eq!(jobs.active(), 0);
+        let _a = jobs.claim("photocraft");
+        let _b = jobs.claim("vectorcraft");
+        assert_eq!(jobs.active(), 2);
+        jobs.release("photocraft");
+        assert_eq!(jobs.active(), 1);
+        jobs.release("vectorcraft");
+        assert_eq!(jobs.active(), 0);
     }
 
     #[test]

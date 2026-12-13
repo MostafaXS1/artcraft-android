@@ -164,6 +164,23 @@ impl Bridge {
         }
     }
 
+    /// Asks Java to start/stop the download foreground service ("start"/"stop" in
+    /// `bridge/download-service`): downloads keep running while the launcher is backgrounded,
+    /// and the bridge polling that hands finished APKs to the system installer stays alive
+    /// with them. Plain file like the keyboard state — no round trip.
+    pub fn set_download_service(&self, active: bool) {
+        let path = self.base.join("download-service");
+        let tmp = self.base.join("download-service.tmp");
+        let text = if active { "start" } else { "stop" };
+        if let Err(e) = fs::write(&tmp, text) {
+            warn!("Bridge: couldn't write {}: {e}", tmp.display());
+            return;
+        }
+        if let Err(e) = fs::rename(&tmp, &path) {
+            warn!("Bridge: couldn't publish {}: {e}", path.display());
+        }
+    }
+
     /// Writes the desired theme ("light" or "dark") to `bridge/theme` so the Java side can apply it.
     pub fn set_theme(&self, dark: bool) {
         let path = self.base.join("theme");

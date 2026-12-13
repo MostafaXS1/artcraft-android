@@ -222,6 +222,41 @@ fn install_saf_launcher(bridge: saf::Bridge, state: Arc<SafState>) {
             }
         }
     }));
+
+    // NoteCraft's own Android rfd stand-in (ui-egui's filepicker module) never consulted the
+    // hook above: its dialogs picked nothing, breaking import/export. The builder replaces
+    // that shim with a hookable one (see prepare.sh); wire the same SAF bridge into it.
+    let hook_bridge = bridge.clone_ref();
+    let hook_state = Arc::clone(&state);
+    notecraft_ui_egui::filepicker::set_picker_hook(move |kind| {
+        use notecraft_ui_egui::filepicker::PickKind;
+        let id = hook_state.next_id();
+        let answer = match &kind {
+            PickKind::Open => {
+                let answer = hook_bridge.pick_open_blocking(id, false, saf::PICK_TIMEOUT);
+                if let Ok(saf::PickAnswer::Paths(ref paths)) = answer {
+                    for path in paths {
+                        hook_state.mirror.track(id, path);
+                    }
+                }
+                answer
+            }
+            PickKind::Save(name) => {
+                let answer = hook_bridge.pick_blocking(id, Some(name.as_str()), saf::PICK_TIMEOUT);
+                if let Ok(saf::PickAnswer::Paths(ref paths)) = answer {
+                    if let Some(path) = paths.first() {
+                        hook_state.mirror.track(id, path);
+                    }
+                }
+                answer
+            }
+            PickKind::Folder => hook_bridge.pick_folder_blocking(id, saf::PICK_TIMEOUT),
+        };
+        match answer {
+            Ok(saf::PickAnswer::Paths(paths)) => paths.into_iter().next().map(PathBuf::from),
+            _ => None,
+        }
+    });
 }
 
 struct NoteCraftAndroidApp {
