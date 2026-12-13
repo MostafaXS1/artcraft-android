@@ -51,10 +51,17 @@ public final class DownloadService extends Service {
         super.onCreate();
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         if (pm != null) {
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ArtCraftLauncher:downloads");
-            wakeLock.setReferenceCounted(false);
-            // Bounded so a service that somehow outlives its downloads cannot pin the CPU.
-            wakeLock.acquire(4L * 60 * 60 * 1000);
+            try {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ArtCraftLauncher:downloads");
+                wakeLock.setReferenceCounted(false);
+                // Bounded so a service that somehow outlives its downloads cannot pin the CPU.
+                wakeLock.acquire(4L * 60 * 60 * 1000);
+            } catch (Exception e) {
+                // Never let the wake lock take the service down: startForeground below is
+                // what Android is waiting on, and a crash here loops the process.
+                System.err.format("W/ArtCraftLauncher: couldn't take the download wake lock: %s%n", e);
+                wakeLock = null;
+            }
         }
         Notification notification = new NotificationCompat.Builder(this, "downloads")
                 .setSmallIcon(R.drawable.ic_notification)
