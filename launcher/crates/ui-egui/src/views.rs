@@ -787,7 +787,10 @@ impl LauncherUi {
         if width < 640.0 {
             self.mobile_list_view(ui, ids);
             return;
-        } else if width <= 800.0 {
+        } else if width <= 1020.0 {
+            // The table's fixed columns plus its 220pt-minimum remainder (and the frame's
+            // 32pt of margins) need 1020pt; at or below that the actions column is pushed
+            // off the right edge (a phone in landscape is ~960pt wide), so use the tablet list.
             self.tablet_list_view(ui, ids);
             return;
         }
