@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "c365cc90aa69966e73eee78e0e95263078dd5b40",
-  "head_date": "2026-12-12T00:16:24Z",
-  "commits": 6510,
+  "head": "f57b7a20a1de82cc5533a3659912494ef4b96747",
+  "head_date": "2026-12-12T23:55:17Z",
+  "commits": 6521,
   "unattributed_commits": 14,
   "contributors": [
     {
@@ -37,14 +37,14 @@
       "login": "vangel76",
       "people_entry": true,
       "github_name": null,
-      "prs": 260,
-      "commits": 795,
-      "lines_added": 162856,
-      "lines_deleted": 19201,
+      "prs": 261,
+      "commits": 796,
+      "lines_added": 162945,
+      "lines_deleted": 19246,
       "binary_added": 3,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T09:11:25Z",
-      "last_commit": "2026-12-11T19:57:11Z"
+      "last_commit": "2026-12-12T03:14:22Z"
     },
     {
       "login": "arnav-hiwarkar",
@@ -63,14 +63,14 @@
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 89,
-      "commits": 450,
-      "lines_added": 70195,
-      "lines_deleted": 29581,
+      "prs": 92,
+      "commits": 460,
+      "lines_added": 71253,
+      "lines_deleted": 29655,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T20:25:40Z",
-      "last_commit": "2026-12-11T21:12:29Z"
+      "last_commit": "2026-12-12T23:55:17Z"
     },
     {
       "login": "dylanmtaylor",
