@@ -696,18 +696,16 @@ public final class __CLASS__ extends NativeActivity {
     public String safFilesDir() { return appStorageDir().getAbsolutePath(); }
 
     /**
-     * True when the screen is less dense (below 600 dpi) — phones — so the launch applies the app's
-     * own scale; denser screens (tablets and high-density displays) stay at Auto.
-     *
-     * The test is {@link DisplayMetrics#densityDpi}, the screen's density as Android reports it
-     * (160 dpi is the baseline where one dp is one pixel), including the user's Display Size
-     * setting, because that is the density the app is actually drawn at.
+     * True on phones (smallest screen width below 600 dp) — so the launch applies the app's own
+     * scale; tablets (600 dp and up) stay at Auto. This is the same test every adapter Activity
+     * carries. It is a width-in-dp test, not a density test: a high-density phone (600+ dpi) is
+     * still a phone and still needs the scale, and a low-density tablet does not.
      */
     public boolean isHighDensityDevice() {
         try {
-            return getResources().getDisplayMetrics().densityDpi < 600;
+            return getResources().getConfiguration().smallestScreenWidthDp < 600;
         } catch (Throwable error) {
-            ALogger.w(TAG, "Could not read screen density; leaving UI scale at Auto", error);
+            ALogger.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
             return false;
         }
     }
