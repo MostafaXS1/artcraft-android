@@ -2289,6 +2289,15 @@ elif app == "filmcraft":
         '    fn hardware(&self) -> Option<&\'static str> {\n'
         '        None\n'
         '    }\n' + _venc_methods,
+    ) or fix(
+        "crates/export/src/registry.rs",
+        '    fn id(&self) -> &\'static str {\n'
+        '        "software"\n'
+        '    }\n'
+        '}\n',
+        '    fn id(&self) -> &\'static str {\n'
+        '        "software"\n'
+        '    }\n' + _venc_methods,
     ):
         fixed.append("crates/export/src/registry.rs (VideoEncoder input_surface)")
 
@@ -3023,6 +3032,7 @@ elif app == "filmcraft":
         '    pub fn surface_caps(&self) -> filmcraft_render::plan::DeviceCaps {\n'
         '        filmcraft_render::plan::DeviceCaps {\n'
         '            adjust_side: self.surface_caps.load(std::sync::atomic::Ordering::Relaxed),\n'
+        '            resident_nv12: false,\n'
         '        }\n'
         '    }\n\n'
         '    pub fn plan_frame(&self, t: filmcraft_time::Tick, sources: &dyn SourceProvider) -> filmcraft_render::plan::FramePlan {\n'

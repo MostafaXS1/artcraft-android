@@ -37,7 +37,8 @@ public final class DownloadService extends Service {
         try {
             ContextCompat.startForegroundService(context, new Intent(context, DownloadService.class));
         } catch (Exception e) {
-            ALogger.w("ArtCraftLauncher", "couldn't start the download service", e);
+            System.err.format("W/ArtCraftLauncher: couldn't start the download service: %s%n", e);
+            e.printStackTrace(System.err);
         }
     }
 

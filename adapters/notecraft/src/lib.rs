@@ -190,6 +190,7 @@ impl SafState {
 }
 
 fn install_saf_launcher(bridge: saf::Bridge, state: Arc<SafState>) {
+    let picker_bridge = bridge.clone_ref();
     rfd::artcraft_saf::install_blocking(Arc::new(move |kind| {
         let id = state.next_id();
         let answer = match kind {
@@ -226,7 +227,7 @@ fn install_saf_launcher(bridge: saf::Bridge, state: Arc<SafState>) {
     // NoteCraft's own Android rfd stand-in (ui-egui's filepicker module) never consulted the
     // hook above: its dialogs picked nothing, breaking import/export. The builder replaces
     // that shim with a hookable one (see prepare.sh); wire the same SAF bridge into it.
-    let hook_bridge = bridge.clone_ref();
+    let hook_bridge = picker_bridge;
     let hook_state = Arc::clone(&state);
     notecraft_ui_egui::filepicker::set_picker_hook(move |kind| {
         use notecraft_ui_egui::filepicker::PickKind;
