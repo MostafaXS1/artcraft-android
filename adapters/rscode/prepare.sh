@@ -222,6 +222,18 @@ def patch(rel, pairs):
     p.write_text(t)
     print(f"{rel}: Android fallbacks added")
 
+# terminal profiles: on Android the default terminal is the Termux shim in $SHELL, not the
+# local bash a settings-default profile resolves to on PATH.
+patch('terminal/profiles.rs', [(
+    'pub fn default_profile(profiles: &[Profile], default_name: Option<&str>, system_shell: &str) -> Profile {\n    if let Some(profile) = default_name.and_then(|name| profiles.iter().find(|profile| profile.name == name && !profile.auto_detected)) {',
+    'pub fn default_profile(profiles: &[Profile], default_name: Option<&str>, system_shell: &str) -> Profile {\n'
+    '    #[cfg(target_os = "android")]\n'
+    '    if system_shell.contains("librscode_termux_shell") {\n'
+    '        return Profile { name: "Termux".into(), path: PathBuf::from(system_shell), args: Vec::new(), env: HashMap::new(), icon: None, color: None, override_name: false, auto_detected: false, is_from_path: false };\n'
+    '    }\n'
+    '    if let Some(profile) = default_name.and_then(|name| profiles.iter().find(|profile| profile.name == name && !profile.auto_detected)) {',
+)])
+
 # webview: no WebView on Android yet - inert Native/View/ClipView, supported() = false
 # (workbench panels that need a webview stay hidden/disabled).
 patch('webview.rs', [(
@@ -761,6 +773,19 @@ fn termux_env(app: &android_activity::AndroidApp) {
     if let Some(req) = &req {
         let _ = std::fs::create_dir_all(req);
     }
+    // Plain-named tool symlinks first on PATH: the APK lib dir only carries lib<tool>.so
+    // copies, but app code spawns tools by name (git, rg, python3, ...). The shim
+    // dispatches on argv[0], so files/bin/<tool> -> lib<tool>.so routes into Termux.
+    let bindir = app.internal_data_path().map(|dir| {
+        let bin = std::path::PathBuf::from(dir).join("bin");
+        let _ = std::fs::create_dir_all(&bin);
+        for tool in ["git", "rg", "python3", "node", "cargo", "rust-analyzer"] {
+            let link = bin.join(tool);
+            let _ = std::fs::remove_file(&link);
+            let _ = std::os::unix::fs::symlink(format!("{libdir}/lib{tool}.so"), &link);
+        }
+        bin
+    });
     // SAFETY: before any thread starts (android_main entry).
     unsafe {
         if let Some(req) = &req {
@@ -772,7 +797,13 @@ fn termux_env(app: &android_activity::AndroidApp) {
             std::env::set_var("VSCODE_SRC", std::path::PathBuf::from(dir).join("resources/app"));
         }
         let old_path = std::env::var("PATH").unwrap_or_default();
-        std::env::set_var("PATH", format!("{libdir}:/system/bin:/system/xbin:{old_path}"));
+        match &bindir {
+            Some(bin) => std::env::set_var(
+                "PATH",
+                format!("{}:{libdir}:/system/bin:/system/xbin:{old_path}", bin.display()),
+            ),
+            None => std::env::set_var("PATH", format!("{libdir}:/system/bin:/system/xbin:{old_path}")),
+        }
     }
 }
 

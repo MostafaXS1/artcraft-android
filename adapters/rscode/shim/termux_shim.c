@@ -451,6 +451,30 @@ int main(int argc, char **argv) {
         if (strcmp(derived, "rscode_termux_shell") == 0) tool = "__terminal__";
         else if (derived[0] && strcmp(derived, "rscode_termux_shim") != 0) tool = derived;
     }
+    if (strcmp(tool, "__terminal__") == 0) {
+        /* Shell-environment probes (`shell -lic '...'`) must exit like a plain command,
+           not hang in an interactive session: run them as bash -c. */
+        for (int i = 1; i < argc; i++) {
+            const char *a = argv[i];
+            bool is_c = strcmp(a, "-c") == 0;
+            if (!is_c && a[0] == '-' && a[1] && a[1] != '-') {
+                for (int j = 1; a[j]; j++) {
+                    if (a[j] == 'c') { is_c = true; break; }
+                }
+            }
+            if (is_c && i + 1 < argc) {
+                static char *new_argv[4];
+                new_argv[0] = argv[0];
+                new_argv[1] = "-c";
+                new_argv[2] = argv[i + 1];
+                new_argv[3] = NULL;
+                argv = new_argv;
+                argc = 3;
+                tool = "bash";
+                break;
+            }
+        }
+    }
     const char *public_root = getenv("RSCODE_TERMUX_PUBLIC");
     if (!public_root || !*public_root) public_root = DEFAULT_PUBLIC;
     const char *request_root = getenv("RSCODE_TERMUX_REQ");
@@ -541,16 +565,11 @@ int main(int argc, char **argv) {
     char cwd_buf[PATH_MAX_LEN];
     if (!getcwd(raw_cwd, sizeof(raw_cwd))) snprintf(raw_cwd, sizeof(raw_cwd), "%s", TERMUX_HOME);
     const char *cwd = translate_arg(raw_cwd, cwd_buf, sizeof(cwd_buf));
-    const char *workdir = path_is_shared(cwd) ? cwd : "";
-    if (!workdir[0] && strcmp(tool, "__terminal__") == 0
-        && (strncmp(cwd, "/data/", 6) == 0 || strstr(cwd, "/Android/data/") != NULL)) {
-        /* Only warn in interactive terminal mode; background probes (--version) run from temp_dir
-         * cleanly in Termux's $HOME without polluting stderr. */
-        fail(
-            "RSCode: Termux cannot reach %s (it is the app's private storage); the session "
-            "starts in Termux's home folder instead.",
-            cwd);
-    }
+    /* Termux cannot enter the app's private storage: sessions and probes that start there
+       (empty-window terminals, shell-environment resolution) run in the shared public root
+       both apps can reach instead of Termux's home. */
+    mkdirs(public_root);
+    const char *workdir = path_is_shared(cwd) ? cwd : public_root;
 
     int columns = 80, lines = 24;
     const char *size = getenv("RSCODE_TERMUX_SIZE");
