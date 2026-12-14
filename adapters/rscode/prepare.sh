@@ -99,7 +99,7 @@ t = p.read_text()
 old = '#[cfg(any(target_os = "windows", target_os = "linux", target_family = "wasm"))]\npub use queue::{PriorityQueueReceiver, PriorityQueueSender};'
 new = '#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_family = "wasm"))]\npub use queue::{PriorityQueueReceiver, PriorityQueueSender};'
 changed = False
-if old in t and 'target_os = "android"' not in t.split(old)[0][-200:]:
+if old in t:
     t = t.replace(old, new, 1)
     changed = True
     print("gpui.rs: priority-queue re-export enabled for Android")
