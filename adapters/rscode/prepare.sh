@@ -173,6 +173,315 @@ print("request/linux.rs: Android fallbacks added")
 PY
 
 # --------------------------------------------------------------------------------------------------
+# App-crate Android fallbacks: the workbench's per-OS modules (webview, power,
+# keyboard layout, clipboard pasteboard, hotkeys, accessibility, diagnostics,
+# policy, icons, host window toggles) define their items only for macos/linux/
+# windows. Android gets the Linux implementations where they are portable Rust
+# (reading /proc, env vars, GPUI clipboard formats) and inert stubs where they are
+# desktop-only (webviews, global hotkeys, screen readers, power assertions).
+# --------------------------------------------------------------------------------------------------
+python3 - "$SRC_ABS/native/crates/app/src" <<'PY'
+from pathlib import Path
+import sys
+
+src = Path(sys.argv[1])
+
+def patch(rel, pairs):
+    p = src / rel
+    t = p.read_text()
+    for old, new in pairs:
+        n = t.count(old)
+        assert n == 1, (rel, old[:60], n)
+        t = t.replace(old, new, 1)
+    p.write_text(t)
+    print(f"{rel}: Android fallbacks added")
+
+# webview: no WebView on Android yet - inert Native/View/ClipView, supported() = false
+# (workbench panels that need a webview stay hidden/disabled).
+patch('webview.rs', [(
+    '#[cfg(target_os = "windows")]\npub use windows::{ClipView, Retained, View, place, supported};',
+    '#[cfg(target_os = "windows")]\npub use windows::{ClipView, Retained, View, place, supported};\n'
+    '#[cfg(target_os = "android")]\n'
+    'mod android {\n'
+    '    use super::{Resources, Webview};\n'
+    '    use gpui::{App, Bounds, Pixels, Window};\n'
+    '    use std::rc::Rc;\n\n'
+    '    pub struct Offscreen;\n\n'
+    '    pub type View = Rc<Offscreen>;\n'
+    '    pub type Retained<T> = Rc<T>;\n\n'
+    '    pub struct Native {\n'
+    '        view: View,\n'
+    '    }\n\n'
+    '    impl Native {\n'
+    '        pub fn new(_window: &Window, _resources: Rc<Resources>, _url: String) -> Self {\n'
+    '            Native { view: Rc::new(Offscreen) }\n'
+    '        }\n\n'
+    '        pub(super) fn view(&self) -> View {\n'
+    '            self.view.clone()\n'
+    '        }\n\n'
+    '        pub(super) fn hide(&self) {}\n\n'
+    '        pub(super) fn take_keyboard(&self) {}\n\n'
+    '        pub(super) fn release_keyboard(&self) {}\n\n'
+    '        pub(super) fn has_keyboard(&self) -> bool {\n'
+    '            false\n'
+    '        }\n\n'
+    '        pub(super) fn evaluate(&self, _script: &str) {}\n\n'
+    '        pub(super) fn edit_command(&self, _command: &str) {}\n\n'
+    '        pub(super) fn open_inspector(&self) {}\n'
+    '    }\n\n'
+    '    pub fn supported() -> bool {\n'
+    '        false\n'
+    '    }\n\n'
+    '    pub fn place(_view: &View, _window: &mut Window, _bounds: Bounds<Pixels>, _cx: &mut App) {}\n\n'
+    '    pub struct ClipView;\n\n'
+    '    impl ClipView {\n'
+    '        pub fn hide(&self) {}\n\n'
+    '        pub fn remove(&self) {}\n\n'
+    '        pub fn new(_window: &Window, _webview: &Webview) -> Retained<Self> {\n'
+    '            Rc::new(ClipView)\n'
+    '        }\n\n'
+    '        pub fn place(\n'
+    '            &self,\n'
+    '            _webview: &View,\n'
+    '            _window: &mut Window,\n'
+    '            _bounds: Bounds<Pixels>,\n'
+    '            _webview_frame: Bounds<Pixels>,\n'
+    '            _hit_rects: Vec<Bounds<Pixels>>,\n'
+    '            _hole: Option<Bounds<Pixels>>,\n'
+    '            _cx: &mut App,\n'
+    '        ) {\n'
+    '        }\n'
+    '    }\n'
+    '}\n'
+    '#[cfg(target_os = "android")]\n'
+    'use android::Native;\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub use android::{ClipView, Retained, View, place, supported};',
+)])
+
+# power: inert assertions, no idle/battery/thermal signals, no watchers
+patch('power.rs', [(
+    '#[cfg(target_os = "windows")]\npub use windows::{animations_disabled, high_contrast, on_battery_power, screen_reader, system_idle_time, thermal_state, watch, watch_accessibility_display};',
+    '#[cfg(target_os = "windows")]\npub use windows::{animations_disabled, high_contrast, on_battery_power, screen_reader, system_idle_time, thermal_state, watch, watch_accessibility_display};\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub struct Assertion;\n'
+    '#[cfg(target_os = "android")]\n'
+    'fn screen_locked() -> bool {\n'
+    '    false\n'
+    '}\n'
+    '#[cfg(target_os = "android")]\n'
+    'fn create_assertion(_blocker_type: &str) -> Option<Assertion> {\n'
+    '    None\n'
+    '}\n'
+    '#[cfg(target_os = "android")]\n'
+    'fn release_assertion(_assertion: Assertion) {}\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub fn system_idle_time() -> u64 {\n'
+    '    0\n'
+    '}\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub fn thermal_state() -> &\'static str {\n'
+    '    "nominal"\n'
+    '}\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub fn on_battery_power() -> bool {\n'
+    '    false\n'
+    '}\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub fn animations_disabled() -> bool {\n'
+    '    false\n'
+    '}\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub fn watch(_events: futures::channel::mpsc::UnboundedSender<PowerEvent>) {}\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub fn watch_accessibility_display(_changed: futures::channel::mpsc::UnboundedSender<()>) {}',
+)])
+
+# keyboard layout: no X11/Wayland layout source on Android (soft keyboard reports its own events)
+patch('keyboard_layout.rs', [(
+    '#[cfg(target_os = "windows")]\npub use windows::{current_key_event, current_layout_info, current_raw_mapping, virtual_key};',
+    '#[cfg(target_os = "windows")]\npub use windows::{current_key_event, current_layout_info, current_raw_mapping, virtual_key};\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub fn current_layout_info() -> Value {\n'
+    '    Value::Null\n'
+    '}\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub fn current_raw_mapping() -> Value {\n'
+    '    serde_json::json!({})\n'
+    '}\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub fn current_key_event() -> Option<KeyEvent> {\n'
+    '    None\n'
+    '}',
+)])
+
+# clipboard: the Linux pasteboard (GPUI clipboard formats) is portable to Android
+patch('clipboard.rs', [(
+    '#[cfg(all(not(test), target_os = "linux"))]\nmod pasteboard {',
+    '#[cfg(all(not(test), any(target_os = "linux", target_os = "android")))]\nmod pasteboard {',
+)])
+
+# system-wide hotkeys: no global-shortcut registration on Android
+patch('system_wide_keybindings.rs', [(
+    '#[cfg(target_os = "windows")]\npub use windows::HotKeys;',
+    '#[cfg(target_os = "windows")]\npub use windows::HotKeys;\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub struct HotKeys;\n'
+    '#[cfg(target_os = "android")]\n'
+    'impl HotKeys {\n'
+    '    pub fn new(_presses: futures::channel::mpsc::UnboundedSender<u32>) -> HotKeys {\n'
+    '        HotKeys\n'
+    '    }\n\n'
+    '    pub fn accelerator(&self, _id: u32) -> Option<&str> {\n'
+    '        None\n'
+    '    }\n'
+    '}\n'
+    '#[cfg(target_os = "android")]\n'
+    'impl ShortcutRegistry for HotKeys {\n'
+    '    fn register(&mut self, _binding: &Candidate) -> bool {\n'
+    '        false\n'
+    '    }\n\n'
+    '    fn unregister(&mut self, _accelerator: &str) {}\n'
+    '}',
+)])
+
+# accessibility: no screen reader / assistive-app watching on Android
+patch('workbench/accessibility.rs', [
+    ('#[cfg(target_os = "windows")]\npub(crate) fn watch_assistive_apps(_cx: &mut gpui::App) {}',
+     '#[cfg(any(target_os = "windows", target_os = "android"))]\npub(crate) fn watch_assistive_apps(_cx: &mut gpui::App) {}'),
+    ('#[cfg(target_os = "windows")]\npub(crate) fn screen_reader_running() -> bool {',
+     '#[cfg(target_os = "android")]\npub(crate) fn screen_reader_running() -> bool {\n    false\n}\n\n#[cfg(target_os = "windows")]\npub(crate) fn screen_reader_running() -> bool {'),
+])
+
+# diagnostics: Linux machine() reads /proc (portable); load averages from /proc/loadavg
+p = src / 'diagnostics.rs'
+t = p.read_text()
+old = '#[cfg(target_os = "linux")]\npub fn machine() -> Machine {'
+assert t.count(old) == 1
+t = t.replace(old, '#[cfg(any(target_os = "linux", target_os = "android"))]\npub fn machine() -> Machine {', 1)
+old = '#[cfg(unix)]\nfn load_average() -> [f64; 3] {'
+assert t.count(old) == 1
+t = t.replace(old, '#[cfg(all(unix, not(target_os = "android")))]\nfn load_average() -> [f64; 3] {', 1)
+anchor = '#[cfg(all(unix, not(target_os = "android")))]'
+add = ('#[cfg(target_os = "android")]\n'
+       'fn load_average() -> [f64; 3] {\n'
+       '    std::fs::read_to_string("/proc/loadavg").map_or([0.; 3], |text| {\n'
+       '        let mut values = [0f64; 3];\n'
+       '        for (i, part) in text.split_whitespace().take(3).enumerate() {\n'
+       '            values[i] = part.parse().unwrap_or(0.);\n'
+       '        }\n'
+       '        values\n'
+       '    })\n'
+       '}\n\n')
+t = t.replace(anchor, add + anchor, 1)
+p.write_text(t)
+print("diagnostics.rs: Android fallbacks added")
+
+# nls locale: Linux env-var chain is right for Android too
+patch('nls.rs', [(
+    '#[cfg(target_os = "linux")]\nfn os_locale() -> String {',
+    '#[cfg(any(target_os = "linux", target_os = "android"))]\nfn os_locale() -> String {',
+)])
+
+# settings import: Android user data lives under ~/.config like Linux XDG
+patch('settings_import.rs', [(
+    '#[cfg(target_os = "linux")]\n    let support = home.join(".config");',
+    '#[cfg(any(target_os = "linux", target_os = "android"))]\n    let support = home.join(".config");',
+)])
+
+# process explorer memory total: sysconf works on Android libc
+patch('workbench/process_explorer.rs', [(
+    '#[cfg(target_os = "linux")]\n        // SAFETY: sysconf takes a name constant; no pointers pass.',
+    '#[cfg(any(target_os = "linux", target_os = "android"))]\n        // SAFETY: sysconf takes a name constant; no pointers pass.',
+)])
+
+# shell command script path: Linux layout
+patch('workbench/shell_command.rs', [(
+    '#[cfg(target_os = "linux")]\nfn shell_script(app_root: &Path) -> PathBuf {',
+    '#[cfg(any(target_os = "linux", target_os = "android"))]\nfn shell_script(app_root: &Path) -> PathBuf {',
+)])
+
+# metered connection: no watcher on Android (no-op registration)
+patch('metered_connection.rs', [(
+    "/// Chromium on Windows (network_cost_change_notifier_win.cc): `INetworkCostManager`'s machine-wide cost, metered",
+    "#[cfg(target_os = \"android\")]\npub fn watch(_updates: UnboundedSender<bool>) {}\n\n/// Chromium on Windows (network_cost_change_notifier_win.cc): `INetworkCostManager`'s machine-wide cost, metered",
+)])
+
+# policy: no managed-policy watcher on Android; values stay unset
+patch('policy.rs', [
+    ('#[cfg(target_os = "windows")]\npub use windows::{WATCHED_PATH, watch_policy_changes};',
+     '#[cfg(target_os = "windows")]\npub use windows::{WATCHED_PATH, watch_policy_changes};\n'
+     '#[cfg(target_os = "android")]\n'
+     'pub const WATCHED_PATH: &str = "";\n'
+     '#[cfg(target_os = "android")]\n'
+     'pub fn watch_policy_changes(_path: &str, _on_change: impl Fn() + Send + \'static) {}'),
+    ('        #[cfg(target_os = "windows")]\n        let value = windows::read_policy(&name, kind);',
+     '        #[cfg(target_os = "windows")]\n        let value = windows::read_policy(&name, kind);\n'
+     '        #[cfg(target_os = "android")]\n'
+     '        let value = None::<Value>;'),
+])
+
+# product: bundled-app suffix on Android (never bundled; checkout layout)
+patch('product.rs', [(
+    '#[cfg(any(target_os = "linux", target_os = "windows"))]\npub const BUNDLED_APP: &str = "resources/app";',
+    '#[cfg(any(target_os = "linux", target_os = "windows"))]\npub const BUNDLED_APP: &str = "resources/app";\n'
+    '#[cfg(target_os = "android")]\n'
+    'pub const BUNDLED_APP: &str = "resources/app";',
+)])
+
+# update install: no bundle concept on Android
+patch('update/install.rs', [(
+    '#[cfg(any(target_os = "linux", target_os = "windows"))]\npub fn running_bundle() -> Option<PathBuf> {',
+    '#[cfg(target_os = "android")]\npub fn running_bundle() -> Option<PathBuf> {\n    None\n}\n\n'
+    '#[cfg(any(target_os = "linux", target_os = "windows"))]\npub fn running_bundle() -> Option<PathBuf> {',
+)])
+
+# main: no bundled-resources dir on Android (checkout/VSCODE_SRC layout via env)
+patch('main.rs', [(
+    '    #[cfg(any(target_os = "linux", target_os = "windows"))]\n    let bundled = std::env::current_exe()?.parent().map(|root| root.join("resources/app"));',
+    '    #[cfg(any(target_os = "linux", target_os = "windows"))]\n    let bundled = std::env::current_exe()?.parent().map(|root| root.join("resources/app"));\n'
+    '    #[cfg(target_os = "android")]\n    let bundled: Option<PathBuf> = None;',
+)])
+
+# app icon: Linux/Windows arms (no-op image/logo/set) cover Android
+p = src / 'app_icon.rs'
+t = p.read_text()
+assert t.count('#[cfg(any(target_os = "linux", target_os = "windows"))]') == 2
+t = t.replace('#[cfg(any(target_os = "linux", target_os = "windows"))]',
+              '#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]')
+assert t.count('#[cfg(any(test, target_os = "linux", target_os = "windows"))]') == 1
+t = t.replace('#[cfg(any(test, target_os = "linux", target_os = "windows"))]',
+              '#[cfg(any(test, target_os = "linux", target_os = "windows", target_os = "android"))]')
+p.write_text(t)
+print("app_icon.rs: Android fallbacks added")
+
+# themes: host color scheme from GPUI's window appearance (like Linux)
+patch('workbench/themes.rs', [(
+    '#[cfg(target_os = "windows")]\npub fn host_color_scheme(cx: &gpui::App) -> HostColorScheme {',
+    '#[cfg(target_os = "android")]\npub fn host_color_scheme(cx: &gpui::App) -> HostColorScheme {\n'
+    '    let dark = matches!(cx.window_appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);\n'
+    '    HostColorScheme { dark, high_contrast: false }\n'
+    '}\n\n'
+    '#[cfg(target_os = "windows")]\npub fn host_color_scheme(cx: &gpui::App) -> HostColorScheme {',
+)])
+
+# host: always-on-top is a desktop window-manager concept; inert on Android
+patch('workbench/host.rs', [(
+    '#[cfg(test)]\nmod tests;',
+    '#[cfg(target_os = "android")]\npub(super) fn is_always_on_top(_window: &Window) -> bool {\n    false\n}\n'
+    '#[cfg(target_os = "android")]\n'
+    'fn set_always_on_top(_window: &Window, _on_top: bool) {}\n\n'
+    '#[cfg(test)]\nmod tests;',
+)])
+
+# workbench: macOS Tahoe check is false everywhere else (extend the existing fallback)
+patch('workbench.rs', [(
+    '#[cfg(any(target_os = "linux", target_os = "windows"))]\nfn is_tahoe_or_newer() -> bool {',
+    '#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]\nfn is_tahoe_or_newer() -> bool {',
+)])
+PY
+
+# --------------------------------------------------------------------------------------------------
 # The app crate as a library: same main.rs, entry renamed, plus a [lib] target so the
 # Android shell crate can depend on it.
 # --------------------------------------------------------------------------------------------------
