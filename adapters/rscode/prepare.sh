@@ -840,10 +840,11 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
         }
     }
     walk(&app.asset_manager(), "app", &root);
-    // Asset listings omit directory entries, so prepare.sh ships app/.dirs listing every
-    // asset directory; walk each explicitly (their files then show up in each dir's listing).
+    // Asset listings omit directory entries, so prepare.sh ships app/dirs.txt listing every
+    // asset directory (not a dotfile: Gradle asset packaging drops those); walk each
+    // explicitly (their files then show up in each dir's listing).
     let mut subs: Vec<String> = Vec::new();
-    if let Some(mut dirs_asset) = app.asset_manager().open(&std::ffi::CString::new("app/.dirs").unwrap()) {
+    if let Some(mut dirs_asset) = app.asset_manager().open(&std::ffi::CString::new("app/dirs.txt").unwrap()) {
         use std::io::Read;
         let mut text = String::new();
         if dirs_asset.read_to_string(&mut text).is_ok() {
@@ -1328,8 +1329,8 @@ for dirpath, _dirnames, _filenames in os.walk(root):
     rel = Path(dirpath).relative_to(root).as_posix()
     if rel != ".":
         dirs.append(rel)
-(root / ".dirs").write_text("\n".join(sorted(dirs)) + "\n")
-print(f"assets/app/.dirs: {len(dirs)} directories")
+(root / "dirs.txt").write_text("\n".join(sorted(dirs)) + "\n")
+print(f"assets/app/dirs.txt: {len(dirs)} directories")
 PY
 
 
