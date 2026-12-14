@@ -188,7 +188,7 @@ checkout_app_source() {
     # Export upstream release commit SHA and build date for the app being built.
     APP_COMMIT_SHA="$(git -C "$ROOT/$SRC" rev-parse HEAD 2>/dev/null || true)"
     BUILD_DATE="$(date -u +%Y-%m-%d)"
-    APP_UPPER="$(echo "$APP" | tr '[:lower:]' '[:upper:]')"
+    APP_UPPER="$(echo "$APP" | tr '[:lower:]' '[:upper:]' | tr '-' '_')"
     if [[ "$MODE" == "release" && -n "$APP_COMMIT_SHA" ]]; then
         export "${APP_UPPER}_BUILD_SHA"="$APP_COMMIT_SHA"
         export "${APP_UPPER}_BUILD_DATE"="$BUILD_DATE"
