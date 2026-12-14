@@ -714,6 +714,9 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
         let _ = std::fs::create_dir_all(dir.join("config"));
     }
     gpui_platform::android_init(app);
+    std::panic::set_hook(Box::new(|info| {
+        log::error!("RSCODE PANIC: {info}");
+    }));
     log::info!("stage: android_init done, entering rscode_main");
     let result = rscode_app::rscode_main();
     log::info!("stage: rscode_main returned: {result:?}");
