@@ -54,7 +54,9 @@ pub struct AndroidPlatform {
 #[derive(Default)]
 struct AndroidPlatformCallbacks {
     open_urls: Option<Box<dyn FnMut(Vec<String>)>>,
-    quit: Option<Box<dyn FnMut()>>,
+    quit: Option<Box<dyn FnMut() -> bool>>,
+    displays_changed: Option<Box<dyn FnMut()>>,
+    system_sleep: Option<Box<dyn FnMut()>>,
     reopen: Option<Box<dyn FnMut()>>,
     app_menu_action: Option<Box<dyn FnMut(&dyn Action)>>,
     will_open_app_menu: Option<Box<dyn FnMut()>>,
@@ -270,7 +272,7 @@ impl Platform for AndroidPlatform {
         }
         let mut callbacks = self.callbacks.borrow_mut();
         if let Some(ref mut quit) = callbacks.quit {
-            quit();
+            let _ = quit();
         }
     }
 
@@ -278,7 +280,7 @@ impl Platform for AndroidPlatform {
         self.quit_requested.set(true);
     }
 
-    fn restart(&self, _binary_path: Option<PathBuf>) {}
+    fn restart(&self, _binary_path: Option<PathBuf>, _arguments: Vec<std::ffi::OsString>) {}
 
     fn activate(&self, _ignoring_other_apps: bool) {}
 
@@ -373,8 +375,32 @@ impl Platform for AndroidPlatform {
 
     fn open_with_system(&self, _path: &Path) {}
 
-    fn on_quit(&self, callback: Box<dyn FnMut()>) {
+    fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
         self.callbacks.borrow_mut().quit = Some(callback);
+    }
+
+    fn platform_info(&self) -> gpui::PlatformInfo {
+        gpui::PlatformInfo {
+            os: gpui::OperatingSystem::Android,
+            target: gpui::PlatformTarget::Native,
+        }
+    }
+
+    fn on_displays_changed(&self, callback: Box<dyn FnMut()>) {
+        self.callbacks.borrow_mut().displays_changed = Some(callback);
+    }
+
+    fn on_system_sleep(&self, callback: Box<dyn FnMut()>) {
+        self.callbacks.borrow_mut().system_sleep = Some(callback);
+    }
+
+    fn prevent_idle_sleep(
+        &self,
+        _reason: &str,
+    ) -> Task<anyhow::Result<gpui::ActivityGuard>> {
+        Task::ready(Err(anyhow::anyhow!(
+            "prevent_idle_sleep is not available on Android"
+        )))
     }
 
     fn on_system_wake(&self, _callback: Box<dyn FnMut()>) {}

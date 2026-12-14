@@ -40,6 +40,10 @@ impl PlatformDisplay for AndroidDisplay {
         Ok(self.uuid)
     }
 
+    fn refresh_interval(&self) -> Option<std::time::Duration> {
+        None
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         Bounds {
             origin: Point::default(),

@@ -4,7 +4,8 @@ use anyhow::Context as _;
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels, DispatchEventResult, GpuSpecs,
     Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
-    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    FrameRequestSource, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
+    RequestFrameOptions, WindowVisibility,
     ResizeEdge, Scene, Size, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
     WindowControlArea, WindowControls, WindowDecorations, WindowParams, px,
 };
@@ -59,6 +60,7 @@ pub(crate) struct AndroidWindowCallbacks {
     pub(crate) should_close: Option<Box<dyn FnMut() -> bool>>,
     pub(crate) close: Option<Box<dyn FnOnce()>>,
     pub(crate) appearance_changed: Option<Box<dyn FnMut()>>,
+    pub(crate) visibility_changed: Option<Box<dyn FnMut(WindowVisibility)>>,
     pub(crate) hit_test_window_control: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
 }
 
@@ -251,6 +253,8 @@ impl AndroidWindowInner {
             callback(RequestFrameOptions {
                 require_presentation: true,
                 force_render,
+                signal_at: None,
+                signal_source: FrameRequestSource::NativeCallback,
             });
         }
     }
@@ -455,6 +459,20 @@ impl PlatformWindow for AndroidWindow {
         state.renderer.draw(scene);
     }
 
+    fn visibility(&self) -> WindowVisibility {
+        if self.inner.state.borrow().is_active {
+            WindowVisibility::Visible
+        } else {
+            WindowVisibility::Hidden
+        }
+    }
+
+    fn on_visibility_change(&self, callback: Box<dyn FnMut(WindowVisibility)>) {
+        self.inner.callbacks.borrow_mut().visibility_changed = Some(callback);
+    }
+
+    fn on_display_changed(&self, _callback: Box<dyn FnMut()>) {}
+
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.inner.state.borrow().renderer.sprite_atlas().clone()
     }
@@ -468,7 +486,7 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
-        Some(self.inner.state.borrow().renderer.gpu_specs())
+        self.inner.state.borrow().renderer.gpu_specs()
     }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}

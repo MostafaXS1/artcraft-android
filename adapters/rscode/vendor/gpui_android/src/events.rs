@@ -6,7 +6,7 @@ use android_activity::{AndroidApp, InputStatus};
 use gpui::{
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollWheelEvent, TouchPhase, point, px,
+    ScrollEvent, ScrollSource, TouchPhase, point, px,
 };
 use std::collections::HashMap;
 use std::time::Instant;
@@ -57,7 +57,7 @@ impl ClickState {
 
 /// Single-finger gesture recognizer. GPUI has no touch event variants, so we
 /// synthesize: a tap becomes MouseDown + MouseUp, and a drag past the slop
-/// becomes a ScrollWheel stream with touch phases (content follows the finger).
+/// becomes a Scroll stream with touch phases (content follows the finger).
 #[derive(Default)]
 pub(crate) enum TouchGesture {
     #[default]
@@ -102,11 +102,12 @@ pub(crate) fn handle_input_event(
                             let delta = point(position.x - last.x, position.y - last.y);
                             let anchor = *start;
                             *gesture = TouchGesture::Scrolling { last: position };
-                            window.dispatch_input(PlatformInput::ScrollWheel(ScrollWheelEvent {
+                            window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
                                 position: anchor,
                                 delta: ScrollDelta::Pixels(delta),
                                 modifiers: Modifiers::default(),
                                 touch_phase: TouchPhase::Started,
+                                source: ScrollSource::Touch,
                             }));
                         } else {
                             *last = position;
@@ -115,11 +116,12 @@ pub(crate) fn handle_input_event(
                     TouchGesture::Scrolling { last } => {
                         let delta = point(position.x - last.x, position.y - last.y);
                         *last = position;
-                        window.dispatch_input(PlatformInput::ScrollWheel(ScrollWheelEvent {
+                        window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
                             position,
                             delta: ScrollDelta::Pixels(delta),
                             modifiers: Modifiers::default(),
                             touch_phase: TouchPhase::Moved,
+                            source: ScrollSource::Touch,
                         }));
                     }
                     TouchGesture::None => {}
@@ -154,22 +156,24 @@ pub(crate) fn handle_input_event(
                         }
                     }
                     TouchGesture::Scrolling { .. } => {
-                        window.dispatch_input(PlatformInput::ScrollWheel(ScrollWheelEvent {
+                        window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
                             position,
                             delta: ScrollDelta::Pixels(Point::default()),
                             modifiers: Modifiers::default(),
                             touch_phase: TouchPhase::Ended,
+                            source: ScrollSource::Touch,
                         }));
                     }
                     TouchGesture::None => {}
                 },
                 MotionAction::Cancel => {
                     if matches!(gesture, TouchGesture::Scrolling { .. }) {
-                        window.dispatch_input(PlatformInput::ScrollWheel(ScrollWheelEvent {
+                        window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
                             position,
                             delta: ScrollDelta::Pixels(Point::default()),
                             modifiers: Modifiers::default(),
                             touch_phase: TouchPhase::Ended,
+                            source: ScrollSource::Touch,
                         }));
                     }
                     *gesture = TouchGesture::None;
