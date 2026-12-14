@@ -583,6 +583,15 @@ patch(sys.argv[4], [
      '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn foreground_process(&self) -> Option<String> {'),
     ('    #[cfg(target_os = "linux")]\n    pub fn cwd(&self) -> Option<String> {',
      '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn cwd(&self) -> Option<String> {'),
+    # Android: the child is the Termux shim (bytes relayed to Termux's own pty, which handles
+    # line discipline); the local pty must be raw so keys reach Termux immediately and are not
+    # echoed twice (local kernel echo + remote readline echo).
+    ('    if unsafe { libc::tcgetattr(master.as_raw_fd(), &mut termios) } == 0 {\n        termios.c_iflag |= libc::IUTF8;',
+     '    if unsafe { libc::tcgetattr(master.as_raw_fd(), &mut termios) } == 0 {\n'
+     '        #[cfg(target_os = "android")]\n'
+     '        // SAFETY: `termios` was just filled by tcgetattr; cfmakeraw only writes it.\n'
+     '        unsafe { libc::cfmakeraw(&mut termios) };\n'
+     '        termios.c_iflag |= libc::IUTF8;'),
 ])
 patch(sys.argv[5], [(
     '    #[cfg(target_os = "linux")]\n    pub fn play(&mut self, file_name: &\'static str, volume_percent: f64) {',
@@ -597,6 +606,30 @@ patch(sys.argv[6], [(
     '    #[cfg(target_os = "android")]\n'
     '    return false;\n}',
 )])
+PY
+
+# search: ripgrep on Android is the Termux `rg` shim on PATH (files/bin/rg), not the
+# unbundled node_modules binary the desktop package ships.
+python3 - "$SRC_ABS/native/crates/search/src/ripgrep.rs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+old = "pub fn rg_path(app_root: &Path) -> PathBuf {\n    let arch = match std::env::consts::ARCH {"
+new = ("pub fn rg_path(app_root: &Path) -> PathBuf {\n"
+       "    #[cfg(target_os = \"android\")]\n"
+       "    {\n"
+       "        let _ = app_root;\n"
+       "        return PathBuf::from(\"rg\");\n"
+       "    }\n"
+       "    let arch = match std::env::consts::ARCH {")
+if "PathBuf::from(\"rg\")" in t:
+    print("ripgrep.rs: Android rg path already set")
+elif t.count(old) == 1:
+    p.write_text(t.replace(old, new, 1))
+    print("ripgrep.rs: Android rg path uses the PATH shim")
+else:
+    raise SystemExit(f"ripgrep.rs rg_path anchor gone (count={t.count(old)})")
 PY
 
 # storage's rusqlite: the bundled amalgamation builds only on Windows upstream; Android
