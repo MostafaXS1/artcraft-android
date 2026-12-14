@@ -291,7 +291,7 @@ class TestAppCrashes(unittest.TestCase):
         persist = text.split('if wordcraft_settings and not wordcraft_islahi_recipe:\n    PERSIST_RECIPES["wordcraft"] = {', 1)[1].split("\n\n", 1)[0]
         self.assertNotIn('"ui.json"', persist)
         self.assertIn("let _ = save_wordcraft_settings(inner.prefs());", persist)
-        self.assertIn('del UI_SCALE_BOOTSTRAP["wordcraft"]', persist)
+        self.assertIn('UI_SCALE_BOOTSTRAP.pop("wordcraft", None)', persist)
         # Any size saved before #247 (chosen while it had no effect) goes back to Auto, once, and
         # the marker is written only after that reset is saved.
         self.assertIn("let before_247 = !WORDCRAFT_SETTINGS_FROM_FILE.load(", persist)
@@ -301,7 +301,7 @@ class TestAppCrashes(unittest.TestCase):
         marker = persist.index('if saved {\n            persist_write(dir, "wordcraft_interface_size", b"auto");')
         self.assertLess(reset, marker)
         # The density probe's only caller was the bootstrap, so it is left out with it.
-        self.assertIn('platform.index("fn device_is_high_density(", _start)', text)
+        self.assertNotIn("device_is_high_density", persist)
         self.assertIn('persist_env_call += "    wordcraft_system_language(&android_app);\\n"', text)
         self.assertIn('"settings"] }\\n\'', text.split("    elif wordcraft_settings:\n        # `craft::settings`", 1)[1].split("\n\n", 1)[0])
         # The runtime starts from the system's real mode and the saved language's fonts.
@@ -786,6 +786,21 @@ class TestLauncherInstallJobs(unittest.TestCase):
             "install confirmation component=",
         ):
             self.assertIn(marker, self.updater)
+
+    def test_stored_confirmation_is_not_dispatched_twice(self):
+        # Re-dispatching the stored confirmation on every resume stacked a second prompt
+        # for the same session (confirming the top copy left the duplicate behind, so the
+        # prompt "appeared again" after a successful install). Only a confirmation whose
+        # foreground dispatch never happened (a background start silently BAL-blocked) is
+        # re-dispatched; every terminal status and every new confirmation resets the flag.
+        resume = _between(self.updater, "void resumePendingInstalls", "void installApkFile")
+        self.assertIn("!pendingConfirmationDispatched", resume)
+        self.assertIn("dispatchConfirmation(pendingConfirmation)", resume)
+        helper = _between(self.updater, "private void dispatchConfirmation", "private static Intent resolveConfirmationIntent")
+        self.assertIn("hasWindowFocus", helper)
+        self.assertIn("pendingConfirmationDispatched = true", helper)
+        self.assertGreaterEqual(self.updater.count("pendingConfirmationDispatched = false"), 5)
+        self.assertEqual(self.updater.count("pendingConfirmationDispatched = true"), 1)
 
 
 if __name__ == "__main__":

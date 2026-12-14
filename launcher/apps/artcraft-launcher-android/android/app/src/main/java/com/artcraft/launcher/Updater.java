@@ -249,9 +249,11 @@ final class Updater {
     void resumePendingInstalls() {
         // A confirmation dispatched while backgrounded was silently blocked (Android
         // background activity launch rules); dispatch the stored one now that we are back.
-        if (pendingConfirmation != null && isSystemInstallerIntent(pendingConfirmation)) {
+        // One already dispatched in the foreground is showing: dispatching again would
+        // stack a duplicate prompt for the same session.
+        if (pendingConfirmation != null && !pendingConfirmationDispatched && isSystemInstallerIntent(pendingConfirmation)) {
             ALogger.i(TAG, "resumePendingInstalls dispatching stored install confirmation");
-            startInstallerConfirmation(activity, pendingConfirmation);
+            dispatchConfirmation(pendingConfirmation);
         }
         // The launcher asked to install an app while the "install unknown apps" permission was
         // missing: the user may have granted it while away. The bridge request is still open
@@ -296,6 +298,14 @@ final class Updater {
      * launch rules), which would otherwise strand the pending install session.
      */
     private Intent pendingConfirmation;
+    /**
+     * Whether the stored confirmation was already started while the launcher was in the
+     * foreground. A dispatch from the background may have been silently BAL-blocked, so only
+     * an undispatched confirmation is re-dispatched on resume—re-dispatching one that is
+     * already showing stacks a duplicate prompt for the same session (the prompt "reappears"
+     * after the first copy is confirmed).
+     */
+    private boolean pendingConfirmationDispatched;
 
     /**
      * Whether this app may request installs. The check only exists on API 26+; before that,
@@ -403,7 +413,7 @@ final class Updater {
     }
 
     /** Rebuilds the validated confirmation as a fresh explicit intent instead of forwarding the received one. */
-    private static void startInstallerConfirmation(Context context, Intent confirm) {
+    private static boolean startInstallerConfirmation(Context context, Intent confirm) {
         Intent safe = new Intent();
         safe.setComponent(confirm.getComponent());
         safe.setAction(confirm.getAction());
@@ -413,10 +423,25 @@ final class Updater {
         safe.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             context.startActivity(safe);
+            return true;
         } catch (Exception e) {
             // ActivityNotFound for a guessed component, SecurityException from the
             // installer: the confirmation stays stored for the next foreground dispatch.
             ALogger.w(TAG, "install confirmation start failed component=" + safe.getComponent(), e);
+            return false;
+        }
+    }
+
+    /**
+     * Starts the stored confirmation, remembering a foreground dispatch so resume does not
+     * stack a second prompt for the same session on top of the one already showing. A
+     * background dispatch may have been silently BAL-blocked, so it stays undispatched and
+     * is retried on the next resume.
+     */
+    private void dispatchConfirmation(Intent confirm) {
+        boolean foreground = activity.hasWindowFocus();
+        if (startInstallerConfirmation(activity, confirm) && foreground) {
+            pendingConfirmationDispatched = true;
         }
     }
 
@@ -526,7 +551,8 @@ final class Updater {
                     if (confirm != null && isSystemInstallerIntent(confirm)) {
                         ALogger.i(TAG, "install confirmation component=" + confirm.getComponent());
                         pendingConfirmation = confirm;
-                        startInstallerConfirmation(context, confirm);
+                        pendingConfirmationDispatched = false;
+                        dispatchConfirmation(confirm);
                     } else {
                         ALogger.w(TAG, "install confirmation intent rejected: "
                                 + (confirm == null ? "null" : "component=" + confirm.getComponent()
@@ -534,12 +560,15 @@ final class Updater {
                     }
                 } else if (status == PackageInstaller.STATUS_SUCCESS) {
                     pendingConfirmation = null;
+                    pendingConfirmationDispatched = false;
                     answerBridge(true, null);
                 } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
                     pendingConfirmation = null;
+                    pendingConfirmationDispatched = false;
                     answerBridge(false, "aborted");
                 } else {
                     pendingConfirmation = null;
+                    pendingConfirmationDispatched = false;
                     String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                     if (isSignatureMismatch(status, msg)) {
                         answerBridge(false, "signature_mismatch");
@@ -856,7 +885,8 @@ final class Updater {
                     if (confirm != null && isSystemInstallerIntent(confirm)) {
                         ALogger.i(TAG, "install confirmation component=" + confirm.getComponent());
                         pendingConfirmation = confirm;
-                        startInstallerConfirmation(context, confirm);
+                        pendingConfirmationDispatched = false;
+                        dispatchConfirmation(confirm);
                     } else {
                         ALogger.w(TAG, "install confirmation intent rejected: "
                                 + (confirm == null ? "null" : "component=" + confirm.getComponent()
@@ -864,6 +894,7 @@ final class Updater {
                     }
                 } else if (status != PackageInstaller.STATUS_SUCCESS) {
                     pendingConfirmation = null;
+                    pendingConfirmationDispatched = false;
                     String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                     ALogger.w(TAG, "install: " + status + " " + msg);
                     if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
@@ -873,6 +904,7 @@ final class Updater {
                     }
                 } else {
                     pendingConfirmation = null;
+                    pendingConfirmationDispatched = false;
                 }
             }
         }, new IntentFilter(INSTALL_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED);
