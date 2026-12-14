@@ -125,6 +125,7 @@ impl AndroidWindow {
         let physical_size = raw_window.physical_size();
         let scale = scale_factor(&app);
 
+        log::info!("stage: AndroidWindow WgpuRenderer::new enter");
         let renderer = WgpuRenderer::new(
             gpu_context.clone(),
             &raw_window,

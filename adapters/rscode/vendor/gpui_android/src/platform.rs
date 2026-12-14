@@ -67,6 +67,7 @@ struct AndroidPlatformCallbacks {
 
 impl AndroidPlatform {
     pub fn new(_headless: bool) -> Self {
+        log::info!("stage: AndroidPlatform::new enter");
         let app = ANDROID_APP
             .get()
             .expect("gpui_android::init(app) must be called from android_main before building the platform")
@@ -80,6 +81,7 @@ impl AndroidPlatform {
         let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
             "Roboto",
         ));
+        log::info!("stage: AndroidPlatform::new fonts");
         if let Err(error) = text_system.add_fonts(system_fonts()) {
             log::error!("failed to load Android system fonts: {error:#}");
         }
