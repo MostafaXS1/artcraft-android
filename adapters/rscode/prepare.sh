@@ -840,19 +840,33 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
         }
     }
     walk(&app.asset_manager(), "app", &root);
-    // Asset listings omit directory entries, so the known subtrees are walked
-    // explicitly (their files then show up in each dir's listing).
-    for sub in [
-        "extensions",
-        "extensions/theme-defaults",
-        "extensions/theme-defaults/themes",
-        "extensions/theme-defaults/fileicons",
-        "extensions/theme-seti",
-        "extensions/theme-seti/icons",
-        "node_modules/@vscode/codicons/src/icons",
-        "node_modules/@vscode/codicons/src/template",
-        "node_modules/@vscode/tree-sitter-wasm/wasm",
-    ] {
+    // Asset listings omit directory entries, so prepare.sh ships app/.dirs listing every
+    // asset directory; walk each explicitly (their files then show up in each dir's listing).
+    let mut subs: Vec<String> = Vec::new();
+    if let Some(mut dirs_asset) = app.asset_manager().open(&std::ffi::CString::new("app/.dirs").unwrap()) {
+        use std::io::Read;
+        let mut text = String::new();
+        if dirs_asset.read_to_string(&mut text).is_ok() {
+            subs = text.lines().map(str::to_owned).collect();
+        }
+    }
+    if subs.is_empty() {
+        subs = [
+            "extensions",
+            "extensions/theme-defaults",
+            "extensions/theme-defaults/themes",
+            "extensions/theme-defaults/fileicons",
+            "extensions/theme-seti",
+            "extensions/theme-seti/icons",
+            "node_modules/@vscode/codicons/src/icons",
+            "node_modules/@vscode/codicons/src/template",
+            "node_modules/@vscode/tree-sitter-wasm/wasm",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    }
+    for sub in &subs {
         walk(&app.asset_manager(), &format!("app/{sub}"), &root.join(sub));
     }
     let _ = std::fs::create_dir_all(root.join("extensions"));
@@ -1289,6 +1303,34 @@ if [ ! -d "$TSWASM_PKG/package/wasm" ]; then
 fi
 mkdir -p "$DEST/assets/app/node_modules/@vscode/tree-sitter-wasm"
 cp -a "$TSWASM_PKG/package/wasm" "$DEST/assets/app/node_modules/@vscode/tree-sitter-wasm/wasm"
+
+# Built-in language extensions: the workbench registers languages (file-name guesses, brackets,
+# comments) and TextMate grammars from extensions/*/package.json. Without them every file stays
+# Plain Text. Ship the language-only built-ins whole (a few MB); the feature extensions
+# (git, emmet, *-language-features with JS servers) stay out.
+for ext in bat clojure coffeescript cpp csharp css dart diff docker dotenv fsharp go groovy handlebars hlsl html ini java javascript json julia latex less log lua make markdown-basics objective-c perl php powershell pug python r razor ruby rust scss shaderlab shellscript sql swift typescript-basics vb xml yaml; do
+  cp -a "$SRC_ABS/upstream/extensions/$ext" "$DEST/assets/app/extensions/$ext"
+done
+
+# Tree-sitter highlight queries for the four TREESITTER_ALLOWED_SUPPORT languages, read from
+# app_root/src/vs/editor/common/languages/highlights/<lang>.scm.
+mkdir -p "$DEST/assets/app/src/vs/editor/common/languages/highlights"
+cp -a "$SRC_ABS/upstream/src/vs/editor/common/languages/highlights/." "$DEST/assets/app/src/vs/editor/common/languages/highlights/"
+
+# Directory manifest for the shim extractor (asset dir listings omit directory entries).
+python3 - "$DEST/assets/app" <<'PY'
+import os
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+dirs = []
+for dirpath, _dirnames, _filenames in os.walk(root):
+    rel = Path(dirpath).relative_to(root).as_posix()
+    if rel != ".":
+        dirs.append(rel)
+(root / ".dirs").write_text("\n".join(sorted(dirs)) + "\n")
+print(f"assets/app/.dirs: {len(dirs)} directories")
+PY
 
 
 # The file-association filters for code and text documents.
