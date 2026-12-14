@@ -258,7 +258,14 @@ final class TermuxBroker {
         Throwable lastError = null;
         for (int attempt = 0; attempt < 120; attempt++) {
             try {
-                activity.startService(intent);
+                // RunCommandService is a foreground service (it calls startForeground() itself);
+                // startForegroundService() is allowed even when Termux's UID is idle, while plain
+                // startService() is refused with BackgroundServiceStartNotAllowedException.
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    activity.startForegroundService(intent);
+                } else {
+                    activity.startService(intent);
+                }
                 lastError = null;
                 break;
             } catch (android.app.BackgroundServiceStartNotAllowedException blocked) {
