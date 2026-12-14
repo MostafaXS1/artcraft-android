@@ -230,7 +230,7 @@ PY
 # workspace lives in native/. A root workspace shim with no members satisfies those
 # patch calls (their entries stay unused: RSCode has no egui/winit deps).
 if [[ ! -f "$SRC_ABS/Cargo.toml" ]]; then
-    printf '[workspace]\nmembers = []\nresolver = "2"\n' > "$SRC_ABS/Cargo.toml"
+    printf '[workspace]\nmembers = []\nexclude = ["apps/rscode-android", "native", "upstream"]\nresolver = "2"\n' > "$SRC_ABS/Cargo.toml"
     echo "root Cargo.toml: workspace shim for builder vendoring (real workspace is native/)"
 fi
 
