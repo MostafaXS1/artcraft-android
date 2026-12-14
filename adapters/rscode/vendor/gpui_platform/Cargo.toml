@@ -32,7 +32,7 @@ gpui = { path = "../../gpui-fast/crates/gpui" }
 gpui_macos = { path = "../../gpui-fast/crates/gpui_apple", package = "gpui_apple" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-gpui_ios = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd" }
+gpui_ios = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui_windows = { path = "../../gpui-fast/crates/gpui_windows" }
@@ -42,11 +42,11 @@ gpui = { path = "../../gpui-fast/crates/gpui", features = ["windows-manifest"] }
 gpui_linux = { path = "../../gpui-fast/crates/gpui_linux" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui_wgpu = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd", optional = true }
+gpui_wgpu = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 gpui_android = { path = "../gpui_android" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gpui_web = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd" }
+gpui_web = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e" }
 console_error_panic_hook = "0.1.7"
