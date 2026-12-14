@@ -502,6 +502,74 @@ patch('workbench.rs', [(
 )])
 PY
 
+# App-crate Android fallbacks, round 2 (surfaced by the first full compile):
+# GPUI clipboard-format methods are cfg'd to linux/windows/wasm in the vendored gpui
+# (the platform trait defaults are no-ops, so enabling them on Android is safe);
+# diagnostics /proc helpers and the terminal Pty /proc readers are Linux-portable;
+# secret storage falls back to the in-memory store; sounds and reduced-transparency
+# are inert.
+python3 - "$SRC_ABS/native/vendor/gpui-fast/crates/gpui/src/app.rs" "$SRC_ABS/native/crates/exthost/src/main_thread_secret_state.rs" "$SRC_ABS/native/crates/app/src/diagnostics.rs" "$SRC_ABS/native/crates/app/src/terminal/pty.rs" "$SRC_ABS/native/crates/app/src/accessibility_signals.rs" "$SRC_ABS/native/crates/app/src/workbench/quick_input_view.rs" <<'PY'
+from pathlib import Path
+import sys
+
+def patch(path, pairs):
+    p = Path(path)
+    t = p.read_text()
+    for old, new in pairs:
+        if t.count(new) >= 1:
+            print(f"{p.name}: already patched, skipping")
+        elif t.count(old) == 1:
+            t = t.replace(old, new, 1)
+        else:
+            raise SystemExit(f"anchor gone in {path}: {old[:60]!r} (count={t.count(old)})")
+    p.write_text(t)
+    print(f"{p.name}: Android fallbacks added")
+
+patch(sys.argv[1], [
+    ('    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]\n    pub fn write_clipboard_format(',
+     '    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows", target_os = "android"))]\n    pub fn write_clipboard_format('),
+    ('    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]\n    pub fn read_clipboard_format(',
+     '    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows", target_os = "android"))]\n    pub fn read_clipboard_format('),
+])
+patch(sys.argv[2], [(
+    '    pub fn in_memory() -> Self {',
+    '    #[cfg(target_os = "android")]\n'
+    '    pub fn keychain() -> Result<Self, KeychainError> {\n'
+    '        Ok(Self::in_memory())\n'
+    '    }\n\n'
+    '    pub fn in_memory() -> Self {',
+)])
+p = Path(sys.argv[3])
+t = p.read_text()
+n = t.count('#[cfg(any(target_os = "linux", test)))]')
+assert n == 2, n
+t = t.replace('#[cfg(any(target_os = "linux", test)))]',
+              '#[cfg(any(target_os = "linux", target_os = "android", test)))]')
+p.write_text(t)
+print("diagnostics.rs: proc helpers enabled for Android")
+patch(sys.argv[4], [
+    ('    #[cfg(target_os = "linux")]\n    pub fn has_child_processes(&self) -> bool {',
+     '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn has_child_processes(&self) -> bool {'),
+    ('    #[cfg(target_os = "linux")]\n    pub fn foreground_process(&self) -> Option<String> {',
+     '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn foreground_process(&self) -> Option<String> {'),
+    ('    #[cfg(target_os = "linux")]\n    pub fn cwd(&self) -> Option<String> {',
+     '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn cwd(&self) -> Option<String> {'),
+])
+patch(sys.argv[5], [(
+    '    #[cfg(target_os = "linux")]\n    pub fn play(&mut self, file_name: &\'static str, volume_percent: f64) {',
+    '    #[cfg(target_os = "android")]\n'
+    '    pub fn play(&mut self, _file_name: &\'static str, _volume_percent: f64) {}\n\n'
+    '    #[cfg(target_os = "linux")]\n'
+    '    pub fn play(&mut self, file_name: &\'static str, volume_percent: f64) {',
+)])
+patch(sys.argv[6], [(
+    '    #[cfg(target_os = "windows")]\n    return false;\n}',
+    '    #[cfg(target_os = "windows")]\n    return false;\n'
+    '    #[cfg(target_os = "android")]\n'
+    '    return false;\n}',
+)])
+PY
+
 # --------------------------------------------------------------------------------------------------
 # The app crate as a library: same main.rs, entry renamed, plus a [lib] target so the
 # Android shell crate can depend on it.
