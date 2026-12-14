@@ -1025,6 +1025,7 @@ touch "$DEST/assets/app/extensions/placeholder.txt"
 # The default color theme (Dark 2026) is contributed by the built-in theme-defaults
 # extension; without it open_window fails theme load and the app exits at startup.
 cp -a "$SRC_ABS/upstream/extensions/theme-defaults" "$DEST/assets/app/extensions/theme-defaults"
+cp -a "$SRC_ABS/upstream/extensions/theme-seti" "$DEST/assets/app/extensions/theme-seti"
 
 # Extract the app root on first launch + start the Termux broker (same super.onCreate
 # anchor the broker injection used above).
