@@ -3626,7 +3626,8 @@ elif app in ("coiman-tablet", "coiman-mobile"):
 
     # Upstream now uses the egui fork's newer `LayoutJob.left_to_right` (every row flush
     # left). The builder's pinned fork rev expresses that with halign_min_is_start = false
-    # on the default left alignment.
+    # on the default left alignment. Tablet only: the mobile variant builds against the
+    # crates.io egui stack, which has no halign_min_is_start field.
     for rel, old, new in (
         (
             "crates/coiman-ide/src/ui/theme.rs",
@@ -3644,8 +3645,50 @@ elif app in ("coiman-tablet", "coiman-mobile"):
             "    let mut job = LayoutJob { halign_min_is_start: false, ..Default::default() };",
         ),
     ):
-        if fix(rel, old, new):
+        if app == "coiman-tablet" and fix(rel, old, new):
             fixed.append(f"{rel} (LayoutJob.left_to_right -> halign_min_is_start for the pinned egui fork)")
+
+    # Tablet only: upstream 0.11's phone_keys/app_window code targets the crates.io egui
+    # IMEOutput (Copy, fewer fields). The builder's pinned egui fork rev has a richer
+    # IMEOutput (owner/context_generation/reset_request/change_cause/surrounding_text, not
+    # Copy), so adapt: drop Copy from the Typing snapshot, clone on the way through
+    # ctx.output, and build the terminal IME descriptor via the fork's IMEOutput::new.
+    if app == "coiman-tablet":
+        if fix(
+            "crates/coiman-ide/src/app/shell/phone_keys.rs",
+            "#[derive(Clone, Copy)]\nstruct Typing {",
+            "#[derive(Clone)]\nstruct Typing {",
+        ):
+            fixed.append("crates/coiman-ide/src/app/shell/phone_keys.rs (Typing is Clone, not Copy, on the fork IMEOutput)")
+        if fix(
+            "crates/coiman-ide/src/app/shell/phone_keys.rs",
+            "        let mut typing = match (ctx.output(|o| o.ime), typing) {",
+            "        let mut typing = match (ctx.output(|o| o.ime.clone()), typing) {",
+        ):
+            fixed.append("crates/coiman-ide/src/app/shell/phone_keys.rs (clone IMEOutput out of ctx.output)")
+        if fix(
+            "crates/coiman-ide/src/app/shell/phone_keys.rs",
+            "        ctx.output_mut(|o| o.ime = Some(typing.asked));",
+            "        ctx.output_mut(|o| o.ime = Some(typing.asked.clone()));",
+        ):
+            fixed.append("crates/coiman-ide/src/app/shell/phone_keys.rs (clone asked back into ctx.output)")
+        if fix(
+            "crates/coiman-ide/src/app/views/app_window.rs",
+            "                o.ime = Some(egui::output::IMEOutput {\n"
+            "                    purpose: egui::IMEPurpose::Terminal,\n"
+            "                    rect: room,\n"
+            "                    cursor_rect: egui::Rect::from_min_size(room.center(), egui::vec2(1.0, 16.0)),\n"
+            "                    should_interrupt_composition: false,\n"
+            "                });",
+            "                o.ime = Some(egui::output::IMEOutput::new(\n"
+            "                    response.id,\n"
+            "                    1,\n"
+            "                    egui::IMEPurpose::Terminal,\n"
+            "                    room,\n"
+            "                    egui::Rect::from_min_size(room.center(), egui::vec2(1.0, 16.0)),\n"
+            "                ));",
+        ):
+            fixed.append("crates/coiman-ide/src/app/views/app_window.rs (IMEOutput::new for the fork IMEOutput fields)")
 
 elif app == "materialcraft":
     # Idle cook loop: the retained-thumbnail rebuild below re-dirties the session whenever a
