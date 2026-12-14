@@ -713,6 +713,12 @@ plat = plat.replace("../../gpui-fast/crates/gpui_linux", f"../../gpui-fast/crate
 plat = plat.replace("../../gpui-fast/crates/gpui_windows", f"../../gpui-fast/crates/{windows.name}")
 apple_pkg = pkg_name(apple)
 plat = plat.replace('package = "gpui_apple"', f'package = "{apple_pkg}"')
+for dep_key, crate_dir in (("gpui_linux", linux), ("gpui_windows", windows)):
+    real_name = pkg_name(crate_dir)
+    if real_name != dep_key:
+        old_dep = f'{dep_key} = {{ path = "../../gpui-fast/crates/{crate_dir.name}" }}'
+        assert plat.count(old_dep) == 1, (dep_key, plat.count(old_dep))
+        plat = plat.replace(old_dep, f'{dep_key} = {{ path = "../../gpui-fast/crates/{crate_dir.name}", package = "{real_name}" }}', 1)
 plat_path.write_text(plat)
 print(f"gpui_platform deps pointed at {apple.name}/{linux.name}/{windows.name}")
 
