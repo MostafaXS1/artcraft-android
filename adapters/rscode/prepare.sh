@@ -210,6 +210,21 @@ intent_filter = [{ actions = ["android.intent.action.MAIN"], categories = ["andr
 [[package.metadata.android.application.activity.meta_data]]
 name = "android.app.lib_name"
 value = "rscode_android"
+
+# This crate is its own workspace root (excluded from the shim root workspace), so
+# the workspace patches must be repeated here or they do not apply to this build:
+# trash has no Android platform module upstream (builder stub instead), and the
+# gpui-fast crates come from RSCode's vendored copies (plus our Android
+# gpui_platform).
+[patch.crates-io]
+trash = { path = "../../native/vendor/trash" }
+
+[patch."https://github.com/longbridge/gpui-fast"]
+gpui = { path = "../../native/vendor/gpui-fast/crates/gpui" }
+gpui_apple = { path = "../../native/vendor/gpui-fast/crates/gpui_apple" }
+gpui_linux = { path = "../../native/vendor/gpui-fast/crates/gpui_linux" }
+gpui_windows = { path = "../../native/vendor/gpui-fast/crates/gpui_windows" }
+gpui_platform = { path = "../../native/vendor/builder-android/gpui_platform" }
 EOF
 
 # Java Activity: the builder's NativeActivity template under this app's class/package.
