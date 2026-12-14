@@ -276,7 +276,7 @@ fn saf_prompt(
     match kind {
         "folder" => {
             env.call_method(
-                &activity,
+                &*activity,
                 "safRequestFolderWithAccess",
                 "(J)V",
                 &[JValue::Long(id)],
@@ -285,7 +285,7 @@ fn saf_prompt(
         "save" => {
             let name = env.new_string(suggested)?;
             env.call_method(
-                &activity,
+                &*activity,
                 "safRequestSaveWithAccess",
                 "(JLjava/lang/String;)V",
                 &[JValue::Long(id), JValue::Object(&name)],
@@ -293,7 +293,7 @@ fn saf_prompt(
         }
         _ => {
             env.call_method(
-                &activity,
+                &*activity,
                 "safRequestOpenWithAccess",
                 "(JZ)V",
                 &[
@@ -305,7 +305,7 @@ fn saf_prompt(
     }
     log::info!("saf_prompt kind={kind} id={id} requested, polling safPoll");
     loop {
-        let out = env.call_method(&activity, "safPoll", "()Ljava/lang/String;", &[])?;
+        let out = env.call_method(&*activity, "safPoll", "()Ljava/lang/String;", &[])?;
         if let JValueOwned::Object(obj) = out {
             if !obj.is_null() {
                 let text = env
