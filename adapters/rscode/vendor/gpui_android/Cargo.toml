@@ -23,4 +23,4 @@ log = "0.4"
 parking_lot = "0.12"
 raw-window-handle = "0.6"
 uuid = { version = "1", features = ["serde"] }
-wgpu = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", default-features = false }
+wgpu = { version = "31.0.1", default-features = false }
