@@ -1073,10 +1073,10 @@ PY
 # and files resolve to real paths the workbench can read only with MANAGE_EXTERNAL_STORAGE),
 # real-primary-path returns for open/save, folder picker starting at the storage root, and the
 # Termux package visibility + RUN_COMMAND declarations its broker needs.
-python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" "$DEST/AndroidManifest.xml" <<'PY'
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" "$DEST/Cargo.toml" <<'PY'
 from pathlib import Path
 import sys
-java = Path(sys.argv[1]); manifest = Path(sys.argv[2])
+java = Path(sys.argv[1]); cargo_toml = Path(sys.argv[2])
 t = java.read_text()
 
 # 1. All-files gate: gpui_android's prompt_for_paths calls the *WithAccess entry points; without
@@ -1222,16 +1222,24 @@ t = t.replace('"primary:Documents"', '"primary:"', 1)
 java.write_text(t)
 print("RSCodeActivity.java: SAF all-files gate + real-path returns")
 
-m = manifest.read_text()
-if 'com.termux.permission.RUN_COMMAND' not in m:
-    anchor = '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n'
-    assert anchor in m, "MANAGE_EXTERNAL_STORAGE manifest anchor gone"
-    m = m.replace(anchor, anchor + '    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />\n', 1)
-if '<package android:name="com.termux"' not in m:
-    assert "</manifest>" in m, "manifest close tag gone"
-    m = m.replace("</manifest>", '    <queries><package android:name="com.termux" /></queries>\n</manifest>', 1)
-manifest.write_text(m)
-print("AndroidManifest.xml: Termux RUN_COMMAND + queries")
+# The packaged AndroidManifest.xml is rendered from this Cargo.toml's
+# [package.metadata.android] (lib/android_project.py), so the Termux declarations go here:
+# RUN_COMMAND permission (the broker requests it at start) and a <queries> package entry
+# (without it PackageManager reports com.termux as not installed on Android 11+).
+c = cargo_toml.read_text()
+if 'com.termux.permission.RUN_COMMAND' not in c:
+    anchor = "\n[package.metadata.android.application]\n"
+    assert anchor in c, "DEST Cargo.toml application section gone"
+    addition = '''
+[[package.metadata.android.uses_permission]]
+name = "com.termux.permission.RUN_COMMAND"
+
+[[package.metadata.android.queries]]
+package = "com.termux"
+'''
+    c = c.replace(anchor, addition + anchor, 1)
+    cargo_toml.write_text(c)
+print("DEST Cargo.toml: Termux RUN_COMMAND permission + queries package")
 PY
 
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true
