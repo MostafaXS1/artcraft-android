@@ -265,15 +265,15 @@ PY
 # RSCode's libghostty-vt-sys build script shells out to zig (0.17.x). Fetch it once into
 # the builder cache when the app needs it.
 ensure_zig_for_rscode() {
-    local dir="$ROOT/.cache/zig-0.17.0" url="https://ziglang.org/dl/0.17.0/zig-x86_64-linux-0.17.0.tar.xz"
+    local dir="$ROOT/.cache/zig-0.17.1" url="https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz"
     if [[ ! -x "$dir/zig" ]]; then
-        echo "Fetching Zig 0.17.0 (libghostty-vt build)..."
+        echo "Fetching Zig 0.17.1 (libghostty-vt build)..."
         mkdir -p "$ROOT/.cache"
         local tmp="$ROOT/.cache/zig-dl"
         rm -rf "$tmp"; mkdir -p "$tmp"
-        curl -fsSL "$url" -o "$tmp/zig.tar.xz" || fail "could not download Zig 0.17.0 from $url"
-        tar -xJf "$tmp/zig.tar.xz" -C "$tmp" || fail "could not extract Zig 0.17.0"
-        rm -rf "$dir"; mv "$tmp/zig-x86_64-linux-0.17.0" "$dir"
+        curl -fsSL "$url" -o "$tmp/zig.tar.xz" || fail "could not download Zig 0.17.1 from $url"
+        tar -xJf "$tmp/zig.tar.xz" -C "$tmp" || fail "could not extract Zig 0.17.1"
+        rm -rf "$dir"; mv "$tmp/zig-x86_64-linux-0.17.1" "$dir"
     fi
     export PATH="$dir:$PATH"
     echo "Zig: $(zig version)"
