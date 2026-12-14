@@ -668,6 +668,8 @@ if True:
          "    #[cfg(target_os = \"android\")]\n"
          "    stage_log(\"development ok\");"),
         ("    let builtins = scan_system_extensions(&app_root)?;",
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(&format!(\"scan enter: extensions dir exists={}, app_root={}\", app_root.join(\"extensions\").is_dir(), app_root.display()));\n"
          "    let builtins = scan_system_extensions(&app_root)?;\n"
          "    #[cfg(target_os = \"android\")]\n"
          "    stage_log(\"scan ok\");"),
@@ -827,6 +829,7 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
     }
     walk(&app.asset_manager(), "app", &root);
     log::info!("stage: app root extracted to {}", root.display());
+    log::info!("stage: extracted product={} extensions_dir={}", root.join("product.json").is_file(), root.join("extensions").is_dir());
 }
 
 #[cfg(target_os = "android")]
