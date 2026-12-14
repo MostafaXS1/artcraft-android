@@ -1010,7 +1010,7 @@ Path(sys.argv[3]).write_text(json.dumps(upstream, indent=2) + "\n")
 print("assets/app/product.json: upstream merged with RSCode overlay (bundled layout)")
 PY
 cp -f "$SRC_ABS/upstream/package.json" "$DEST/assets/app/package.json"
-touch "$DEST/assets/app/extensions/.keep"
+touch "$DEST/assets/app/extensions/placeholder.txt"
 
 # Extract the app root on first launch + start the Termux broker (same super.onCreate
 # anchor the broker injection used above).
