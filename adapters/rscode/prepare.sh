@@ -143,6 +143,18 @@ patch(sys.argv[1], [(
 patch(sys.argv[2], [(
     '#[cfg(target_os = "windows")]\nuse std::io::Error as KeychainError;',
     '#[cfg(target_os = "windows")]\nuse std::io::Error as KeychainError;\n#[cfg(target_os = "android")]\nuse std::io::Error as KeychainError;',
+), (
+    '    #[cfg(target_os = "macos")]\n    fn accounts(&self) -> Result<Vec<String>, KeychainError> {',
+    '    /// The account of every secret, for `secretStorageService.keys()`.\n'
+    '    #[cfg(target_os = "android")]\n'
+    '    fn accounts(&self) -> Result<Vec<String>, KeychainError> {\n'
+    '        match &self.secrets {\n'
+    '            Secrets::Memory(secrets) => Ok(secrets.keys().cloned().collect()),\n'
+    '            _ => Ok(Vec::new()),\n'
+    '        }\n'
+    '    }\n\n'
+    '    #[cfg(target_os = "macos")]\n'
+    '    fn accounts(&self) -> Result<Vec<String>, KeychainError> {',
 )])
 patch(sys.argv[3], [
     ('#[cfg(any(target_os = "linux", target_os = "windows"))]\nmod linux;',
