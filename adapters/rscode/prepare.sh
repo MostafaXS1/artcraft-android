@@ -146,7 +146,7 @@ name = "rscode_android"
 crate-type = ["cdylib"]
 
 [dependencies]
-rscode_app = { path = "../../native/crates/app" }
+app = { path = "../../native/crates/app" }
 gpui_platform = { path = "../../native/vendor/builder-android/gpui_platform" }
 
 [target.'cfg(target_os = "android")'.dependencies]
