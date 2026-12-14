@@ -11,6 +11,7 @@ APPS=(
   capsulecraft
   coiman-tablet
   coiman-mobile
+  rscode
   deckcraft
   designcraft
   diagramcraft

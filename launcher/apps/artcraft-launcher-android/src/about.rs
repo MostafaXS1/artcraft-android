@@ -263,6 +263,19 @@ pub static ABOUT: &[AppDetails] = &[
         platforms: "Windows, Linux, Android",
     },
     AppDetails {
+        id: "rscode",
+        headline: "Visual Studio Code, rebuilt in Rust.",
+        about: "RSCode is VS Code rebuilt as a native Rust app on GPUI: the workbench, editor and services are Rust, extensions run in VS Code's own extension host, and it keeps VS Code's look, keyboard, mouse, settings and extension API.\n\nNo Electron: opening the VS Code source tree takes under a second and the idle memory footprint is a fraction of VS Code's. On Android it runs the workbench natively; extensions need the desktop build for now.",
+        features: &[
+            Feature { title: "Native workbench", text: "The editor, explorer, search, SCM, settings and keybindings are native Rust on GPUI - no Electron, no webview." },
+            Feature { title: "VS Code extensions", text: "Extensions run unchanged in VS Code's own extension host, with Open VSX as the gallery (desktop build)." },
+            Feature { title: "Same look and keys", text: "Checked part by part against upstream VS Code 1.150.0: themes, keybindings, settings and layout match 1:1." },
+            Feature { title: "Lightweight", text: "Around 200 MiB footprint with a large folder open, and 0% CPU at idle." },
+        ],
+        shots: &[],
+        platforms: "Windows, macOS, Linux, Android",
+    },
+    AppDetails {
         id: "keydeck",
         headline: "Open and edit Keynote presentations.",
         about: "Free desktop apps that open, edit and save Apple Keynote files — and work with PowerPoint too. Presentations on your computer with no account, no subscription and no tracking. Part of Bramble Office, alongside Values and Letters.\n\nOn Android 8+, beta.",

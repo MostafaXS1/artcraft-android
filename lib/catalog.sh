@@ -45,6 +45,7 @@ resolve_app_catalog() {
         ferrite) TITLE="Ferrite" ;;
         pixelcraft) TITLE="PixelCraft" ;;
         clothcraft) TITLE="ClothCraft" ;;
+        rscode) TITLE="RSCode" ;;
         *) echo "Unsupported app: $app" >&2; usage; exit 2 ;;
     esac
 
@@ -104,6 +105,9 @@ resolve_app_catalog() {
     elif [[ "$app" == "coiman-tablet" || "$app" == "coiman-mobile" ]]; then
         REPO="https://github.com/ManuelCoimbra/coiman-ide.git"
         APP_ORIGIN="https://github.com/ManuelCoimbra/coiman-ide"
+    elif [[ "$app" == "rscode" ]]; then
+        REPO="https://github.com/rokartur/rscode.git"
+        APP_ORIGIN="https://github.com/rokartur/rscode"
     elif [[ "$app" == "pcbcraft" ]]; then
         REPO="https://github.com/tangency-labs/pcbcraft.git"
         APP_ORIGIN="https://github.com/tangency-labs/pcbcraft"

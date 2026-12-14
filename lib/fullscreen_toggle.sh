@@ -437,9 +437,9 @@ elif [[ "$MODE" == "--wire-launcher" ]]; then
     SRC="${2:?source dir}"
     APP="${3:?app}"
     ANDROID_DIR="${4:?android dir}"
-    # coiman-mobile uses upstream's own entry/activity (jni 0.21, glow): the builder
+    # coiman-mobile/rscode use their own entry/activity (jni 0.21 / GPUI): the builder
     # fullscreen wire code targets the jni-0.22 generated shells and must not be injected.
-    if [[ "$APP" == "coiman-mobile" ]]; then
+    if [[ "$APP" == "coiman-mobile" || "$APP" == "rscode" ]]; then
         exit 0
     fi
     python3 - "$ROOT" "$SRC" "$APP" "$ANDROID_DIR" <<'PY'

@@ -81,7 +81,7 @@ const fn category_for_id(id: &str) -> artcraft_launcher_core::catalog::AppCatego
         || str_eq(id, "fieldcraft")
     {
         AppCategory::ThreeDCad
-    } else if str_eq(id, "coiman-tablet") || str_eq(id, "coiman-mobile") || str_eq(id, "ferrite") {
+    } else if str_eq(id, "coiman-tablet") || str_eq(id, "coiman-mobile") || str_eq(id, "rscode") || str_eq(id, "ferrite") {
         AppCategory::Developer
     } else {
         AppCategory::Productivity
@@ -177,7 +177,7 @@ static RELEASE_OVERRIDES: &[(&str, ReleaseSource)] = &[
 
 /// The Android suite, in the order getartcraft.com lists the official apps, then the
 /// community apps. Every entry must have an icon in `ui-egui`'s `app_icon_png`.
-pub static SUITE_ANDROID: [CraftApp; 46] = [
+pub static SUITE_ANDROID: [CraftApp; 47] = [
     official("photocraft", "PhotoCraft", "Image editing", [47, 123, 245], "storytold/photocraft", Some("https://discord.gg/artcraft")),
     official("vectorcraft", "VectorCraft", "Vector illustration", [232, 87, 63], "storytold/vectorcraft", Some("https://discord.gg/artcraft")),
     official("filmcraft", "FilmCraft", "Video editing, color and sound", [139, 92, 246], "storytold/filmcraft", Some("https://discord.gg/artcraft")),
@@ -372,6 +372,17 @@ pub static SUITE_ANDROID: [CraftApp; 46] = [
         None,
     ),
     community(
+        "rscode",
+        "RSCode",
+        "VS Code, rebuilt in Rust",
+        [39, 174, 96],
+        "rokartur/rscode",
+        "rokartur",
+        None,
+        None,
+        None,
+    ),
+    community(
         "keydeck",
         "Keydeck",
         "Presentations: Keynote and PowerPoint files",
@@ -540,6 +551,7 @@ pub fn package_for(app_id: &str) -> String {
         "tracedraw" => "dev.tracedraw.app".to_string(),
         "coiman-tablet" => "com.artcraft.coimantablet".to_string(),
         "coiman-mobile" => "com.artcraft.coimanmobile".to_string(),
+        "rscode" => "com.artcraft.rscode".to_string(),
         "keydeck" => "app.bramble.keydeck".to_string(),
         "values" => "app.bramble.values".to_string(),
         "letters" => "app.bramble.letters".to_string(),

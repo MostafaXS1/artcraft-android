@@ -453,6 +453,21 @@
       "package": "com.artcraft.coimanmobile"
     },
     {
+      "id": "rscode",
+      "name": "RSCode",
+      "tagline": "VS Code, rebuilt in Rust",
+      "color": [
+        39,
+        174,
+        96
+      ],
+      "repo": "rokartur/rscode",
+      "publisher": "rokartur",
+      "bundle": null,
+      "image": "rscode.png",
+      "package": "com.artcraft.rscode"
+    },
+    {
       "id": "keydeck",
       "name": "Keydeck",
       "tagline": "Presentations: Keynote and PowerPoint files",

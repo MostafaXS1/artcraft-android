@@ -109,6 +109,7 @@
         <package android:name="com.artcraft.picassosuite" />
         <package android:name="com.artcraft.pixelcraft" />
         <package android:name="com.artcraft.prowave" />
+        <package android:name="com.artcraft.rscode" />
         <package android:name="com.artcraft.solidcraft" />
         <package android:name="com.artcraft.soundcraft" />
         <package android:name="com.artcraft.subcraft" />

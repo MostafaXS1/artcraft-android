@@ -36,7 +36,7 @@ App names:
   designcraft figcraft wordcraft soundcraft deckcraft cadcraft gridcraft
   subcraft solidcraft materialcraft texturecraft
   notecraft diagramcraft paintcraft bimcraft tracedraw picassosuite capsulecraft humanmotioncraft
-  rustgis earthcraft mapcraft prowave transit anicraft coiman-tablet coiman-mobile pcbcraft fieldcraft papercraft ferrite pixelcraft clothcraft
+  rustgis earthcraft mapcraft prowave transit anicraft coiman-tablet coiman-mobile pcbcraft clothcraft rscode fieldcraft papercraft ferrite pixelcraft
 
 Examples:
   bash build.sh -photocraft

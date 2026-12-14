@@ -83,7 +83,7 @@ jobs:
               "materialcraft", "texturecraft", "notecraft", "diagramcraft",
               "paintcraft", "bimcraft", "tracedraw", "picassosuite", "capsulecraft",
               "humanmotioncraft", "rustgis", "earthcraft", "mapcraft", "prowave",
-              "transit", "anicraft", "coiman-tablet", "coiman-mobile", "pcbcraft", "fieldcraft",
+              "transit", "anicraft", "coiman-tablet", "coiman-mobile", "pcbcraft", "rscode", "fieldcraft",
               "papercraft", "ferrite", "pixelcraft", "clothcraft"
           ]
 

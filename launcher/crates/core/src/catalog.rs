@@ -385,6 +385,7 @@ pub fn app_icon_png(id: &str) -> Option<&'static [u8]> {
         "transit" => include_bytes!("../../../assets/app-icons/transit.png"),
         "coiman-tablet" => include_bytes!("../../../assets/app-icons/coimanide.png"),
         "coiman-mobile" => include_bytes!("../../../assets/app-icons/coimanide.png"),
+        "rscode" => include_bytes!("../../../assets/app-icons/rscode.png"),
         "pcbcraft" => include_bytes!("../../../assets/app-icons/pcbcraft.png"),
         "fieldcraft" => include_bytes!("../../../assets/app-icons/fieldcraft.png"),
         "papercraft" => include_bytes!("../../../assets/app-icons/papercraft.png"),

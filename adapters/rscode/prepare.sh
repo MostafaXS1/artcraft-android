@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# Adapter for RSCode (https://github.com/rokartur/rscode): VS Code rebuilt in Rust on GPUI
+# (longbridge/gpui-fast, retained mode), reading a plain VS Code checkout (upstream/) at
+# build time. GPUI upstream has no Android platform in the pinned fork rev, so this adapter
+# transplants Zed's gpui-android branch platform (vendored under vendor/, deps rewritten to
+# the gpui-fast workspace) into the build:
+#
+#   * crates/gpui_android vendored from zed gpui-android branch, gpui_platform from the
+#     pinned gpui-fast rev with the Android arm + android_init added (see vendor/);
+#   * native/[patch] gets gpui_platform pointed at the vendored copy;
+#   * the app crate becomes a library too (main.rs renamed entry), and a thin Android
+#     shell crate (apps/rscode-android) exports android_main: HOME/XDG/TMPDIR into app
+#     storage, gpui_platform::android_init, then the app's own main;
+#   * the VS Code tree (tag from port/product.json's upstream version, 1.150.0) is cloned
+#     shallow into upstream/ if missing - the app's build scripts read its src/vs tree.
+#
+# Extensions do not run on Android yet (the extension host is Bun; not packaged here):
+# the workbench, editor, settings and file operations are the port's Rust code and run
+# standalone. File access is direct paths under the all-files permission (the app's own
+# file services), with /sdcard as the natural root.
+#
+# Run by lib/build-common.sh as: prepare.sh <app> <title> <source-dir> <mode>
+
+set -Eeuo pipefail
+APP="${1:-rscode}"
+TITLE="${2:-RSCode}"
+SRC="${3:-source/rscode}"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [[ "$SRC" = /* ]]; then
+    SRC_ABS="$SRC"
+else
+    SRC_ABS="$ROOT/$SRC"
+fi
+ADAPTER="$ROOT/adapters/$APP"
+DEST="$SRC_ABS/apps/$APP-android"
+
+echo "Preparing $TITLE ($APP) from $SRC_ABS"
+
+# --------------------------------------------------------------------------------------------------
+# The VS Code tree the port reads at build time (native/vscode_src.rs): upstream/ beside native/.
+# --------------------------------------------------------------------------------------------------
+if [[ ! -d "$SRC_ABS/upstream/src/vs" ]]; then
+    echo "Cloning VS Code 1.150.0 (shallow) into $SRC_ABS/upstream..."
+    rm -rf "$SRC_ABS/upstream"
+    git -c filter.lfs.smudge= -c filter.lfs.required=false clone -q --depth 1 --branch 1.150.0 \
+        https://github.com/microsoft/vscode "$SRC_ABS/upstream"
+fi
+
+# --------------------------------------------------------------------------------------------------
+# Vendor the Android GPUI platform into the tree and point gpui_platform at it.
+# --------------------------------------------------------------------------------------------------
+mkdir -p "$SRC_ABS/native/vendor/builder-android"
+rm -rf "$SRC_ABS/native/vendor/builder-android/gpui_android" "$SRC_ABS/native/vendor/builder-android/gpui_platform"
+cp -a "$ADAPTER/vendor/gpui_android" "$SRC_ABS/native/vendor/builder-android/gpui_android"
+cp -a "$ADAPTER/vendor/gpui_platform" "$SRC_ABS/native/vendor/builder-android/gpui_platform"
+
+python3 - "$SRC_ABS/native/Cargo.toml" "$SRC_ABS/upstream" <<'PY'
+from pathlib import Path
+import re, sys
+
+p = Path(sys.argv[1])
+s = p.read_text()
+header = '[patch."https://github.com/longbridge/gpui-fast"]'
+entry = 'gpui_platform = { path = "vendor/builder-android/gpui_platform" }'
+if header not in s:
+    raise SystemExit("native/Cargo.toml has no gpui-fast patch section to extend")
+parts = s.split(header, 1)
+next_sec = re.search(r"\n\[", parts[1])
+patch_sec = parts[1][: next_sec.start()] if next_sec else parts[1]
+rest = parts[1][next_sec.start():] if next_sec else ""
+patch_sec = re.sub(r"^\s*gpui_platform\s*=.*\n?", "", patch_sec, flags=re.M)
+s = parts[0] + header + "\n" + entry + "\n" + patch_sec.lstrip("\n") + rest
+p.write_text(s)
+print("native/Cargo.toml: gpui_platform pointed at the Android-capable vendored copy")
+PY
+
+# --------------------------------------------------------------------------------------------------
+# The app crate as a library: same main.rs, entry renamed, plus a [lib] target so the
+# Android shell crate can depend on it.
+# --------------------------------------------------------------------------------------------------
+python3 - "$SRC_ABS/native/crates/app/Cargo.toml" "$SRC_ABS/native/crates/app/src/main.rs" <<'PY'
+from pathlib import Path
+import sys
+
+cargo = Path(sys.argv[1])
+t = cargo.read_text()
+# Drop the desktop-only gpui_platform features (wayland/x11/font-kit forward to
+# target-specific platform crates that do not exist on Android).
+t = t.replace('gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }',
+              'gpui_platform = { workspace = true }')
+if "[lib]" not in t:
+    t = t.replace('[[bin]]\nname = "rscode"\npath = "src/main.rs"',
+                  '[[bin]]\nname = "rscode"\npath = "src/main.rs"\n\n[lib]\nname = "rscode_app"\npath = "src/main.rs"\ncrate-type = ["rlib"]')
+cargo.write_text(t)
+
+main = Path(sys.argv[2])
+m = main.read_text()
+old = "fn main() -> anyhow::Result<()> {"
+assert m.count(old) == 1, "app main() anchor"
+m = m.replace(old, "pub fn rscode_main() -> anyhow::Result<()> {", 1)
+main.write_text(m)
+print("app crate: library target + rscode_main entry")
+PY
+
+# --------------------------------------------------------------------------------------------------
+# The Android shell crate: android_main shim over the app's own main.
+# --------------------------------------------------------------------------------------------------
+mkdir -p "$DEST"
+rm -rf "$DEST"
+mkdir -p "$DEST/src" "$DEST/java/com/artcraft/rscode" "$DEST/res"
+cat > "$DEST/src/lib.rs" <<'EOF'
+//! Android entry for RSCode: HOME/XDG/TMPDIR into app storage (the desktop main
+//! resolves its data dir from them), GPUI's Android platform init, then the app's
+//! own main unchanged.
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn android_main(app: android_activity::AndroidApp) {
+    if let Some(dir) = app.internal_data_path() {
+        let dir = std::path::PathBuf::from(dir);
+        // SAFETY: first thing in the app, before any thread starts.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("config"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("TMPDIR", dir.join("tmp"));
+        }
+        let _ = std::fs::create_dir_all(dir.join("tmp"));
+        let _ = std::fs::create_dir_all(dir.join("config"));
+    }
+    gpui_platform::android_init(app);
+    let _ = rscode_app::rscode_main();
+}
+EOF
+
+cat > "$DEST/Cargo.toml" <<'EOF'
+[package]
+name = "rscode-android"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "rscode_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+rscode_app = { path = "../../native/crates/app" }
+gpui_platform = { path = "../../native/vendor/builder-android/gpui_platform" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+
+[package.metadata.android]
+package = "com.artcraft.rscode"
+apk_name = "rscode"
+build_targets = ["aarch64-linux-android"]
+resources = "res"
+java_sources = "java"
+
+[package.metadata.android.sdk]
+min_sdk_version = 28
+target_sdk_version = 35
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.MANAGE_EXTERNAL_STORAGE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_EXTERNAL_STORAGE"
+max_sdk_version = 32
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.WRITE_EXTERNAL_STORAGE"
+max_sdk_version = 29
+
+[package.metadata.android.application]
+label = "RSCode"
+theme = "@android:style/Theme.Material.NoActionBar"
+icon = "@mipmap/ic_launcher"
+
+[[package.metadata.android.application.activity]]
+name = ".RSCodeActivity"
+config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen|colorMode|fontWeightAdjustment|mcc|mnc"
+label = "RSCode"
+launch_mode = "singleTask"
+exported = true
+window_soft_input_mode = "adjustResize|stateHidden"
+# The MAIN/LAUNCHER filter that gives the APK a launcher icon; lib/file_associations.py may
+# append VIEW/SEND filters for source and text documents by rewriting this single line.
+intent_filter = [{ actions = ["android.intent.action.MAIN"], categories = ["android.intent.category.LAUNCHER"] }]
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "rscode_android"
+EOF
+
+# Java Activity: the builder's NativeActivity template under this app's class/package.
+python3 - "$ROOT/templates/android/__CLASS__.java" "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+src = Path(sys.argv[1]).read_text()
+text = (
+    src.replace("__PACKAGE__", "com.artcraft.rscode")
+    .replace("__CLASS__", "RSCodeActivity")
+    .replace("__TAG__", "RSCodeActivity")
+)
+Path(sys.argv[2]).write_text(text)
+print("RSCodeActivity.java: from the NativeActivity template")
+PY
+
+python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true
+
+# The file-association filters for code and text documents.
+python3 - "$DEST/Cargo.toml" "$ROOT" "$APP" <<'PY'
+from pathlib import Path
+import sys, tomllib
+path, root, app = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, str(root / "lib"))
+import file_associations
+if not file_associations.patch_cargo_toml(path, app):
+    print("warning: no intent_filter line to patch in the launcher manifest")
+tomllib.loads(path.read_text())
+PY
+
+printf 'Generated by artcraft-android-builder; custom adapter sourced from adapters/rscode.\n' \
+    > "$DEST/.artcraft-android-builder-generated"
+
+echo "Installed $TITLE adapter in $DEST"
