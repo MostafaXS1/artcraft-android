@@ -308,6 +308,16 @@ init_toolchain() {
     export PATH="$NDK_TOOLCHAIN:$SDK/platform-tools:$SDK/build-tools/$BUILD_TOOLS:$PATH"
     if [[ "$APP" == "rscode" ]]; then
         ensure_zig_for_rscode
+        # RSCode's rust-toolchain.toml pins 1.100.0 (gpui_macros trim_prefix, gpui's
+        # DropGuard): the default stable may be older. Install/select it explicitly.
+        if command -v rustup >/dev/null 2>&1; then
+            if ! rustup toolchain list 2>/dev/null | grep -q '^1\.100\.0'; then
+                echo "Installing Rust 1.100.0 toolchain for RSCode..."
+                rustup toolchain install 1.100.0 --profile minimal --target aarch64-linux-android || fail "could not install Rust 1.100.0 toolchain"
+            fi
+            export RUSTUP_TOOLCHAIN="1.100.0"
+            echo "Rust toolchain: $(rustc --version)"
+        fi
     fi
     echo "SDK: $SDK"
     echo "Platform: android-$TARGET_SDK"
