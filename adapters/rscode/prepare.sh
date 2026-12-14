@@ -820,17 +820,20 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
             let child_rel = format!("{rel}/{name}");
             let child_out = out.join(&name);
             let Ok(child_c) = std::ffi::CString::new(child_rel.as_str()) else { continue };
-            // open/open_dir both succeed on Android dirs and files, so neither
-            // discriminates; this tree's files carry extensions and its dirs
-            // (extensions, theme-*, themes, fileicons) do not.
-            if name.contains('.') {
-                if let Some(mut asset) = assets.open(&child_c) {
-                    use std::io::Read;
-                    let mut data = Vec::new();
-                    if asset.read_to_end(&mut data).is_ok() {
-                        let _ = std::fs::write(&child_out, data);
-                    }
+            // open/open_dir both succeed on Android dirs and files, and dir
+            // listings return files only - so: a readable non-empty asset is a
+            // file; anything else is recursed into as a directory.
+            let mut copied = false;
+            if let Some(mut asset) = assets.open(&child_c) {
+                use std::io::Read;
+                let mut data = Vec::new();
+                if asset.read_to_end(&mut data).is_ok() && !data.is_empty() {
+                    let _ = std::fs::write(&child_out, data);
+                    copied = true;
                 }
+            }
+            if !copied {
+                walk(assets, &child_rel, &child_out);
             } else {
                 walk(assets, &child_rel, &child_out);
             }
