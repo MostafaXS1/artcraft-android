@@ -305,7 +305,7 @@ prepare_signing_key
 # 8. Build preparation
 say 6 "Building $TITLE ($MODE)..."
 mkdir -p "build/$APP/target" output logs
-export CARGO_TARGET_DIR="$ROOT/build/$APP/target"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/build/$APP/target}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 LOG="logs/$APP-$MODE-$STAMP.log"
 cd "$ANDROID_DIR"
