@@ -1022,6 +1022,9 @@ print("assets/app/product.json: upstream merged with RSCode overlay (bundled lay
 PY
 cp -f "$SRC_ABS/upstream/package.json" "$DEST/assets/app/package.json"
 touch "$DEST/assets/app/extensions/placeholder.txt"
+# The default color theme (Dark 2026) is contributed by the built-in theme-defaults
+# extension; without it open_window fails theme load and the app exits at startup.
+cp -a "$SRC_ABS/upstream/extensions/theme-defaults" "$DEST/assets/app/extensions/theme-defaults"
 
 # Extract the app root on first launch + start the Termux broker (same super.onCreate
 # anchor the broker injection used above).
