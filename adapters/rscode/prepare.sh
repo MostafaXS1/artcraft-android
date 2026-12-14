@@ -98,14 +98,23 @@ p = Path(sys.argv[1])
 t = p.read_text()
 old = '#[cfg(any(target_os = "windows", target_os = "linux", target_family = "wasm"))]\npub use queue::{PriorityQueueReceiver, PriorityQueueSender};'
 new = '#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_family = "wasm"))]\npub use queue::{PriorityQueueReceiver, PriorityQueueSender};'
+changed = False
 if old in t and 'target_os = "android"' not in t.split(old)[0][-200:]:
     t = t.replace(old, new, 1)
-    p.write_text(t)
+    changed = True
     print("gpui.rs: priority-queue re-export enabled for Android")
-elif new in t:
-    print("gpui.rs: priority-queue re-export already covers Android")
-else:
+elif new not in t:
     raise SystemExit("gpui.rs priority-queue re-export anchor gone")
+mod_old = "#[cfg(any(\n    test,\n    target_os = \"windows\",\n    target_os = \"linux\",\n    target_family = \"wasm\",\n    feature = \"test-support\",\n    feature = \"bench-support\"\n))]\npub mod queue;"
+mod_new = "#[cfg(any(\n    test,\n    target_os = \"windows\",\n    target_os = \"linux\",\n    target_os = \"android\",\n    target_family = \"wasm\",\n    feature = \"test-support\",\n    feature = \"bench-support\"\n))]\npub mod queue;"
+if mod_old in t:
+    t = t.replace(mod_old, mod_new, 1)
+    changed = True
+    print("gpui.rs: queue module enabled for Android")
+elif mod_new not in t:
+    raise SystemExit("gpui.rs queue module anchor gone")
+if changed:
+    p.write_text(t)
 PY
 
 # --------------------------------------------------------------------------------------------------
