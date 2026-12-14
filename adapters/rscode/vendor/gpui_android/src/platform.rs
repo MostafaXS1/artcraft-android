@@ -269,8 +269,10 @@ fn saf_prompt(
     }
     let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }?;
     let mut env = vm.attach_current_thread()?;
-    let clazz = unsafe { (*(act_ptr as *const android_activity::ndk_sys::ANativeActivity)).clazz };
-    let activity = unsafe { JObject::from_raw(clazz as jni::sys::jobject) };
+    // activity_as_ptr() is the activity jobject global ref itself (android-activity's
+    // NativeActivityGlue keeps a Global<JObject>), not an ANativeActivity*.
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    log::info!("saf_prompt kind={kind} id={id} vm={vm_ptr:?} act={act_ptr:?}");
     match kind {
         "folder" => {
             env.call_method(
@@ -301,6 +303,7 @@ fn saf_prompt(
             )?;
         }
     }
+    log::info!("saf_prompt kind={kind} id={id} requested, polling safPoll");
     loop {
         let out = env.call_method(&activity, "safPoll", "()Ljava/lang/String;", &[])?;
         if let JValueOwned::Object(obj) = out {
