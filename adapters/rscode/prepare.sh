@@ -654,21 +654,66 @@ intent_filter = [{ actions = ["android.intent.action.MAIN"], categories = ["andr
 name = "android.app.lib_name"
 value = "rscode_android"
 
-# This crate is its own workspace root (excluded from the shim root workspace), so
-# the workspace patches must be repeated here or they do not apply to this build:
-# trash has no Android platform module upstream (builder stub instead), and the
-# gpui-fast crates come from RSCode's vendored copies (plus our Android
-# gpui_platform).
-[patch.crates-io]
-trash = { path = "../../native/vendor/trash" }
-
-[patch."https://github.com/longbridge/gpui-fast"]
-gpui = { path = "../../native/vendor/gpui-fast/crates/gpui" }
-gpui_apple = { path = "../../native/vendor/gpui-fast/crates/gpui_apple" }
-gpui_linux = { path = "../../native/vendor/gpui-fast/crates/gpui_linux" }
-gpui_windows = { path = "../../native/vendor/gpui-fast/crates/gpui_windows" }
-gpui_platform = { path = "../../native/vendor/builder-android/gpui_platform" }
 EOF
+
+# This crate is its own workspace root (excluded from the shim root workspace), so
+# the native workspace's [patch] sections do not apply to this build. Mirror them
+# into this manifest (paths re-rooted at ../../native/), and fix the vendored
+# gpui_platform's gpui-fast paths for the vendored-crate layout in this checkout
+# (gpui_apple/gpui_linux/... vs gpui_platform_apple/... renamed upstream).
+python3 - "$DEST/Cargo.toml" "$SRC_ABS/native/Cargo.toml" "$SRC_ABS/native/vendor/builder-android/gpui_platform/Cargo.toml" "$SRC_ABS/native/vendor/gpui-fast/crates" <<'PY'
+from pathlib import Path
+import sys, tomllib
+
+dest_path, native_path, plat_path, crates_dir = (Path(a) for a in sys.argv[1:5])
+
+def pkg_name(crate_dir):
+    try:
+        return tomllib.loads((crate_dir / "Cargo.toml").read_text())["package"]["name"]
+    except Exception:
+        return None
+
+def find_dir(candidates):
+    for name in candidates:
+        d = crates_dir / name
+        if (d / "Cargo.toml").is_file():
+            return d
+    raise SystemExit(f"none of {candidates} found under {crates_dir}")
+
+apple = find_dir(["gpui_apple", "gpui_platform_apple"])
+linux = find_dir(["gpui_linux", "gpui_platform_linux"])
+windows = find_dir(["gpui_windows", "gpui_platform_windows"])
+
+plat = plat_path.read_text()
+plat = plat.replace("../../gpui-fast/crates/gpui_apple", f"../../gpui-fast/crates/{apple.name}")
+plat = plat.replace("../../gpui-fast/crates/gpui_linux", f"../../gpui-fast/crates/{linux.name}")
+plat = plat.replace("../../gpui-fast/crates/gpui_windows", f"../../gpui-fast/crates/{windows.name}")
+apple_pkg = pkg_name(apple)
+plat = plat.replace('package = "gpui_apple"', f'package = "{apple_pkg}"')
+plat_path.write_text(plat)
+print(f"gpui_platform deps pointed at {apple.name}/{linux.name}/{windows.name}")
+
+native = tomllib.loads(native_path.read_text())
+lines = []
+for section, entries in native.get("patch", {}).items():
+    lines.append(f'[patch."{section}"]')
+    for key, val in entries.items():
+        if "path" in val:
+            lines.append(f'{key} = {{ path = "../../native/{val["path"]}" }}')
+        elif "git" in val:
+            bits = [f'git = "{val["git"]}"']
+            if "rev" in val: bits.append(f'rev = "{val["rev"]}"')
+            if "branch" in val: bits.append(f'branch = "{val["branch"]}"')
+            if "tag" in val: bits.append(f'tag = "{val["tag"]}"')
+            lines.append(f"{key} = {{ {', '.join(bits)} }}")
+        else:
+            lines.append(f"{key} = {val!r}")
+    lines.append("")
+dest = dest_path.read_text()
+if "[patch." not in dest:
+    dest_path.write_text(dest.rstrip() + "\n\n" + "\n".join(lines))
+print("DEST Cargo.toml: native workspace [patch] sections mirrored")
+PY
 
 # Java Activity: the builder's NativeActivity template under this app's class/package.
 python3 - "$ROOT/templates/android/__CLASS__.java" "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
