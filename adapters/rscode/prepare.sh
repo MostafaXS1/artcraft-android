@@ -54,12 +54,26 @@ rm -rf "$SRC_ABS/native/vendor/builder-android/gpui_android" "$SRC_ABS/native/ve
 cp -a "$ADAPTER/vendor/gpui_android" "$SRC_ABS/native/vendor/builder-android/gpui_android"
 cp -a "$ADAPTER/vendor/gpui_platform" "$SRC_ABS/native/vendor/builder-android/gpui_platform"
 
-python3 - "$SRC_ABS/native/Cargo.toml" "$SRC_ABS/upstream" <<'PY'
+python3 - "$SRC_ABS/native/Cargo.toml" "$ROOT/vendor" "$SRC_ABS/native" <<'PY'
 from pathlib import Path
 import re, sys
 
 p = Path(sys.argv[1])
 s = p.read_text()
+# trash has no Android platform implementation upstream (its platform module is
+# cfg'd out), so the files crate's trash = "5" cannot compile for Android. Point
+# it at the builder's trash stub (permanent-delete semantics, full API surface).
+import shutil
+stub_src = Path(sys.argv[2]) / "trash"
+stub_dst = Path(sys.argv[3]) / "vendor" / "trash"
+if stub_dst.exists():
+    shutil.rmtree(stub_dst)
+shutil.copytree(stub_src, stub_dst)
+if '[patch.crates-io]' not in s:
+    s = s.rstrip() + '\n\n[patch.crates-io]\ntrash = { path = "vendor/trash" }\n'
+else:
+    if 'trash = { path = "vendor/trash" }' not in s:
+        s = s.replace('[patch.crates-io]\n', '[patch.crates-io]\ntrash = { path = "vendor/trash" }\n', 1)
 header = '[patch."https://github.com/longbridge/gpui-fast"]'
 entry = 'gpui_platform = { path = "vendor/builder-android/gpui_platform" }'
 if header not in s:
