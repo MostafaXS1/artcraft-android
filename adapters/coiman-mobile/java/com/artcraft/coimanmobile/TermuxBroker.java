@@ -255,12 +255,33 @@ final class TermuxBroker {
         // Do not pass EXTRA_RESULT_DIRECTORY: run.sh already streams stdout/stderr/exit directly
         // into scratch/{out,err,exit}, and Termux's asynchronous ResultSender collides with
         // scratch cleanup on FUSE shared storage ("FileUtils Error: Moving err temp file failed").
-        try {
-            activity.startService(intent);
+        Throwable lastError = null;
+        for (int attempt = 0; attempt < 120; attempt++) {
+            try {
+                activity.startService(intent);
+                lastError = null;
+                break;
+            } catch (android.app.BackgroundServiceStartNotAllowedException blocked) {
+                // Android 12+: services cannot start while the app is in the background
+                // (the shell-environment probe fires before the first frame). Retry until
+                // the activity is foreground; the shim waits up to 45s for the start marker.
+                lastError = blocked;
+                try {
+                    Thread.sleep(250);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            } catch (Throwable error) {
+                lastError = error;
+                break;
+            }
+        }
+        if (lastError == null) {
             ALogger.i(TAG, "Sent to Termux: " + (label.isEmpty() ? "command" : label));
-        } catch (Throwable error) {
-            ALogger.e(TAG, "Could not start Termux's RUN_COMMAND service", error);
-            writeBrokerError(scratchPath, result, error);
+        } else {
+            ALogger.e(TAG, "Could not start Termux's RUN_COMMAND service", lastError);
+            writeBrokerError(scratchPath, result, lastError);
         }
     }
 
