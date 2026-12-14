@@ -760,7 +760,8 @@ cat > "$DEST/src/lib.rs" <<'EOF'
 
 /// Termux backend wiring (same bridge as the Coiman ports): the APK's lib dir goes
 /// first on PATH (shim copies named git/rg/python3/... live there), SHELL points at
-/// the terminal shim, and the shim's request root sits in the cache dir. Best-effort:
+/// the terminal shim, and the shim's request root is files/coiman-termux, the folder the
+/// broker polls (they must match or Termux never sees a request). Best-effort:
 /// with no Termux installed the shim reports that from its status file instead.
 #[cfg(target_os = "android")]
 fn termux_env(app: &android_activity::AndroidApp) {
@@ -769,7 +770,7 @@ fn termux_env(app: &android_activity::AndroidApp) {
     let shell = format!("{libdir}/librscode_termux_shell.so");
     let req = app
         .internal_data_path()
-        .map(|dir| std::path::PathBuf::from(dir).join("cache/rscode-termux"));
+        .map(|dir| std::path::PathBuf::from(dir).join("coiman-termux"));
     if let Some(req) = &req {
         let _ = std::fs::create_dir_all(req);
     }
