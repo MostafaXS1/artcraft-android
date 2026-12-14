@@ -626,11 +626,13 @@ from pathlib import Path
 import sys
 p = Path(sys.argv[1])
 t = p.read_text()
-if "fn stage_log" not in t:
+if True:
     sig = ("pub fn rscode_main() -> anyhow::Result<()> {" if "pub fn rscode_main() -> anyhow::Result<()> {" in t
            else "fn main() -> anyhow::Result<()> {")
-    pairs = [
-        (sig,
+    pairs = []
+    if "fn stage_log" not in t:
+        pairs.append((
+         sig,
          "#[cfg(target_os = \"android\")]\n"
          "fn stage_log(msg: &str) {\n"
          "    use std::io::Write;\n"
@@ -640,7 +642,8 @@ if "fn stage_log" not in t:
          "}\n\n"
          + sig + "\n"
          "    #[cfg(target_os = \"android\")]\n"
-         "    stage_log(\"enter\");"),
+         "    stage_log(\"enter\");"))
+    pairs += [
         ("    std::fs::create_dir_all(&user_data).with_context(|| format!(\"creating {}\", user_data.display()))?;",
          "    std::fs::create_dir_all(&user_data).with_context(|| format!(\"creating {}\", user_data.display()))?;\n"
          "    #[cfg(target_os = \"android\")]\n"
@@ -657,8 +660,32 @@ if "fn stage_log" not in t:
          "    #[cfg(target_os = \"android\")]\n"
          "    stage_log(\"before application run\");\n"
          "    let application = application();"),
+        ("    let development = ExtensionDevelopment::from_args(&args)?;",
+         "    let development = ExtensionDevelopment::from_args(&args)?;\n"
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(\"development ok\");"),
+        ("    let builtins = scan_system_extensions(&app_root)?;",
+         "    let builtins = scan_system_extensions(&app_root)?;\n"
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(\"scan ok\");"),
+        ("    std::fs::create_dir_all(&extensions_folder)?;",
+         "    std::fs::create_dir_all(&extensions_folder)?;\n"
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(\"extdir ok\");"),
+        ("    UserExtensions::new(extensions_folder.clone(), &VERSION).clean_up()?;",
+         "    UserExtensions::new(extensions_folder.clone(), &VERSION).clean_up()?;\n"
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(\"cleanup ok\");"),
+        ("    let cli_profile = CliProfile::from_args(&args, std::env::var(\"VSCODE_CLI\").is_ok_and(|cli| cli == \"1\"));",
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(\"storage ok\");\n"
+         "    let cli_profile = CliProfile::from_args(&args, std::env::var(\"VSCODE_CLI\").is_ok_and(|cli| cli == \"1\"));"),
     ]
     for old, new in pairs:
+        if old is None:
+            continue
+        if t.count(new) >= 1:
+            continue
         assert t.count(old) == 1, old[:60]
         t = t.replace(old, new, 1)
     p.write_text(t)
