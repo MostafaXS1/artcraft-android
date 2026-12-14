@@ -138,7 +138,7 @@ if [[ -z "$RAW_APP" ]]; then
 fi
 [[ "$RAW_APP" == -* ]] || { echo "Use a leading hyphen, for example: bash build.sh -pdfcraft" >&2; usage; exit 2; }
 APP="${RAW_APP#-}"
-[[ "$APP" != -* && "$APP" =~ ^[a-z]+$ ]] || { echo "Invalid app name: $RAW_APP" >&2; usage; exit 2; }
+[[ "$APP" != -* && "$APP" =~ ^[a-z][a-z-]*[a-z]$ ]] || { echo "Invalid app name: $RAW_APP" >&2; usage; exit 2; }
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILDER_VERSION="0.7.45"
