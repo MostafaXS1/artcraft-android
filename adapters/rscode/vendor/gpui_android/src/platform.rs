@@ -412,6 +412,15 @@ impl Platform for AndroidPlatform {
         handle: AnyWindowHandle,
         params: WindowParams,
     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
+        // One ANativeWindow per activity: a second surface on it fails creation with
+        // ERROR_NATIVE_WINDOW_IN_USE_KHR while the first window's surface lives. The
+        // relaunch path (open folder / reload) removes the old GPUI window and opens
+        // the new one here, but this platform's active_window Rc would keep the old
+        // renderer (and its surface) alive until after creation. Release it first.
+        let old_window = self.active_window.borrow_mut().take();
+        if let Some((_, old_inner)) = old_window {
+            old_inner.state.borrow_mut().renderer.unconfigure_surface();
+        }
         let window = AndroidWindow::new(
             handle,
             params,
