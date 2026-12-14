@@ -1041,8 +1041,8 @@ fi
 # The Android shell crate itself: upstream's own coiman-android entry (its lib.rs +
 # outside.rs and Java side), renamed to this app's package, with the builder's Termux
 # bridge grafted in (the coiman-core Termux patches above are shared with the tablet
-# variant) and the GL backend forced (the Vulkan AHardwareBuffer path is unstable on
-# several Adreno drivers; templates/android/gpu_fallback.rs). File access stays
+# variant). The renderer stays upstream's glow path (no wgpu), so the builder's
+# gpu_fallback template does not apply here. File access stays
 # upstream's: Outside.java's system chooser is SAF (ACTION_OPEN_DOCUMENT) with
 # write-back to the originating app, and storage() lists device storage once
 # all-files access is granted. No bootstrap zip is packaged: without it the entry
@@ -1068,35 +1068,8 @@ for arg in sys.argv[1:]:
     t = t.replace("io_github_manuelcoimbra_coimanide", "com_artcraft_coimanmobile")
     p.write_text(t)
 
-p = Path(sys.argv[1])
-t = p.read_text()
-
-def need(anchor, what):
-    global t
-    if anchor not in t:
-        raise SystemExit(f"coiman-android {what} anchor gone: {anchor[:60]!r}")
-
-if "mod gpu_fallback;" not in t:
-    need("mod outside;", "outside module")
-    t = t.replace("mod outside;", "mod outside;\nmod gpu_fallback;", 1)
-opt_anchor = "    let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };"
-if "gpu_fallback::configure_wgpu" not in t:
-    need(opt_anchor, "NativeOptions")
-    t = t.replace(
-        opt_anchor,
-        "    let gpu_state_dir = home(&app).unwrap_or_default();\n"
-        "    let mut options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };\n"
-        "    let _gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);",
-        1,
-    )
-ok_anchor = "            Ok(Box::new(coiman_ide::CodeApp::new(start, &cc.egui_ctx)))"
-if "gpu_fallback::mark_ok()" not in t:
-    need(ok_anchor, "creation closure")
-    t = t.replace(ok_anchor, "            gpu_fallback::mark_ok();\n" + ok_anchor, 1)
-p.write_text(t)
-print("coiman-android: package renamed, GL backend forced")
+print("coiman-android: package renamed for JNI")
 PY
-cp -f "$ROOT/templates/android/gpu_fallback.rs" "$DEST/src/gpu_fallback.rs"
 
 # Java side: upstream's CoimanActivity/Outside/JobsService/TypingView, renamed to this app's
 # package, plus the builder's TermuxBroker wired into the activity (same field + start()
