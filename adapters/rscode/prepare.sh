@@ -1161,8 +1161,8 @@ if "safRequestFolderWithAccess" not in t:
 guard = "        if (requestCode != REQ_OPEN && requestCode != REQ_SAVE && requestCode != REQ_FOLDER) return;"
 assert guard in t, "onActivityResult request-code guard gone"
 t = t.replace(guard, "        if (requestCode != REQ_OPEN && requestCode != REQ_SAVE && requestCode != REQ_FOLDER && requestCode != REQ_ALLFILES) return;", 1)
-after_id = "        if (boxedId == null) return;\n"
-assert after_id in t, "onActivityResult boxedId anchor gone"
+after_id = "        if (boxedId == null) return;\n        final long id = boxedId;\n"
+assert t.count(after_id) == 1, "onActivityResult boxedId anchor gone or ambiguous"
 dispatch = after_id + '''
         if (requestCode == REQ_ALLFILES) {
             String pendingKind = pendingAfterAllFiles.remove(id);
