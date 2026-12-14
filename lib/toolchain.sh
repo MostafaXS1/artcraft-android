@@ -262,6 +262,23 @@ PY
 }
 
 
+# RSCode's libghostty-vt-sys build script shells out to zig (0.17.x). Fetch it once into
+# the builder cache when the app needs it.
+ensure_zig_for_rscode() {
+    local dir="$ROOT/.cache/zig-0.17.0" url="https://ziglang.org/dl/0.17.0/zig-x86_64-linux-0.17.0.tar.xz"
+    if [[ ! -x "$dir/zig" ]]; then
+        echo "Fetching Zig 0.17.0 (libghostty-vt build)..."
+        mkdir -p "$ROOT/.cache"
+        local tmp="$ROOT/.cache/zig-dl"
+        rm -rf "$tmp"; mkdir -p "$tmp"
+        curl -fsSL "$url" -o "$tmp/zig.tar.xz" || fail "could not download Zig 0.17.0 from $url"
+        tar -xJf "$tmp/zig.tar.xz" -C "$tmp" || fail "could not extract Zig 0.17.0"
+        rm -rf "$dir"; mv "$tmp/zig-x86_64-linux-0.17.0" "$dir"
+    fi
+    export PATH="$dir:$PATH"
+    echo "Zig: $(zig version)"
+}
+
 init_toolchain() {
     check_cargo_ndk
     say 2 "Finding Android SDK and NDK (the builder's own SDK lives in $ROOT/android-sdk)..."
@@ -289,6 +306,9 @@ init_toolchain() {
     NDK_TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
     [[ -d "$NDK_TOOLCHAIN" ]] || NDK_TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
     export PATH="$NDK_TOOLCHAIN:$SDK/platform-tools:$SDK/build-tools/$BUILD_TOOLS:$PATH"
+    if [[ "$APP" == "rscode" ]]; then
+        ensure_zig_for_rscode
+    fi
     echo "SDK: $SDK"
     echo "Platform: android-$TARGET_SDK"
     echo "Build Tools: $BUILD_TOOLS"
