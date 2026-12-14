@@ -809,10 +809,14 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
     }
     fn walk(assets: &android_activity::ndk::asset::AssetManager, rel: &str, out: &std::path::Path) {
         let Ok(rel_c) = std::ffi::CString::new(rel) else { return };
-        let Some(mut dir) = assets.open_dir(&rel_c) else { return };
+        let Some(mut dir) = assets.open_dir(&rel_c) else {
+            log::info!("stage: extract open_dir failed for {rel}");
+            return;
+        };
         let _ = std::fs::create_dir_all(out);
         while let Some(name) = dir.next() {
             let name = name.to_string_lossy().into_owned();
+            log::info!("stage: extract entry {rel}/{name}");
             let child_rel = format!("{rel}/{name}");
             let child_out = out.join(&name);
             let Ok(child_c) = std::ffi::CString::new(child_rel.as_str()) else { continue };
