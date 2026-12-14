@@ -17,7 +17,7 @@ android_logger = "0.15"
 anyhow = "1"
 futures = "0.3"
 gpui = { path = "../../gpui-fast/crates/gpui" }
-gpui_wgpu = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e" }
+gpui_wgpu = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e", package = "gpui_renderer_wgpu" }
 libc = "0.2"
 log = "0.4"
 parking_lot = "0.12"

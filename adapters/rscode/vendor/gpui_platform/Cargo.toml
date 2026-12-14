@@ -38,7 +38,7 @@ gpui = { path = "../../gpui-fast/crates/gpui", features = ["windows-manifest"] }
 gpui_linux = { path = "../../gpui-fast/crates/gpui_linux" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui_wgpu = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e", optional = true }
+gpui_wgpu = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e", optional = true, package = "gpui_renderer_wgpu" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 gpui_android = { path = "../gpui_android" }
