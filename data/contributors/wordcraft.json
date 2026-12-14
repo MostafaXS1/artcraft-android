@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/wordcraft",
   "branch": "main",
-  "head": "7374341f4754ab27e21ed29d8810944c40e3990b",
-  "head_date": "2026-12-12T20:55:17Z",
-  "commits": 6387,
-  "unattributed_commits": 760,
+  "head": "d7e82dd03fac450eab02ca8bd37d2ca13203079a",
+  "head_date": "2026-12-13T23:44:17Z",
+  "commits": 6525,
+  "unattributed_commits": 762,
   "contributors": [
     {
       "login": "echelon",
@@ -21,6 +21,32 @@
       "last_commit": "2026-11-03T14:05:14Z"
     },
     {
+      "login": "benandez",
+      "people_entry": true,
+      "github_name": "Martin Ball",
+      "prs": 219,
+      "commits": 627,
+      "lines_added": 118509,
+      "lines_deleted": 218342,
+      "binary_added": 3,
+      "binary_deleted": 1,
+      "first_commit": "2026-10-14T17:43:24Z",
+      "last_commit": "2026-12-13T23:44:17Z"
+    },
+    {
+      "login": "batistalucasv",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 463,
+      "commits": 622,
+      "lines_added": 346201,
+      "lines_deleted": 44133,
+      "binary_added": 26,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-07T08:51:47Z",
+      "last_commit": "2026-12-13T10:21:08Z"
+    },
+    {
       "login": "aiongg",
       "people_entry": false,
       "github_name": null,
@@ -32,32 +58,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-12T19:08:26Z",
       "last_commit": "2026-12-05T18:44:21Z"
-    },
-    {
-      "login": "benandez",
-      "people_entry": true,
-      "github_name": "Martin Ball",
-      "prs": 217,
-      "commits": 592,
-      "lines_added": 118506,
-      "lines_deleted": 218340,
-      "binary_added": 3,
-      "binary_deleted": 1,
-      "first_commit": "2026-10-14T17:43:24Z",
-      "last_commit": "2026-12-12T20:55:00Z"
-    },
-    {
-      "login": "batistalucasv",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 438,
-      "commits": 543,
-      "lines_added": 340380,
-      "lines_deleted": 42512,
-      "binary_added": 26,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-07T08:51:47Z",
-      "last_commit": "2026-12-12T20:55:17Z"
     },
     {
       "login": "vangel76",
@@ -154,14 +154,14 @@
       "login": "reubgr",
       "people_entry": true,
       "github_name": null,
-      "prs": 17,
-      "commits": 125,
-      "lines_added": 282305,
-      "lines_deleted": 10127,
+      "prs": 18,
+      "commits": 131,
+      "lines_added": 282885,
+      "lines_deleted": 10167,
       "binary_added": 29,
       "binary_deleted": 0,
       "first_commit": "2026-11-03T21:48:53Z",
-      "last_commit": "2026-12-09T01:53:52Z"
+      "last_commit": "2026-12-13T21:50:16Z"
     },
     {
       "login": "Silvertree2010",
@@ -695,6 +695,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-19T07:08:47Z",
       "last_commit": "2026-10-24T15:13:19Z"
+    },
+    {
+      "login": "YarilaFox",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 2,
+      "commits": 16,
+      "lines_added": 1128,
+      "lines_deleted": 412,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-13T16:56:33Z",
+      "last_commit": "2026-12-13T21:48:23Z"
     },
     {
       "login": "Hamza0101",
@@ -3992,18 +4005,18 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1572,
-      "lines_added": 736046,
-      "lines_deleted": 168103
+      "commits": 1598,
+      "lines_added": 737959,
+      "lines_deleted": 168410
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 327,
-      "lines_added": 95122,
-      "lines_deleted": 83005
+      "commits": 328,
+      "lines_added": 95213,
+      "lines_deleted": 83007
     },
     {
       "id": "anthropic/claude",
