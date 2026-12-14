@@ -268,7 +268,7 @@ fn saf_prompt(
         anyhow::bail!("Android activity unavailable for file picker");
     }
     let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }?;
-    let env = vm.attach_current_thread()?;
+    let mut env = vm.attach_current_thread()?;
     let clazz = unsafe { (*(act_ptr as *const android_activity::ndk_sys::ANativeActivity)).clazz };
     let activity = unsafe { JObject::from_raw(clazz as jni::sys::jobject) };
     match kind {
