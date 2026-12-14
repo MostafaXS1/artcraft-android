@@ -693,7 +693,14 @@ fn native_library_dir(app: &android_activity::AndroidApp) -> Option<String> {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Trace)
+            .with_tag("rscode-shim"),
+    );
+    log::info!("stage: android_main enter");
     termux_env(&app);
+    log::info!("stage: termux_env done");
     if let Some(dir) = app.internal_data_path() {
         let dir = std::path::PathBuf::from(dir);
         // SAFETY: first thing in the app, before any thread starts.
@@ -707,7 +714,9 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
         let _ = std::fs::create_dir_all(dir.join("config"));
     }
     gpui_platform::android_init(app);
-    let _ = rscode_app::rscode_main();
+    log::info!("stage: android_init done, entering rscode_main");
+    let result = rscode_app::rscode_main();
+    log::info!("stage: rscode_main returned: {result:?}");
 }
 EOF
 
@@ -729,7 +738,9 @@ gpui_platform = { path = "../../native/vendor/builder-android/gpui_platform" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.15"
 jni = "0.21.1"
+log = "0.4"
 
 [package.metadata.android]
 package = "com.artcraft.rscode"
