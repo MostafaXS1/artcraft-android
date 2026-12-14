@@ -1054,13 +1054,15 @@ def resolve_app_version(root: Path, app: str) -> str:
         if version:
             return version
 
+    # Variant ids (coiman-tablet/coiman-mobile) resolve through their base crate prefix.
+    app_bases = {app_key, app_key.removesuffix("tablet"), app_key.removesuffix("mobile")}
     for path in sorted(root.glob("crates/*/Cargo.toml")):
         try:
             name = tomllib.loads(path.read_text()).get("package", {}).get("name", "")
         except (OSError, tomllib.TOMLDecodeError) as error:
             print(f"  -> best-effort step skipped: {error}")
             continue
-        if name and (normalize(name) == app_key or normalize(name).startswith(app_key)):
+        if name and any(normalize(name) == base or normalize(name).startswith(base) for base in app_bases if len(base) > 4):
             version = read_version(path)
             if version:
                 return version

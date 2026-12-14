@@ -1,6 +1,6 @@
 [package]
 name = "coiman-tablet-android"
-version = "0.3.0"
+version = "0.11.0"
 edition = "2021"
 license = "MIT"
 
