@@ -713,6 +713,9 @@ plat = plat.replace("../../gpui-fast/crates/gpui_linux", f"../../gpui-fast/crate
 plat = plat.replace("../../gpui-fast/crates/gpui_windows", f"../../gpui-fast/crates/{windows.name}")
 apple_pkg = pkg_name(apple)
 plat = plat.replace('package = "gpui_apple"', f'package = "{apple_pkg}"')
+# Newer gpui-fast dropped the windows-manifest feature the vendored copy names.
+plat = plat.replace('gpui = { path = "../../gpui-fast/crates/gpui", features = ["windows-manifest"] }',
+                    'gpui = { path = "../../gpui-fast/crates/gpui" }')
 for dep_key, crate_dir in (("gpui_linux", linux), ("gpui_windows", windows)):
     real_name = pkg_name(crate_dir)
     if real_name != dep_key:
