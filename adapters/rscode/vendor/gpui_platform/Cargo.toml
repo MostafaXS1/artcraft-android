@@ -29,7 +29,7 @@ anyhow = "1"
 gpui = { path = "../../gpui-fast/crates/gpui" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui_macos = { path = "../../gpui-fast/crates/gpui_apple" }
+gpui_macos = { path = "../../gpui-fast/crates/gpui_apple", package = "gpui_apple" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_ios = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd" }
