@@ -384,7 +384,14 @@ ASSOCIATIONS = {
     "pixelcraft": ["pixel", "ase", "aseprite", "png", "gif"],
     "ferrite": ["md", "markdown", "txt", "json", "toml", "yaml", "yml", "csv"],
     "clothcraft": ["clothcraft", "obj", "svg", "dxf", "gltf", "glb", "json"],
-    "coimanide": [
+    "coiman-tablet": [
+        "rs", "toml", "py", "pyw", "js", "mjs", "cjs", "ts", "tsx", "jsx", "json", "jsonc",
+        "md", "markdown", "txt", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "java", "kt", "kts",
+        "go", "rb", "php", "lua", "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd",
+        "yaml", "yml", "html", "htm", "css", "scss", "sass", "less", "xml", "sql",
+        "ini", "cfg", "conf", "properties", "gradle", "mk", "cmake", "diff", "patch", "lock",
+    ],
+    "coiman-mobile": [
         "rs", "toml", "py", "pyw", "js", "mjs", "cjs", "ts", "tsx", "jsx", "json", "jsonc",
         "md", "markdown", "txt", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "java", "kt", "kts",
         "go", "rb", "php", "lua", "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd",
@@ -401,7 +408,7 @@ def _mime_types(app):
     for ext in ASSOCIATIONS.get(app, []):
         # `.ts` is TypeScript in Coiman, but the shared table also knows MPEG transport streams
         # for the video apps. Coiman keeps the extension filter and skips the video MIME types.
-        if app == "coimanide" and ext == "ts":
+        if app in ("coiman-tablet", "coiman-mobile") and ext == "ts":
             continue
         for mime in EXT_MIME.get(ext, ()):
             if mime not in seen:

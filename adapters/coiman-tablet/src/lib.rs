@@ -132,7 +132,7 @@ fn install_persist_env(app: &AndroidApp) -> Option<PathBuf> {
 
     let themes_src_base = app
         .internal_data_path()
-        .unwrap_or_else(|| PathBuf::from("/data/user/0/com.artcraft.coimanide/files"));
+        .unwrap_or_else(|| PathBuf::from("/data/user/0/com.artcraft.coimantablet/files"));
     install_bundled_themes(&themes_src_base, &config.join("coiman-ide").join("themes"));
     Some(config)
 }
@@ -779,7 +779,7 @@ fn android_main(android_app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("com.artcraft.coimanide"),
+            .with_tag("com.artcraft.coimantablet"),
     );
     log::info!("{ANDROID_SHELL_MARKER} ready ({})", saf::SAF_MARKER);
     egui_winit::android_activity::set_activity(android_app.activity_as_ptr());

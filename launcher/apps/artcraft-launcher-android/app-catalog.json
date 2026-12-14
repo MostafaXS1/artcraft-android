@@ -423,8 +423,8 @@
       "discord": "https://discord.gg/7PPUBZqA66"
     },
     {
-      "id": "coimanide",
-      "name": "Coiman IDE",
+      "id": "coiman-tablet",
+      "name": "Coiman IDE Tablet",
       "tagline": "Code editor with language servers and Git",
       "color": [
         47,
@@ -434,7 +434,23 @@
       "repo": "ManuelCoimbra/coiman-ide",
       "publisher": "ManuelCoimbra",
       "bundle": null,
-      "image": "coimanide.png"
+      "image": "coimanide.png",
+      "package": "com.artcraft.coimantablet"
+    },
+    {
+      "id": "coiman-mobile",
+      "name": "Coiman IDE Mobile",
+      "tagline": "Code editor with language servers and Git, phone UI",
+      "color": [
+        47,
+        140,
+        255
+      ],
+      "repo": "ManuelCoimbra/coiman-ide",
+      "publisher": "ManuelCoimbra",
+      "bundle": null,
+      "image": "coimanide.png",
+      "package": "com.artcraft.coimanmobile"
     },
     {
       "id": "keydeck",

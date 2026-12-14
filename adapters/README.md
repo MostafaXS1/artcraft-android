@@ -100,7 +100,7 @@ missing script is not an error (the device simply ships no font for it):
     adb logcat | grep -E 'system fallback font|no system font found'
 
 
-## Coiman IDE (`adapters/coimanide`) and the Termux bridge
+## Coiman IDE (`adapters/coiman-tablet`, generated-builder port; `adapters/coiman-mobile`, upstream 0.11 mobile port with the same Termux bridge) and the Termux bridge
 
 Coiman IDE ([ManuelCoimbra/coiman-ide](https://github.com/ManuelCoimbra/coiman-ide)) is a desktop
 eframe/egui IDE whose `app` and `ui` modules live in a binary crate, and whose Git panel, Run button
@@ -183,7 +183,7 @@ next to the text instead of at the top of the screen).
 
 ### The themes
 
-The themes the user has in VS Code are bundled with the app (`adapters/coimanide/themes`, 23 of
+The themes the user has in VS Code are bundled with the app (`adapters/coiman-tablet/themes`, 23 of
 them, without Breeze Dark and Breeze Light). Coiman can read VS Code color themes already; it
 finds them in the VS Code extensions folder or in `<config>/themes`, so `prepare.sh` copies the
 bundled ones into the staged app's assets, the Activity unpacks them, and the shell copies them

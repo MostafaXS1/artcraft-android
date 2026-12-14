@@ -37,7 +37,8 @@ resolve_app_catalog() {
         prowave) TITLE="ProWave" ;;
         transit) TITLE="Transit" ;;
         anicraft) TITLE="AniCraft" ;;
-        coimanide) TITLE="Coiman IDE" ;;
+        coiman-tablet) TITLE="Coiman IDE Tablet" ;;
+        coiman-mobile) TITLE="Coiman IDE Mobile" ;;
         pcbcraft) TITLE="PCBCraft" ;;
         fieldcraft) TITLE="FieldCraft" ;;
         papercraft) TITLE="PaperCraft" ;;
@@ -100,7 +101,7 @@ resolve_app_catalog() {
     elif [[ "$app" == "anicraft" ]]; then
         REPO="https://github.com/storytold/AniCraft.git"
         APP_ORIGIN="https://github.com/storytold/AniCraft"
-    elif [[ "$app" == "coimanide" ]]; then
+    elif [[ "$app" == "coiman-tablet" || "$app" == "coiman-mobile" ]]; then
         REPO="https://github.com/ManuelCoimbra/coiman-ide.git"
         APP_ORIGIN="https://github.com/ManuelCoimbra/coiman-ide"
     elif [[ "$app" == "pcbcraft" ]]; then

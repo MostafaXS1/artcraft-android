@@ -461,9 +461,9 @@ class TestAdapters(unittest.TestCase):
 
     def test_coiman_spawn_args_and_shim_use_pty(self):
         """Ensure Coiman IDE Run-button spawn_args requests a PTY in termux_shim.c."""
-        pty_rs = (ROOT / "adapters" / "coimanide" / "patches" / "pty_android.rs").read_text()
+        pty_rs = (ROOT / "adapters" / "coiman-tablet" / "patches" / "pty_android.rs").read_text()
         self.assertIn('cmd.env("COIMAN_TERMUX_PTY", "1");', pty_rs)
-        shim_c = (ROOT / "adapters" / "coimanide" / "shim" / "termux_shim.c").read_text()
+        shim_c = (ROOT / "adapters" / "coiman-tablet" / "shim" / "termux_shim.c").read_text()
         self.assertIn('getenv("COIMAN_TERMUX_PTY")', shim_c)
         self.assertIn("bool use_pty = is_terminal ||", shim_c)
 

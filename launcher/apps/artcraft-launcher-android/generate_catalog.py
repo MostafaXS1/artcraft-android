@@ -102,7 +102,7 @@ const fn category_for_id(id: &str) -> artcraft_launcher_core::catalog::AppCatego
         || str_eq(id, "fieldcraft")
     {
         AppCategory::ThreeDCad
-    } else if str_eq(id, "coimanide") || str_eq(id, "ferrite") {
+    } else if str_eq(id, "coiman-tablet") || str_eq(id, "coiman-mobile") || str_eq(id, "ferrite") {
         AppCategory::Developer
     } else {
         AppCategory::Productivity

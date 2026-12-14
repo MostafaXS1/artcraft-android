@@ -66,7 +66,7 @@ pub fn install_env(app: &AndroidApp) {
     let request_dir = app
         .internal_data_path()
         .map(|base| base.join(REQUEST_DIR_NAME))
-        .unwrap_or_else(|| PathBuf::from("/data/user/0/com.artcraft.coimanide/files").join(REQUEST_DIR_NAME));
+        .unwrap_or_else(|| PathBuf::from("/data/user/0/com.artcraft.coimantablet/files").join(REQUEST_DIR_NAME));
     let _ = std::fs::create_dir_all(&request_dir);
     let _ = std::fs::create_dir_all(PUBLIC_DIR);
     let public = Path::new(PUBLIC_DIR);

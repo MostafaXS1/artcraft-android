@@ -235,7 +235,7 @@ pub static ABOUT: &[AppDetails] = &[
         platforms: "Windows, macOS, Linux, Android",
     },
     AppDetails {
-        id: "coimanide",
+        id: "coiman-tablet",
         headline: "A lightweight code editor and IDE in Rust.",
         about: "A lightweight code editor and IDE written in Rust with egui: language servers, debugging, Git, run configurations, Maven, and the VS Code themes, snippets and language servers you already have.\n\nNo telemetry, no network access, no account and no AI. The config folder lives next to Windows' %APPDATA% or the XDG config directory.",
         features: &[
@@ -243,6 +243,20 @@ pub static ABOUT: &[AppDetails] = &[
             Feature { title: "Debugging", text: "CodeLLDB, debugpy, Delve, js-debug and gdb integration, run configurations and tests for every language." },
             Feature { title: "Familiar environment", text: "Cargo and Maven support, Vim and Helix modes, local history and live previews." },
             Feature { title: "VS Code themes", text: "Any VS Code theme, chosen in Preferences: Color Theme — Dark Modern and your existing themes included." },
+            Feature { title: "Private and offline", text: "No telemetry, no network access, no account and no AI; settings open in a window or as a TOML file." },
+        ],
+        shots: &[],
+        platforms: "Windows, Linux, Android",
+    },
+    AppDetails {
+        id: "coiman-mobile",
+        headline: "A lightweight code editor and IDE in Rust, with a phone-sized interface.",
+        about: "The phone build of Coiman IDE: the same editor, language servers, debugging and Git, with the compact touch interface, the on-screen keyboard and Termux-backed tools and terminal.\n\nNo telemetry, no network access, no account and no AI.",
+        features: &[
+            Feature { title: "Phone-sized interface", text: "Compact panels, an on-screen keyboard, tap-to-place cursor and selection, and the system file chooser for files anywhere on the device." },
+            Feature { title: "Language servers", text: "Language servers for a dozen languages, with the VS Code extensions and snippets you already have." },
+            Feature { title: "Termux tools and terminal", text: "Git, compilers and the terminal run through Termux when it is installed, with a readable message in the terminal when it is not." },
+            Feature { title: "Familiar environment", text: "Cargo and Maven support, Vim and Helix modes, local history and live previews." },
             Feature { title: "Private and offline", text: "No telemetry, no network access, no account and no AI; settings open in a window or as a TOML file." },
         ],
         shots: &[],

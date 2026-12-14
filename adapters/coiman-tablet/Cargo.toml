@@ -1,11 +1,11 @@
 [package]
-name = "coimanide-android"
+name = "coiman-tablet-android"
 version = "0.3.0"
 edition = "2021"
 license = "MIT"
 
 [lib]
-name = "coimanide_android"
+name = "coimantablet_android"
 crate-type = ["cdylib"]
 
 [dependencies]
@@ -33,8 +33,8 @@ android-activity = { version = "0.6", default-features = false, features = ["nat
 android_logger = "0.15"
 
 [package.metadata.android]
-package = "com.artcraft.coimanide"
-apk_name = "coimanide"
+package = "com.artcraft.coimantablet"
+apk_name = "coiman-tablet"
 build_targets = ["aarch64-linux-android"]
 resources = "res"
 java_sources = "java"
@@ -71,14 +71,14 @@ name = "com.termux.permission.RUN_COMMAND"
 package = "com.termux"
 
 [package.metadata.android.application]
-label = "Coiman IDE"
+label = "Coiman IDE Tablet"
 theme = "@style/Theme.Artcraft"
 icon = "@mipmap/ic_launcher"
 
 [[package.metadata.android.application.activity]]
 name = ".CoimanIdActivity"
 config_changes = "orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|density|layoutDirection|uiMode|fontScale|locale"
-label = "Coiman IDE"
+label = "Coiman IDE Tablet"
 launch_mode = "singleTask"
 orientation = "unspecified"
 exported = true
@@ -91,4 +91,4 @@ intent_filter = [{ actions = ["android.intent.action.MAIN"], categories = ["andr
 
 [[package.metadata.android.application.activity.meta_data]]
 name = "android.app.lib_name"
-value = "coimanide_android"
+value = "coimantablet_android"

@@ -100,7 +100,7 @@ class TestUpstreamPatches(unittest.TestCase):
                 sys.executable,
                 str(PATCHES_SCRIPT),
                 str(tmp_src),
-                "coimanide",
+                "coiman-tablet",
                 "Coiman IDE",
             ]
             result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell

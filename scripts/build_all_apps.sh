@@ -9,7 +9,8 @@ APPS=(
   bimcraft
   cadcraft
   capsulecraft
-  coimanide
+  coiman-tablet
+  coiman-mobile
   deckcraft
   designcraft
   diagramcraft

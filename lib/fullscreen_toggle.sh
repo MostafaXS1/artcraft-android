@@ -101,7 +101,7 @@ if app == "notecraft":
         "    ui.add_space(4.0);\n    let accent = crate::tl!(current.accent.label());",
         "    ui.add_space(4.0);\n    crate::android_fullscreen::ui(ui);\n    let accent = crate::tl!(current.accent.label());",
     )
-elif app == "coimanide":
+elif app in ("coiman-tablet", "coiman-mobile"):
     try_replace(
         "crates/coiman-ide/src/app/shell/settings_ui.rs",
         "            if ui.button(label).clicked() {\n                *out = Some(Action::Theme);\n            }\n        }",

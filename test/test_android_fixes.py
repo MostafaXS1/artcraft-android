@@ -310,7 +310,7 @@ class TestAppCrashes(unittest.TestCase):
         self.assertIn('"&wordcraft_ui_egui::ui_fonts(wordcraft_lang()),",', install)
 
     def test_coiman_defaults_home_and_prefix(self):
-        text = (ROOT / "adapters" / "coimanide" / "shim" / "termux_shim.c").read_text()
+        text = (ROOT / "adapters" / "coiman-tablet" / "shim" / "termux_shim.c").read_text()
         # The C string literal escapes the quotes: "... export HOME=\"${HOME:-%s}\"\n".
         self.assertIn('export HOME=\\"${HOME:-', text)
         self.assertIn('export PREFIX=\\"${PREFIX:-', text)
@@ -319,19 +319,19 @@ class TestAppCrashes(unittest.TestCase):
         self.assertIn("mounts.tsv", text)
         self.assertIn("stat -c", text)
 
-        tools_rs = (ROOT / "adapters" / "coimanide" / "patches" / "android_termux.rs").read_text()
+        tools_rs = (ROOT / "adapters" / "coiman-tablet" / "patches" / "android_termux.rs").read_text()
         self.assertIn("pub fn probe_tool(", tools_rs)
         self.assertIn("translate_lsp_to_termux", tools_rs)
         self.assertIn("pub fn list_termux_dir(", tools_rs)
         self.assertIn("pub fn materialize_termux_folder(", tools_rs)
         self.assertIn("pub fn materialize_termux_file(", tools_rs)
 
-        adapter_lib = (ROOT / "adapters" / "coimanide" / "src" / "lib.rs").read_text()
+        adapter_lib = (ROOT / "adapters" / "coiman-tablet" / "src" / "lib.rs").read_text()
         self.assertIn("coiman_ide::hooks::set_file_picker", adapter_lib)
         self.assertIn("sync_termux_mounts", adapter_lib)
         self.assertIn("sync_mounts_async", adapter_lib)
 
-        prepare_sh = (ROOT / "adapters" / "coimanide" / "prepare.sh").read_text()
+        prepare_sh = (ROOT / "adapters" / "coiman-tablet" / "prepare.sh").read_text()
         self.assertIn("com.termux.documents", prepare_sh)
         self.assertIn("open_termux_explorer", prepare_sh)
         self.assertNotIn('set_title("termux:', prepare_sh)

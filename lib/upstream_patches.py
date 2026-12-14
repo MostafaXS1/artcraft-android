@@ -3032,7 +3032,7 @@ elif app == "filmcraft":
         '    pub fn surface_caps(&self) -> filmcraft_render::plan::DeviceCaps {\n'
         '        filmcraft_render::plan::DeviceCaps {\n'
         '            adjust_side: self.surface_caps.load(std::sync::atomic::Ordering::Relaxed),\n'
-        '            resident_nv12: false,\n'
+        '            ..filmcraft_render::plan::DeviceCaps::NONE\n'
         '        }\n'
         '    }\n\n'
         '    pub fn plan_frame(&self, t: filmcraft_time::Tick, sources: &dyn SourceProvider) -> filmcraft_render::plan::FramePlan {\n'
@@ -3577,7 +3577,7 @@ elif app == "notecraft":
     ):
         fixed.append("crates/ui-egui/src/app.rs (import .one/.onetoc2/.onepkg in open_path)")
 
-elif app == "coimanide":
+elif app in ("coiman-tablet", "coiman-mobile"):
     if fix(
         "crates/coiman-ide/src/app/shell/window.rs",
         "            match hovered {\n"

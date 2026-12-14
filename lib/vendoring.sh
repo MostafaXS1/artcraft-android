@@ -14,13 +14,13 @@ vendor_dependencies() {
     elif [[ "$APP" == "ferrite" ]]; then
         rm -rf "$src_dir/vendor/egui-winit"
         cp -a "$ROOT/vendor/egui-winit-0.34" "$src_dir/vendor/egui-winit"
-    elif [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "rustgis" ]]; then
+    elif [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "rustgis" || "$APP" == "coiman-mobile" ]]; then
         echo "Skipping builder egui-winit copy for $APP (handled by prepare.sh)"
     else
         rm -rf "$src_dir/vendor/egui-winit"
         cp -a "$ROOT/vendor/egui-winit" "$src_dir/vendor/egui-winit"
     fi
-    if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "rustgis" ]]; then
+    if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "rustgis" || "$APP" == "coiman-mobile" ]]; then
         echo "Skipping egui patching for $APP (handled by prepare.sh)"
     else
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" egui-winit auto "https://github.com/storytold/egui.git"
@@ -80,7 +80,8 @@ vendor_dependencies() {
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" rustls-platform-verifier "vendor/rustls-platform-verifier"
     fi
 
-    # winit
+    # winit (coiman-mobile keeps upstream's winit 0.30.13 + its own IME/TypingView handling)
+    if [[ "$APP" != "coiman-mobile" ]]; then
         echo "Vendoring the mouse/scroll-aware winit for $TITLE..."
         mkdir -p "$src_dir/vendor"
         if [[ -d "$src_dir/vendor/winit/src/platform_impl" ]]; then
@@ -92,9 +93,10 @@ vendor_dependencies() {
         fi
 
         python3 "$ROOT/lib/cargo_patches.py" patch-winit-ime "$src_dir"
+    fi
 
     # egui_dock
-    if grep -rqE '\begui_dock\b' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null; then
+    if [[ "$APP" != "coiman-mobile" ]] && grep -rqE '\begui_dock\b' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null; then
         mkdir -p "$src_dir/vendor"
         if [[ -d "$src_dir/vendor/egui_dock" ]]; then
             echo "Keeping upstream vendor/egui_dock for $TITLE..."
@@ -107,7 +109,9 @@ vendor_dependencies() {
 
     # accesskit_winit in subcraft
     python3 "$ROOT/lib/cargo_patches.py" patch-subcraft-accesskit "$src_dir"
-    python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" winit "vendor/winit"
+    if [[ "$APP" != "coiman-mobile" ]]; then
+        python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" winit "vendor/winit"
+    fi
 
     # egui-wgpu
     echo "Vendoring the surface-fixing egui-wgpu for $TITLE..."
@@ -115,7 +119,7 @@ vendor_dependencies() {
         local wgpu_target="$src_dir/vendor/egui/crates/egui-wgpu"
         [[ -d "$wgpu_target" ]] || wgpu_target="$src_dir/vendor/egui-wgpu"
         python3 "$ROOT/lib/cargo_patches.py" patch-egui-wgpu-surface "$wgpu_target"
-    elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" || "$APP" == "vectorcraft" || "$APP" == "cadcraft" || "$APP" == "wordcraft" || "$APP" == "photocraft" || "$APP" == "materialcraft" ]]; then
+    elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" || "$APP" == "vectorcraft" || "$APP" == "cadcraft" || "$APP" == "wordcraft" || "$APP" == "photocraft" || "$APP" == "materialcraft" || "$APP" == "coiman-mobile" ]]; then
         # VectorCraft/CadCraft/WordCraft/PhotoCraft/MaterialCraft: upstream's own [patch] pins egui-wgpu to its storytold/egui
         # fork rev, the same rev as its eframe. Replacing it with the builder copy broke the
         # build when upstream bumped the fork rev (eframe gained has_surface / Option<f32>
@@ -130,7 +134,7 @@ vendor_dependencies() {
         cp -a "$ROOT/vendor/egui-wgpu" "$src_dir/vendor/egui-wgpu"
     fi
 
-    if [[ "$APP" != "solidcraft" && "$APP" != "fieldcraft" && "$APP" != "pcbcraft" && "$APP" != "ferrite" && "$APP" != "rustgis" && "$APP" != "vectorcraft" && "$APP" != "cadcraft" && "$APP" != "wordcraft" && "$APP" != "photocraft" && "$APP" != "materialcraft" ]]; then
+    if [[ "$APP" != "solidcraft" && "$APP" != "fieldcraft" && "$APP" != "pcbcraft" && "$APP" != "ferrite" && "$APP" != "rustgis" && "$APP" != "vectorcraft" && "$APP" != "cadcraft" && "$APP" != "wordcraft" && "$APP" != "photocraft" && "$APP" != "materialcraft" && "$APP" != "coiman-mobile" ]]; then
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" egui-wgpu "vendor/egui-wgpu" "https://github.com/storytold/egui.git"
     fi
 

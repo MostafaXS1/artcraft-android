@@ -65,7 +65,8 @@ FALLBACK_APPS = [
     ("prowave", "ProWave", "https://github.com/fabox-os/Pro-Wave.git", "https://github.com/fabox-os/Pro-Wave", True),
     ("transit", "Transit", "https://github.com/transit-audio/transit.git", "https://github.com/transit-audio/transit", True),
     ("anicraft", "AniCraft", "https://github.com/storytold/AniCraft.git", "https://github.com/storytold/AniCraft", True),
-    ("coimanide", "Coiman IDE", "https://github.com/ManuelCoimbra/coiman-ide.git", "https://github.com/ManuelCoimbra/coiman-ide", False),
+    ("coiman-tablet", "Coiman IDE Tablet", "https://github.com/ManuelCoimbra/coiman-ide.git", "https://github.com/ManuelCoimbra/coiman-ide", False),
+    ("coiman-mobile", "Coiman IDE Mobile", "https://github.com/ManuelCoimbra/coiman-ide.git", "https://github.com/ManuelCoimbra/coiman-ide", False),
 ]
 
 

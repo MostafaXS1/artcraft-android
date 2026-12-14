@@ -1,4 +1,4 @@
-package com.artcraft.coimanide;
+package com.artcraft.coimantablet;
 
 import android.app.Activity;
 import android.content.Intent;

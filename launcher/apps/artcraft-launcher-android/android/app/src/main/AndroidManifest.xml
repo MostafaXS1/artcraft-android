@@ -84,7 +84,8 @@
         <package android:name="com.artcraft.cadcraft" />
         <package android:name="com.artcraft.capsulecraft" />
         <package android:name="com.artcraft.clothcraft" />
-        <package android:name="com.artcraft.coimanide" />
+        <package android:name="com.artcraft.coimanmobile" />
+        <package android:name="com.artcraft.coimantablet" />
         <package android:name="com.artcraft.deckcraft" />
         <package android:name="com.artcraft.designcraft" />
         <package android:name="com.artcraft.diagramcraft" />

@@ -19,16 +19,16 @@
 # Run by lib/build-common.sh as: prepare.sh <app> <title> <source-dir> <mode>
 
 set -Eeuo pipefail
-APP="${1:-coimanide}"
+APP="${1:-coiman-tablet}"
 TITLE="${2:-Coiman IDE}"
-SRC="${3:-source/coimanide}"
+SRC="${3:-source/coiman-tablet}"
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 if [[ "$SRC" = /* ]]; then
     SRC_ABS="$SRC"
 else
     SRC_ABS="$ROOT/$SRC"
 fi
-ADAPTER="$ROOT/adapters/coimanide"
+ADAPTER="$ROOT/adapters/coiman-tablet"
 DEST="$SRC_ABS/apps/$APP-android"
 
 echo "Preparing $TITLE ($APP) from $SRC_ABS"
@@ -46,11 +46,11 @@ m = re.search(r'(?ms)^members\s*=\s*\[(.*?)\]', s)
 if not m:
     raise SystemExit("Coiman's workspace Cargo.toml has no members list")
 inner = m.group(1)
-if '"apps/coimanide-android"' not in inner:
+if '"apps/coiman-tablet-android"' not in inner:
     new_inner = inner.rstrip()
     if not new_inner.endswith(","):
         new_inner += ","
-    new_inner += ' "apps/coimanide-android"'
+    new_inner += ' "apps/coiman-tablet-android"'
     s = s[: m.start(1)] + new_inner + s[m.end(1):]
 
 entry = 'trash = { path = "vendor/trash" }'
@@ -85,7 +85,7 @@ for crate in ("egui", "eframe", "epaint", "ecolor", "emath"):
     s = s.replace(header, header + "\n" + patch_line, 1)
 tomllib.loads(s)
 p.write_text(s)
-print("workspace: added apps/coimanide-android, the trash patch and the egui fork")
+print("workspace: added apps/coiman-tablet-android, the trash patch and the egui fork")
 PY
 
 mkdir -p "$SRC_ABS/vendor"
@@ -152,7 +152,7 @@ else:
         raise SystemExit("main.rs no longer has the coiman_core re-export line")
     reexport = match.group(0)
 
-    lib = '''//! Library form of Coiman IDE, used by the Android shell in `apps/coimanide-android`.
+    lib = '''//! Library form of Coiman IDE, used by the Android shell in `apps/coiman-tablet-android`.
 //!
 //! The desktop binary keeps its own `main.rs`; this exposes the very same modules so the Android
 //! launcher can draw `app::CodeApp` inside its own eframe shell and hand it files the system
@@ -1142,15 +1142,21 @@ if "open_termux_explorer" not in wc:
     else:
         old_init = "        let mut cmd = None;\n        let mut recent_click = None;\n"
         new_init = "        let mut cmd = None;\n        let mut recent_click = None;\n        let mut termux_open_folder = false;\n        let mut termux_open_file = false;\n"
-        # Upstream's RTL refactor turned the tiles row into theme::reading_row.
-        old_tiles_end = '''                    theme::reading_row(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
-                        for (icon, title, line, k, c) in tiles {
-                            if tile(ui, tile_w, icon, title, line, &k) {
-                                cmd = Some(c);
-                            }
+        # Upstream's RTL refactor turned the tiles row into theme::reading_row, and 0.11.0
+        # chunks the tiles into rows (tiles.chunks(in_row)).
+        old_tiles_end = '''                    for (i, row) in tiles.chunks(in_row).enumerate() {
+                        if i > 0 {
+                            ui.add_space(gap);
                         }
-                    });'''
+                        theme::reading_row(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for (icon, title, line, k, c) in row {
+                                if tile(ui, tile_w, *icon, title, line, k) {
+                                    cmd = Some(*c);
+                                }
+                            }
+                        });
+                    }'''
         new_tiles_end = old_tiles_end + '''
                     #[cfg(target_os = "android")]
                     {
@@ -1727,14 +1733,14 @@ cp -f "$ROOT/templates/android/touch_gestures.rs" "$DEST/src/touch_gestures.rs"
 cp -f "$ROOT/templates/android/mobile_text_bar_disabled.rs" "$DEST/src/coiman_text_bar.rs"
 
 # The Java Activity: the builder's SAF template plus the Termux broker.
-mkdir -p "$DEST/java/com/artcraft/coimanide"
-python3 - "$ROOT/templates/android/SafActivity.java" "$DEST/java/com/artcraft/coimanide/CoimanIdActivity.java" <<'PY'
+mkdir -p "$DEST/java/com/artcraft/coimantablet"
+python3 - "$ROOT/templates/android/SafActivity.java" "$DEST/java/com/artcraft/coimantablet/CoimanIdActivity.java" <<'PY'
 from pathlib import Path
 import sys
 
 src = Path(sys.argv[1]).read_text()
 text = (
-    src.replace("__PACKAGE__", "com.artcraft.coimanide")
+    src.replace("__PACKAGE__", "com.artcraft.coimantablet")
     .replace("__CLASS__", "CoimanIdActivity")
     .replace("__TAG__", "CoimanIdActivity")
 )
@@ -1748,12 +1754,12 @@ lib_loader = field_anchor + """
 
     static {
         try {
-            System.loadLibrary("coimanide_android");
+            System.loadLibrary("coimantablet_android");
         } catch (Throwable ignored) {
         }
     }
 """
-if 'System.loadLibrary("coimanide_android")' not in text:
+if 'System.loadLibrary("coimantablet_android")' not in text:
     text = text.replace(field_anchor, lib_loader, 1)
     print("CoimanIdActivity.java: the app class loader can resolve the JNI wake")
 
@@ -2353,7 +2359,7 @@ if [[ "${ARTCRAFT_TERMUX_X86_64:-}" == "1" ]]; then
     cp -f "$DEST/extra-jniLibs/x86_64/libcoiman_termux_shim.so" "$DEST/extra-jniLibs/x86_64/libcoiman_termux_shell.so"
 fi
 
-printf 'Generated by artcraft-android-builder; custom adapter sourced from adapters/coimanide.\n' \
+printf 'Generated by artcraft-android-builder; custom adapter sourced from adapters/coiman-tablet.\n' \
     > "$DEST/.artcraft-android-builder-generated"
 
 echo "Installed $TITLE adapter in $DEST"
