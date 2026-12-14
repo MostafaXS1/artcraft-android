@@ -101,7 +101,7 @@ if app == "notecraft":
         "    ui.add_space(4.0);\n    let accent = crate::tl!(current.accent.label());",
         "    ui.add_space(4.0);\n    crate::android_fullscreen::ui(ui);\n    let accent = crate::tl!(current.accent.label());",
     )
-elif app in ("coiman-tablet", "coiman-mobile"):
+elif app == "coiman-tablet":
     try_replace(
         "crates/coiman-ide/src/app/shell/settings_ui.rs",
         "            if ui.button(label).clicked() {\n                *out = Some(Action::Theme);\n            }\n        }",
@@ -437,6 +437,11 @@ elif [[ "$MODE" == "--wire-launcher" ]]; then
     SRC="${2:?source dir}"
     APP="${3:?app}"
     ANDROID_DIR="${4:?android dir}"
+    # coiman-mobile uses upstream's own entry/activity (jni 0.21, glow): the builder
+    # fullscreen wire code targets the jni-0.22 generated shells and must not be injected.
+    if [[ "$APP" == "coiman-mobile" ]]; then
+        exit 0
+    fi
     python3 - "$ROOT" "$SRC" "$APP" "$ANDROID_DIR" <<'PY'
 from pathlib import Path
 import re
