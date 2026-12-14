@@ -849,6 +849,9 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
         "extensions/theme-defaults/fileicons",
         "extensions/theme-seti",
         "extensions/theme-seti/icons",
+        "node_modules/@vscode/codicons/src/icons",
+        "node_modules/@vscode/codicons/src/template",
+        "node_modules/@vscode/tree-sitter-wasm/wasm",
     ] {
         walk(&app.asset_manager(), &format!("app/{sub}"), &root.join(sub));
     }
@@ -1066,6 +1069,171 @@ p.write_text(t)
 print("RSCodeActivity.java: TermuxBroker wired in")
 PY
 
+# SAF host for RSCode: all-files-access gate in front of the generated pickers (opened folders
+# and files resolve to real paths the workbench can read only with MANAGE_EXTERNAL_STORAGE),
+# real-primary-path returns for open/save, folder picker starting at the storage root, and the
+# Termux package visibility + RUN_COMMAND declarations its broker needs.
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" "$DEST/AndroidManifest.xml" <<'PY'
+from pathlib import Path
+import sys
+java = Path(sys.argv[1]); manifest = Path(sys.argv[2])
+t = java.read_text()
+
+# 1. All-files gate: gpui_android's prompt_for_paths calls the *WithAccess entry points; without
+#    the grant they route to the All files access settings first and dispatch once granted.
+gate = '''
+    private static final int REQ_ALLFILES = 0x5047;
+    private final java.util.Map<Long, String> pendingAfterAllFiles = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<Long, String> pendingSaveNames = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private boolean needsAllFilesAccess() {
+        return android.os.Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager();
+    }
+
+    public void safRequestFolderWithAccess(final long id) {
+        if (needsAllFilesAccess()) { askAllFilesAccess(id, "folder", null); }
+        else { safRequestFolder(id); }
+    }
+
+    public void safRequestOpenWithAccess(final long id, final boolean multiple) {
+        if (needsAllFilesAccess()) { askAllFilesAccess(id, "open", null); }
+        else { safRequestOpen(id, multiple); }
+    }
+
+    public void safRequestSaveWithAccess(final long id, final String suggestedName) {
+        if (needsAllFilesAccess()) { askAllFilesAccess(id, "save", suggestedName); }
+        else { safRequestSave(id, suggestedName); }
+    }
+
+    private void askAllFilesAccess(final long id, final String kind, final String suggestedName) {
+        pendingAfterAllFiles.put(id, kind);
+        if (suggestedName != null) pendingSaveNames.put(id, suggestedName);
+        requestIds.put(REQ_ALLFILES, id);
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                startActivityForResult(intent, REQ_ALLFILES);
+            } catch (Exception e) {
+                try {
+                    Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                    startActivityForResult(intent, REQ_ALLFILES);
+                } catch (Exception e2) {
+                    pendingAfterAllFiles.remove(id);
+                    pendingSaveNames.remove(id);
+                    enqueueError(id, kind, "Could not open All files access settings: " + e2);
+                }
+            }
+        });
+    }
+
+    // Resolve a single-document URI on the primary volume to a real path (the workbench opens
+    // folders/files by path; staged copies would disconnect edits from the originals).
+    private String docToPath(Uri doc) {
+        try {
+            String documentId = android.provider.DocumentsContract.getDocumentId(doc);
+            if (documentId == null) return null;
+            int colon = documentId.indexOf(':');
+            if (colon < 0) return null;
+            String volume = documentId.substring(0, colon);
+            String relative = documentId.substring(colon + 1);
+            File base;
+            if ("primary".equalsIgnoreCase(volume)) {
+                base = Environment.getExternalStorageDirectory();
+            } else {
+                base = new File("/storage/" + volume);
+                if (!base.exists()) return null;
+            }
+            return relative.isEmpty() ? base.getAbsolutePath() : new File(base, relative).getAbsolutePath();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+'''
+if "safRequestFolderWithAccess" not in t:
+    anchor = "    protected void onActivityResult(int requestCode, int resultCode, Intent data) {"
+    full = "    @Override\n" + anchor
+    assert full in t, "onActivityResult anchor gone"
+    t = t.replace(full, gate + full, 1)
+
+# 2. Route REQ_ALLFILES returns: granted -> dispatch the pending picker, else cancel.
+guard = "        if (requestCode != REQ_OPEN && requestCode != REQ_SAVE && requestCode != REQ_FOLDER) return;"
+assert guard in t, "onActivityResult request-code guard gone"
+t = t.replace(guard, "        if (requestCode != REQ_OPEN && requestCode != REQ_SAVE && requestCode != REQ_FOLDER && requestCode != REQ_ALLFILES) return;", 1)
+after_id = "        if (boxedId == null) return;\n"
+assert after_id in t, "onActivityResult boxedId anchor gone"
+dispatch = after_id + '''
+        if (requestCode == REQ_ALLFILES) {
+            String pendingKind = pendingAfterAllFiles.remove(id);
+            if (pendingKind == null) return;
+            if (needsAllFilesAccess()) {
+                pendingSaveNames.remove(id);
+                enqueueCancel(id, pendingKind);
+            } else if ("folder".equals(pendingKind)) {
+                safRequestFolder(id);
+            } else if ("save".equals(pendingKind)) {
+                safRequestSave(id, pendingSaveNames.remove(id));
+            } else {
+                safRequestOpen(id, true);
+            }
+            return;
+        }
+'''
+t = t.replace(after_id, dispatch, 1)
+
+# 3. Open/save return real primary paths when all-files access is granted.
+save_old = """                File stage = newStageFile(name, uri);
+                rememberUri(stage, uri, true);
+                enqueueSave(id, stage.getAbsolutePath());"""
+save_new = """                String realPath = docToPath(uri);
+                if (realPath != null && !needsAllFilesAccess()) {
+                    rememberUri(new File(realPath), uri, true);
+                    enqueueSave(id, realPath);
+                } else {
+                    File stage = newStageFile(name, uri);
+                    rememberUri(stage, uri, true);
+                    enqueueSave(id, stage.getAbsolutePath());
+                }"""
+assert save_old in t, "REQ_SAVE staging block gone"
+t = t.replace(save_old, save_new, 1)
+
+open_old = """                    File stage = newStageFile(displayName(uri), uri);
+                    copyUriToFile(uri, stage);
+                    rememberUri(stage, uri);
+                    paths.put(stage.getAbsolutePath());"""
+open_new = """                    String realPath = docToPath(uri);
+                    if (realPath != null && !needsAllFilesAccess()) {
+                        rememberUri(new File(realPath), uri);
+                        paths.put(realPath);
+                    } else {
+                        File stage = newStageFile(displayName(uri), uri);
+                        copyUriToFile(uri, stage);
+                        rememberUri(stage, uri);
+                        paths.put(stage.getAbsolutePath());
+                    }"""
+assert open_old in t, "REQ_OPEN staging block gone"
+t = t.replace(open_old, open_new, 1)
+
+# 4. Folder picker starts at the storage root instead of Documents.
+assert '"primary:Documents"' in t, "folder picker initial URI gone"
+t = t.replace('"primary:Documents"', '"primary:"', 1)
+
+java.write_text(t)
+print("RSCodeActivity.java: SAF all-files gate + real-path returns")
+
+m = manifest.read_text()
+if 'com.termux.permission.RUN_COMMAND' not in m:
+    anchor = '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n'
+    assert anchor in m, "MANAGE_EXTERNAL_STORAGE manifest anchor gone"
+    m = m.replace(anchor, anchor + '    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />\n', 1)
+if '<package android:name="com.termux"' not in m:
+    assert "</manifest>" in m, "manifest close tag gone"
+    m = m.replace("</manifest>", '    <queries><package android:name="com.termux" /></queries>\n</manifest>', 1)
+manifest.write_text(m)
+print("AndroidManifest.xml: Termux RUN_COMMAND + queries")
+PY
+
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true
 
 # Minimal VS Code app root inside the APK (extracted to filesDir/app on first launch
@@ -1089,6 +1257,30 @@ touch "$DEST/assets/app/extensions/placeholder.txt"
 # extension; without it open_window fails theme load and the app exits at startup.
 cp -a "$SRC_ABS/upstream/extensions/theme-defaults" "$DEST/assets/app/extensions/theme-defaults"
 cp -a "$SRC_ABS/upstream/extensions/theme-seti" "$DEST/assets/app/extensions/theme-seti"
+# Codicon SVGs and tree-sitter grammars live in node_modules in a full VS Code tree; the shallow
+# clone has none. Without the codicon SVGs every workbench icon $(...) renders blank, and without
+# the wasm grammars there is no syntax highlighting. Fetch the pinned npm tarballs (versions from
+# upstream package.json) and ship them in the app root.
+CODICONS_PKG="$SRC_ABS/.pkg-codicons"
+if [ ! -d "$CODICONS_PKG/package/src/icons" ]; then
+  rm -rf "$CODICONS_PKG"; mkdir -p "$CODICONS_PKG"
+  CODICONS_TGZ="$SRC_ABS/.codicons-0.0.46-54.tgz"
+  [ -f "$CODICONS_TGZ" ] || curl -fL --retry 3 -o "$CODICONS_TGZ" "https://registry.npmjs.org/@vscode/codicons/-/codicons-0.0.46-54.tgz"
+  tar xzf "$CODICONS_TGZ" -C "$CODICONS_PKG" package/src/icons package/src/template/mapping.json
+fi
+mkdir -p "$DEST/assets/app/node_modules/@vscode/codicons/src"
+cp -a "$CODICONS_PKG/package/src/icons" "$DEST/assets/app/node_modules/@vscode/codicons/src/icons"
+cp -a "$CODICONS_PKG/package/src/template" "$DEST/assets/app/node_modules/@vscode/codicons/src/template"
+
+TSWASM_PKG="$SRC_ABS/.pkg-tree-sitter-wasm"
+if [ ! -d "$TSWASM_PKG/package/wasm" ]; then
+  rm -rf "$TSWASM_PKG"; mkdir -p "$TSWASM_PKG"
+  TSWASM_TGZ="$SRC_ABS/.tree-sitter-wasm-0.3.1.tgz"
+  [ -f "$TSWASM_TGZ" ] || curl -fL --retry 3 -o "$TSWASM_TGZ" "https://registry.npmjs.org/@vscode/tree-sitter-wasm/-/tree-sitter-wasm-0.3.1.tgz"
+  tar xzf "$TSWASM_TGZ" -C "$TSWASM_PKG" package/wasm
+fi
+mkdir -p "$DEST/assets/app/node_modules/@vscode/tree-sitter-wasm"
+cp -a "$TSWASM_PKG/package/wasm" "$DEST/assets/app/node_modules/@vscode/tree-sitter-wasm/wasm"
 
 
 # The file-association filters for code and text documents.

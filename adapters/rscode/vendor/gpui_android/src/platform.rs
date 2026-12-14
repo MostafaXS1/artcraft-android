@@ -245,6 +245,103 @@ fn system_fonts() -> Vec<Cow<'static, [u8]>> {
     fonts
 }
 
+/// Blocks the calling (background) thread on the activity's SAF picker host
+/// (the generated RSCodeActivity `safRequest*WithAccess` entry points, results
+/// as JSON via `safPoll`) and returns the picked real paths, `None` on cancel.
+fn saf_prompt(
+    app: &AndroidApp,
+    kind: &str,
+    multiple: bool,
+    suggested: &str,
+) -> Result<Option<Vec<PathBuf>>> {
+    use jni::{
+        objects::{JObject, JString, JValue, JValueOwned},
+        JavaVM,
+    };
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    static NEXT_ID: AtomicI64 = AtomicI64::new(1);
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        anyhow::bail!("Android activity unavailable for file picker");
+    }
+    let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }?;
+    let env = vm.attach_current_thread()?;
+    let clazz = unsafe { (*(act_ptr as *const android_activity::ndk_sys::ANativeActivity)).clazz };
+    let activity = unsafe { JObject::from_raw(clazz as jni::sys::jobject) };
+    match kind {
+        "folder" => {
+            env.call_method(
+                &activity,
+                "safRequestFolderWithAccess",
+                "(J)V",
+                &[JValue::Long(id)],
+            )?;
+        }
+        "save" => {
+            let name = env.new_string(suggested)?;
+            env.call_method(
+                &activity,
+                "safRequestSaveWithAccess",
+                "(JLjava/lang/String;)V",
+                &[JValue::Long(id), JValue::Object(&name)],
+            )?;
+        }
+        _ => {
+            env.call_method(
+                &activity,
+                "safRequestOpenWithAccess",
+                "(JZ)V",
+                &[
+                    JValue::Long(id),
+                    JValue::Bool(if multiple { 1 } else { 0 }),
+                ],
+            )?;
+        }
+    }
+    loop {
+        let out = env.call_method(&activity, "safPoll", "()Ljava/lang/String;", &[])?;
+        if let JValueOwned::Object(obj) = out {
+            if !obj.is_null() {
+                let text = env
+                    .get_string(&JString::from(obj))?
+                    .to_string_lossy()
+                    .into_owned();
+                let value: serde_json::Value = serde_json::from_str(&text)?;
+                if value.get("id").and_then(|v| v.as_i64()) != Some(id) {
+                    continue;
+                }
+                return match value.get("status").and_then(|v| v.as_str()) {
+                    Some("ok") => {
+                        let mut paths = Vec::new();
+                        if let Some(arr) = value.get("paths").and_then(|v| v.as_array()) {
+                            paths.extend(
+                                arr.iter()
+                                    .filter_map(|p| p.as_str())
+                                    .map(PathBuf::from),
+                            );
+                        } else if let Some(p) = value.get("path").and_then(|v| v.as_str()) {
+                            paths.push(PathBuf::from(p));
+                        }
+                        Ok(if paths.is_empty() { None } else { Some(paths) })
+                    }
+                    Some("cancel") => Ok(None),
+                    _ => Err(anyhow::anyhow!(
+                        "{}",
+                        value
+                            .get("message")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Android file picker error")
+                    )),
+                };
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 impl Platform for AndroidPlatform {
     fn background_executor(&self) -> BackgroundExecutor {
         self.background_executor.clone()
@@ -346,26 +443,38 @@ impl Platform for AndroidPlatform {
 
     fn prompt_for_paths(
         &self,
-        _options: PathPromptOptions,
+        options: PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
         let (tx, rx) = oneshot::channel();
-        tx.send(Err(anyhow::anyhow!(
-            "prompt_for_paths is not supported on Android"
-        )))
-        .ok();
+        let app = self.app.clone();
+        let multiple = options.multiple;
+        let kind = if options.directories { "folder" } else { "open" };
+        std::thread::spawn(move || {
+            let _ = tx.send(saf_prompt(&app, kind, multiple, ""));
+        });
         rx
     }
 
     fn prompt_for_new_path(
         &self,
         _directory: &Path,
-        _suggested_name: Option<&str>,
+        suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
         let (tx, rx) = oneshot::channel();
-        tx.send(Err(anyhow::anyhow!(
-            "prompt_for_new_path is not supported on Android"
-        )))
-        .ok();
+        let app = self.app.clone();
+        let suggested = suggested_name.unwrap_or("untitled").to_owned();
+        std::thread::spawn(move || {
+            let result = saf_prompt(&app, "save", false, &suggested).map(|paths| {
+                paths.and_then(|mut paths| {
+                    if paths.is_empty() {
+                        None
+                    } else {
+                        Some(paths.remove(0))
+                    }
+                })
+            });
+            let _ = tx.send(result);
+        });
         rx
     }
 
