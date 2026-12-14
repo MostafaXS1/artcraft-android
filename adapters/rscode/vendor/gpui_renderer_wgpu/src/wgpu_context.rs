@@ -484,13 +484,6 @@ impl WgpuContext {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
-        // Android: GL only - the Vulkan AHardwareBuffer path aborts on several
-        // Adreno drivers during surface/adapter creation.
-        #[cfg(target_os = "android")]
-        {
-            return Self::instance_with_backends(display, wgpu::Backends::GL);
-        }
-        #[allow(unreachable_code)]
         Self::instance_with_backends(display, wgpu::Backends::VULKAN | wgpu::Backends::GL)
     }
 
@@ -536,7 +529,7 @@ impl WgpuContext {
     where
         W: raw_window_handle::HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
     {
-        if cfg!(not(target_os = "android")) && Self::device_id_filter().is_none() {
+        if Self::device_id_filter().is_none() {
             let vulkan = Self::instance_with_backends(
                 Some(Box::new(window.clone())),
                 wgpu::Backends::VULKAN,
