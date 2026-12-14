@@ -601,6 +601,24 @@ p.write_text(t)
 print("storage Cargo.toml: bundled rusqlite on Android")
 PY
 
+# Android's NativeActivity glue passes no argv (std::env::args() is empty), so the
+# desktop main's args[1..] slice panics. Guard it.
+python3 - "$SRC_ABS/native/crates/app/src/main.rs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+old = "    let parsed = match argv::parse_and_validate(&args[1..]) {"
+new = ("    let argv_rest: &[String] = if args.len() > 1 { &args[1..] } else { &[] };\n"
+       "    let parsed = match argv::parse_and_validate(argv_rest) {")
+if t.count(old) == 1:
+    t = t.replace(old, new, 1)
+    p.write_text(t)
+    print("main.rs: argv slice guarded for empty Android argv")
+elif t.count(new) != 1:
+    raise SystemExit("main.rs argv[1..] anchor gone")
+PY
+
 # --------------------------------------------------------------------------------------------------
 # The app crate as a library: same main.rs, entry renamed, plus a [lib] target so the
 # Android shell crate can depend on it.
