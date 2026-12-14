@@ -131,10 +131,10 @@ def patch(path, pairs):
     p = Path(path)
     t = p.read_text()
     for old, new in pairs:
-        if t.count(old) == 1:
-            t = t.replace(old, new, 1)
-        elif t.count(new) == 1:
+        if t.count(new) >= 1:
             print(f"{p.name}: already patched, skipping")
+        elif t.count(old) == 1:
+            t = t.replace(old, new, 1)
         else:
             raise SystemExit(f"anchor gone in {path}: {old[:60]!r} (count={t.count(old)})")
     p.write_text(t)
@@ -197,10 +197,10 @@ def patch(rel, pairs):
     p = src / rel
     t = p.read_text()
     for old, new in pairs:
-        if t.count(old) == 1:
-            t = t.replace(old, new, 1)
-        elif t.count(new) == 1:
+        if t.count(new) >= 1:
             print(f"{rel}: already patched, skipping")
+        elif t.count(old) == 1:
+            t = t.replace(old, new, 1)
         else:
             raise SystemExit(f"anchor gone in {rel}: {old[:60]!r} (count={t.count(old)})")
     p.write_text(t)
