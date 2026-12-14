@@ -95,6 +95,7 @@ The ArtCraft Launcher (originally created by ArtCraft / Storytold, and adapted b
 - **ArtCraft website:** [getartcraft.com](https://getartcraft.com/)
 - **Explore the apps:** [getartcraft.com/apps](https://getartcraft.com/apps)
 - **Source code:** [ArtCraft Android repository](https://github.com/MostafaXS1/artcraft-android)
+- **FAQ:** [`docs/faq.md`](docs/faq.md)
 - **Ported Applications:** [`docs/ported-apps.md`](docs/ported-apps.md)
 - **Porting Guide & Processes:** [`docs/porting-guide.md`](docs/porting-guide.md)
 - **Framework Proposal (Future Architecture):** [`docs/framework-proposal.md`](docs/framework-proposal.md)
@@ -258,34 +259,7 @@ Existing source checkouts are reused to preserve local Android port work. The bu
 
 ## Frequently Asked Questions (FAQ)
 
-### What does it mean to be unofficial?
-ArtCraft Android is a community-driven, independent open-source initiative. We love the ArtCraft creative suite and want to make these desktop tools accessible on Android devices, but **we are not affiliated with, sponsored by, or endorsed by Storytold or the official ArtCraft project**.
-
-In practice, this means:
-- **Upstream Source Code:** The applications run the authentic desktop codebases pulled directly from upstream releases, coupled with our open-source Android runtime adapters (SAF document pickers, soft-keyboard IME, and touch/trackpad handling).
-- **Independent Maintenance:** Upstream maintainers do not develop, test, or provide support for Android. All mobile porting work, Android compatibility patches, release packaging, and device-specific fixes are managed independently by our community.
-- **Support & Issues:** For questions, bug reports, or feature requests regarding the Android ports, please use our [GitHub Issues](https://github.com/MostafaXS1/artcraft-android/issues) or join the [Artcraft Android Discord](https://discord.gg/J8GhXx8tCD) rather than contacting official ArtCraft / Storytold channels.
-
-### How can we build and port apps so fast?
-ArtCraft Android does not rewrite or maintain separate mobile forks of each application. Instead, our automated build harness pulls the exact upstream desktop Rust source code directly from official releases, applies modular Android runtime adapters (GameActivity, Storage Access Framework bridges, and native IME input), and vendors platform compatibility patches (for `winit`, `egui`, etc.). In CI, multi-tier caching (`sccache`, Cargo registry caching, and Gradle cache) allows parallel cross-compilation of all 36 applications in minutes rather than hours.
-
-### Are these stripped-down mobile editions?
-No. Every application is the full, unabridged PC desktop application running natively on Android (`aarch64-linux-android`). All desktop tools, rendering pipelines, panels, and format support are preserved.
-
-### How does file storage work on Android?
-The ports integrate with Android's Storage Access Framework (SAF). Clicking **File ▸ Open** or **Save** opens Android's native system document picker, giving you direct access to internal storage, SD cards, and connected cloud providers (Google Drive, Nextcloud, OneDrive, etc.).
-
-### Do touch gestures, stylus, mouse, and physical keyboards work?
-Yes. The runtime adapts input across form factors:
-- **Touch & Stylus:** Native two-finger scrolling, pinch zoom, and pen pressure where supported.
-- **Mouse & Trackpad:** Full cursor hover states, right-click context menus, smooth trackpad scrolling, and mouse wheel navigation.
-- **Keyboards:** Android soft keyboard (IME) with real-time text composition, as well as physical keyboard shortcut chords (`Ctrl`, `Alt`, `Shift`).
-
-### How do I install and update the applications?
-The recommended way is through the **ArtCraft Launcher** APK, which lets you browse, install, and update all official and community applications in one place. Alternatively, individual standalone APKs can be downloaded directly from [GitHub Releases](https://github.com/MostafaXS1/artcraft-android/releases/).
-
-### Can my open-source app be added to the launcher?
-Yes! If you develop an open-source Rust, egui, or desktop creative application, we can index your APK in the ArtCraft Launcher catalog. Please contact us on our [Discord](https://discord.gg/J8GhXx8tCD) to discuss inclusion.
+See the standalone [FAQ](docs/faq.md) for answers about the project, file storage, input support, installing and updating the apps, and getting your app added to the launcher.
 
 ---
 
