@@ -756,7 +756,7 @@ fn termux_env(app: &android_activity::AndroidApp) {
         std::env::set_var("RSCODE_TERMUX_PUBLIC", "/sdcard/Documents/RSCodeTermux");
         std::env::set_var("SHELL", &shell);
         if let Some(dir) = app.internal_data_path() {
-            std::env::set_var("VSCODE_SRC", std::path::PathBuf::from(dir).join("app"));
+            std::env::set_var("VSCODE_SRC", std::path::PathBuf::from(dir).join("resources/app"));
         }
         let old_path = std::env::var("PATH").unwrap_or_default();
         std::env::set_var("PATH", format!("{libdir}:/system/bin:/system/xbin:{old_path}"));
@@ -1000,7 +1000,15 @@ python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res
 # The full VS Code tree (hundreds of MB of built-in extension JS) is desktop-only;
 # the workbench core runs without built-in extensions.
 mkdir -p "$DEST/assets/app/extensions"
-cp -f "$SRC_ABS/upstream/product.json" "$DEST/assets/app/product.json"
+python3 - "$SRC_ABS/upstream/product.json" "$SRC_ABS/port/product.json" "$DEST/assets/app/product.json" <<'PY'
+import json, sys
+from pathlib import Path
+upstream = json.loads(Path(sys.argv[1]).read_text())
+overlay = json.loads(Path(sys.argv[2]).read_text())
+upstream.update(overlay)
+Path(sys.argv[3]).write_text(json.dumps(upstream, indent=2) + "\n")
+print("assets/app/product.json: upstream merged with RSCode overlay (bundled layout)")
+PY
 cp -f "$SRC_ABS/upstream/package.json" "$DEST/assets/app/package.json"
 touch "$DEST/assets/app/extensions/.keep"
 
@@ -1016,7 +1024,7 @@ assert anchor in t, "RSCodeActivity super.onCreate anchor gone"
 if "extractAppRoot()" not in t:
     method = '''
     private void extractAppRoot() {
-        java.io.File root = new java.io.File(getFilesDir(), "app");
+        java.io.File root = new java.io.File(getFilesDir(), "resources/app");
         if (new java.io.File(root, "product.json").isFile()) {
             return;
         }
