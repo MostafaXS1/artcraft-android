@@ -50,9 +50,10 @@ fi
 # Vendor the Android GPUI platform into the tree and point gpui_platform at it.
 # --------------------------------------------------------------------------------------------------
 mkdir -p "$SRC_ABS/native/vendor/builder-android"
-rm -rf "$SRC_ABS/native/vendor/builder-android/gpui_android" "$SRC_ABS/native/vendor/builder-android/gpui_platform"
+rm -rf "$SRC_ABS/native/vendor/builder-android/gpui_android" "$SRC_ABS/native/vendor/builder-android/gpui_platform" "$SRC_ABS/native/vendor/builder-android/gpui_renderer_wgpu"
 cp -a "$ADAPTER/vendor/gpui_android" "$SRC_ABS/native/vendor/builder-android/gpui_android"
 cp -a "$ADAPTER/vendor/gpui_platform" "$SRC_ABS/native/vendor/builder-android/gpui_platform"
+cp -a "$ADAPTER/vendor/gpui_renderer_wgpu" "$SRC_ABS/native/vendor/builder-android/gpui_renderer_wgpu"
 
 python3 - "$SRC_ABS/native/Cargo.toml" "$ROOT/vendor" "$SRC_ABS/native" <<'PY'
 from pathlib import Path
@@ -75,7 +76,8 @@ else:
     if 'trash = { path = "vendor/trash" }' not in s:
         s = s.replace('[patch.crates-io]\n', '[patch.crates-io]\ntrash = { path = "vendor/trash" }\n', 1)
 header = '[patch."https://github.com/longbridge/gpui-fast"]'
-entry = 'gpui_platform = { path = "vendor/builder-android/gpui_platform" }'
+entries = ('gpui_platform = { path = "vendor/builder-android/gpui_platform" }\n'
+           'gpui_renderer_wgpu = { path = "vendor/builder-android/gpui_renderer_wgpu" }')
 if header not in s:
     raise SystemExit("native/Cargo.toml has no gpui-fast patch section to extend")
 parts = s.split(header, 1)
@@ -83,9 +85,10 @@ next_sec = re.search(r"\n\[", parts[1])
 patch_sec = parts[1][: next_sec.start()] if next_sec else parts[1]
 rest = parts[1][next_sec.start():] if next_sec else ""
 patch_sec = re.sub(r"^\s*gpui_platform\s*=.*\n?", "", patch_sec, flags=re.M)
-s = parts[0] + header + "\n" + entry + "\n" + patch_sec.lstrip("\n") + rest
+patch_sec = re.sub(r"^\s*gpui_renderer_wgpu\s*=.*\n?", "", patch_sec, flags=re.M)
+s = parts[0] + header + "\n" + entries + "\n" + patch_sec.lstrip("\n") + rest
 p.write_text(s)
-print("native/Cargo.toml: gpui_platform pointed at the Android-capable vendored copy")
+print("native/Cargo.toml: gpui_platform + gpui_renderer_wgpu pointed at vendored copies")
 PY
 
 # The vendored gpui re-export of the priority-queue dispatcher types is cfg'd to
