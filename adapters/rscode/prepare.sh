@@ -717,6 +717,32 @@ if True:
     print("main.rs: stage checkpoints added")
 PY
 
+# Android: the resolved login-shell environment belongs to Termux's sandbox (HOME/PATH/TMPDIR
+# under /data/data/com.termux), which this app cannot access; merging it redirects app storage
+# into Termux's private files and fails with Permission denied. Windows skips resolution too;
+# Android does the same (the shim env set in android_main already has the right PATH/SHELL).
+python3 - "$SRC_ABS/native/crates/app/src/main.rs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+old = "#[cfg(unix)]\nfn apply_shell_env(force_disable: bool, user_data: &Path) -> Option<String> {"
+new = ("#[cfg(target_os = \"android\")]\n"
+       "fn apply_shell_env(_force_disable: bool, _user_data: &Path) -> Option<String> {\n"
+       "    None\n"
+       "}\n\n"
+       "#[cfg(all(unix, not(target_os = \"android\")))]\n"
+       "fn apply_shell_env(force_disable: bool, user_data: &Path) -> Option<String> {")
+if "fn apply_shell_env(_force_disable: bool, _user_data: &Path) -> Option<String> {\n    None\n}\n\n#[cfg(all(unix, not(target_os = \"android\")))]" in t:
+    print("main.rs: shell-env resolution already disabled on Android")
+elif t.count(old) == 1:
+    t = t.replace(old, new, 1)
+    p.write_text(t)
+    print("main.rs: shell-env resolution disabled on Android")
+else:
+    raise SystemExit(f"main.rs apply_shell_env anchor gone (count={t.count(old)})")
+PY
+
 # --------------------------------------------------------------------------------------------------
 # The app crate as a library: same main.rs, entry renamed, plus a [lib] target so the
 # Android shell crate can depend on it.
