@@ -88,6 +88,26 @@ p.write_text(s)
 print("native/Cargo.toml: gpui_platform pointed at the Android-capable vendored copy")
 PY
 
+# The vendored gpui re-export of the priority-queue dispatcher types is cfg'd to
+# windows/linux/wasm; gpui_android's dispatcher needs them on Android too (the queue
+# module itself is ungated and portable).
+python3 - "$SRC_ABS/native/vendor/gpui-fast/crates/gpui/src/gpui.rs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+old = '#[cfg(any(target_os = "windows", target_os = "linux", target_family = "wasm"))]\npub use queue::{PriorityQueueReceiver, PriorityQueueSender};'
+new = '#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_family = "wasm"))]\npub use queue::{PriorityQueueReceiver, PriorityQueueSender};'
+if old in t and 'target_os = "android"' not in t.split(old)[0][-200:]:
+    t = t.replace(old, new, 1)
+    p.write_text(t)
+    print("gpui.rs: priority-queue re-export enabled for Android")
+elif new in t:
+    print("gpui.rs: priority-queue re-export already covers Android")
+else:
+    raise SystemExit("gpui.rs priority-queue re-export anchor gone")
+PY
+
 # --------------------------------------------------------------------------------------------------
 # The app crate as a library: same main.rs, entry renamed, plus a [lib] target so the
 # Android shell crate can depend on it.
