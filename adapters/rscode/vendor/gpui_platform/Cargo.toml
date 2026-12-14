@@ -26,20 +26,20 @@ x11 = ["gpui_linux/x11"]
 
 [dependencies]
 anyhow = "1"
-gpui = { path = "../gpui-fast/crates/gpui" }
+gpui = { path = "../../gpui-fast/crates/gpui" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui_macos = { path = "../gpui-fast/crates/gpui_apple" }
+gpui_macos = { path = "../../gpui-fast/crates/gpui_apple" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_ios = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui_windows = { path = "../gpui-fast/crates/gpui_windows" }
-gpui = { path = "../gpui-fast/crates/gpui", features = ["windows-manifest"] }
+gpui_windows = { path = "../../gpui-fast/crates/gpui_windows" }
+gpui = { path = "../../gpui-fast/crates/gpui", features = ["windows-manifest"] }
 
 [target.'cfg(all(any(target_os = "linux", target_os = "freebsd"), not(target_env = "ohos")))'.dependencies]
-gpui_linux = { path = "../gpui-fast/crates/gpui_linux" }
+gpui_linux = { path = "../../gpui-fast/crates/gpui_linux" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_wgpu = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd", optional = true }
