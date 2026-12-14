@@ -627,8 +627,10 @@ import sys
 p = Path(sys.argv[1])
 t = p.read_text()
 if "fn stage_log" not in t:
+    sig = ("pub fn rscode_main() -> anyhow::Result<()> {" if "pub fn rscode_main() -> anyhow::Result<()> {" in t
+           else "fn main() -> anyhow::Result<()> {")
     pairs = [
-        ("fn main() -> anyhow::Result<()> {",
+        (sig,
          "#[cfg(target_os = \"android\")]\n"
          "fn stage_log(msg: &str) {\n"
          "    use std::io::Write;\n"
@@ -636,7 +638,7 @@ if "fn stage_log" not in t:
          "        let _ = writeln!(f, \"{msg}\");\n"
          "    }\n"
          "}\n\n"
-         "fn main() -> anyhow::Result<()> {\n"
+         + sig + "\n"
          "    #[cfg(target_os = \"android\")]\n"
          "    stage_log(\"enter\");"),
         ("    std::fs::create_dir_all(&user_data).with_context(|| format!(\"creating {}\", user_data.display()))?;",
