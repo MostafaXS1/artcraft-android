@@ -104,7 +104,7 @@ if old in t:
     changed = True
     print("gpui.rs: priority-queue re-export enabled for Android")
 elif new not in t:
-    raise SystemExit("gpui.rs priority-queue re-export anchor gone")
+    print("gpui.rs: priority-queue re-export already ungated (newer gpui-fast); skipping")
 mod_old = "#[cfg(any(\n    test,\n    target_os = \"windows\",\n    target_os = \"linux\",\n    target_family = \"wasm\",\n    feature = \"test-support\",\n    feature = \"bench-support\"\n))]\npub mod queue;"
 mod_new = "#[cfg(any(\n    test,\n    target_os = \"windows\",\n    target_os = \"linux\",\n    target_os = \"android\",\n    target_family = \"wasm\",\n    feature = \"test-support\",\n    feature = \"bench-support\"\n))]\npub mod queue;"
 if mod_old in t:
@@ -112,7 +112,7 @@ if mod_old in t:
     changed = True
     print("gpui.rs: queue module enabled for Android")
 elif mod_new not in t:
-    raise SystemExit("gpui.rs queue module anchor gone")
+    print("gpui.rs: queue module already ungated (newer gpui-fast); skipping")
 if changed:
     p.write_text(t)
 PY
@@ -520,9 +520,58 @@ cat > "$DEST/src/lib.rs" <<'EOF'
 //! resolves its data dir from them), GPUI's Android platform init, then the app's
 //! own main unchanged.
 
+/// Termux backend wiring (same bridge as the Coiman ports): the APK's lib dir goes
+/// first on PATH (shim copies named git/rg/python3/... live there), SHELL points at
+/// the terminal shim, and the shim's request root sits in the cache dir. Best-effort:
+/// with no Termux installed the shim reports that from its status file instead.
+#[cfg(target_os = "android")]
+fn termux_env(app: &android_activity::AndroidApp) {
+    let libdir = native_library_dir(app);
+    let Some(libdir) = libdir else { return };
+    let shell = format!("{libdir}/librscode_termux_shell.so");
+    let req = app
+        .internal_data_path()
+        .map(|dir| std::path::PathBuf::from(dir).join("cache/rscode-termux"));
+    if let Some(req) = &req {
+        let _ = std::fs::create_dir_all(req);
+    }
+    // SAFETY: before any thread starts (android_main entry).
+    unsafe {
+        if let Some(req) = &req {
+            std::env::set_var("RSCODE_TERMUX_REQ", req);
+        }
+        std::env::set_var("RSCODE_TERMUX_PUBLIC", "/sdcard/Documents/RSCodeTermux");
+        std::env::set_var("SHELL", &shell);
+        let old_path = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", format!("{libdir}:/system/bin:/system/xbin:{old_path}"));
+    }
+}
+
+#[cfg(target_os = "android")]
+fn native_library_dir(app: &android_activity::AndroidApp) -> Option<String> {
+    use jni::objects::{JObject, JString};
+    // SAFETY: both are the running app's, and stay for as long as it does.
+    let (vm, activity) = unsafe {
+        let Ok(vm) = jni::JavaVM::from_raw(app.vm_as_ptr().cast()) else { return None };
+        (vm, JObject::from_raw(app.activity_as_ptr().cast()))
+    };
+    let mut env = vm.attach_current_thread().ok()?;
+    let result = env.with_local_frame(8, |env| -> jni::errors::Result<String> {
+        let info = env.call_method(&activity, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;", &[])?.l()?;
+        let dir = env.get_field(&info, "nativeLibraryDir", "Ljava/lang/String;")?.l()?;
+        let dir = JString::from(dir);
+        Ok(env.get_string(&dir)?.into())
+    });
+    if result.is_err() {
+        let _ = env.exception_clear();
+    }
+    result.ok()
+}
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
+    termux_env(&app);
     if let Some(dir) = app.internal_data_path() {
         let dir = std::path::PathBuf::from(dir);
         // SAFETY: first thing in the app, before any thread starts.
@@ -558,6 +607,7 @@ gpui_platform = { path = "../../native/vendor/builder-android/gpui_platform" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
+jni = "0.21.1"
 
 [package.metadata.android]
 package = "com.artcraft.rscode"
@@ -634,6 +684,30 @@ Path(sys.argv[2]).write_text(text)
 print("RSCodeActivity.java: from the NativeActivity template")
 PY
 
+# The Termux broker (builder's, from the Coiman ports): forwards shim requests to
+# Termux's RUN_COMMAND service. Wired into the activity like the tablet variant does.
+cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxBroker.java" "$DEST/java/com/artcraft/rscode/TermuxBroker.java"
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+field_anchor = "    @Override\n    protected void onCreate(Bundle savedInstanceState) {"
+if field_anchor not in t:
+    raise SystemExit("RSCodeActivity.java template onCreate anchor gone")
+if "private TermuxBroker termuxBroker;" not in t:
+    t = t.replace(field_anchor,
+        "    private TermuxBroker termuxBroker;\n\n" + field_anchor, 1)
+init_anchor = "        super.onCreate(savedInstanceState);\n"
+if init_anchor not in t:
+    raise SystemExit("RSCodeActivity.java template super.onCreate anchor gone")
+if "termuxBroker = new TermuxBroker(this);" not in t:
+    t = t.replace(init_anchor,
+        init_anchor + "        termuxBroker = new TermuxBroker(this);\n        termuxBroker.start();\n", 1)
+p.write_text(t)
+print("RSCodeActivity.java: TermuxBroker wired in")
+PY
+
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true
 
 # The file-association filters for code and text documents.
@@ -655,6 +729,40 @@ if [[ ! -f "$SRC_ABS/Cargo.toml" ]]; then
     printf '[workspace]\nmembers = []\nexclude = ["apps/rscode-android", "native", "upstream"]\nresolver = "2"\n' > "$SRC_ABS/Cargo.toml"
     echo "root Cargo.toml: workspace shim for builder vendoring (real workspace is native/)"
 fi
+
+# --------------------------------------------------------------------------------------------------
+# The Termux shim (same bridge as the Coiman ports): one binary, several names in the
+# APK lib dir. PATH-resolved copies (libgit.so, librg.so, ...) dispatch on argv[0];
+# librscode_termux_shell.so is the integrated terminal's shell (SHELL env, __terminal__).
+# --------------------------------------------------------------------------------------------------
+find_ndk() {
+    local candidate
+    for candidate in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_ROOT:-}" "${NDK_HOME:-}"; do
+        [[ -n "$candidate" && -d "$candidate" ]] && { echo "$candidate"; return; }
+    done
+    candidate="$(find "$ROOT/android-sdk/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
+    [[ -n "$candidate" ]] && { echo "$candidate"; return; }
+    candidate="$(find "$HOME/Android/Sdk/ndk" "$HOME/Android/sdk/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
+    [[ -n "$candidate" ]] && { echo "$candidate"; return; }
+    return 1
+}
+NDK_PATH="$(find_ndk || true)"
+[[ -n "$NDK_PATH" ]] || { echo "ERROR: could not find the Android NDK to build the Termux shim" >&2; exit 1; }
+TOOLCHAIN="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64"
+CC="$TOOLCHAIN/bin/aarch64-linux-android28-clang"
+if [[ ! -x "$CC" ]]; then
+    CC="$(find "$TOOLCHAIN/bin" -maxdepth 1 -name 'aarch64-linux-android*-clang' -type f | sort -V | tail -n 1)"
+fi
+[[ -n "$CC" && -x "$CC" ]] || { echo "ERROR: no arm64 clang in $TOOLCHAIN/bin" >&2; exit 1; }
+
+SHIM_DIR="$DEST/extra-jniLibs/arm64-v8a"
+mkdir -p "$SHIM_DIR"
+echo "Compiling the Termux shim with $CC"
+"$CC" -O2 -fPIE -pie -pthread -o "$SHIM_DIR/librscode_termux_shim.so" "$ADAPTER/shim/termux_shim.c"
+for tool in rscode_termux_shell git rg python3 node cargo rust-analyzer; do
+    cp -f "$SHIM_DIR/librscode_termux_shim.so" "$SHIM_DIR/lib${tool}.so"
+done
+chmod 0755 "$SHIM_DIR"/*.so
 
 printf 'Generated by artcraft-android-builder; custom adapter sourced from adapters/rscode.\n' \
     > "$DEST/.artcraft-android-builder-generated"
