@@ -541,8 +541,9 @@ patch(sys.argv[2], [(
 )])
 p = Path(sys.argv[3])
 t = p.read_text()
-n = t.count('#[cfg(any(target_os = "linux", test)))]')
-assert n == 2, n
+n_old = t.count('#[cfg(any(target_os = "linux", test)))]')
+n_new = t.count('#[cfg(any(target_os = "linux", target_os = "android", test)))]')
+assert (n_old == 2 and n_new == 0) or (n_old == 0 and n_new == 2), (n_old, n_new)
 t = t.replace('#[cfg(any(target_os = "linux", test)))]',
               '#[cfg(any(target_os = "linux", target_os = "android", test)))]')
 p.write_text(t)
