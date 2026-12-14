@@ -619,6 +619,50 @@ elif t.count(new) != 1:
     raise SystemExit("main.rs argv[1..] anchor gone")
 PY
 
+# Stage checkpoints inside the desktop main (Android stderr is swallowed, so the
+# shim appends to a file on shared storage instead; harmless in production).
+python3 - "$SRC_ABS/native/crates/app/src/main.rs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+if "fn stage_log" not in t:
+    pairs = [
+        ("fn main() -> anyhow::Result<()> {",
+         "#[cfg(target_os = \"android\")]\n"
+         "fn stage_log(msg: &str) {\n"
+         "    use std::io::Write;\n"
+         "    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(\"/sdcard/rscode-stage.log\") {\n"
+         "        let _ = writeln!(f, \"{msg}\");\n"
+         "    }\n"
+         "}\n\n"
+         "fn main() -> anyhow::Result<()> {\n"
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(\"enter\");"),
+        ("    std::fs::create_dir_all(&user_data).with_context(|| format!(\"creating {}\", user_data.display()))?;",
+         "    std::fs::create_dir_all(&user_data).with_context(|| format!(\"creating {}\", user_data.display()))?;\n"
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(&format!(\"user_data ok: {}\", user_data.display()));"),
+        ("    product::load(&app_root, product::is_bundled(&app_root));",
+         "    product::load(&app_root, product::is_bundled(&app_root));\n"
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(&format!(\"product ok, app_root={}\", app_root.display()));"),
+        ("    let positional = &parsed.positional;",
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(\"argv ok\");\n"
+         "    let positional = &parsed.positional;"),
+        ("    let application = application();",
+         "    #[cfg(target_os = \"android\")]\n"
+         "    stage_log(\"before application run\");\n"
+         "    let application = application();"),
+    ]
+    for old, new in pairs:
+        assert t.count(old) == 1, old[:60]
+        t = t.replace(old, new, 1)
+    p.write_text(t)
+    print("main.rs: stage checkpoints added")
+PY
+
 # --------------------------------------------------------------------------------------------------
 # The app crate as a library: same main.rs, entry renamed, plus a [lib] target so the
 # Android shell crate can depend on it.
@@ -682,6 +726,9 @@ fn termux_env(app: &android_activity::AndroidApp) {
         }
         std::env::set_var("RSCODE_TERMUX_PUBLIC", "/sdcard/Documents/RSCodeTermux");
         std::env::set_var("SHELL", &shell);
+        if let Some(dir) = app.internal_data_path() {
+            std::env::set_var("VSCODE_SRC", std::path::PathBuf::from(dir).join("app"));
+        }
         let old_path = std::env::var("PATH").unwrap_or_default();
         std::env::set_var("PATH", format!("{libdir}:/system/bin:/system/xbin:{old_path}"));
     }
@@ -917,6 +964,71 @@ print("RSCodeActivity.java: TermuxBroker wired in")
 PY
 
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true
+
+# Minimal VS Code app root inside the APK (extracted to filesDir/app on first launch
+# by RSCodeActivity.extractAppRoot, then VSCODE_SRC points there from the shim):
+# product.json/package.json from the VS Code tree plus an empty extensions dir.
+# The full VS Code tree (hundreds of MB of built-in extension JS) is desktop-only;
+# the workbench core runs without built-in extensions.
+mkdir -p "$DEST/assets/app/extensions"
+cp -f "$SRC_ABS/upstream/product.json" "$DEST/assets/app/product.json"
+cp -f "$SRC_ABS/upstream/package.json" "$DEST/assets/app/package.json"
+touch "$DEST/assets/app/extensions/.keep"
+
+# Extract the app root on first launch + start the Termux broker (same super.onCreate
+# anchor the broker injection used above).
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+anchor = "        super.onCreate(savedInstanceState);\n"
+assert anchor in t, "RSCodeActivity super.onCreate anchor gone"
+if "extractAppRoot()" not in t:
+    method = '''
+    private void extractAppRoot() {
+        java.io.File root = new java.io.File(getFilesDir(), "app");
+        if (new java.io.File(root, "product.json").isFile()) {
+            return;
+        }
+        try {
+            extractAssets("app", root);
+        } catch (java.io.IOException ignored) {
+        }
+    }
+
+    private void extractAssets(String assetPath, java.io.File outDir) throws java.io.IOException {
+        String[] entries = getAssets().list(assetPath);
+        if (entries == null) {
+            return;
+        }
+        outDir.mkdirs();
+        for (String entry : entries) {
+            String child = assetPath + "/" + entry;
+            java.io.File out = new java.io.File(outDir, entry);
+            String[] sub = getAssets().list(child);
+            if (sub != null && sub.length > 0) {
+                extractAssets(child, out);
+            } else {
+                try (java.io.InputStream in = getAssets().open(child);
+                     java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        fos.write(buf, 0, n);
+                    }
+                }
+            }
+        }
+    }
+
+'''
+    t = t.replace("    @Override\n    protected void onCreate(Bundle savedInstanceState) {",
+                  method + "    @Override\n    protected void onCreate(Bundle savedInstanceState) {", 1)
+    t = t.replace(anchor, anchor + "        extractAppRoot();\n", 1)
+    p.write_text(t)
+    print("RSCodeActivity.java: extractAppRoot added")
+PY
 
 # The file-association filters for code and text documents.
 python3 - "$DEST/Cargo.toml" "$ROOT" "$APP" <<'PY'
