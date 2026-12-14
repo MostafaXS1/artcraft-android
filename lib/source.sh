@@ -83,6 +83,7 @@ checkout_app_source() {
         if [[ "$UPDATE_SOURCE" == "true" ]]; then
             echo "Checking for upstream source updates for $TITLE ($REPO)..."
             local latest_ref=""
+            local target_branch=""
             if [[ "$BUILD_SOURCE" == "stable" ]]; then
                 local latest_tag
                 latest_tag="$(resolve_latest_stable_tag "$APP_ORIGIN" "$REPO")"
