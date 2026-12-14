@@ -170,8 +170,11 @@ p = Path(sys.argv[4])
 t = p.read_text()
 for fn in ("resolve_proxy_with", "lookup_kerberos_authorization"):
     old = f'#[cfg(target_os = "linux")]\npub(super) fn {fn}'
-    assert t.count(old) == 1, fn
-    t = t.replace(old, f'#[cfg(any(target_os = "linux", target_os = "android"))]\npub(super) fn {fn}', 1)
+    new = f'#[cfg(any(target_os = "linux", target_os = "android"))]\npub(super) fn {fn}'
+    if t.count(old) == 1:
+        t = t.replace(old, new, 1)
+    elif t.count(new) != 1:
+        raise SystemExit(f"request/linux.rs anchor gone for {fn}")
 p.write_text(t)
 print("request/linux.rs: Android fallbacks added")
 PY
@@ -194,9 +197,12 @@ def patch(rel, pairs):
     p = src / rel
     t = p.read_text()
     for old, new in pairs:
-        n = t.count(old)
-        assert n == 1, (rel, old[:60], n)
-        t = t.replace(old, new, 1)
+        if t.count(old) == 1:
+            t = t.replace(old, new, 1)
+        elif t.count(new) == 1:
+            print(f"{rel}: already patched, skipping")
+        else:
+            raise SystemExit(f"anchor gone in {rel}: {old[:60]!r} (count={t.count(old)})")
     p.write_text(t)
     print(f"{rel}: Android fallbacks added")
 
@@ -361,11 +367,17 @@ patch('workbench/accessibility.rs', [
 p = src / 'diagnostics.rs'
 t = p.read_text()
 old = '#[cfg(target_os = "linux")]\npub fn machine() -> Machine {'
-assert t.count(old) == 1
-t = t.replace(old, '#[cfg(any(target_os = "linux", target_os = "android"))]\npub fn machine() -> Machine {', 1)
+new = '#[cfg(any(target_os = "linux", target_os = "android"))]\npub fn machine() -> Machine {'
+if t.count(old) == 1:
+    t = t.replace(old, new, 1)
+elif t.count(new) != 1:
+    raise SystemExit(f"diagnostics.rs machine() anchor gone (count={t.count(old)})")
 old = '#[cfg(unix)]\nfn load_average() -> [f64; 3] {'
-assert t.count(old) == 1
-t = t.replace(old, '#[cfg(all(unix, not(target_os = "android")))]\nfn load_average() -> [f64; 3] {', 1)
+new = '#[cfg(all(unix, not(target_os = "android")))]\nfn load_average() -> [f64; 3] {'
+if t.count(old) == 1:
+    t = t.replace(old, new, 1)
+elif t.count(new) != 1:
+    raise SystemExit(f"diagnostics.rs load_average anchor gone (count={t.count(old)})")
 anchor = '#[cfg(all(unix, not(target_os = "android")))]'
 add = ('#[cfg(target_os = "android")]\n'
        'fn load_average() -> [f64; 3] {\n'
@@ -377,7 +389,8 @@ add = ('#[cfg(target_os = "android")]\n'
        '        values\n'
        '    })\n'
        '}\n\n')
-t = t.replace(anchor, add + anchor, 1)
+if '#[cfg(target_os = "android")]\nfn load_average()' not in t:
+    t = t.replace(anchor, add + anchor, 1)
 p.write_text(t)
 print("diagnostics.rs: Android fallbacks added")
 
@@ -450,10 +463,14 @@ patch('main.rs', [(
 # app icon: Linux/Windows arms (no-op image/logo/set) cover Android
 p = src / 'app_icon.rs'
 t = p.read_text()
-assert t.count('#[cfg(any(target_os = "linux", target_os = "windows"))]') == 2
+n_old = t.count('#[cfg(any(target_os = "linux", target_os = "windows"))]')
+n_new = t.count('#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]')
+assert n_old in (0, 2) and n_new == 2 - n_old, (n_old, n_new)
 t = t.replace('#[cfg(any(target_os = "linux", target_os = "windows"))]',
               '#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]')
-assert t.count('#[cfg(any(test, target_os = "linux", target_os = "windows"))]') == 1
+n_old = t.count('#[cfg(any(test, target_os = "linux", target_os = "windows"))]')
+n_new = t.count('#[cfg(any(test, target_os = "linux", target_os = "windows", target_os = "android"))]')
+assert n_old in (0, 1) and n_new == 1 - n_old, (n_old, n_new)
 t = t.replace('#[cfg(any(test, target_os = "linux", target_os = "windows"))]',
               '#[cfg(any(test, target_os = "linux", target_os = "windows", target_os = "android"))]')
 p.write_text(t)
