@@ -115,6 +115,19 @@ elif mod_new not in t:
     print("gpui.rs: queue module already ungated (newer gpui-fast); skipping")
 if changed:
     p.write_text(t)
+# The Platform trait's clipboard_format defaults are cfg'd the same way; without
+# them the App methods above have nothing to call on Android.
+pp = p.parent / "platform.rs"
+pt = pp.read_text()
+for fn_name in ("write_clipboard_format", "read_clipboard_format"):
+    old_c = f'    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]\n    fn {fn_name}('
+    new_c = f'    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows", target_os = "android"))]\n    fn {fn_name}('
+    if pt.count(old_c) == 1:
+        pt = pt.replace(old_c, new_c, 1)
+        print(f"platform.rs: {fn_name} enabled for Android")
+    elif pt.count(new_c) != 1:
+        raise SystemExit(f"platform.rs {fn_name} cfg anchor gone")
+pp.write_text(pt)
 PY
 
 # --------------------------------------------------------------------------------------------------
