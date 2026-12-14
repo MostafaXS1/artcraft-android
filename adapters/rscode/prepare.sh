@@ -118,6 +118,49 @@ if changed:
 PY
 
 # --------------------------------------------------------------------------------------------------
+# exthost Android fallbacks: the extension-host crate gates its platform items to
+# macos/linux/windows. Android reuses the Linux ones (target platform name, curl-based
+# request service - curl is absent on Android, so requests fail gracefully at runtime;
+# secrets fall back to the in-memory store via the io::Error alias like Windows).
+# --------------------------------------------------------------------------------------------------
+python3 - "$SRC_ABS/native/crates/exthost/src/stores/mod.rs" "$SRC_ABS/native/crates/exthost/src/main_thread_secret_state.rs" "$SRC_ABS/native/crates/exthost/src/request.rs" "$SRC_ABS/native/crates/exthost/src/request/linux.rs" <<'PY'
+from pathlib import Path
+import sys
+
+def patch(path, pairs):
+    p = Path(path)
+    t = p.read_text()
+    for old, new in pairs:
+        assert t.count(old) == 1, (path, old[:60], t.count(old))
+        t = t.replace(old, new, 1)
+    p.write_text(t)
+    print(f"{p.name}: Android fallbacks added")
+
+patch(sys.argv[1], [(
+    '#[cfg(target_os = "windows")]\npub const CURRENT_TARGET_PLATFORM: &str = if cfg!(target_arch = "aarch64") { "win32-arm64" } else { "win32-x64" };',
+    '#[cfg(target_os = "windows")]\npub const CURRENT_TARGET_PLATFORM: &str = if cfg!(target_arch = "aarch64") { "win32-arm64" } else { "win32-x64" };\n#[cfg(target_os = "android")]\npub const CURRENT_TARGET_PLATFORM: &str = if cfg!(target_arch = "aarch64") { "linux-arm64" } else { "linux-x64" };',
+)])
+patch(sys.argv[2], [(
+    '#[cfg(target_os = "windows")]\nuse std::io::Error as KeychainError;',
+    '#[cfg(target_os = "windows")]\nuse std::io::Error as KeychainError;\n#[cfg(target_os = "android")]\nuse std::io::Error as KeychainError;',
+)])
+patch(sys.argv[3], [
+    ('#[cfg(any(target_os = "linux", target_os = "windows"))]\nmod linux;',
+     '#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]\nmod linux;'),
+    ('#[cfg(target_os = "linux")]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};',
+     '#[cfg(any(target_os = "linux", target_os = "android"))]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};'),
+])
+p = Path(sys.argv[4])
+t = p.read_text()
+for fn in ("resolve_proxy_with", "lookup_kerberos_authorization"):
+    old = f'#[cfg(target_os = "linux")]\npub(super) fn {fn}'
+    assert t.count(old) == 1, fn
+    t = t.replace(old, f'#[cfg(any(target_os = "linux", target_os = "android"))]\npub(super) fn {fn}', 1)
+p.write_text(t)
+print("request/linux.rs: Android fallbacks added")
+PY
+
+# --------------------------------------------------------------------------------------------------
 # The app crate as a library: same main.rs, entry renamed, plus a [lib] target so the
 # Android shell crate can depend on it.
 # --------------------------------------------------------------------------------------------------
