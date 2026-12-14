@@ -584,6 +584,23 @@ patch(sys.argv[6], [(
 )])
 PY
 
+# storage's rusqlite: the bundled amalgamation builds only on Windows upstream; Android
+# has no system libsqlite3 to link, so enable bundled there too.
+python3 - "$SRC_ABS/native/crates/storage/Cargo.toml" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+old = "[target.'cfg(target_os = \"windows\")'.dependencies]\nrusqlite = { version = \"0.44\", features = [\"bundled\"] }"
+new = "[target.'cfg(any(target_os = \"windows\", target_os = \"android\"))'.dependencies]\nrusqlite = { version = \"0.44\", features = [\"bundled\"] }"
+if t.count(old) == 1:
+    t = t.replace(old, new, 1)
+elif t.count(new) != 1:
+    raise SystemExit("storage Cargo.toml bundled-rusqlite anchor gone")
+p.write_text(t)
+print("storage Cargo.toml: bundled rusqlite on Android")
+PY
+
 # --------------------------------------------------------------------------------------------------
 # The app crate as a library: same main.rs, entry renamed, plus a [lib] target so the
 # Android shell crate can depend on it.
