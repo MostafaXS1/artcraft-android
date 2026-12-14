@@ -254,3 +254,24 @@ When developing new features, modifying build scripts, or updating adapters:
    ```
 5. **Idempotency Requirement:**
    Any new patch added to `lib/upstream_patches.py` or an adapter's `prepare.sh` must be idempotent: executing the script twice on the same codebase must produce the exact same outcome without throwing errors or generating duplicate blocks.
+
+---
+
+## 8. Manual Tester Checklists (separate repo)
+
+Everything above is automated testing that runs on a host or in CI. The **manual**,
+on-device testing performed by human testers against CI builds before a release
+lives in its own repo, so its sample files don't bloat this one:
+[**artcraft-android-testing**](https://github.com/Afnankabiro/artcraft-android-testing).
+
+It contains a tester handbook (downloading CI builds from GitHub Actions
+artifacts, ticking checklists in a Markdown editor, submitting results by zip),
+one checklist per app (WordCraft, PhotoCraft, FilmCraft, VectorCraft, GridCraft,
+EffectCraft, and the ArtCraft Launcher — each with a Quick/Full/Extra structure and
+a “Things that have broken before” regression list), and per-app sample files
+distributed as zips from its samples-v1 release. Start from the index in
+[`docs/testing.md`](testing.md).
+
+When a bug is found through manual testing and fixed, add one plain-language line
+describing the symptom to that app's “Things that have broken before” list in its
+checklist in the testing repo, so the check is re-run on every future release.
