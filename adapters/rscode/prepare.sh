@@ -840,6 +840,19 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
         }
     }
     walk(&app.asset_manager(), "app", &root);
+    // Asset listings omit directory entries, so the known subtrees are walked
+    // explicitly (their files then show up in each dir's listing).
+    for sub in [
+        "extensions",
+        "extensions/theme-defaults",
+        "extensions/theme-defaults/themes",
+        "extensions/theme-defaults/fileicons",
+        "extensions/theme-seti",
+        "extensions/theme-seti/icons",
+    ] {
+        walk(&app.asset_manager(), &format!("app/{sub}"), &root.join(sub));
+    }
+    let _ = std::fs::create_dir_all(root.join("extensions"));
     log::info!("stage: app root extracted to {}", root.display());
     log::info!("stage: extracted product={} extensions_dir={}", root.join("product.json").is_file(), root.join("extensions").is_dir());
 }
