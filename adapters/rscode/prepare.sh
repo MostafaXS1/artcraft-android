@@ -131,8 +131,12 @@ def patch(path, pairs):
     p = Path(path)
     t = p.read_text()
     for old, new in pairs:
-        assert t.count(old) == 1, (path, old[:60], t.count(old))
-        t = t.replace(old, new, 1)
+        if t.count(old) == 1:
+            t = t.replace(old, new, 1)
+        elif t.count(new) == 1:
+            print(f"{p.name}: already patched, skipping")
+        else:
+            raise SystemExit(f"anchor gone in {path}: {old[:60]!r} (count={t.count(old)})")
     p.write_text(t)
     print(f"{p.name}: Android fallbacks added")
 
@@ -503,8 +507,10 @@ cargo.write_text(t)
 main = Path(sys.argv[2])
 m = main.read_text()
 old = "fn main() -> anyhow::Result<()> {"
-assert m.count(old) == 1, "app main() anchor"
-m = m.replace(old, "pub fn rscode_main() -> anyhow::Result<()> {", 1)
+if m.count(old) == 1:
+    m = m.replace(old, "pub fn rscode_main() -> anyhow::Result<()> {", 1)
+elif "pub fn rscode_main() -> anyhow::Result<()> {" not in m:
+    raise SystemExit("app main() anchor gone")
 main.write_text(m)
 print("app crate: library target + rscode_main entry")
 PY
