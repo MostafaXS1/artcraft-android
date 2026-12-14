@@ -795,6 +795,40 @@ fn native_library_dir(app: &android_activity::AndroidApp) -> Option<String> {
     result.ok()
 }
 
+/// Extract the bundled VS Code app root (assets/app) into files/resources/app on
+/// first launch, before rscode_main reads product.json from it. The Java side used
+/// to do this, but the native thread races it - extraction must finish here first.
+#[cfg(target_os = "android")]
+fn extract_app_root(app: &android_activity::AndroidApp) {
+    let Some(base) = app.internal_data_path() else { return };
+    let root = std::path::PathBuf::from(base).join("resources/app");
+    if root.join("product.json").is_file() {
+        return;
+    }
+    fn walk(assets: &android_activity::ndk::asset::AssetManager, rel: &str, out: &std::path::Path) {
+        let Ok(rel_c) = std::ffi::CString::new(rel) else { return };
+        let Some(mut dir) = assets.open_dir(&rel_c) else { return };
+        let _ = std::fs::create_dir_all(out);
+        while let Some(name) = dir.next() {
+            let name = name.to_string_lossy().into_owned();
+            let child_rel = format!("{rel}/{name}");
+            let child_out = out.join(&name);
+            let Ok(child_c) = std::ffi::CString::new(child_rel.as_str()) else { continue };
+            if assets.open_dir(&child_c).is_some() {
+                walk(assets, &child_rel, &child_out);
+            } else if let Some(mut asset) = assets.open(&child_c) {
+                use std::io::Read;
+                let mut data = Vec::new();
+                if asset.read_to_end(&mut data).is_ok() {
+                    let _ = std::fs::write(&child_out, data);
+                }
+            }
+        }
+    }
+    walk(&app.asset_manager(), "app", &root);
+    log::info!("stage: app root extracted to {}", root.display());
+}
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
@@ -804,6 +838,7 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
             .with_tag("rscode-shim"),
     );
     log::info!("stage: android_main enter");
+    extract_app_root(&app);
     termux_env(&app);
     log::info!("stage: termux_env done");
     if let Some(dir) = app.internal_data_path() {
@@ -1006,7 +1041,7 @@ PY
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true
 
 # Minimal VS Code app root inside the APK (extracted to filesDir/app on first launch
-# by RSCodeActivity.extractAppRoot, then VSCODE_SRC points there from the shim):
+# by the Rust shim (extract_app_root), then VSCODE_SRC points there):
 # product.json/package.json from the VS Code tree plus an empty extensions dir.
 # The full VS Code tree (hundreds of MB of built-in extension JS) is desktop-only;
 # the workbench core runs without built-in extensions.
@@ -1027,60 +1062,6 @@ touch "$DEST/assets/app/extensions/placeholder.txt"
 cp -a "$SRC_ABS/upstream/extensions/theme-defaults" "$DEST/assets/app/extensions/theme-defaults"
 cp -a "$SRC_ABS/upstream/extensions/theme-seti" "$DEST/assets/app/extensions/theme-seti"
 
-# Extract the app root on first launch + start the Termux broker (same super.onCreate
-# anchor the broker injection used above).
-python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1])
-t = p.read_text()
-anchor = "        super.onCreate(savedInstanceState);\n"
-assert anchor in t, "RSCodeActivity super.onCreate anchor gone"
-if "extractAppRoot()" not in t:
-    method = '''
-    private void extractAppRoot() {
-        java.io.File root = new java.io.File(getFilesDir(), "resources/app");
-        if (new java.io.File(root, "product.json").isFile()) {
-            return;
-        }
-        try {
-            extractAssets("app", root);
-        } catch (java.io.IOException ignored) {
-        }
-    }
-
-    private void extractAssets(String assetPath, java.io.File outDir) throws java.io.IOException {
-        String[] entries = getAssets().list(assetPath);
-        if (entries == null) {
-            return;
-        }
-        outDir.mkdirs();
-        for (String entry : entries) {
-            String child = assetPath + "/" + entry;
-            java.io.File out = new java.io.File(outDir, entry);
-            String[] sub = getAssets().list(child);
-            if (sub != null && sub.length > 0) {
-                extractAssets(child, out);
-            } else {
-                try (java.io.InputStream in = getAssets().open(child);
-                     java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) != -1) {
-                        fos.write(buf, 0, n);
-                    }
-                }
-            }
-        }
-    }
-
-'''
-    t = t.replace("    @Override\n    protected void onCreate(Bundle savedInstanceState) {",
-                  method + "    @Override\n    protected void onCreate(Bundle savedInstanceState) {", 1)
-    t = t.replace(anchor, anchor + "        extractAppRoot();\n", 1)
-    p.write_text(t)
-    print("RSCodeActivity.java: extractAppRoot added")
-PY
 
 # The file-association filters for code and text documents.
 python3 - "$DEST/Cargo.toml" "$ROOT" "$APP" <<'PY'
