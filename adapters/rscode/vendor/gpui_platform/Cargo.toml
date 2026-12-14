@@ -13,7 +13,7 @@ path = "src/gpui_platform.rs"
 doctest = false
 
 [features]
-default = ["multithreaded"]
+default = []
 multithreaded = ["gpui_web/multithreaded"]
 bench-support = ["gpui/bench-support", "gpui_macos/bench-support", "gpui_wgpu/bench-support"]
 font-kit = ["gpui_macos/font-kit"]
@@ -47,6 +47,3 @@ gpui_wgpu = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619d
 [target.'cfg(target_os = "android")'.dependencies]
 gpui_android = { path = "../gpui_android" }
 
-[target.'cfg(target_family = "wasm")'.dependencies]
-gpui_web = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e" }
-console_error_panic_hook = "0.1.7"
