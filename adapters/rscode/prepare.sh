@@ -423,8 +423,8 @@ patch('workbench.rs', [
         '                    .w(px(cc_w + 24.))',
     ),
     (
-        '            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left(auxiliary, foreground, window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))',
-        '            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left_with_width(auxiliary, foreground, max_menubar_width, window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))',
+        '            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left(auxiliary, foreground, global_context.as_ref(), window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))',
+        '            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left_with_width(auxiliary, foreground, global_context.as_ref(), max_menubar_width, window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))',
     ),
 ])
 patch('workbench/editor_view.rs', [
@@ -471,7 +471,7 @@ patch('workbench/editor_view.rs', [
         '                window.focus(&workbench.editor_focus, cx);',
     ),
     (
-        '    pub(super) fn editor_laid_out(&mut self, viewport: Viewport, minimap: Option<(MinimapLayoutInfo, f64)>, cx: &mut Context<Self>) {\n'
+        '    pub(super) fn editor_laid_out(&mut self, viewport: Viewport, minimap: Option<(MinimapLayoutInfo, f64)>) -> bool {\n'
         '        let resized = self.editors.viewport != viewport;\n'
         '        let font_changed = (self.editors.viewport.char_width, self.editors.viewport.line_height) != (viewport.char_width, viewport.line_height);\n'
         '        let minimap_changed = self.minimap.info != minimap;\n'
@@ -484,7 +484,7 @@ patch('workbench/editor_view.rs', [
         '        if let Some(line) = reveal {\n'
         '            editor.reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
         '        }',
-        '    pub(super) fn editor_laid_out(&mut self, viewport: Viewport, minimap: Option<(MinimapLayoutInfo, f64)>, cx: &mut Context<Self>) {\n'
+        '    pub(super) fn editor_laid_out(&mut self, viewport: Viewport, minimap: Option<(MinimapLayoutInfo, f64)>) -> bool {\n'
         '        let prev_height = self.editors.viewport.height;\n'
         '        let resized = self.editors.viewport != viewport;\n'
         '        let font_changed = (self.editors.viewport.char_width, self.editors.viewport.line_height) != (viewport.char_width, viewport.line_height);\n'
@@ -574,33 +574,41 @@ patch('workbench/menubar/focus.rs', [
 ])
 patch('workbench/menubar.rs', [
     (
-        '    pub(super) fn title_bar_left(&self, auxiliary: bool, foreground: Rgba, window: &Window, cx: &mut Context<Self>) -> Div {\n'
+        '    pub(super) fn title_bar_left(&self, auxiliary: bool, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> Div {\n'
         '        let close_on_double_click = self.setting("window.doubleClickIconToClose") == true;',
-        '    pub(super) fn title_bar_left(&self, auxiliary: bool, foreground: Rgba, window: &Window, cx: &mut Context<Self>) -> Div {\n'
-        '        self.title_bar_left_with_width(auxiliary, foreground, f32::INFINITY, window, cx)\n'
+        '    pub(super) fn title_bar_left(&self, auxiliary: bool, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> Div {\n'
+        '        self.title_bar_left_with_width(auxiliary, foreground, context, f32::INFINITY, window, cx)\n'
         '    }\n\n'
-        '    pub(super) fn title_bar_left_with_width(&self, auxiliary: bool, foreground: Rgba, max_menubar_width: f32, window: &Window, cx: &mut Context<Self>) -> Div {\n'
+        '    pub(super) fn title_bar_left_with_width(&self, auxiliary: bool, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, max_menubar_width: f32, window: &Window, cx: &mut Context<Self>) -> Div {\n'
         '        let close_on_double_click = self.setting("window.doubleClickIconToClose") == true;',
     ),
     (
-        '            .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar(foreground, window, cx)).flatten())',
-        '            .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar_with_max_width(foreground, max_menubar_width, window, cx)).flatten())',
+        '            .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar(foreground, context, window, cx)).flatten())',
+        '            .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar_with_max_width(foreground, context, max_menubar_width, window, cx)).flatten())',
     ),
     (
-        '    pub(super) fn custom_menubar(&self, foreground: Rgba, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
+        '    pub(super) fn custom_menubar(&self, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
         '        let setting = self.setting("window.menuBarVisibility");',
-        '    pub(super) fn custom_menubar(&self, foreground: Rgba, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
-        '        self.custom_menubar_with_max_width(foreground, f32::INFINITY, window, cx)\n'
+        '    pub(super) fn custom_menubar(&self, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
+        '        self.custom_menubar_with_max_width(foreground, context, f32::INFINITY, window, cx)\n'
         '    }\n\n'
-        '    pub(super) fn custom_menubar_with_max_width(&self, foreground: Rgba, max_width: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
+        '    pub(super) fn custom_menubar_with_max_width(&self, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, max_width: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
         '        let setting = self.setting("window.menuBarVisibility");',
     ),
     (
         '        let focused_bar = self.menubar_focus.state == MenubarState::Focused;\n'
-        '        let context = self.key_context(window);\n'
+        '        // A separate native menu row has no title bar context to reuse.\n'
+        '        let own_context;\n'
+        '        let context = match context {\n'
+        '            Some(context) => context,\n'
+        '            None => {\n'
+        '                own_context = self.key_context(window);\n'
+        '                &own_context\n'
+        '            }\n'
+        '        };\n'
         '        let mut titles = Vec::new();\n'
         '        let mut index = 0;\n'
-        '        for action in menu_actions(&self.menus, MenuId::MenubarMainMenu, &context) {\n'
+        '        for action in menu_actions(&self.menus, MenuId::MenubarMainMenu, context) {\n'
         '            let MenuAction::Submenu { title, .. } = action else { continue };\n'
         '            let group: SharedString = format!("menubar-{index}").into();\n'
         '            let highlighted = self.menubar_focus.highlighted(index);\n'
@@ -635,8 +643,15 @@ patch('workbench/menubar.rs', [
         '        }\n'
         '        Some(menubar.children(titles).when_some(self.menubar_focus.handle().filter(|_| focused_bar), |menubar, handle| menubar.track_focus(handle)))',
         '        let focused_bar = self.menubar_focus.state == MenubarState::Focused;\n'
-        '        let context = self.key_context(window);\n'
-        '        let submenus: Vec<String> = menu_actions(&self.menus, MenuId::MenubarMainMenu, &context)\n'
+        '        let own_context;\n'
+        '        let context = match context {\n'
+        '            Some(context) => context,\n'
+        '            None => {\n'
+        '                own_context = self.key_context(window);\n'
+        '                &own_context\n'
+        '            }\n'
+        '        };\n'
+        '        let submenus: Vec<String> = menu_actions(&self.menus, MenuId::MenubarMainMenu, context)\n'
         '            .into_iter()\n'
         '            .filter_map(|action| match action {\n'
         '                MenuAction::Submenu { title, .. } => Some(title),\n'
