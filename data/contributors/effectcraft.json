@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "f57b7a20a1de82cc5533a3659912494ef4b96747",
-  "head_date": "2026-12-12T23:55:17Z",
-  "commits": 6521,
+  "head": "2fed98c30dcfdd2f89a0891a60c9f2655403adf9",
+  "head_date": "2026-12-13T17:39:38Z",
+  "commits": 6526,
   "unattributed_commits": 14,
   "contributors": [
     {
@@ -64,7 +64,7 @@
       "people_entry": false,
       "github_name": null,
       "prs": 92,
-      "commits": 460,
+      "commits": 462,
       "lines_added": 71253,
       "lines_deleted": 29655,
       "binary_added": 0,
@@ -1386,6 +1386,19 @@
       "last_commit": "2026-10-20T15:32:28Z"
     },
     {
+      "login": "dodgydave67",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 2,
+      "commits": 2,
+      "lines_added": 56,
+      "lines_deleted": 0,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-12T00:31:47Z",
+      "last_commit": "2026-12-12T01:07:09Z"
+    },
+    {
       "login": "Elvis33LE",
       "people_entry": false,
       "github_name": null,
@@ -1618,6 +1631,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-12T10:40:15Z",
       "last_commit": "2026-10-12T10:40:15Z"
+    },
+    {
+      "login": "nicolafalcier99",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 2,
+      "commits": 2,
+      "lines_added": 2796,
+      "lines_deleted": 209,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-19T00:12:26Z",
+      "last_commit": "2026-12-13T17:39:38Z"
     },
     {
       "login": "rahul05ranjan",
@@ -2073,19 +2099,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-29T08:57:44Z",
       "last_commit": "2026-10-29T08:57:44Z"
-    },
-    {
-      "login": "nicolafalcier99",
-      "people_entry": true,
-      "github_name": null,
-      "prs": 1,
-      "commits": 1,
-      "lines_added": 163,
-      "lines_deleted": 8,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-19T00:12:26Z",
-      "last_commit": "2026-11-19T00:12:26Z"
     },
     {
       "login": "nikolainyegaard",

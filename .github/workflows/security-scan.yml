@@ -101,7 +101,7 @@ jobs:
             --error || true
 
       - name: Upload Semgrep SARIF report to GitHub Security
-        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
         if: always()
         with:
           sarif_file: semgrep.sarif
@@ -133,7 +133,7 @@ jobs:
           args: '. --sarif --output mobsfscan.sarif'
 
       - name: Upload mobsfscan SARIF report to GitHub Security
-        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
         if: always()
         with:
           sarif_file: mobsfscan.sarif
@@ -167,14 +167,14 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended,security-and-quality
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
         with:
           category: "/language:${{ matrix.language }}"
 
@@ -202,7 +202,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Upload Trivy SARIF report to GitHub Security
-        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
         if: always()
         with:
           sarif_file: 'trivy-results.sarif'
@@ -260,7 +260,7 @@ jobs:
           bandit -r lib/ scripts/ -f sarif -o bandit.sarif || true
 
       - name: Upload Bandit SARIF report to GitHub Security
-        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
         if: always()
         with:
           sarif_file: bandit.sarif
@@ -296,7 +296,7 @@ jobs:
             .
 
       - name: Upload OSV-Scanner SARIF report to GitHub Security
-        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
         if: always()
         with:
           sarif_file: osv-results.sarif

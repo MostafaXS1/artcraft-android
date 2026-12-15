@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/cadcraft",
   "branch": "main",
-  "head": "8273ef22d6170d81c2aeec8bcf5d53d9f8c02ff0",
-  "head_date": "2026-12-12T06:38:02Z",
-  "commits": 4001,
+  "head": "5953b111b8663ef1f2290045e7ce32d3920c9ba1",
+  "head_date": "2026-12-13T18:39:02Z",
+  "commits": 4006,
   "unattributed_commits": 22,
   "contributors": [
     {
@@ -38,13 +38,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 21,
-      "commits": 298,
+      "commits": 300,
       "lines_added": 84643,
       "lines_deleted": 11902,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-01T12:11:08Z",
-      "last_commit": "2026-12-12T06:38:02Z"
+      "last_commit": "2026-12-13T18:39:02Z"
     },
     {
       "login": "SBaksa",
@@ -931,6 +931,19 @@
       "last_commit": "2026-11-25T09:02:33Z"
     },
     {
+      "login": "WillPastor",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 5,
+      "commits": 6,
+      "lines_added": 676,
+      "lines_deleted": 57,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-24T05:49:21Z",
+      "last_commit": "2026-12-13T18:39:02Z"
+    },
+    {
       "login": "wovadi",
       "people_entry": false,
       "github_name": null,
@@ -1176,19 +1189,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-02T21:26:53Z",
       "last_commit": "2026-11-03T03:54:03Z"
-    },
-    {
-      "login": "WillPastor",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 3,
-      "commits": 4,
-      "lines_added": 504,
-      "lines_deleted": 28,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-24T05:49:21Z",
-      "last_commit": "2026-11-01T13:14:16Z"
     },
     {
       "login": "aljormon84",
@@ -1917,6 +1917,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-30T01:21:35Z",
       "last_commit": "2026-10-30T01:21:35Z"
+    },
+    {
+      "login": "benandez",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 3,
+      "lines_deleted": 1,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-11T12:33:39Z",
+      "last_commit": "2026-12-11T12:33:39Z"
     },
     {
       "login": "bnjgoe",
@@ -2731,9 +2744,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1224,
-      "lines_added": 346044,
-      "lines_deleted": 27297
+      "commits": 1225,
+      "lines_added": 346047,
+      "lines_deleted": 27298
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
