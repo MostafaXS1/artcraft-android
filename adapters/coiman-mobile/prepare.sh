@@ -1037,6 +1037,64 @@ if [[ -d "$THEMES_DIR" ]] && [[ -n "$(ls -A "$THEMES_DIR" 2>/dev/null)" ]]; then
     cp "$THEMES_DIR"/*.json "$ADAPTER_ASSETS_DIR/coiman-themes/"
     echo "Bundled $(ls -1 "$ADAPTER_ASSETS_DIR/coiman-themes" | wc -l) themes with the app."
 fi
+# Android polish for the mobile UI: keep /sdcard as the default folder name (canonicalize turns it
+# into /storage/emulated/0, whose basename "0" hides the default folder), and retry Git detection
+# while Termux's RUN_COMMAND permission is still being granted after the first frame.
+python3 - "$SRC_ABS/crates/coiman-ide/src/app/mod.rs" "$SRC_ABS/crates/coiman-ide/src/app/project/git_setup.rs" <<'PY'
+from pathlib import Path
+import sys
+mod = Path(sys.argv[1])
+t = mod.read_text()
+old = """        if let Some(path) = start_path {
+            let path = path.canonicalize().map(strip_verbatim).unwrap_or(path);
+            if path.is_dir() {"""
+new = """        if let Some(path) = start_path {
+            // Android: keep the path as given so /sdcard stays /sdcard.
+            #[cfg(target_os = "android")]
+            let path = path;
+            #[cfg(not(target_os = "android"))]
+            let path = path.canonicalize().map(strip_verbatim).unwrap_or(path);
+            if path.is_dir() {"""
+if new in t:
+    print("app/mod.rs: Android start path already uncanonicalized")
+elif t.count(old) == 1:
+    mod.write_text(t.replace(old, new, 1))
+    print("app/mod.rs: Android start path kept as given (/sdcard)")
+else:
+    raise SystemExit(f"app/mod.rs start_path anchor gone (count={t.count(old)})")
+
+setup = Path(sys.argv[2])
+s = setup.read_text()
+old = """    pub(crate) fn pump_git_setup(&mut self, ctx: &egui::Context) {
+        let root = self.git_repo().map(|r| r.root.clone());"""
+new = """    pub(crate) fn pump_git_setup(&mut self, ctx: &egui::Context) {
+        // Android: Termux's RUN_COMMAND permission is granted after the first frame; keep
+        // re-probing every couple of seconds until Git is found.
+        #[cfg(target_os = "android")]
+        if self.git_setup.reading.is_none()
+            && self.git_setup.info.as_ref().is_some_and(|info| info.installed.is_none())
+        {
+            use std::sync::{Mutex, OnceLock};
+            static NEXT_RETRY: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+            let now = std::time::Instant::now();
+            let slot = NEXT_RETRY.get_or_init(|| Mutex::new(None));
+            let mut due = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if due.is_none_or(|at| now >= at) {
+                *due = Some(now + std::time::Duration::from_secs(2));
+                self.git_setup.read_for = None;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        let root = self.git_repo().map(|r| r.root.clone());"""
+if new in s:
+    print("git_setup.rs: Android git retry already present")
+elif s.count(old) == 1:
+    setup.write_text(s.replace(old, new, 1))
+    print("git_setup.rs: Android retries git detection until Termux answers")
+else:
+    raise SystemExit(f"git_setup.rs pump_git_setup anchor gone (count={s.count(old)})")
+PY
+
 # --------------------------------------------------------------------------------------------------
 # The Android shell crate itself: upstream's own coiman-android entry (its lib.rs +
 # outside.rs and Java side), renamed to this app's package, with the builder's Termux
