@@ -1610,6 +1610,115 @@ elif t.count(old) == 1:
 else:
     raise SystemExit(f"exthost bundle platform anchor gone (count={t.count(old)})")
 PY
+# Bun's ESM `vscode` interceptor derives its roots from the extension description's
+# `type` field. The Rust scanner forwards package.json verbatim, but keep a manifest
+# fallback so an ESM extension whose description lost the field still resolves
+# `import 'vscode'` instead of failing with "Cannot find package 'vscode'".
+# Android also resolves `/data/user/0` and `/data/data` as distinct mount points, so
+# register both the URI's fsPath and its real path with Bun's path filter.
+python3 - "$SRC_ABS/out-exthost/bootstrap-exthost.js" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+roots_old = '''function esmRootsOf(extension) {
+  const location = extension.extensionLocation.fsPath;
+  const roots = extension.type === "module" ? [realpathSync.native(location)] : [];
+  for (const name of Object.keys(extension.dependencies ?? {})) {
+    const packageFolder = join4(location, "node_modules", name);
+    try {
+      if (JSON.parse(readFileSync(join4(packageFolder, "package.json"), "utf8")).type === "module") {
+        roots.push(realpathSync.native(packageFolder));
+      }
+    } catch {}
+  }
+  return roots;
+}'''
+roots_new = '''function esmRootsOf(extension) {
+  const where = extension.extensionLocation;
+  const location = typeof where === "string" ? where : where && (where.fsPath || where.path);
+  const id = extension.identifier && extension.identifier.value;
+  if (!location) {
+    console.log(`[esm] extension ${id} has no fsPath`);
+    return [];
+  }
+  let isModule = extension.type === "module";
+  if (!isModule) {
+    try {
+      isModule = JSON.parse(readFileSync(join4(location, "package.json"), "utf8")).type === "module";
+    } catch {
+    }
+  }
+  const roots = [];
+  const add = (folder) => {
+    if (!folder || roots.indexOf(folder) >= 0) return;
+    roots.push(folder);
+    try {
+      const real = realpathSync.native(folder);
+      if (real !== folder && roots.indexOf(real) < 0) roots.push(real);
+    } catch (error) {
+      console.log(`[esm] realpath ${folder} failed: ${error && error.message || error}`);
+    }
+  };
+  if (isModule) add(location);
+  for (const name of Object.keys(extension.dependencies ?? {})) {
+    const packageFolder = join4(location, "node_modules", name);
+    try {
+      if (JSON.parse(readFileSync(join4(packageFolder, "package.json"), "utf8")).type === "module") add(packageFolder);
+    } catch {
+    }
+  }
+  if (isModule) console.log(`[esm] module extension ${id} type=${extension.type} roots=${roots.join(",")}`);
+  return roots;
+}'''
+collect_old = '''    const roots = registry.getAllExtensionDescriptions().flatMap((extension) => esmRootsOf(extension)).filter((root) => !coveredRoots.has(root));
+    roots.forEach((root) => coveredRoots.add(root));
+    return roots.map(escapeRegExpCharacters);'''
+collect_new = '''    const roots = [];
+    for (const extension of registry.getAllExtensionDescriptions()) {
+      try {
+        roots.push(...esmRootsOf(extension));
+      } catch (error) {
+        console.log(`[esm] roots failed for ${extension.identifier && extension.identifier.value}: ${error && error.stack || error}`);
+      }
+    }
+    const added = roots.filter((root) => !coveredRoots.has(root));
+    added.forEach((root) => coveredRoots.add(root));
+    return added.map(escapeRegExpCharacters);'''
+if collect_new in t:
+    print("exthost bundle: ESM root fallback already applied")
+elif t.count(roots_old) == 1 and t.count(collect_old) == 1:
+    t = t.replace(roots_old, roots_new, 1)
+    t = t.replace(collect_old, collect_new, 1)
+    t = t.replace('  const esmRoots = newESMRoots();\n',
+                  '  const esmRoots = newESMRoots();\n  console.log(`[esm] interceptor roots: ${esmRoots.length}`);\n', 1)
+    t = t.replace('const source = readFileSync(path, "utf8");',
+                  'const source = readFileSync(path, "utf8");\n        if (source.includes("vscode")) console.log("[esm] rewrite " + path);', 1)
+    p.write_text(t)
+    print("exthost bundle: ESM root fallback applied")
+else:
+    raise SystemExit(f"exthost bundle ESM roots anchor gone (roots={t.count(roots_old)} collect={t.count(collect_old)})")
+call_old = '''      if (process.versions.bun) {
+        this._store.add(installBunESMInterceptor(this._extensionRegistry.all, resolveImport));
+        return;
+      }'''
+call_new = '''      if (process.versions.bun) {
+        try {
+          this._store.add(installBunESMInterceptor(this._extensionRegistry.all, resolveImport));
+        } catch (error) {
+          console.log(`[esm] interceptor install failed: ${error && error.stack || error}`);
+        }
+        return;
+      }'''
+if call_new in t:
+    print("exthost bundle: ESM interceptor install already guarded")
+elif t.count(call_old) == 1:
+    t = t.replace(call_old, call_new, 1)
+    p.write_text(t)
+    print("exthost bundle: ESM interceptor install guarded")
+else:
+    raise SystemExit(f"exthost bundle ESM install anchor gone (count={t.count(call_old)})")
+PY
 
 RSCode_RELEASE_TAG="v1.150.0.1"
 RSCode_RELEASE_VERSION="${RSCode_RELEASE_TAG#v}"
