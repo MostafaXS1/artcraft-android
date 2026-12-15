@@ -285,7 +285,7 @@ impl AndroidPlatform {
     }
 }
 
-fn query_ime_inset(app: &AndroidApp) -> Option<i32> {
+fn call_activity_int(app: &AndroidApp, method: &str) -> Option<i32> {
     use jni::{
         objects::{JObject, JValueOwned},
         JavaVM,
@@ -298,13 +298,19 @@ fn query_ime_inset(app: &AndroidApp) -> Option<i32> {
     let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
     let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
-    let out = env
-        .call_method(&*activity, "getImeInsetBottom", "()I", &[])
-        .ok()?;
+    let out = env.call_method(&*activity, method, "()I", &[]).ok()?;
     match out {
-        JValueOwned::Int(bottom) => Some(bottom),
+        JValueOwned::Int(val) => Some(val),
         _ => None,
     }
+}
+
+fn query_ime_inset(app: &AndroidApp) -> Option<i32> {
+    call_activity_int(app, "getImeInsetBottom")
+}
+
+pub(crate) fn smallest_screen_width_dp(app: &AndroidApp) -> Option<i32> {
+    call_activity_int(app, "getSmallestScreenWidthDp").filter(|&dp| dp > 0)
 }
 
 fn clipboard_get_text(app: &AndroidApp) -> Option<String> {

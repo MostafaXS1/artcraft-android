@@ -116,7 +116,12 @@ fn surface_config(size: Size<DevicePixels>) -> WgpuSurfaceConfig {
 }
 
 pub(crate) fn scale_factor(app: &AndroidApp) -> f32 {
-    app.config().density().map_or(2.0, |dpi| dpi as f32 / 160.0)
+    let density = app.config().density().map_or(2.0, |dpi| dpi as f32 / 160.0);
+    // Scale phone layouts (< 600dp smallestScreenWidthDp) so the shortest logical side is 600dp.
+    match crate::platform::smallest_screen_width_dp(app) {
+        Some(sw) if sw < 600 => density * (sw as f32 / 600.0),
+        _ => density,
+    }
 }
 
 impl AndroidWindow {

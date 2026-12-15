@@ -360,7 +360,11 @@ patch('workbench/text_input.rs', [
         '            }\n'
         '        }\n'
         '        #[cfg(target_os = "android")]\n'
-        '        return std::mem::take(&mut self.allow_editor_soft_input).then_some(element_bounds);',
+        '        #[allow(unreachable_code)]\n'
+        '        {\n'
+        '            let _ = &range;\n'
+        '            return std::mem::take(&mut self.allow_editor_soft_input).then_some(element_bounds);\n'
+        '        }',
     ),
 ])
 
@@ -498,8 +502,8 @@ patch('workbench/editor_view.rs', [
         '        if let Some(line) = reveal {\n'
         '            editor.reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
         '        } else if cfg!(target_os = "android") && self.editors.drawn.is_none() && prev_height > 0. && viewport.height < prev_height {\n'
-        '            let caret_line = editor.position_view_line(editor.selection().head, false);\n'
-        '            editor.reveal_range(caret_line, caret_line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
+        '            let caret = editor.selection().head;\n'
+        '            editor.reveal_range(caret, caret, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
         '        }',
     ),
 ])
@@ -1999,6 +2003,14 @@ if "getImeInsetBottom" not in t:
         raise SystemExit("RSCodeActivity.java getSafeInsetBottom anchor gone")
     methods = '''    public int getImeInsetBottom() {
         return imeInsetBottom;
+    }
+
+    public int getSmallestScreenWidthDp() {
+        try {
+            return getResources().getConfiguration().smallestScreenWidthDp;
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     public void setPointerIcon(final int type) {
