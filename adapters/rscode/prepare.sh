@@ -195,6 +195,40 @@ p.write_text(t)
 print("request/linux.rs: Android fallbacks added")
 PY
 
+# exthost runtime: the APK bundles Bun's Android arm64 executable in the native
+# library directory (librscode_bun.so); RSCODE_BUN points at it from the shell.
+python3 - "$SRC_ABS/native/crates/exthost/src/lib.rs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+old = '''    pub fn executable(self) -> PathBuf {
+        let name = match self {
+            Runtime::Bun => "bun",
+            Runtime::Node => "node",
+        };'''
+new = '''    pub fn executable(self) -> PathBuf {
+        #[cfg(target_os = "android")]
+        if self == Runtime::Bun {
+            if let Some(bun) = std::env::var_os("RSCODE_BUN") {
+                if !bun.is_empty() {
+                    return PathBuf::from(bun);
+                }
+            }
+        }
+        let name = match self {
+            Runtime::Bun => "bun",
+            Runtime::Node => "node",
+        };'''
+if "RSCODE_BUN" in t:
+    print("exthost lib.rs: Android Bun path already patched")
+elif t.count(old) == 1:
+    p.write_text(t.replace(old, new, 1))
+    print("exthost lib.rs: Android Bun path via RSCODE_BUN")
+else:
+    raise SystemExit(f"exthost lib.rs Runtime::executable anchor gone (count={t.count(old)})")
+PY
+
 # --------------------------------------------------------------------------------------------------
 # App-crate Android fallbacks: the workbench's per-OS modules (webview, power,
 # keyboard layout, clipboard pasteboard, hotkeys, accessibility, diagnostics,
@@ -948,6 +982,7 @@ fn termux_env(app: &android_activity::AndroidApp) {
             std::env::set_var("RSCODE_TERMUX_REQ", req);
         }
         std::env::set_var("RSCODE_TERMUX_PUBLIC", "/sdcard/Documents/RSCodeTermux");
+        std::env::set_var("RSCODE_BUN", format!("{libdir}/librscode_bun.so"));
         std::env::set_var("SHELL", &shell);
         if let Some(dir) = app.internal_data_path() {
             std::env::set_var("VSCODE_SRC", std::path::PathBuf::from(dir).join("resources/app"));
@@ -984,82 +1019,113 @@ fn native_library_dir(app: &android_activity::AndroidApp) -> Option<String> {
     result.ok()
 }
 
+#[cfg(target_os = "android")]
+fn read_asset_text(assets: &android_activity::ndk::asset::AssetManager, path: &str) -> Option<String> {
+    use std::io::Read;
+    let c_path = std::ffi::CString::new(path).ok()?;
+    let mut asset = assets.open(&c_path)?;
+    let mut text = String::new();
+    asset.read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
 /// Extract the bundled VS Code app root (assets/app) into files/resources/app on
-/// first launch, before rscode_main reads product.json from it. The Java side used
-/// to do this, but the native thread races it - extraction must finish here first.
+/// first launch, before rscode_main reads product.json from it. The assets hold
+/// regular files plus manifests (files.txt, symlinks.txt, bundle-id.txt) because
+/// Android assets keep neither symlinks nor directory entries; the extraction is
+/// versioned and redone when the APK's staged bundle changed.
 #[cfg(target_os = "android")]
 fn extract_app_root(app: &android_activity::AndroidApp) {
     let Some(base) = app.internal_data_path() else { return };
     let root = std::path::PathBuf::from(base).join("resources/app");
-    if root.join("product.json").is_file() {
+    let assets = app.asset_manager();
+    let Some(bundle_id) = read_asset_text(&assets, "app/bundle-id.txt").map(|text| text.trim().to_owned()) else {
+        log::error!("stage: assets/app/bundle-id.txt missing");
+        return;
+    };
+    let marker = root.join(".bundle-id");
+    if std::fs::read_to_string(&marker).ok().is_some_and(|current| current.trim() == bundle_id)
+        && root.join("product.json").is_file()
+    {
         return;
     }
-    fn walk(assets: &android_activity::ndk::asset::AssetManager, rel: &str, out: &std::path::Path) {
-        let Ok(rel_c) = std::ffi::CString::new(rel) else { return };
-        let Some(mut dir) = assets.open_dir(&rel_c) else {
-            log::info!("stage: extract open_dir failed for {rel}");
-            return;
+    if root.exists() {
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    if let Err(error) = std::fs::create_dir_all(&root) {
+        log::error!("stage: cannot create app root: {error}");
+        return;
+    }
+    let Some(files) = read_asset_text(&assets, "app/files.txt") else {
+        log::error!("stage: assets/app/files.txt missing");
+        return;
+    };
+    let mut extracted = 0usize;
+    let mut failed = 0usize;
+    for line in files.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let (relative, mode) = match line.split_once('\t') {
+            Some((relative, mode)) => (relative, u32::from_str_radix(mode, 8).unwrap_or(0o644)),
+            None => (line, 0o644),
         };
-        let _ = std::fs::create_dir_all(out);
-        while let Some(name) = dir.next() {
-            let name = name.to_string_lossy().into_owned();
-            log::info!("stage: extract entry {rel}/{name}");
-            let child_rel = format!("{rel}/{name}");
-            let child_out = out.join(&name);
-            let Ok(child_c) = std::ffi::CString::new(child_rel.as_str()) else { continue };
-            // open/open_dir both succeed on Android dirs and files, and dir
-            // listings return files only - so: a readable non-empty asset is a
-            // file; anything else is recursed into as a directory.
-            let mut copied = false;
-            if let Some(mut asset) = assets.open(&child_c) {
-                use std::io::Read;
-                let mut data = Vec::new();
-                if asset.read_to_end(&mut data).is_ok() && !data.is_empty() {
-                    let _ = std::fs::write(&child_out, data);
-                    copied = true;
+        let Ok(asset_path) = std::ffi::CString::new(format!("app/{relative}")) else {
+            failed += 1;
+            continue;
+        };
+        let Some(mut asset) = assets.open(&asset_path) else {
+            log::error!("stage: missing asset app/{relative}");
+            failed += 1;
+            continue;
+        };
+        let target = root.join(relative);
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::File::create(&target) {
+            Ok(mut file) => {
+                if let Err(error) = std::io::copy(&mut asset, &mut file) {
+                    log::error!("stage: write failed for {relative}: {error}");
+                    failed += 1;
+                } else {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode));
+                    }
+                    extracted += 1;
                 }
             }
-            if !copied {
-                walk(assets, &child_rel, &child_out);
-            } else {
-                walk(assets, &child_rel, &child_out);
+            Err(error) => {
+                log::error!("stage: create failed for {relative}: {error}");
+                failed += 1;
             }
         }
     }
-    walk(&app.asset_manager(), "app", &root);
-    // Asset listings omit directory entries, so prepare.sh ships app/dirs.txt listing every
-    // asset directory (not a dotfile: Gradle asset packaging drops those); walk each
-    // explicitly (their files then show up in each dir's listing).
-    let mut subs: Vec<String> = Vec::new();
-    if let Some(mut dirs_asset) = app.asset_manager().open(&std::ffi::CString::new("app/dirs.txt").unwrap()) {
-        use std::io::Read;
-        let mut text = String::new();
-        if dirs_asset.read_to_string(&mut text).is_ok() {
-            subs = text.lines().map(str::to_owned).collect();
+    if let Some(links) = read_asset_text(&assets, "app/symlinks.txt") {
+        for line in links.lines() {
+            let Some((relative, target)) = line.split_once('\t') else { continue };
+            if relative.is_empty() || target.is_empty() {
+                continue;
+            }
+            let link = root.join(relative);
+            if let Some(parent) = link.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::remove_file(&link);
+            if let Err(error) = std::os::unix::fs::symlink(target, &link) {
+                log::error!("stage: symlink failed for {relative} -> {target}: {error}");
+                failed += 1;
+            }
         }
     }
-    if subs.is_empty() {
-        subs = [
-            "extensions",
-            "extensions/theme-defaults",
-            "extensions/theme-defaults/themes",
-            "extensions/theme-defaults/fileicons",
-            "extensions/theme-seti",
-            "extensions/theme-seti/icons",
-            "node_modules/@vscode/codicons/src/icons",
-            "node_modules/@vscode/codicons/src/template",
-            "node_modules/@vscode/tree-sitter-wasm/wasm",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    if failed != 0 {
+        log::error!("stage: app root extraction incomplete ({failed} failures)");
+        return;
     }
-    for sub in &subs {
-        walk(&app.asset_manager(), &format!("app/{sub}"), &root.join(sub));
-    }
-    let _ = std::fs::create_dir_all(root.join("extensions"));
-    log::info!("stage: app root extracted to {}", root.display());
-    log::info!("stage: extracted product={} extensions_dir={}", root.join("product.json").is_file(), root.join("extensions").is_dir());
+    let _ = std::fs::write(&marker, &bundle_id);
+    log::info!("stage: extracted app root to {} ({extracted} files)", root.display());
 }
 
 #[cfg(target_os = "android")]
@@ -1446,13 +1512,129 @@ PY
 
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true
 
-# Minimal VS Code app root inside the APK (extracted to filesDir/app on first launch
-# by the Rust shim (extract_app_root), then VSCODE_SRC points there):
-# product.json/package.json from the VS Code tree plus an empty extensions dir.
-# The full VS Code tree (hundreds of MB of built-in extension JS) is desktop-only;
-# the workbench core runs without built-in extensions.
-mkdir -p "$DEST/assets/app/extensions"
-python3 - "$SRC_ABS/upstream/product.json" "$SRC_ABS/port/product.json" "$DEST/assets/app/product.json" <<'PY'
+# --------------------------------------------------------------------------------------------------
+# Extension host runtime and the full packaged app root.
+#
+# Bun publishes a pinned Android arm64 executable (librscode_bun.so beside the native
+# library); the extension host bundle is rebuilt from this repo's latest main sources via
+# upstream's port/tools/build-exthost. VS Code's compiled built-in extensions and their
+# node_modules are taken from RSCode's release app root for the same pinned VS Code
+# 1.150.0 source tag, overlaid with this checkout's latest port/extensions and product
+# metadata. The app root is staged as regular files + manifests because Android assets
+# keep neither symlinks nor directory entries.
+BUN_VERSION="1.4.5"
+BUN_CACHE="$SRC_ABS/.rscode-bun-${BUN_VERSION}"
+mkdir -p "$BUN_CACHE"
+case "$(uname -m)" in
+    aarch64|arm64) BUN_HOST_ASSET="bun-linux-aarch64" ;;
+    *) BUN_HOST_ASSET="bun-linux-x64" ;;
+esac
+BUN_HOST="$BUN_CACHE/$BUN_HOST_ASSET/bun"
+if [[ ! -x "$BUN_HOST" ]]; then
+    if [[ ! -f "$BUN_CACHE/$BUN_HOST_ASSET.zip" ]]; then
+        echo "Downloading Bun ${BUN_VERSION} for Linux ($BUN_HOST_ASSET)..."
+        curl -fsSL --retry 3 -o "$BUN_CACHE/$BUN_HOST_ASSET.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_HOST_ASSET}.zip" \
+            || { echo "ERROR: could not download Bun ${BUN_VERSION}" >&2; exit 1; }
+    fi
+    unzip -q -o "$BUN_CACHE/$BUN_HOST_ASSET.zip" -d "$BUN_CACHE"
+    chmod +x "$BUN_HOST"
+fi
+BUN_ANDROID="$BUN_CACHE/bun-linux-aarch64-android/bun"
+if [[ ! -f "$BUN_ANDROID" ]]; then
+    if [[ ! -f "$BUN_CACHE/bun-linux-aarch64-android.zip" ]]; then
+        echo "Downloading Bun ${BUN_VERSION} for Android arm64..."
+        curl -fsSL --retry 3 -o "$BUN_CACHE/bun-linux-aarch64-android.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-aarch64-android.zip" \
+            || { echo "ERROR: could not download Bun ${BUN_VERSION} for Android" >&2; exit 1; }
+    fi
+    unzip -q -o "$BUN_CACHE/bun-linux-aarch64-android.zip" -d "$BUN_CACHE"
+fi
+[[ -f "$BUN_ANDROID" ]] || { echo "ERROR: Bun Android executable missing after extraction" >&2; exit 1; }
+
+echo "Building the extension host bundle from latest main sources..."
+( cd "$SRC_ABS" && "$BUN_HOST" port/tools/build-exthost ) || { echo "ERROR: build-exthost failed" >&2; exit 1; }
+python3 - "$SRC_ABS/out-exthost/bootstrap-exthost.js" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+old = '_isLinux = nodeProcess.platform === "linux";'
+new = '_isLinux = nodeProcess.platform === "linux" || nodeProcess.platform === "android";'
+if new in t:
+    print("exthost bundle: Android platform already treated as Linux")
+elif t.count(old) == 1:
+    p.write_text(t.replace(old, new, 1))
+    print("exthost bundle: Android platform treated as Linux")
+else:
+    raise SystemExit(f"exthost bundle platform anchor gone (count={t.count(old)})")
+PY
+
+RSCode_RELEASE_TAG="v1.150.0.1"
+RSCode_RELEASE_VERSION="${RSCode_RELEASE_TAG#v}"
+RELEASE_CACHE="$SRC_ABS/.rscode-release-${RSCode_RELEASE_TAG}"
+RELEASE_TAR="$RELEASE_CACHE/release-linux-x64.tar.gz"
+RELEASE_APP="$RELEASE_CACHE/RSCode-linux-x64/resources/app"
+if [[ ! -d "$RELEASE_APP" ]]; then
+    mkdir -p "$RELEASE_CACHE"
+    if [[ ! -f "$RELEASE_TAR" ]]; then
+        echo "Downloading RSCode ${RSCode_RELEASE_TAG} packaged app root (VS Code built-ins + node_modules)..."
+        curl -fsSL --retry 3 -o "$RELEASE_TAR.tmp" \
+            "https://github.com/rokartur/rscode/releases/download/${RSCode_RELEASE_TAG}/RSCode-${RSCode_RELEASE_VERSION}-linux-x64.tar.gz" \
+            || { echo "ERROR: could not download RSCode release app root" >&2; exit 1; }
+        mv -f "$RELEASE_TAR.tmp" "$RELEASE_TAR"
+    fi
+    tar -xzf "$RELEASE_TAR" -C "$RELEASE_CACHE" "RSCode-linux-x64/resources/app" \
+        || { echo "ERROR: could not extract RSCode release app root" >&2; exit 1; }
+fi
+[[ -d "$RELEASE_APP" ]] || { echo "ERROR: RSCode release app root missing" >&2; exit 1; }
+
+APP_STAGE="$SRC_ABS/.rscode-android-app-stage"
+rm -rf "$APP_STAGE"
+mkdir -p "$APP_STAGE"
+cp -a "$RELEASE_APP/." "$APP_STAGE/"
+cp -f "$SRC_ABS/out-exthost/bootstrap-exthost.js" "$APP_STAGE/out-exthost/bootstrap-exthost.js"
+
+# Latest port extensions (language packs / dotenv / apache) override the release copies.
+for port_ext in "$SRC_ABS"/port/extensions/*; do
+    [[ -d "$port_ext" ]] || continue
+    name="$(basename "$port_ext")"
+    rm -rf "$APP_STAGE/extensions/$name"
+    cp -a "$port_ext" "$APP_STAGE/extensions/$name"
+done
+# Ensure the workbench's runtime media and tree-sitter highlight queries are from this tag.
+for media_rel in \
+    "src/vs/platform/accessibilitySignal/browser/media" \
+    "src/vs/workbench/contrib/terminal/common/scripts" \
+    "src/vs/workbench/contrib/webview/browser/pre" \
+    "src/vs/editor/common/languages/highlights"; do
+    if [[ -d "$SRC_ABS/upstream/$media_rel" ]]; then
+        mkdir -p "$APP_STAGE/$media_rel"
+        cp -a "$SRC_ABS/upstream/$media_rel/." "$APP_STAGE/$media_rel/"
+    fi
+done
+if [[ -f "$SRC_ABS/upstream/src/vs/workbench/browser/media/code-icon.svg" ]]; then
+    mkdir -p "$APP_STAGE/src/vs/workbench/browser/media"
+    cp -f "$SRC_ABS/upstream/src/vs/workbench/browser/media/code-icon.svg" \
+        "$APP_STAGE/src/vs/workbench/browser/media/code-icon.svg"
+fi
+
+# Apply the port's extension patches if the release copy does not already carry them.
+for ext_patch in "$SRC_ABS"/port/patches/extensions-*.patch; do
+    [[ -f "$ext_patch" ]] || continue
+    if patch --dry-run -p1 -N -s -d "$APP_STAGE" -i "$ext_patch" >/dev/null 2>&1; then
+        patch -p1 -N -s -d "$APP_STAGE" -i "$ext_patch" || exit 1
+        echo "Applied $(basename "$ext_patch") to staged extensions"
+    elif patch --dry-run -p1 -R -s -d "$APP_STAGE" -i "$ext_patch" >/dev/null 2>&1; then
+        echo "$(basename "$ext_patch") already applied in packaged extensions"
+    else
+        echo "ERROR: $(basename "$ext_patch") neither applies nor is already applied" >&2
+        exit 1
+    fi
+done
+
+# Latest product/package metadata from this checkout's VS Code tag and port overlay.
+python3 - "$SRC_ABS/upstream/product.json" "$SRC_ABS/port/product.json" "$APP_STAGE/product.json" <<'PY'
 import json, sys
 from pathlib import Path
 upstream = json.loads(Path(sys.argv[1]).read_text())
@@ -1461,65 +1643,52 @@ upstream.update(overlay)
 Path(sys.argv[3]).write_text(json.dumps(upstream, indent=2) + "\n")
 print("assets/app/product.json: upstream merged with RSCode overlay (bundled layout)")
 PY
-cp -f "$SRC_ABS/upstream/package.json" "$DEST/assets/app/package.json"
-touch "$DEST/assets/app/extensions/placeholder.txt"
-# The default color theme (Dark 2026) is contributed by the built-in theme-defaults
-# extension; without it open_window fails theme load and the app exits at startup.
-cp -a "$SRC_ABS/upstream/extensions/theme-defaults" "$DEST/assets/app/extensions/theme-defaults"
-cp -a "$SRC_ABS/upstream/extensions/theme-seti" "$DEST/assets/app/extensions/theme-seti"
-# Codicon SVGs and tree-sitter grammars live in node_modules in a full VS Code tree; the shallow
-# clone has none. Without the codicon SVGs every workbench icon $(...) renders blank, and without
-# the wasm grammars there is no syntax highlighting. Fetch the pinned npm tarballs (versions from
-# upstream package.json) and ship them in the app root.
-CODICONS_PKG="$SRC_ABS/.pkg-codicons"
-if [ ! -d "$CODICONS_PKG/package/src/icons" ]; then
-  rm -rf "$CODICONS_PKG"; mkdir -p "$CODICONS_PKG"
-  CODICONS_TGZ="$SRC_ABS/.codicons-0.0.46-54.tgz"
-  [ -f "$CODICONS_TGZ" ] || curl -fL --retry 3 -o "$CODICONS_TGZ" "https://registry.npmjs.org/@vscode/codicons/-/codicons-0.0.46-54.tgz"
-  tar xzf "$CODICONS_TGZ" -C "$CODICONS_PKG" package/src/icons package/src/template/mapping.json
+cp -f "$SRC_ABS/upstream/package.json" "$APP_STAGE/package.json"
+
+# Replace the Linux x64 spdlog native addon with an inert logger on Android: extension
+# logging still goes through console forwarding and Output channels, and the Native
+# module is built for x64 glibc and cannot load under Bun Android.
+spdlog_link="$APP_STAGE/node_modules/@vscode/spdlog"
+if [[ -L "$spdlog_link" ]]; then
+    spdlog_real="$(readlink -f "$spdlog_link")"
+    rm -rf "$spdlog_real"
+    mkdir -p "$spdlog_real"
+    cat > "$spdlog_real/package.json" <<'JSON'
+{
+  "name": "@vscode/spdlog",
+  "version": "0.15.8-android",
+  "main": "index.js"
+}
+JSON
+    cat > "$spdlog_real/index.js" <<'JS'
+'use strict';
+class AndroidLogger {
+    trace() {}
+    debug() {}
+    info() {}
+    warn() {}
+    error() {}
+    critical() {}
+    setLevel() {}
+    clearFormatters() {}
+    setPattern() {}
+}
+exports.setFlushOn = function () {};
+exports.createAsyncRotatingLogger = async function () { return new AndroidLogger(); };
+JS
 fi
-mkdir -p "$DEST/assets/app/node_modules/@vscode/codicons/src"
-cp -a "$CODICONS_PKG/package/src/icons" "$DEST/assets/app/node_modules/@vscode/codicons/src/icons"
-cp -a "$CODICONS_PKG/package/src/template" "$DEST/assets/app/node_modules/@vscode/codicons/src/template"
+# Drop native Linux x64 binaries shipped for the desktop release; Android uses Termux's
+# rg via the PATH shim and its own native runtime where available.
+find "$APP_STAGE" -type f \
+    \( -name '*.node' \
+       -o -path '*/tombi-toml.tombi/server/tombi' \
+       -o -path '*/@vscode/ripgrep-universal/bin/*' \) \
+    -delete
 
-TSWASM_PKG="$SRC_ABS/.pkg-tree-sitter-wasm"
-if [ ! -d "$TSWASM_PKG/package/wasm" ]; then
-  rm -rf "$TSWASM_PKG"; mkdir -p "$TSWASM_PKG"
-  TSWASM_TGZ="$SRC_ABS/.tree-sitter-wasm-0.3.1.tgz"
-  [ -f "$TSWASM_TGZ" ] || curl -fL --retry 3 -o "$TSWASM_TGZ" "https://registry.npmjs.org/@vscode/tree-sitter-wasm/-/tree-sitter-wasm-0.3.1.tgz"
-  tar xzf "$TSWASM_TGZ" -C "$TSWASM_PKG" package/wasm
-fi
-mkdir -p "$DEST/assets/app/node_modules/@vscode/tree-sitter-wasm"
-cp -a "$TSWASM_PKG/package/wasm" "$DEST/assets/app/node_modules/@vscode/tree-sitter-wasm/wasm"
-
-# Built-in language extensions: the workbench registers languages (file-name guesses, brackets,
-# comments) and TextMate grammars from extensions/*/package.json. Without them every file stays
-# Plain Text. Ship the language-only built-ins whole (a few MB); the feature extensions
-# (git, emmet, *-language-features with JS servers) stay out.
-for ext in bat clojure coffeescript cpp csharp css dart diff docker dotenv fsharp go groovy handlebars hlsl html ini java javascript json julia latex less log lua make markdown-basics objective-c perl php powershell pug python r razor ruby rust scss shaderlab shellscript sql swift typescript-basics vb xml yaml; do
-  cp -a "$SRC_ABS/upstream/extensions/$ext" "$DEST/assets/app/extensions/$ext"
-done
-
-# Tree-sitter highlight queries for the four TREESITTER_ALLOWED_SUPPORT languages, read from
-# app_root/src/vs/editor/common/languages/highlights/<lang>.scm.
-mkdir -p "$DEST/assets/app/src/vs/editor/common/languages/highlights"
-cp -a "$SRC_ABS/upstream/src/vs/editor/common/languages/highlights/." "$DEST/assets/app/src/vs/editor/common/languages/highlights/"
-
-# Directory manifest for the shim extractor (asset dir listings omit directory entries).
-python3 - "$DEST/assets/app" <<'PY'
-import os
-from pathlib import Path
-import sys
-root = Path(sys.argv[1])
-dirs = []
-for dirpath, _dirnames, _filenames in os.walk(root):
-    rel = Path(dirpath).relative_to(root).as_posix()
-    if rel != ".":
-        dirs.append(rel)
-(root / "dirs.txt").write_text("\n".join(sorted(dirs)) + "\n")
-print(f"assets/app/dirs.txt: {len(dirs)} directories")
-PY
-
+rm -rf "$DEST/assets/app"
+mkdir -p "$DEST/assets/app"
+python3 "$ADAPTER/stage_app.py" "$APP_STAGE" "$DEST/assets/app"
+rm -rf "$APP_STAGE"
 
 # The file-association filters for code and text documents.
 python3 - "$DEST/Cargo.toml" "$ROOT" "$APP" <<'PY'
@@ -1573,6 +1742,7 @@ echo "Compiling the Termux shim with $CC"
 for tool in rscode_termux_shell git rg python3 node cargo rust-analyzer; do
     cp -f "$SHIM_DIR/librscode_termux_shim.so" "$SHIM_DIR/lib${tool}.so"
 done
+cp -f "$BUN_ANDROID" "$SHIM_DIR/librscode_bun.so"
 chmod 0755 "$SHIM_DIR"/*.so
 
 printf 'Generated by artcraft-android-builder; custom adapter sourced from adapters/rscode.\n' \

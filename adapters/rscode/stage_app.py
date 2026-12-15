@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Stage RSCode's Android app root inside APK assets.
+
+Android's asset system stores regular files only: it neither preserves symlinks
+(pnpm's node_modules layout is symlink-heavy) nor asset directory entries.  This
+copies the staged app tree as regular files and writes two manifests the Rust
+shim can replay on first launch:
+
+  * files.txt     "<relative path>\\t<octal mode>" for every regular file
+  * symlinks.txt  "<relative path>\\t<symlink target>" for every symlink
+  * bundle-id.txt content hash of everything staged
+
+Usage: stage_app.py <staged-app-dir> <assets/app-dir>
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import sys
+from pathlib import Path
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    src = Path(sys.argv[1])
+    dst = Path(sys.argv[2])
+    if not src.is_dir():
+        print(f"error: staged app root not found: {src}", file=sys.stderr)
+        return 1
+
+    if dst.exists():
+        shutil.rmtree(dst)
+    dst.mkdir(parents=True)
+
+    digest = hashlib.sha256()
+    files: list[tuple[str, int]] = []
+    links: list[tuple[str, str]] = []
+    total_bytes = 0
+
+    for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
+        dirnames.sort()
+        filenames.sort()
+        rel_dir = Path(dirpath).relative_to(src)
+        # Do not descend into symlinked directories; record them as symlinks.
+        real_dirs = []
+        for name in dirnames:
+            full = Path(dirpath) / name
+            rel = (rel_dir / name).as_posix()
+            if full.is_symlink():
+                target = os.readlink(full)
+                links.append((rel, target))
+            else:
+                real_dirs.append(name)
+        dirnames[:] = real_dirs
+
+        for name in filenames:
+            full = Path(dirpath) / name
+            rel = (rel_dir / name).as_posix()
+            if full.is_symlink():
+                links.append((rel, os.readlink(full)))
+                continue
+            try:
+                st = full.stat()
+            except OSError:
+                continue
+            if not os.path.isfile(full):
+                continue
+            if "\t" in rel or "\n" in rel:
+                raise SystemExit(f"error: unsupported character in staged path {rel!r}")
+            mode = 0o755 if (st.st_mode & 0o111 or rel.endswith(".sh")) else 0o644
+            out = dst / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            digest.update(b"F")
+            digest.update(rel.encode("utf-8"))
+            digest.update(b"\0")
+            with full.open("rb") as fin, out.open("wb") as fout:
+                while True:
+                    chunk = fin.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+                    fout.write(chunk)
+            os.chmod(out, mode)
+            files.append((rel, mode))
+            total_bytes += st.st_size
+
+    for rel, target in links:
+        if "\t" in rel or "\n" in rel or "\t" in target or "\n" in target:
+            raise SystemExit(f"error: unsupported character in staged symlink {rel!r} -> {target!r}")
+        digest.update(b"L")
+        digest.update(rel.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(target.encode("utf-8"))
+        digest.update(b"\0")
+
+    files.sort()
+    links.sort()
+    (dst / "files.txt").write_text("".join(f"{rel}\t{mode:o}\n" for rel, mode in files), encoding="utf-8")
+    (dst / "symlinks.txt").write_text("".join(f"{rel}\t{target}\n" for rel, target in links), encoding="utf-8")
+    bundle_id = digest.hexdigest()
+    (dst / "bundle-id.txt").write_text(bundle_id + "\n", encoding="utf-8")
+
+    print(
+        f"assets/app staged: {len(files)} files ({total_bytes / 1048576:.1f} MiB), "
+        f"{len(links)} symlinks, bundle {bundle_id[:16]}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
