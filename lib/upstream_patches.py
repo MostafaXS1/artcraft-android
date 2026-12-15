@@ -995,13 +995,48 @@ elif app == "wordcraft":
         fixed.append("crates/engine/src/cmd/para/format.rs (selection paragraph spacing toggle helpers)")
     if fix(
         "crates/engine/src/cmd/para.rs",
-        "use format::{align, asian_typography, cur, direction, line_spacing, ls, set_align, set_props, tog};\n"
         "pub use format::{cur as selection_para, fmt, indent, outdent};",
-        "use format::{align, asian_typography, cur, direction, line_spacing, ls, set_align, set_props, tog, toggle_space_after, toggle_space_before};\n"
         "pub use format::{cur as selection_para, fmt, indent, outdent, selection_has_space_after, selection_has_space_before};",
     ):
         fixed.append("crates/engine/src/cmd/para.rs (re-export selection spacing helpers)")
+    # Upstream added `cancel_line_spacing` so changing spacing in points clears inherited
+    # line-based spacing; keep that call after the selection-wide toggle. The old form is kept
+    # for older checkouts and the unit-test fixture.
     if fix(
+        "crates/engine/src/cmd/para.rs",
+        '        CommandSpec::new("para.addSpaceBefore", "Add Space Before Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            let rp = cur(s);\n"
+        "            let has = rp.space_before > 0.0;\n"
+        "            fmt(s, &|p| {\n"
+        "                p.space_before = Some(if has { 0.0 } else { 12.0 });\n"
+        "                if rp.before_auto {\n"
+        "                    p.space_before_auto = Some(false);\n"
+        "                }\n"
+        "            })?;\n"
+        "            cancel_line_spacing(s, true, false)\n"
+        "        })\n"
+        '        .key("Mod+0"),\n'
+        '        CommandSpec::new("para.removeSpaceAfter", "Remove Space After Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            let rp = cur(s);\n"
+        "            let has = rp.space_after > 0.0;\n"
+        "            fmt(s, &|p| {\n"
+        "                p.space_after = Some(if has { 0.0 } else { 8.0 });\n"
+        "                if rp.after_auto {\n"
+        "                    p.space_after_auto = Some(false);\n"
+        "                }\n"
+        "            })?;\n"
+        "            cancel_line_spacing(s, false, true)\n"
+        "        }),",
+        '        CommandSpec::new("para.addSpaceBefore", "Add Space Before Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            format::toggle_space_before(s)?;\n"
+        "            cancel_line_spacing(s, true, false)\n"
+        "        })\n"
+        '        .key("Mod+0"),\n'
+        '        CommandSpec::new("para.removeSpaceAfter", "Remove Space After Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
+        "            format::toggle_space_after(s)?;\n"
+        "            cancel_line_spacing(s, false, true)\n"
+        "        }),",
+    ) or fix(
         "crates/engine/src/cmd/para.rs",
         '        CommandSpec::new("para.addSpaceBefore", "Add Space Before Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
         "            let rp = cur(s);\n"
@@ -1025,11 +1060,11 @@ elif app == "wordcraft":
         "            })\n"
         "        }),",
         '        CommandSpec::new("para.addSpaceBefore", "Add Space Before Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
-        "            toggle_space_before(s)\n"
+        "            format::toggle_space_before(s)\n"
         "        })\n"
         '        .key("Mod+0"),\n'
         '        CommandSpec::new("para.removeSpaceAfter", "Remove Space After Paragraph", "Home \u203a Paragraph \u203a Line Spacing", |s, _| {\n'
-        "            toggle_space_after(s)\n"
+        "            format::toggle_space_after(s)\n"
         "        }),",
     ):
         fixed.append("crates/engine/src/cmd/para.rs (consistent multi-paragraph spacing toggles)")

@@ -28,10 +28,40 @@ vendor_dependencies() {
 
     # rfd
     if grep -rqE '\brfd::' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null || grep -qE '^\s*rfd\s*=' "$src_dir/Cargo.toml" 2>/dev/null || grep -qE '^name = "rfd"' "$src_dir/Cargo.lock" 2>/dev/null || grep -rqE '\brfd\b' "$ROOT/adapters/$APP" 2>/dev/null; then
-        echo "Vendoring an Android-compatible rfd for $TITLE (native file dialogs become no-ops)..."
+        local rfd_vendor_dir="$ROOT/vendor/rfd"
+        if python3 - "$src_dir" <<'PY'
+import pathlib, re, sys
+
+src = pathlib.Path(sys.argv[1])
+manifests = [src / "Cargo.toml"]
+for pattern in ("crates/*/Cargo.toml", "apps/*/Cargo.toml", "*/Cargo.toml"):
+    manifests.extend(src.glob(pattern))
+for manifest in manifests:
+    if not manifest.is_file():
+        continue
+    try:
+        text = manifest.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        continue
+    for line in text.splitlines():
+        stripped = line.strip()
+        if re.match(r"^rfd\s*=", stripped) and re.search(r'0\.18(?:\.|\b|["\'])', stripped):
+            sys.exit(0)
+lock = src / "Cargo.lock"
+if lock.is_file():
+    for block in lock.read_text(encoding="utf-8", errors="ignore").split("[[package]]"):
+        if re.search(r'^\s*name\s*=\s*"rfd"\s*$', block, re.M) and re.search(r'^\s*version\s*=\s*"0\.18\.', block, re.M):
+            sys.exit(0)
+sys.exit(1)
+PY
+        then
+            rfd_vendor_dir="$ROOT/vendor/rfd-0.18"
+            echo "Selecting the vendored rfd 0.18 Android backend for $TITLE"
+        fi
+        echo "Vendoring an Android-compatible rfd for $TITLE (native file dialogs route through SAF)..."
         mkdir -p "$src_dir/vendor"
         rm -rf "$src_dir/vendor/rfd"
-        cp -a "$ROOT/vendor/rfd" "$src_dir/vendor/rfd"
+        cp -a "$rfd_vendor_dir" "$src_dir/vendor/rfd"
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" rfd "vendor/rfd"
     fi
 
