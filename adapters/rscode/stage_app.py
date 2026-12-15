@@ -25,10 +25,13 @@ from pathlib import Path
 
 def encode_component(component: str) -> str:
     # Percent-encode '%' everywhere so decoding is unambiguous, and encode a
-    # leading dot so aapt2 does not treat the asset path as hidden.
+    # leading dot or underscore: aapt2 drops hidden components (leading dot)
+    # and skips directories whose name starts with '_' (e.g. _iconCloud).
     encoded = component.replace("%", "%25")
     if encoded.startswith("."):
         encoded = "%2E" + encoded[1:]
+    elif encoded.startswith("_"):
+        encoded = "%5F" + encoded[1:]
     return encoded
 
 

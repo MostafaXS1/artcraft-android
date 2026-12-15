@@ -1710,12 +1710,17 @@ class AndroidLogger {
     warn() {}
     error() {}
     critical() {}
+    getLevel() { return 0; }
     setLevel() {}
     clearFormatters() {}
     setPattern() {}
+    flush() {}
+    drop() {}
 }
 exports.setFlushOn = function () {};
+exports.setLevel = function () {};
 exports.createAsyncRotatingLogger = async function () { return new AndroidLogger(); };
+exports.createRotatingLogger = async function () { return new AndroidLogger(); };
 JS
 fi
 # Drop native Linux x64 binaries shipped for the desktop release; Android uses Termux's
