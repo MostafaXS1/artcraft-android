@@ -361,11 +361,8 @@ fn clipboard_set_text(app: &AndroidApp, text: &str) {
     }
 }
 
-fn set_pointer_icon(app: &AndroidApp, kind: i32) {
-    use jni::{
-        objects::{JObject, JValue},
-        JavaVM,
-    };
+fn call_activity_void<'a>(app: &AndroidApp, method: &str, sig: &str, args: &[jni::objects::JValue<'a, 'a>]) {
+    use jni::{objects::JObject, JavaVM};
     let vm_ptr = app.vm_as_ptr();
     let act_ptr = app.activity_as_ptr();
     if vm_ptr.is_null() || act_ptr.is_null() {
@@ -378,12 +375,15 @@ fn set_pointer_icon(app: &AndroidApp, kind: i32) {
         return;
     };
     let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
-    let _ = env.call_method(
-        &*activity,
-        "setPointerIcon",
-        "(I)V",
-        &[JValue::Int(kind)],
-    );
+    let _ = env.call_method(&*activity, method, sig, args);
+}
+
+fn set_pointer_icon(app: &AndroidApp, kind: i32) {
+    call_activity_void(app, "setPointerIcon", "(I)V", &[jni::objects::JValue::Int(kind)]);
+}
+
+pub(crate) fn move_task_to_back(app: &AndroidApp) {
+    call_activity_void(app, "moveAppToBack", "()V", &[]);
 }
 
 fn android_pointer_icon(style: CursorStyle) -> i32 {

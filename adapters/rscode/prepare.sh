@@ -346,7 +346,7 @@ patch('workbench/text_input.rs', [
         '    fn bounds_for_range(&mut self, range: Range<usize>, element_bounds: Bounds<Pixels>, window: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {\n'
         '        #[cfg(target_os = "android")]\n'
         '        if self.terminal_view.focus.is_focused(window) {\n'
-        '            return Some(element_bounds);\n'
+        '            return std::mem::take(&mut self.allow_terminal_soft_input).then_some(element_bounds);\n'
         '        }\n'
         '        if self.focused_input(window).is_some() {\n'
         '            #[cfg(target_os = "android")]\n'
@@ -360,7 +360,377 @@ patch('workbench/text_input.rs', [
         '            }\n'
         '        }\n'
         '        #[cfg(target_os = "android")]\n'
-        '        return Some(element_bounds);',
+        '        return std::mem::take(&mut self.allow_editor_soft_input).then_some(element_bounds);',
+    ),
+])
+
+# Soft-input origin gating, IME caret reveal, friendly Termux tab title, and responsive menubar overflow.
+patch('workbench.rs', [
+    (
+        '    /// The custom menu bar\'s focus state.\n    menubar_focus: menubar::MenubarFocus,',
+        '    /// The custom menu bar\'s focus state.\n    menubar_focus: menubar::MenubarFocus,\n'
+        '    #[cfg(target_os = "android")]\n'
+        '    allow_editor_soft_input: bool,\n'
+        '    #[cfg(target_os = "android")]\n'
+        '    allow_terminal_soft_input: bool,',
+    ),
+    (
+        '            menubar_focus: Default::default(),',
+        '            menubar_focus: Default::default(),\n'
+        '            #[cfg(target_os = "android")]\n'
+        '            allow_editor_soft_input: false,\n'
+        '            #[cfg(target_os = "android")]\n'
+        '            allow_terminal_soft_input: false,',
+    ),
+    (
+        '        let layout_control_enabled = self.setting("workbench.layoutControl.enabled") != Value::Bool(false);\n'
+        '        let disabled = self.color("disabledForeground");\n'
+        '        let command_center = div()\n'
+        '            .id("command-center-center")\n'
+        '            .flex()\n'
+        '            .items_center()\n'
+        '            // .command-center-center is 38vw wide plus its border (titlebarpart.css).\n'
+        '            .w(px(viewport_width * 0.38 + 2.))',
+        '        let layout_control_enabled = self.setting("workbench.layoutControl.enabled") != Value::Bool(false);\n'
+        '        let disabled = self.color("disabledForeground");\n'
+        '        let right_pad = if OS == Os::Windows || linux_controls { 138. + 12. } else { 12. };\n'
+        '        let layout_buttons = if !auxiliary && layout_control_enabled {\n'
+        '            if self.title_bar_has_editor_actions() && self.editors.active_index().is_some() { 5 } else { 4 }\n'
+        '        } else {\n'
+        '            0\n'
+        '        };\n'
+        '        let right_reserve = right_pad + (layout_buttons as f32) * 26. + 12.;\n'
+        '        let nav_w = if contextkey::truthy(Some(&self.setting("workbench.navigationControl.enabled"))) { 58. } else { 0. };\n'
+        '        let cc_w = (viewport_width * 0.38 + 2.).min((viewport_width - 2. * right_reserve - nav_w - 6.).max(96.));\n'
+        '        let cc_debug = self.command_center_debug_actions(window, cx);\n'
+        '        let cc_extra = if cc_debug.is_some() { 24. } else { 0. };\n'
+        '        let center_left = ((viewport_width - (nav_w + cc_w + cc_extra + 6.)) / 2.).max(0.);\n'
+        '        let appicon_w = if !window.is_fullscreen() && !(cfg!(target_os = "linux") && self.native_title_bar) { 35. } else { 0. };\n'
+        '        let max_menubar_width = (if command_center_visible { center_left - appicon_w - 8. } else { viewport_width - right_reserve - appicon_w - 8. }).max(0.);\n'
+        '        let command_center = div()\n'
+        '            .id("command-center-center")\n'
+        '            .flex()\n'
+        '            .items_center()\n'
+        '            // .command-center-center is 38vw wide plus its border, clamped on narrow viewports.\n'
+        '            .w(px(cc_w))',
+    ),
+    (
+        '            .map(|center| match self.command_center_debug_actions(window, cx) {\n'
+        '                Some(actions) => center\n'
+        '                    .w(px(viewport_width * 0.38 + 2. + 24.))',
+        '            .map(|center| match cc_debug {\n'
+        '                Some(actions) => center\n'
+        '                    .w(px(cc_w + 24.))',
+    ),
+    (
+        '            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left(auxiliary, foreground, window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))',
+        '            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left_with_width(auxiliary, foreground, max_menubar_width, window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))',
+    ),
+])
+patch('workbench/editor_view.rs', [
+    (
+        '                    ).on_mouse_down(\n'
+        '                        MouseButton::Left,\n'
+        '                        cx.listener(|workbench, event: &MouseDownEvent, window, cx| {\n'
+        '                            window.focus(&workbench.editor_focus, cx);',
+        '                    ).on_mouse_down(\n'
+        '                        MouseButton::Left,\n'
+        '                        cx.listener(|workbench, event: &MouseDownEvent, window, cx| {\n'
+        '                            #[cfg(target_os = "android")]\n'
+        '                            { workbench.allow_editor_soft_input = true; }\n'
+        '                            window.focus(&workbench.editor_focus, cx);',
+    ),
+    (
+        '                    .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {\n'
+        '                        // The empty area under the lines (CONTENT_EMPTY) has its own press.\n'
+        '                        cx.stop_propagation();\n'
+        '                        if !workbench.row_line_active(model_id, index) {\n'
+        '                            return;\n'
+        '                        }\n'
+        '                        window.focus(&workbench.editor_focus, cx);',
+        '                    .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {\n'
+        '                        // The empty area under the lines (CONTENT_EMPTY) has its own press.\n'
+        '                        cx.stop_propagation();\n'
+        '                        if !workbench.row_line_active(model_id, index) {\n'
+        '                            return;\n'
+        '                        }\n'
+        '                        #[cfg(target_os = "android")]\n'
+        '                        { workbench.allow_editor_soft_input = true; }\n'
+        '                        window.focus(&workbench.editor_focus, cx);',
+    ),
+    (
+        '                if workbench.quick_diffs.hovered_glyph == Some((model_id, index)) || !workbench.row_line_active(model_id, index) {\n'
+        '                    return;\n'
+        '                }\n'
+        '                window.focus(&workbench.editor_focus, cx);',
+        '                if workbench.quick_diffs.hovered_glyph == Some((model_id, index)) || !workbench.row_line_active(model_id, index) {\n'
+        '                    return;\n'
+        '                }\n'
+        '                #[cfg(target_os = "android")]\n'
+        '                { workbench.allow_editor_soft_input = true; }\n'
+        '                window.focus(&workbench.editor_focus, cx);',
+    ),
+    (
+        '    pub(super) fn editor_laid_out(&mut self, viewport: Viewport, minimap: Option<(MinimapLayoutInfo, f64)>, cx: &mut Context<Self>) {\n'
+        '        let resized = self.editors.viewport != viewport;\n'
+        '        let font_changed = (self.editors.viewport.char_width, self.editors.viewport.line_height) != (viewport.char_width, viewport.line_height);\n'
+        '        let minimap_changed = self.minimap.info != minimap;\n'
+        '        self.editors.viewport = viewport;\n'
+        '        self.minimap.info = minimap;\n'
+        '        // A reveal waits for the focused editor\'s layout, not one an unfocused editor drawn before it.\n'
+        '        let reveal = if self.editors.drawn.is_none() { self.editors.reveal_after_layout.take() } else { None };\n'
+        '        let rewrapped = self.configure_word_wrap();\n'
+        '        let editor = self.editors.active_mut().expect("laid out only with an editor open");\n'
+        '        if let Some(line) = reveal {\n'
+        '            editor.reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
+        '        }',
+        '    pub(super) fn editor_laid_out(&mut self, viewport: Viewport, minimap: Option<(MinimapLayoutInfo, f64)>, cx: &mut Context<Self>) {\n'
+        '        let prev_height = self.editors.viewport.height;\n'
+        '        let resized = self.editors.viewport != viewport;\n'
+        '        let font_changed = (self.editors.viewport.char_width, self.editors.viewport.line_height) != (viewport.char_width, viewport.line_height);\n'
+        '        let minimap_changed = self.minimap.info != minimap;\n'
+        '        self.editors.viewport = viewport;\n'
+        '        self.minimap.info = minimap;\n'
+        '        // A reveal waits for the focused editor\'s layout, not one an unfocused editor drawn before it.\n'
+        '        let reveal = if self.editors.drawn.is_none() { self.editors.reveal_after_layout.take() } else { None };\n'
+        '        let rewrapped = self.configure_word_wrap();\n'
+        '        let editor = self.editors.active_mut().expect("laid out only with an editor open");\n'
+        '        if let Some(line) = reveal {\n'
+        '            editor.reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
+        '        } else if cfg!(target_os = "android") && self.editors.drawn.is_none() && prev_height > 0. && viewport.height < prev_height {\n'
+        '            let caret_line = editor.position_view_line(editor.selection().head, false);\n'
+        '            editor.reveal_range(caret_line, caret_line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
+        '        }',
+    ),
+])
+patch('workbench/terminal_view.rs', [
+    (
+        '    fn terminal_mouse_down(&mut self, id: u32, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {\n'
+        '        self.terminal_view.set_active(id);\n'
+        '        // terminalSuggestAddon.ts: a click in the terminal hides the widget.\n'
+        '        self.hide_terminal_suggest(false);\n'
+        '        window.focus(&self.terminal_view.focus, cx);',
+        '    fn terminal_mouse_down(&mut self, id: u32, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        if event.button == MouseButton::Left {\n'
+        '            self.allow_terminal_soft_input = true;\n'
+        '        }\n'
+        '        self.terminal_view.set_active(id);\n'
+        '        // terminalSuggestAddon.ts: a click in the terminal hides the widget.\n'
+        '        self.hide_terminal_suggest(false);\n'
+        '        window.focus(&self.terminal_view.focus, cx);',
+    ),
+])
+patch('terminal.rs', [
+    (
+        '        let name = if cfg!(windows) { launch.executable.file_stem() } else { launch.executable.file_name() };\n'
+        '        let process_title = name.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();',
+        '        let name = if cfg!(windows) { launch.executable.file_stem() } else { launch.executable.file_name() };\n'
+        '        let mut process_title = name.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        if process_title.contains("librscode_termux_shell") {\n'
+        '            process_title = "Termux".into();\n'
+        '        }',
+    ),
+])
+patch('workbench/menubar/focus.rs', [
+    (
+        '    /// Where each title was drawn, for the menu below it and the pointer over it while a menu is open.\n    title_bounds: RefCell<Vec<Rc<Cell<Bounds<Pixels>>>>>,',
+        '    /// Where each title was drawn, for the menu below it and the pointer over it while a menu is open.\n    title_bounds: RefCell<Vec<Rc<Cell<Bounds<Pixels>>>>>,\n    /// Number of top-level menus shown inline before the `...` overflow menu.\n    pub(super) visible_count: Cell<Option<usize>>,',
+    ),
+    (
+        '    fn title_at(&self, position: Point<Pixels>) -> Option<usize> {\n'
+        '        self.title_bounds.borrow().iter().position(|bounds| bounds.get().contains(&position))\n'
+        '    }',
+        '    fn title_at(&self, position: Point<Pixels>) -> Option<usize> {\n'
+        '        let limit = self.visible_count.get().map_or(usize::MAX, |count| count + 1);\n'
+        '        self.title_bounds.borrow().iter().take(limit).position(|bounds| bounds.get().contains(&position))\n'
+        '    }',
+    ),
+    (
+        '        let menubar = self.menubar(window);\n'
+        '        let Some((_, actions)) = menubar.menus.get(index) else { return };\n'
+        '        let actions = custom_menu_actions(&menubar, actions);',
+        '        let menubar = self.menubar(window);\n'
+        '        let actions = if self.menubar_focus.visible_count.get().is_some_and(|visible| index == visible && visible < menubar.menus.len()) {\n'
+        '            menubar.menus[index..]\n'
+        '                .iter()\n'
+        '                .map(|(title, actions)| MenuAction::Submenu {\n'
+        '                    title: title.clone(),\n'
+        '                    actions: custom_menu_actions(&menubar, actions),\n'
+        '                    checked: false,\n'
+        '                })\n'
+        '                .collect()\n'
+        '        } else {\n'
+        '            let Some((_, actions)) = menubar.menus.get(index) else { return };\n'
+        '            custom_menu_actions(&menubar, actions)\n'
+        '        };',
+    ),
+    (
+        '        let count = self.menubar_titles(window).len();',
+        '        let total = self.menubar_titles(window).len();\n'
+        '        let count = self.menubar_focus.visible_count.get().map_or(total, |visible| if visible < total { visible + 1 } else { total });',
+    ),
+])
+patch('workbench/menubar.rs', [
+    (
+        '    pub(super) fn title_bar_left(&self, auxiliary: bool, foreground: Rgba, window: &Window, cx: &mut Context<Self>) -> Div {\n'
+        '        let close_on_double_click = self.setting("window.doubleClickIconToClose") == true;',
+        '    pub(super) fn title_bar_left(&self, auxiliary: bool, foreground: Rgba, window: &Window, cx: &mut Context<Self>) -> Div {\n'
+        '        self.title_bar_left_with_width(auxiliary, foreground, f32::INFINITY, window, cx)\n'
+        '    }\n\n'
+        '    pub(super) fn title_bar_left_with_width(&self, auxiliary: bool, foreground: Rgba, max_menubar_width: f32, window: &Window, cx: &mut Context<Self>) -> Div {\n'
+        '        let close_on_double_click = self.setting("window.doubleClickIconToClose") == true;',
+    ),
+    (
+        '            .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar(foreground, window, cx)).flatten())',
+        '            .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar_with_max_width(foreground, max_menubar_width, window, cx)).flatten())',
+    ),
+    (
+        '    pub(super) fn custom_menubar(&self, foreground: Rgba, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
+        '        let setting = self.setting("window.menuBarVisibility");',
+        '    pub(super) fn custom_menubar(&self, foreground: Rgba, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
+        '        self.custom_menubar_with_max_width(foreground, f32::INFINITY, window, cx)\n'
+        '    }\n\n'
+        '    pub(super) fn custom_menubar_with_max_width(&self, foreground: Rgba, max_width: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
+        '        let setting = self.setting("window.menuBarVisibility");',
+    ),
+    (
+        '        let focused_bar = self.menubar_focus.state == MenubarState::Focused;\n'
+        '        let context = self.key_context(window);\n'
+        '        let mut titles = Vec::new();\n'
+        '        let mut index = 0;\n'
+        '        for action in menu_actions(&self.menus, MenuId::MenubarMainMenu, &context) {\n'
+        '            let MenuAction::Submenu { title, .. } = action else { continue };\n'
+        '            let group: SharedString = format!("menubar-{index}").into();\n'
+        '            let highlighted = self.menubar_focus.highlighted(index);\n'
+        '            let label = match self.menubar_focus.show_mnemonics {\n'
+        '                true => underlined_mnemonic(&title).into_any_element(),\n'
+        '                false => mnemonic_menu_label(&title).into_any_element(),\n'
+        '            };\n'
+        '            // menubarControl.css: `.open` and `:focus` titles take the selection colors, `:focus` with the focus\n'
+        '            // border; the pointer\'s hover only while the focus is not in the bar.\n'
+        '            let label = div()\n'
+        '                .px(px(8.))\n'
+        '                .rounded(px(5.))\n'
+        '                .line_height(px(22.))\n'
+        '                .when(!focused_bar, |label| label.group_hover(group.clone(), move |label| label.bg(selection)))\n'
+        '                .when(highlighted, |label| label.bg(selection).when_some(selection_foreground, |label, color| label.text_color(color)))\n'
+        '                .when(highlighted && focused_bar, |label| label.relative().child(div().absolute().inset_0().rounded(px(5.)).border_1().border_color(focus_border)))\n'
+        '                .child(label);\n'
+        '            let title_button = button(group.clone(), self.menubar_focus.title_bounds(index))\n'
+        '                .group(group)\n'
+        '                .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, _, window, cx| {\n'
+        '                    cx.stop_propagation();\n'
+        '                    workbench.menubar_title_mouse_down(index, window, cx)\n'
+        '                }))\n'
+        '                .on_hover(cx.listener(move |workbench, hovered: &bool, window, cx| {\n'
+        '                    if *hovered {\n'
+        '                        workbench.menubar_title_hover(index, window, cx);\n'
+        '                    }\n'
+        '                }))\n'
+        '                .child(label);\n'
+        '            titles.push(title_button);\n'
+        '            index += 1;\n'
+        '        }\n'
+        '        Some(menubar.children(titles).when_some(self.menubar_focus.handle().filter(|_| focused_bar), |menubar, handle| menubar.track_focus(handle)))',
+        '        let focused_bar = self.menubar_focus.state == MenubarState::Focused;\n'
+        '        let context = self.key_context(window);\n'
+        '        let submenus: Vec<String> = menu_actions(&self.menus, MenuId::MenubarMainMenu, &context)\n'
+        '            .into_iter()\n'
+        '            .filter_map(|action| match action {\n'
+        '                MenuAction::Submenu { title, .. } => Some(title),\n'
+        '                _ => None,\n'
+        '            })\n'
+        '            .collect();\n'
+        '        let visible_count = if max_width.is_finite() {\n'
+        '            let font = window.text_style().font();\n'
+        '            let widths: Vec<f32> = submenus.iter().map(|title| {\n'
+        '                let text = mnemonic_menu_label(title);\n'
+        '                let run = gpui::TextRun { len: text.len(), font: font.clone(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };\n'
+        '                f32::from(window.text_system().shape_line(text.into(), px(13.), &[run], None).width) + 16.\n'
+        '            }).collect();\n'
+        '            let total_w: f32 = widths.iter().sum();\n'
+        '            if total_w <= max_width {\n'
+        '                submenus.len()\n'
+        '            } else {\n'
+        '                let overflow_w = 34.;\n'
+        '                let mut used = 0.;\n'
+        '                let mut fit = 0;\n'
+        '                for w in &widths {\n'
+        '                    if used + *w + overflow_w <= max_width {\n'
+        '                        used += *w;\n'
+        '                        fit += 1;\n'
+        '                    } else {\n'
+        '                        break;\n'
+        '                    }\n'
+        '                }\n'
+        '                fit\n'
+        '            }\n'
+        '        } else {\n'
+        '            submenus.len()\n'
+        '        };\n'
+        '        self.menubar_focus.visible_count.set(Some(visible_count));\n'
+        '        let mut titles = Vec::new();\n'
+        '        for (index, title) in submenus.iter().take(visible_count).enumerate() {\n'
+        '            let group: SharedString = format!("menubar-{index}").into();\n'
+        '            let highlighted = self.menubar_focus.highlighted(index);\n'
+        '            let label = match self.menubar_focus.show_mnemonics {\n'
+        '                true => underlined_mnemonic(title).into_any_element(),\n'
+        '                false => mnemonic_menu_label(title).into_any_element(),\n'
+        '            };\n'
+        '            let label = div()\n'
+        '                .px(px(8.))\n'
+        '                .rounded(px(5.))\n'
+        '                .line_height(px(22.))\n'
+        '                .when(!focused_bar, |label| label.group_hover(group.clone(), move |label| label.bg(selection)))\n'
+        '                .when(highlighted, |label| label.bg(selection).when_some(selection_foreground, |label, color| label.text_color(color)))\n'
+        '                .when(highlighted && focused_bar, |label| label.relative().child(div().absolute().inset_0().rounded(px(5.)).border_1().border_color(focus_border)))\n'
+        '                .child(label);\n'
+        '            let title_button = button(group.clone(), self.menubar_focus.title_bounds(index))\n'
+        '                .group(group)\n'
+        '                .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, _, window, cx| {\n'
+        '                    cx.stop_propagation();\n'
+        '                    workbench.menubar_title_mouse_down(index, window, cx)\n'
+        '                }))\n'
+        '                .on_hover(cx.listener(move |workbench, hovered: &bool, window, cx| {\n'
+        '                    if *hovered {\n'
+        '                        workbench.menubar_title_hover(index, window, cx);\n'
+        '                    }\n'
+        '                }))\n'
+        '                .child(label);\n'
+        '            titles.push(title_button);\n'
+        '        }\n'
+        '        if visible_count < submenus.len() {\n'
+        '            let index = visible_count;\n'
+        '            let group: SharedString = "menubar-overflow".into();\n'
+        '            let highlighted = self.menubar_focus.highlighted(index);\n'
+        '            let more = div()\n'
+        '                .px(px(6.))\n'
+        '                .rounded(px(5.))\n'
+        '                .h(px(22.))\n'
+        '                .flex()\n'
+        '                .items_center()\n'
+        '                .justify_center()\n'
+        '                .when(!focused_bar, |label| label.group_hover(group.clone(), move |label| label.bg(selection)))\n'
+        '                .when(highlighted, |label| label.bg(selection).when_some(selection_foreground, |label, color| label.text_color(color)))\n'
+        '                .when(highlighted && focused_bar, |label| label.relative().child(div().absolute().inset_0().rounded(px(5.)).border_1().border_color(focus_border)))\n'
+        '                .child(self.icon("ellipsis", 22., 16., foreground));\n'
+        '            let overflow_button = button(group.clone(), self.menubar_focus.title_bounds(index))\n'
+        '                .group(group)\n'
+        '                .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, _, window, cx| {\n'
+        '                    cx.stop_propagation();\n'
+        '                    workbench.menubar_title_mouse_down(index, window, cx)\n'
+        '                }))\n'
+        '                .on_hover(cx.listener(move |workbench, hovered: &bool, window, cx| {\n'
+        '                    if *hovered {\n'
+        '                        workbench.menubar_title_hover(index, window, cx);\n'
+        '                    }\n'
+        '                }))\n'
+        '                .child(more);\n'
+        '            titles.push(overflow_button);\n'
+        '        }\n'
+        '        Some(menubar.children(titles).when_some(self.menubar_focus.handle().filter(|_| focused_bar), |menubar, handle| menubar.track_focus(handle)))',
     ),
 ])
 
@@ -711,6 +1081,25 @@ patch(sys.argv[4], [
      '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn has_child_processes(&self) -> bool {'),
     ('    #[cfg(target_os = "linux")]\n    pub fn foreground_process(&self) -> Option<String> {',
      '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn foreground_process(&self) -> Option<String> {'),
+    ('        let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;\n'
+     '        let name = cmdline.split(|byte| *byte == 0).next()?;\n'
+     '        Some(String::from_utf8_lossy(name).into_owned())',
+     '        let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;\n'
+     '        let name = cmdline.split(|byte| *byte == 0).next()?;\n'
+     '        let raw = String::from_utf8_lossy(name).into_owned();\n'
+     '        #[cfg(target_os = "android")]\n'
+     '        {\n'
+     '            if raw.contains("librscode_termux_shell") {\n'
+     '                return Some("Termux".into());\n'
+     '            }\n'
+     '            if let Some(base) = std::path::Path::new(&raw).file_name() {\n'
+     '                let base = base.to_string_lossy();\n'
+     '                if !base.is_empty() {\n'
+     '                    return Some(base.into_owned());\n'
+     '                }\n'
+     '            }\n'
+     '        }\n'
+     '        Some(raw)'),
     ('    #[cfg(target_os = "linux")]\n    pub fn cwd(&self) -> Option<String> {',
      '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn cwd(&self) -> Option<String> {'),
     # Android: the child is the Termux shim (bytes relayed to Termux's own pty, which handles
@@ -1608,27 +1997,62 @@ if "getImeInsetBottom" not in t:
         });
     }
 
+    public void moveAppToBack() {
+        runOnUiThread(() -> {
+            try {
+                moveTaskToBack(true);
+            } catch (Throwable ignored) {}
+        });
+    }
+
     public void setClipboardText(final String text) {
-        try {
-            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null) {
-                clipboard.setPrimaryClip(ClipData.newPlainText("RSCode", text == null ? "" : text));
+        final Runnable task = () -> {
+            try {
+                android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("RSCode", text == null ? "" : text));
+                }
+            } catch (Throwable t) {
+                android.util.Log.w("RSCodeActivity", "setClipboardText failed", t);
             }
-        } catch (Throwable ignored) {}
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            task.run();
+        } else {
+            runOnUiThread(task);
+        }
     }
 
     public String getClipboardText() {
-        try {
-            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null && clipboard.hasPrimaryClip()) {
-                ClipData clip = clipboard.getPrimaryClip();
-                if (clip != null && clip.getItemCount() > 0) {
-                    CharSequence text = clip.getItemAt(0).coerceToText(this);
-                    if (text != null) return text.toString();
+        final String[] holder = new String[1];
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final Runnable task = () -> {
+            try {
+                android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard != null && clipboard.hasPrimaryClip()) {
+                    ClipData clip = clipboard.getPrimaryClip();
+                    if (clip != null && clip.getItemCount() > 0) {
+                        CharSequence text = clip.getItemAt(0).coerceToText(this);
+                        if (text != null) holder[0] = text.toString();
+                    }
                 }
+            } catch (Throwable t) {
+                android.util.Log.w("RSCodeActivity", "getClipboardText failed", t);
+            } finally {
+                latch.countDown();
             }
-        } catch (Throwable ignored) {}
-        return null;
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            task.run();
+        } else {
+            runOnUiThread(task);
+            try {
+                latch.await(250, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return holder[0];
     }
 
 '''

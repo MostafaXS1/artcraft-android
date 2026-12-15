@@ -322,10 +322,9 @@ pub(crate) fn handle_input_event(
                         let moved = ((f32::from(position.x) - f32::from(start.x)).powi(2)
                             + (f32::from(position.y) - f32::from(start.y)).powi(2))
                         .sqrt();
-                        if started.elapsed().as_millis() >= LONG_PRESS_MILLIS {
-                            // A stationary long press becomes a mouse drag so the
-                            // editor selects text under the finger. Once the hold has
-                            // elapsed, even a large first move selects rather than scrolls.
+                        if moved > TOUCH_SLOP && started.elapsed().as_millis() >= LONG_PRESS_MILLIS {
+                            // A stationary long press becomes a mouse drag once the finger moves
+                            // past TOUCH_SLOP; staying within TOUCH_SLOP preserves right-click on release.
                             let anchor = *start;
                             window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
                                 position: anchor,
@@ -538,6 +537,12 @@ pub(crate) fn handle_input_event(
                     }));
 
                     let propagate = result.is_none_or(|result| result.propagate);
+                    if keycode == Keycode::Back {
+                        if propagate {
+                            crate::platform::move_task_to_back(app);
+                        }
+                        return InputStatus::Handled;
+                    }
                     if propagate
                         && modifiers.is_subset_of(&Modifiers::shift())
                         && let Some(text) = key_char
@@ -658,7 +663,7 @@ fn keycode_to_key(keycode: Keycode) -> Option<&'static str> {
         Tab => "tab",
         Del => "backspace",
         ForwardDel => "delete",
-        Escape => "escape",
+        Escape | Back => "escape",
         DpadUp => "up",
         DpadDown => "down",
         DpadLeft => "left",
