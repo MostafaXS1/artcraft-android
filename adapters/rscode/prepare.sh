@@ -234,6 +234,100 @@ patch('terminal/profiles.rs', [(
     '    if let Some(profile) = default_name.and_then(|name| profiles.iter().find(|profile| profile.name == name && !profile.auto_detected)) {',
 )])
 
+# Touch input: the terminal registers an input handler too, so a tap on it is recognised as a
+# text surface (summons the soft keyboard); the workbench input handler routes text to the
+# terminal while it has focus and reports the terminal bounds for it.
+patch('workbench/terminal_view.rs', [(
+    '    fn paint_terminal_pane(&mut self, id: u32, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {\n        self.terminal_metrics(window);',
+    '    fn paint_terminal_pane(&mut self, id: u32, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {\n        self.terminal_metrics(window);\n'
+    '        #[cfg(target_os = "android")]\n'
+    '        {\n'
+    '            let entity = cx.entity();\n'
+    '            window.handle_input(&self.terminal_view.focus, gpui::ElementInputHandler::new(bounds, entity), &*cx);\n'
+    '        }',
+)])
+patch('workbench/text_input.rs', [
+    (
+        '    fn text_for_range(&mut self, range: Range<usize>, adjusted_range: &mut Option<Range<usize>>, window: &mut Window, _: &mut Context<Self>) -> Option<String> {\n        if let Some(id) = self.focused_input(window) {',
+        '    fn text_for_range(&mut self, range: Range<usize>, adjusted_range: &mut Option<Range<usize>>, window: &mut Window, _: &mut Context<Self>) -> Option<String> {\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        if self.terminal_view.focus.is_focused(window) {\n'
+        '            *adjusted_range = Some(0..0);\n'
+        '            return Some(String::new());\n'
+        '        }\n'
+        '        if let Some(id) = self.focused_input(window) {',
+    ),
+    (
+        '    fn selected_text_range(&mut self, _: bool, window: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {\n        if let Some(id) = self.focused_input(window) {',
+        '    fn selected_text_range(&mut self, _: bool, window: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        if self.terminal_view.focus.is_focused(window) {\n'
+        '            return Some(UTF16Selection { range: 0..0, reversed: false });\n'
+        '        }\n'
+        '        if let Some(id) = self.focused_input(window) {',
+    ),
+    (
+        '    fn marked_text_range(&self, window: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {\n        if let Some(id) = self.focused_input(window) {',
+        '    fn marked_text_range(&self, window: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        if self.terminal_view.focus.is_focused(window) {\n'
+        '            return None;\n'
+        '        }\n'
+        '        if let Some(id) = self.focused_input(window) {',
+    ),
+    (
+        '    fn unmark_text(&mut self, window: &mut Window, _: &mut Context<Self>) {\n        if let Some(id) = self.focused_input(window) {',
+        '    fn unmark_text(&mut self, window: &mut Window, _: &mut Context<Self>) {\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        if self.terminal_view.focus.is_focused(window) {\n'
+        '            return;\n'
+        '        }\n'
+        '        if let Some(id) = self.focused_input(window) {',
+    ),
+    (
+        '    fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {\n        if let Some(id) = self.focused_input(window) {',
+        '    fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        if self.terminal_view.focus.is_focused(window) {\n'
+        '            if let Some(instance) = self.terminal_view.active_instance_mut() {\n'
+        '                instance.input(text);\n'
+        '            }\n'
+        '            cx.notify();\n'
+        '            return;\n'
+        '        }\n'
+        '        if let Some(id) = self.focused_input(window) {',
+    ),
+    (
+        '    fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, new_text: &str, new_selected_range: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {\n        if let Some(id) = self.focused_input(window) {',
+        '    fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, new_text: &str, new_selected_range: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        if self.terminal_view.focus.is_focused(window) {\n'
+        '            self.replace_text_in_range(range, new_text, window, cx);\n'
+        '            return;\n'
+        '        }\n'
+        '        if let Some(id) = self.focused_input(window) {',
+    ),
+    (
+        '    fn bounds_for_range(&mut self, range: Range<usize>, _: Bounds<Pixels>, window: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {\n        if self.focused_input(window).is_some() {\n            return None;\n        }',
+        '    fn bounds_for_range(&mut self, range: Range<usize>, element_bounds: Bounds<Pixels>, window: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        if self.terminal_view.focus.is_focused(window) {\n'
+        '            return Some(element_bounds);\n'
+        '        }\n'
+        '        if self.focused_input(window).is_some() {\n'
+        '            #[cfg(target_os = "android")]\n'
+        '            {\n'
+        '                return Some(element_bounds);\n'
+        '            }\n'
+        '            #[cfg(not(target_os = "android"))]\n'
+        '            {\n'
+        '                let _ = &element_bounds;\n'
+        '                return None;\n'
+        '            }\n'
+        '        }',
+    ),
+])
+
 # webview: no WebView on Android yet - inert Native/View/ClipView, supported() = false
 # (workbench panels that need a webview stay hidden/disabled).
 patch('webview.rs', [(
