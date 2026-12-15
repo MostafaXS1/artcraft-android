@@ -1694,6 +1694,15 @@ elif t.count(roots_old) == 1 and t.count(collect_old) == 1:
                   '  const esmRoots = newESMRoots();\n  console.log(`[esm] interceptor roots: ${esmRoots.length}`);\n', 1)
     t = t.replace('const source = readFileSync(path, "utf8");',
                   'const source = readFileSync(path, "utf8");\n        if (source.includes("vscode")) console.log("[esm] rewrite " + path);', 1)
+    index_old = '''          const uri = await this._realPathExtensionUri(ext.extensionLocation);
+          tst.set(uri, ext);'''
+    index_new = '''          const uri = await this._realPathExtensionUri(ext.extensionLocation);
+          tst.set(uri, ext);
+          if (ext.extensionLocation && ext.extensionLocation.toString() !== uri.toString()) tst.set(ext.extensionLocation, ext);'''
+    if index_new not in t:
+        if t.count(index_old) != 1:
+            raise SystemExit(f"exthost bundle extension path index anchor gone (count={t.count(index_old)})")
+        t = t.replace(index_old, index_new, 1)
     p.write_text(t)
     print("exthost bundle: ESM root fallback applied")
 else:
