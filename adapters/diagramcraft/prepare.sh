@@ -38,24 +38,6 @@ elif "https://github.com/storytold/egui.git" not in s:
     p.write_text(s)
 PY
 
-# DiagramCraft v0.2.13 asks for rfd 0.18, which has no Android backend; the builder vendors
-# the Android-compatible rfd 0.17.2 and patches it in, so ask for that version too.
-python3 - "$SRC_ABS/crates/dc-ui/Cargo.toml" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1])
-s = p.read_text()
-old = 'rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }'
-new = 'rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }'
-if old in s:
-    p.write_text(s.replace(old, new))
-    print("Pinned dc-ui rfd to 0.17 (vendored Android backend)")
-elif 'version = "0.17"' in s:
-    print("dc-ui rfd already pinned to 0.17")
-else:
-    print("WARNING: dc-ui rfd dependency not in the expected form")
-PY
-
 # Patch dc spellcheck.rs for Android (system_dict_dirs has no default on Android)
 python3 - "$SRC_ABS/crates/dc/src/spellcheck.rs" <<'PY'
 from pathlib import Path
