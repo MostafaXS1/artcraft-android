@@ -105,20 +105,10 @@ pub(crate) fn handle_input_event(
                         let moved = ((f32::from(position.x) - f32::from(start.x)).powi(2)
                             + (f32::from(position.y) - f32::from(start.y)).powi(2))
                         .sqrt();
-                        if moved > TOUCH_SLOP {
-                            let delta = point(position.x - last.x, position.y - last.y);
-                            let anchor = *start;
-                            *gesture = TouchGesture::Scrolling { last: position };
-                            window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
-                                position: anchor,
-                                delta: ScrollDelta::Pixels(delta),
-                                modifiers: Modifiers::default(),
-                                touch_phase: TouchPhase::Started,
-                                source: ScrollSource::Touch,
-                            }));
-                        } else if started.elapsed().as_millis() >= LONG_PRESS_MILLIS {
+                        if started.elapsed().as_millis() >= LONG_PRESS_MILLIS {
                             // A stationary long press becomes a mouse drag so the
-                            // editor selects text under the finger.
+                            // editor selects text under the finger. Once the hold has
+                            // elapsed, even a large first move selects rather than scrolls.
                             let anchor = *start;
                             window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
                                 position: anchor,
@@ -138,6 +128,17 @@ pub(crate) fn handle_input_event(
                                 modifiers: Modifiers::default(),
                             }));
                             *gesture = TouchGesture::Selecting;
+                        } else if moved > TOUCH_SLOP {
+                            let delta = point(position.x - last.x, position.y - last.y);
+                            let anchor = *start;
+                            *gesture = TouchGesture::Scrolling { last: position };
+                            window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                                position: anchor,
+                                delta: ScrollDelta::Pixels(delta),
+                                modifiers: Modifiers::default(),
+                                touch_phase: TouchPhase::Started,
+                                source: ScrollSource::Touch,
+                            }));
                         } else {
                             *last = position;
                         }
