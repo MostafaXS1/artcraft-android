@@ -758,16 +758,12 @@ patch('workbench/context_menu.rs', [
         '    pub(super) origin: Point<Pixels>,\n'
         '    pub(super) width: f32,\n'
         '    pub(super) focused: Option<usize>,\n'
-        '    pub(super) parent: Option<usize>,\n'
-        '    /// The level is the appearance panel (`MenuContentAction` content), not a menu of `actions`.\n'
-        '    pub(super) content: bool,',
+        '    pub(super) parent: Option<usize>,',
         '    pub(super) origin: Point<Pixels>,\n'
         '    pub(super) width: f32,\n'
         '    pub(super) max_height: f32,\n'
         '    pub(super) focused: Option<usize>,\n'
         '    pub(super) parent: Option<usize>,\n'
-        '    /// The level is the appearance panel (`MenuContentAction` content), not a menu of `actions`.\n'
-        '    pub(super) content: bool,\n'
         '    pub(super) scroll: gpui::ScrollHandle,',
     ),
     (
@@ -783,8 +779,8 @@ patch('workbench/context_menu.rs', [
         '        let max_height = (vh - f32::from(origin.y) - 4.).max(120.);',
     ),
     (
-        '            levels: vec![MenuLevel { actions, origin, width, focused: None, parent: None, content: false }],',
-        '            levels: vec![MenuLevel { actions, origin, width, max_height, focused: None, parent: None, content: false, scroll: gpui::ScrollHandle::new() }],',
+        '            levels: vec![MenuLevel { actions, origin, width, focused: None, parent: None }],',
+        '            levels: vec![MenuLevel { actions, origin, width, max_height, focused: None, parent: None, scroll: gpui::ScrollHandle::new() }],',
     ),
     (
         '        let level = &mut menu.levels[0];\n'
@@ -817,9 +813,9 @@ patch('workbench/context_menu.rs', [
         '        let viewport = window.viewport_size();\n'
         '        let viewport = Size { width: f32::from(viewport.width), height: f32::from(viewport.height) };\n'
         '        let origin = submenu_layout(viewport, size, entry);\n'
-        '        let focused = if select_first && !content { focus_next(&actions, actions.len() - 1) } else { None };\n'
+        '        let focused = if select_first { focus_next(&actions, actions.len() - 1) } else { None };\n'
         '        menu.levels.truncate(level + 1);\n'
-        '        menu.levels.push(MenuLevel { actions, origin, width: size.width, focused, parent: Some(index), content });',
+        '        menu.levels.push(MenuLevel { actions, origin, width: size.width, focused, parent: Some(index) });',
         '        let scroll_y = f32::from(parent.scroll.offset().y);\n'
         '        let item_top: f32 = parent.actions[..index].iter().map(row_height).sum::<f32>() + scroll_y;\n'
         '        // The entry box: the item\'s row across the menu, grown by the bar\'s padding above and below.\n'
@@ -832,13 +828,15 @@ patch('workbench/context_menu.rs', [
         '        let fit_size = Size { width: size.width, height: size.height.min((viewport.height - 8.).max(120.)) };\n'
         '        let origin = submenu_layout(viewport, fit_size, entry);\n'
         '        let max_height = (viewport.height - f32::from(origin.y) - 4.).max(120.);\n'
-        '        let focused = if select_first && !content { focus_next(&actions, actions.len() - 1) } else { None };\n'
+        '        let focused = if select_first { focus_next(&actions, actions.len() - 1) } else { None };\n'
         '        menu.levels.truncate(level + 1);\n'
-        '        menu.levels.push(MenuLevel { actions, origin, width: size.width, max_height, focused, parent: Some(index), content, scroll: gpui::ScrollHandle::new() });',
+        '        menu.levels.push(MenuLevel { actions, origin, width: size.width, max_height, focused, parent: Some(index), scroll: gpui::ScrollHandle::new() });',
     ),
     (
-        '        menu.levels[0] = MenuLevel { actions: Vec::new(), origin, width: size.width, focused: None, parent: None, content: true };',
-        '        menu.levels[0] = MenuLevel { actions: Vec::new(), origin, width: size.width, max_height: appearance_customization::COLLAPSED_HEIGHT, focused: None, parent: None, content: true, scroll: gpui::ScrollHandle::new() };',
+        '        root.origin = layout2d_beside(viewport, Size { width: root.width, height: menu_height(&root.actions) }, anchor_rect(anchor));',
+        '        let fit_h = menu_height(&root.actions).min((viewport.height - 8.).max(120.));\n'
+        '        root.origin = layout2d_beside(viewport, Size { width: root.width, height: fit_h }, anchor_rect(anchor));\n'
+        '        root.max_height = (viewport.height - f32::from(root.origin.y) - 4.).max(120.);',
     ),
     (
         '            // `min-width: 160px` holds for the content box, inside the 1px border.\n'
