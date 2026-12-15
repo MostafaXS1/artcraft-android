@@ -39,8 +39,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -52,8 +54,10 @@
 
 static char g_kill_path[PATH_MAX_LEN];
 static char g_alive_path[PATH_MAX_LEN];
+static char g_size_path[PATH_MAX_LEN];
 static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_remote_done = 0;
+static volatile sig_atomic_t g_winch = 0;
 
 static void fail(const char *format, ...) {
     va_list args;
@@ -215,6 +219,30 @@ static void write_export(FILE *file, const char *entry) {
     fputc('=', file);
     shell_quote(file, equals + 1);
     fputc('\n', file);
+}
+
+static void on_winch(int signal_number) {
+    (void)signal_number;
+    g_winch = 1;
+}
+
+static void sync_pty_size(int *last_cols, int *last_rows) {
+    if (!g_size_path[0]) return;
+    struct winsize ws;
+    memset(&ws, 0, sizeof(ws));
+    if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) != 0 && ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) != 0) return;
+    if (ws.ws_col < 2 || ws.ws_row < 2 || ws.ws_col > 1000 || ws.ws_row > 1000) return;
+    if ((int)ws.ws_col == *last_cols && (int)ws.ws_row == *last_rows) return;
+    *last_cols = (int)ws.ws_col;
+    *last_rows = (int)ws.ws_row;
+    char buf[32];
+    int n = snprintf(buf, sizeof(buf), "%ux%u", (unsigned)ws.ws_col, (unsigned)ws.ws_row);
+    if (n <= 0) return;
+    char tmp_path[PATH_MAX_LEN + 8];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", g_size_path);
+    if (write_file(tmp_path, buf, (size_t)n) == 0) {
+        rename(tmp_path, g_size_path);
+    }
 }
 
 static void on_signal(int signal_number) {
@@ -572,13 +600,24 @@ int main(int argc, char **argv) {
     const char *workdir = path_is_shared(cwd) ? cwd : public_root;
 
     int columns = 80, lines = 24;
-    const char *size = getenv("RSCODE_TERMUX_SIZE");
-    if (size) {
-        sscanf(size, "%dx%d", &columns, &lines);
-        write_file(size_path, size, strlen(size));
+    struct winsize ws;
+    memset(&ws, 0, sizeof(ws));
+    if ((ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0 || ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0)
+        && ws.ws_col >= 2 && ws.ws_row >= 2 && ws.ws_col <= 1000 && ws.ws_row <= 1000) {
+        columns = (int)ws.ws_col;
+        lines = (int)ws.ws_row;
+    } else {
+        const char *size = getenv("RSCODE_TERMUX_SIZE");
+        if (size) sscanf(size, "%dx%d", &columns, &lines);
     }
     if (columns < 2 || columns > 1000) columns = 80;
     if (lines < 2 || lines > 1000) lines = 24;
+    snprintf(g_size_path, sizeof(g_size_path), "%s", size_path);
+    {
+        char init_size[32];
+        int n = snprintf(init_size, sizeof(init_size), "%dx%d", columns, lines);
+        if (n > 0) write_file(size_path, init_size, (size_t)n);
+    }
 
     FILE *script = fopen(script_path, "w");
     if (!script) {
@@ -864,6 +903,7 @@ int main(int argc, char **argv) {
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
     signal(SIGHUP, on_signal);
+    signal(SIGWINCH, on_winch);
 
     pthread_t input_thread;
     struct input_args input = { in_path, in_done_path };
@@ -882,8 +922,14 @@ int main(int argc, char **argv) {
     if (timeout_ms < 5000) timeout_ms = 5000;
     long long deadline = now_ms() + timeout_ms;
 
+    int last_cols = columns, last_rows = lines;
+    unsigned int winch_ticks = 0;
     int exit_code = -1;
     for (;;) {
+        if (use_pty && (g_winch || (++winch_ticks % 10) == 0)) {
+            g_winch = 0;
+            sync_pty_size(&last_cols, &last_rows);
+        }
         if (g_stop) {
             exit_code = 143;
             break;

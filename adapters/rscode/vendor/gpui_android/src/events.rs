@@ -9,6 +9,7 @@ use gpui::{
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels,
     PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px,
 };
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -17,9 +18,8 @@ use std::time::Instant;
 const TOUCH_SLOP: f32 = 8.0;
 const DOUBLE_TAP_MILLIS: u128 = 400;
 const DOUBLE_TAP_DISTANCE: f32 = 16.0;
-/// Hold time (ms) before a stationary finger turns into a mouse drag (text selection)
-/// instead of a scroll.
-const LONG_PRESS_MILLIS: u128 = 500;
+/// Hold time (ms) before a stationary touch pops the right-click context menu immediately.
+const LONG_PRESS_MILLIS: u128 = 400;
 
 pub(crate) struct ClickState {
     last_position: Point<Pixels>,
@@ -281,12 +281,63 @@ pub(crate) enum TouchGesture {
         start: Point<Pixels>,
         last: Point<Pixels>,
         started: Instant,
+        on_sash: bool,
     },
     Scrolling {
         last: Point<Pixels>,
     },
-    /// A long press started a mouse drag (text selection); moves extend the selection.
+    /// A drag (double-tap selection or resize sash); moves dispatch Left drag events.
     Selecting,
+    /// Long press already fired a synthetic right-click; ignore move/up until lift.
+    RightClicked,
+}
+
+fn dispatch_right_click(
+    window: &AndroidWindowInner,
+    position: Point<Pixels>,
+    modifiers: Modifiers,
+) {
+    window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        pressed_button: None,
+        modifiers,
+    }));
+    window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+        button: MouseButton::Right,
+        position,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    }));
+    window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+        button: MouseButton::Right,
+        position,
+        modifiers,
+        click_count: 1,
+    }));
+}
+
+pub(crate) fn check_long_press(
+    window: &AndroidWindowInner,
+    gesture: &mut TouchGesture,
+) -> bool {
+    let TouchGesture::Pending {
+        start,
+        started,
+        on_sash: false,
+        ..
+    } = gesture
+    else {
+        return false;
+    };
+    if started.elapsed().as_millis() < LONG_PRESS_MILLIS {
+        return false;
+    }
+    let position = *start;
+    let modifiers = window.state.borrow().modifiers;
+    dispatch_right_click(window, position, modifiers);
+    *gesture = TouchGesture::RightClicked;
+    true
 }
 
 pub(crate) fn handle_input_event(
@@ -295,6 +346,7 @@ pub(crate) fn handle_input_event(
     gesture: &mut TouchGesture,
     key_maps: &mut HashMap<i32, KeyCharacterMap>,
     app: &AndroidApp,
+    pointer_icon: &Cell<i32>,
 ) -> InputStatus {
     match event {
         InputEvent::MotionEvent(motion_event) => {
@@ -311,45 +363,50 @@ pub(crate) fn handle_input_event(
 
             match motion_event.action() {
                 MotionAction::Down => {
+                    let was_hovered = window.hovered.get();
+                    window.set_hovered(true);
+                    window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: None,
+                        modifiers,
+                    }));
+                    window.request_frame(true);
+                    // PointerIcon 1014..=1017 are horizontal/vertical/diagonal resize cursors.
+                    let on_sash = matches!(pointer_icon.get(), 1014..=1017);
+                    if !was_hovered {
+                        window.set_hovered(false);
+                    }
                     *gesture = TouchGesture::Pending {
                         start: position,
                         last: position,
                         started: Instant::now(),
+                        on_sash,
                     };
                 }
                 MotionAction::Move => match gesture {
-                    TouchGesture::Pending { start, last, started } => {
+                    TouchGesture::Pending {
+                        start,
+                        last,
+                        started,
+                        on_sash,
+                    } => {
                         let moved = ((f32::from(position.x) - f32::from(start.x)).powi(2)
                             + (f32::from(position.y) - f32::from(start.y)).powi(2))
                         .sqrt();
-                        if moved > TOUCH_SLOP && started.elapsed().as_millis() >= LONG_PRESS_MILLIS {
-                            // A stationary long press becomes a mouse drag once the finger moves
-                            // past TOUCH_SLOP; staying within TOUCH_SLOP preserves right-click on release.
+                        if !*on_sash
+                            && moved <= TOUCH_SLOP
+                            && started.elapsed().as_millis() >= LONG_PRESS_MILLIS
+                        {
                             let anchor = *start;
-                            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
-                                position: anchor,
-                                pressed_button: None,
-                                modifiers,
-                            }));
-                            window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
-                                button: MouseButton::Left,
-                                position: anchor,
-                                modifiers,
-                                click_count: 1,
-                                first_mouse: false,
-                            }));
-                            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
-                                position,
-                                pressed_button: Some(MouseButton::Left),
-                                modifiers,
-                            }));
-                            *gesture = TouchGesture::Selecting;
+                            dispatch_right_click(window, anchor, modifiers);
+                            *gesture = TouchGesture::RightClicked;
                         } else if moved > TOUCH_SLOP {
-                            let click_count = window.click_state.borrow().predicted_click_count(*start);
-                            if click_count >= 2 {
-                                // Dragging right after a double tap selects by words/lines
-                                // instead of scrolling, like a desktop double-click drag.
+                            let click_count =
+                                window.click_state.borrow().predicted_click_count(*start);
+                            if *on_sash || click_count >= 2 {
+                                // Dragging a resize sash or double-tap-dragging enters Left drag immediately.
                                 let anchor = *start;
+                                let click_count = if *on_sash { 1 } else { click_count };
                                 window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
                                     position: anchor,
                                     pressed_button: None,
@@ -402,31 +459,12 @@ pub(crate) fn handle_input_event(
                             modifiers,
                         }));
                     }
-                    TouchGesture::None => {}
+                    TouchGesture::RightClicked | TouchGesture::None => {}
                 },
                 MotionAction::Up => match std::mem::take(gesture) {
-                    TouchGesture::Pending { start, started, .. } => {
-                        if started.elapsed().as_millis() >= LONG_PRESS_MILLIS {
-                            // Holding without moving and lifting acts as a right click,
-                            // opening context menus on touchscreens.
-                            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
-                                position: start,
-                                pressed_button: None,
-                                modifiers,
-                            }));
-                            window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
-                                button: MouseButton::Right,
-                                position: start,
-                                modifiers,
-                                click_count: 1,
-                                first_mouse: false,
-                            }));
-                            window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
-                                button: MouseButton::Right,
-                                position: start,
-                                modifiers,
-                                click_count: 1,
-                            }));
+                    TouchGesture::Pending { start, started, on_sash, .. } => {
+                        if !on_sash && started.elapsed().as_millis() >= LONG_PRESS_MILLIS {
+                            dispatch_right_click(window, start, modifiers);
                         } else {
                             let click_count = window.click_state.borrow_mut().register_click(start);
                             window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
@@ -470,7 +508,7 @@ pub(crate) fn handle_input_event(
                             click_count: 1,
                         }));
                     }
-                    TouchGesture::None => {}
+                    TouchGesture::RightClicked | TouchGesture::None => {}
                 },
                 MotionAction::Cancel => {
                     if matches!(gesture, TouchGesture::Scrolling { .. }) {

@@ -191,11 +191,30 @@ impl AndroidPlatform {
         let mut gesture = self.touch_gesture.borrow_mut();
         loop {
             let more = iter.next(|event| {
-                events::handle_input_event(event, &window, &mut gesture, &mut key_maps, &self.app)
+                events::handle_input_event(
+                    event,
+                    &window,
+                    &mut gesture,
+                    &mut key_maps,
+                    &self.app,
+                    &self.pointer_icon,
+                )
             });
             if !more {
                 break;
             }
+        }
+    }
+
+    fn check_pending_long_press(&self) {
+        let Some(window) = self.window() else {
+            return;
+        };
+        let mut gesture = self.touch_gesture.borrow_mut();
+        if events::check_long_press(&window, &mut gesture) {
+            drop(gesture);
+            window.request_frame(true);
+            self.last_frame.set(Instant::now());
         }
     }
 
@@ -564,6 +583,7 @@ impl Platform for AndroidPlatform {
                     _ => {}
                 }
                 self.drain_main_runnables();
+                self.check_pending_long_press();
                 self.maybe_request_frame();
                 self.check_pending_soft_input();
                 self.poll_ime_inset();

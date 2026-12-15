@@ -753,6 +753,160 @@ patch('workbench/menubar.rs', [
         '        Some(menubar.children(titles).when_some(self.menubar_focus.handle().filter(|_| focused_bar), |menubar, handle| menubar.track_focus(handle)))',
     ),
 ])
+patch('workbench/context_menu.rs', [
+    (
+        '    pub(super) origin: Point<Pixels>,\n'
+        '    pub(super) width: f32,\n'
+        '    pub(super) focused: Option<usize>,\n'
+        '    pub(super) parent: Option<usize>,\n'
+        '    /// The level is the appearance panel (`MenuContentAction` content), not a menu of `actions`.\n'
+        '    pub(super) content: bool,',
+        '    pub(super) origin: Point<Pixels>,\n'
+        '    pub(super) width: f32,\n'
+        '    pub(super) max_height: f32,\n'
+        '    pub(super) focused: Option<usize>,\n'
+        '    pub(super) parent: Option<usize>,\n'
+        '    /// The level is the appearance panel (`MenuContentAction` content), not a menu of `actions`.\n'
+        '    pub(super) content: bool,\n'
+        '    pub(super) scroll: gpui::ScrollHandle,',
+    ),
+    (
+        '        let viewport = window.viewport_size();\n'
+        '        let origin = layout2d(Size { width: f32::from(viewport.width), height: f32::from(viewport.height) }, Size { width, height: menu_height(&actions) }, anchor_rect(anchor), LayoutAnchorPosition::Before, horizontal);',
+        '        let viewport = window.viewport_size();\n'
+        '        let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));\n'
+        '        let anchor_box = anchor_rect(anchor);\n'
+        '        let below = vh - (anchor_box.origin.y + anchor_box.size.height) - 4.;\n'
+        '        let above = anchor_box.origin.y - 4.;\n'
+        '        let max_fit = below.max(above).max(160.).min((vh - 8.).max(120.));\n'
+        '        let origin = layout2d(Size { width: vw, height: vh }, Size { width, height: menu_height(&actions).min(max_fit) }, anchor_box, LayoutAnchorPosition::Before, horizontal);\n'
+        '        let max_height = (vh - f32::from(origin.y) - 4.).max(120.);',
+    ),
+    (
+        '            levels: vec![MenuLevel { actions, origin, width, focused: None, parent: None, content: false }],',
+        '            levels: vec![MenuLevel { actions, origin, width, max_height, focused: None, parent: None, content: false, scroll: gpui::ScrollHandle::new() }],',
+    ),
+    (
+        '        let level = &mut menu.levels[0];\n'
+        '        let labels = level.actions.iter().filter_map(|action| match action {\n'
+        '            MenuAction::Command { title, .. } => Some(text_width(&mnemonic_menu_label(title), window)),\n'
+        '            _ => None,\n'
+        '        });\n'
+        '        level.width = labels.fold(0., f32::max) + 2. * REACTION_LABEL_PADDING + 2. * ITEM_MARGIN + 2.;\n'
+        '        let viewport = window.viewport_size();\n'
+        '        let viewport = Size { width: f32::from(viewport.width), height: f32::from(viewport.height) };\n'
+        '        level.origin = layout2d(viewport, Size { width: level.width, height: menu_height(&level.actions) }, anchor_rect(anchor), LayoutAnchorPosition::Before, LayoutAnchorPosition::Before);',
+        '        let level = &mut menu.levels[0];\n'
+        '        let labels = level.actions.iter().filter_map(|action| match action {\n'
+        '            MenuAction::Command { title, .. } => Some(text_width(&mnemonic_menu_label(title), window)),\n'
+        '            _ => None,\n'
+        '        });\n'
+        '        level.width = labels.fold(0., f32::max) + 2. * REACTION_LABEL_PADDING + 2. * ITEM_MARGIN + 2.;\n'
+        '        let viewport = window.viewport_size();\n'
+        '        let viewport = Size { width: f32::from(viewport.width), height: f32::from(viewport.height) };\n'
+        '        level.origin = layout2d(viewport, Size { width: level.width, height: menu_height(&level.actions).min((viewport.height - 8.).max(120.)) }, anchor_rect(anchor), LayoutAnchorPosition::Before, LayoutAnchorPosition::Before);\n'
+        '        level.max_height = (viewport.height - f32::from(level.origin.y) - 4.).max(120.);',
+    ),
+    (
+        '        let item_top: f32 = parent.actions[..index].iter().map(row_height).sum();\n'
+        '        // The entry box: the item\'s row across the menu, grown by the bar\'s padding above and below.\n'
+        '        let entry = Bounds {\n'
+        '            origin: point(f32::from(parent.origin.x) + 1., f32::from(parent.origin.y) + 1. + item_top),\n'
+        '            size: Size { width: parent.width - 2., height: ITEM_HEIGHT + 2. * BAR_PADDING },\n'
+        '        };\n'
+        '        let viewport = window.viewport_size();\n'
+        '        let viewport = Size { width: f32::from(viewport.width), height: f32::from(viewport.height) };\n'
+        '        let origin = submenu_layout(viewport, size, entry);\n'
+        '        let focused = if select_first && !content { focus_next(&actions, actions.len() - 1) } else { None };\n'
+        '        menu.levels.truncate(level + 1);\n'
+        '        menu.levels.push(MenuLevel { actions, origin, width: size.width, focused, parent: Some(index), content });',
+        '        let scroll_y = f32::from(parent.scroll.offset().y);\n'
+        '        let item_top: f32 = parent.actions[..index].iter().map(row_height).sum::<f32>() + scroll_y;\n'
+        '        // The entry box: the item\'s row across the menu, grown by the bar\'s padding above and below.\n'
+        '        let entry = Bounds {\n'
+        '            origin: point(f32::from(parent.origin.x) + 1., f32::from(parent.origin.y) + 1. + item_top),\n'
+        '            size: Size { width: parent.width - 2., height: ITEM_HEIGHT + 2. * BAR_PADDING },\n'
+        '        };\n'
+        '        let viewport = window.viewport_size();\n'
+        '        let viewport = Size { width: f32::from(viewport.width), height: f32::from(viewport.height) };\n'
+        '        let fit_size = Size { width: size.width, height: size.height.min((viewport.height - 8.).max(120.)) };\n'
+        '        let origin = submenu_layout(viewport, fit_size, entry);\n'
+        '        let max_height = (viewport.height - f32::from(origin.y) - 4.).max(120.);\n'
+        '        let focused = if select_first && !content { focus_next(&actions, actions.len() - 1) } else { None };\n'
+        '        menu.levels.truncate(level + 1);\n'
+        '        menu.levels.push(MenuLevel { actions, origin, width: size.width, max_height, focused, parent: Some(index), content, scroll: gpui::ScrollHandle::new() });',
+    ),
+    (
+        '        menu.levels[0] = MenuLevel { actions: Vec::new(), origin, width: size.width, focused: None, parent: None, content: true };',
+        '        menu.levels[0] = MenuLevel { actions: Vec::new(), origin, width: size.width, max_height: appearance_customization::COLLAPSED_HEIGHT, focused: None, parent: None, content: true, scroll: gpui::ScrollHandle::new() };',
+    ),
+    (
+        '            // `min-width: 160px` holds for the content box, inside the 1px border.\n'
+        '            .when(!menu.reaction_picker, |panel| panel.min_w(px(MIN_WIDTH + 2.)))\n'
+        '            .py(px(BAR_PADDING))\n'
+        '            .rounded(px(RADIUS))',
+        '            // `min-width: 160px` holds for the content box, inside the 1px border.\n'
+        '            .when(!menu.reaction_picker, |panel| panel.min_w(px(MIN_WIDTH + 2.)))\n'
+        '            .max_h(px(open.max_height))\n'
+        '            .rounded(px(RADIUS))',
+    ),
+    (
+        '            .on_modifiers_changed(cx.listener(|workbench, event: &ModifiersChangedEvent, _, cx| {\n'
+        '                if let Some(menu) = workbench.context_menu.as_mut() {\n'
+        '                    menu.alt = event.modifiers.alt;\n'
+        '                    cx.notify();\n'
+        '                }\n'
+        '            }))\n'
+        '            .children(rows);',
+        '            .on_modifiers_changed(cx.listener(|workbench, event: &ModifiersChangedEvent, _, cx| {\n'
+        '                if let Some(menu) = workbench.context_menu.as_mut() {\n'
+        '                    menu.alt = event.modifiers.alt;\n'
+        '                    cx.notify();\n'
+        '                }\n'
+        '            }))\n'
+        '            .child(\n'
+        '                div()\n'
+        '                    .id(("context-menu-scroll", level))\n'
+        '                    .max_h(px((open.max_height - 2.).max(40.)))\n'
+        '                    .overflow_y_scroll()\n'
+        '                    .track_scroll(&open.scroll)\n'
+        '                    .py(px(BAR_PADDING))\n'
+        '                    .children(rows),\n'
+        '            );',
+    ),
+])
+patch('workbench/part_grid.rs', [
+    (
+        '        let highlight_inset = if vertical && !compact { super::layout::CARD_MARGIN } else { 0. };\n'
+        '        let element = div()\n'
+        '            .id(id)\n'
+        '            .absolute()\n'
+        '            .left(px(x))\n'
+        '            .top(px(y))\n'
+        '            .w(px(width))\n'
+        '            .h(px(height))\n'
+        '            // sashHandles.css: compact cards meet edge to edge, without grips.\n'
+        '            .when(!active && !compact && !self.part_grid.grippers_hidden, |element| element.child(self.sash_gripper(vertical, width, height)))\n'
+        '            .children(self.sash_highlight(id, active, div().absolute().top_0().left_0().right_0().bottom(px(highlight_inset)).rounded(px(self.sash_hover_size() / 2.))));',
+        '        let highlight_inset = if vertical && !compact { super::layout::CARD_MARGIN } else { 0. };\n'
+        '        let touch_pad = if cfg!(target_os = "android") { 8. } else { 0. };\n'
+        '        let (hx, hy, hw, hh, ix, iy) = if vertical {\n'
+        '            (x - touch_pad, y, width + 2. * touch_pad, height, touch_pad, 0.)\n'
+        '        } else {\n'
+        '            (x, y - touch_pad, width, height + 2. * touch_pad, 0., touch_pad)\n'
+        '        };\n'
+        '        let visual = div()\n'
+        '            .absolute()\n'
+        '            .left(px(ix))\n'
+        '            .top(px(iy))\n'
+        '            .w(px(width))\n'
+        '            .h(px(height))\n'
+        '            // sashHandles.css: compact cards meet edge to edge, without grips.\n'
+        '            .when(!active && !compact && !self.part_grid.grippers_hidden, |element| element.child(self.sash_gripper(vertical, width, height)))\n'
+        '            .children(self.sash_highlight(id, active, div().absolute().top_0().left_0().right_0().bottom(px(highlight_inset)).rounded(px(self.sash_hover_size() / 2.))));\n'
+        '        let element = div().id(id).absolute().left(px(hx)).top(px(hy)).w(px(hw)).h(px(hh)).child(visual);',
+    ),
+])
 
 # webview: no WebView on Android yet - inert Native/View/ClipView, supported() = false
 # (workbench panels that need a webview stay hidden/disabled).
