@@ -324,7 +324,9 @@ patch('workbench/text_input.rs', [
         '                let _ = &element_bounds;\n'
         '                return None;\n'
         '            }\n'
-        '        }',
+        '        }\n'
+        '        #[cfg(target_os = "android")]\n'
+        '        return Some(element_bounds);',
     ),
 ])
 
