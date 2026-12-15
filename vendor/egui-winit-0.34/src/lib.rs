@@ -341,6 +341,13 @@ impl State {
                             modifiers: self.egui_input.modifiers,
                         });
                         self.egui_input.events.push(egui::Event::Text("\n".to_string()));
+                    } else if ev.chars().any(char::is_control) {
+                        // A soft keyboard's clipboard paste or dictation can arrive as one
+                        // commit carrying line breaks or tabs. Some apps reject control
+                        // characters in typed text but accept multi-line paste, so route
+                        // such a commit through Paste, as Ctrl+V does.
+                        let text = ev.replace("\r\n", "\n").replace('\r', "\n");
+                        self.egui_input.events.push(egui::Event::Paste(text));
                     } else {
                         self.egui_input.events.push(egui::Event::Text(ev));
                     }

@@ -391,6 +391,11 @@ public final class __CLASS__ extends NativeActivity {
     }
 
     private final class ObservableEditable extends SpannableStringBuilder {
+        // The mirror carries IME typing and composing; a long paragraph pasted through the
+        // keyboard must fit without resetting it mid-paste.
+        private static final int MIRROR_MAX_CHARS = 64 * 1024;
+        private static final int MIRROR_KEEP_CHARS = 4096;
+
         @Override
         public SpannableStringBuilder replace(int start, int end, CharSequence tb, int tbstart, int tbend) {
             if (inputView != null && !inputView.suppressingWatcher) {
@@ -430,11 +435,21 @@ public final class __CLASS__ extends NativeActivity {
                 enqueueImeDelta(deleteCodePoints, inserted);
             }
             SpannableStringBuilder result = super.replace(start, end, tb, tbstart, tbend);
-            if (inputView != null && !inputView.suppressingWatcher && length() > 2000) {
+            // Long typing or a pasted paragraph can outgrow the mirror. When nothing is
+            // composing, reset it whole: the next commit queues only its own text. While a
+            // word is composing, keep the tail up to and including it instead, so the input
+            // method's final commit still diffs against a suffix of the document.
+            if (inputView != null && !inputView.suppressingWatcher && length() > MIRROR_MAX_CHARS) {
+                boolean composing = BaseInputConnection.getComposingSpanStart(this) >= 0;
                 inputView.suppressingWatcher = true;
                 try {
-                    super.delete(0, length() - 500);
-                    Selection.setSelection(this, length());
+                    if (composing) {
+                        super.delete(0, length() - MIRROR_KEEP_CHARS);
+                        Selection.setSelection(this, length());
+                    } else {
+                        super.clear();
+                        Selection.setSelection(this, 0);
+                    }
                 } finally {
                     inputView.suppressingWatcher = false;
                 }
@@ -607,6 +622,46 @@ public final class __CLASS__ extends NativeActivity {
                 public boolean performEditorAction(int actionCode) {
                     onImeEnter();
                     return true;
+                }
+
+                @Override
+                public boolean performContextMenuAction(int id) {
+                    // Keyboards and the selection toolbar deliver Paste as a context menu
+                    // action. BaseInputConnection handles it only for a TextView target and
+                    // this view is not one, so read the clipboard and commit its text through
+                    // the mirror, which queues the IME delta the editor applies.
+                    if (id == android.R.id.paste) {
+                        try {
+                            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                            if (clipboard != null && clipboard.hasPrimaryClip()) {
+                                ClipData clip = clipboard.getPrimaryClip();
+                                // Only paste textual clips: this app itself puts a
+                                // content:// URI clip on the clipboard when an image is
+                                // copied, and coerceToText would insert that URI as text.
+                                boolean textual = false;
+                                android.content.ClipDescription description = clip != null ? clip.getDescription() : null;
+                                if (description != null) {
+                                    for (int i = 0; i < description.getMimeTypeCount(); i++) {
+                                        String mime = description.getMimeType(i);
+                                        if (mime != null && mime.startsWith("text/") && !mime.equals("text/uri-list")) {
+                                            textual = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                // A URI item (a file/URI clip) is not document text: never
+                                // resolve or paste its URI string.
+                                if (textual && clip.getItemCount() > 0 && clip.getItemAt(0).getUri() == null) {
+                                    CharSequence text = clip.getItemAt(0).coerceToText(ArtCraftInputView.this.getContext());
+                                    if (text != null && text.length() > 0) {
+                                        commitText(text, 1);
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        return true;
+                    }
+                    return super.performContextMenuAction(id);
                 }
             };
         }
