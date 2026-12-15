@@ -105,7 +105,7 @@ export RELEASE_BUILD="${RELEASE_BUILD}"
 # hiccups) fail the whole Gradle build on the first attempt; retry like lib/packaging.sh.
 gradle_attempt=1
 while :; do
-    if ./gradlew assembleRelease --no-daemon; then
+    if ./gradlew assembleRelease --no-daemon --stacktrace; then
         break
     fi
     if [[ $gradle_attempt -ge 5 ]]; then
