@@ -49,6 +49,9 @@ pub struct AndroidPlatform {
     key_maps: RefCell<HashMap<i32, KeyCharacterMap>>,
     touch_gesture: RefCell<TouchGesture>,
     last_frame: Cell<Instant>,
+    last_ime_poll: Cell<Instant>,
+    last_ime_inset: Cell<i32>,
+    pointer_icon: Cell<i32>,
 }
 
 #[derive(Default)]
@@ -101,6 +104,9 @@ impl AndroidPlatform {
             key_maps: RefCell::new(HashMap::new()),
             touch_gesture: RefCell::new(TouchGesture::default()),
             last_frame: Cell::new(Instant::now()),
+            last_ime_poll: Cell::new(Instant::now() - Duration::from_secs(1)),
+            last_ime_inset: Cell::new(0),
+            pointer_icon: Cell::new(1000),
         }
     }
 
@@ -260,6 +266,141 @@ impl AndroidPlatform {
             self.app.hide_soft_input(false);
         }
     }
+
+    /// Poll the Activity's visible IME bottom inset so GPUI lays out above the keyboard.
+    fn poll_ime_inset(&self) {
+        if self.last_ime_poll.get().elapsed() < Duration::from_millis(33) {
+            return;
+        }
+        self.last_ime_poll.set(Instant::now());
+        let Some(bottom) = query_ime_inset(&self.app) else {
+            return;
+        };
+        if self.last_ime_inset.replace(bottom) == bottom {
+            return;
+        }
+        if let Some(window) = self.window() {
+            window.set_ime_inset_bottom(bottom);
+        }
+    }
+}
+
+fn query_ime_inset(app: &AndroidApp) -> Option<i32> {
+    use jni::{
+        objects::{JObject, JValueOwned},
+        JavaVM,
+    };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return None;
+    }
+    let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    let out = env
+        .call_method(&*activity, "getImeInsetBottom", "()I", &[])
+        .ok()?;
+    match out {
+        JValueOwned::Int(bottom) => Some(bottom),
+        _ => None,
+    }
+}
+
+fn clipboard_get_text(app: &AndroidApp) -> Option<String> {
+    use jni::{
+        objects::{JObject, JString, JValueOwned},
+        JavaVM,
+    };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return None;
+    }
+    let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    let out = env
+        .call_method(&*activity, "getClipboardText", "()Ljava/lang/String;", &[])
+        .ok()?;
+    if let JValueOwned::Object(obj) = out {
+        if !obj.is_null() {
+            return env
+                .get_string(&JString::from(obj))
+                .ok()
+                .map(|text| text.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn clipboard_set_text(app: &AndroidApp, text: &str) {
+    use jni::{
+        objects::{JObject, JValue},
+        JavaVM,
+    };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    if let Ok(value) = env.new_string(text) {
+        let _ = env.call_method(
+            &*activity,
+            "setClipboardText",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&value)],
+        );
+    }
+}
+
+fn set_pointer_icon(app: &AndroidApp, kind: i32) {
+    use jni::{
+        objects::{JObject, JValue},
+        JavaVM,
+    };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    let _ = env.call_method(
+        &*activity,
+        "setPointerIcon",
+        "(I)V",
+        &[JValue::Int(kind)],
+    );
+}
+
+fn android_pointer_icon(style: CursorStyle) -> i32 {
+    // android.view.PointerIcon system icon types.
+    match style {
+        CursorStyle::ContextualMenu => 1001,
+        CursorStyle::PointingHand | CursorStyle::OpenHand | CursorStyle::ClosedHand => 1002,
+        CursorStyle::Crosshair => 1006,
+        CursorStyle::IBeam | CursorStyle::IBeamCursorForVerticalLayout => 1007,
+        CursorStyle::OperationNotAllowed => 1012,
+        CursorStyle::ResizeLeft | CursorStyle::ResizeRight => 1014,
+        CursorStyle::ResizeLeftRight | CursorStyle::ResizeColumn => 1014,
+        CursorStyle::ResizeUp | CursorStyle::ResizeDown => 1015,
+        CursorStyle::ResizeUpDown | CursorStyle::ResizeRow => 1015,
+        CursorStyle::ResizeUpLeftDownRight | CursorStyle::ResizeUpRightDownLeft => 1016,
+        _ => 1000,
+    }
 }
 
 fn system_fonts() -> Vec<Cow<'static, [u8]>> {
@@ -275,6 +416,8 @@ fn system_fonts() -> Vec<Cow<'static, [u8]>> {
         };
         let wanted = name.starts_with("Roboto-")
             || name.starts_with("RobotoStatic-")
+            || name == "DroidSansMono.ttf"
+            || name == "CutiveMono.ttf"
             || name == "NotoColorEmoji.ttf"
             || name.starts_with("NotoSansSymbols-");
         if !wanted {
@@ -417,6 +560,7 @@ impl Platform for AndroidPlatform {
                 self.drain_main_runnables();
                 self.maybe_request_frame();
                 self.check_pending_soft_input();
+                self.poll_ime_inset();
             });
         }
         let mut callbacks = self.callbacks.borrow_mut();
@@ -617,12 +761,17 @@ impl Platform for AndroidPlatform {
         ))
     }
 
-    fn set_cursor_style(&self, _style: CursorStyle) {}
+    fn set_cursor_style(&self, style: CursorStyle) {
+        let kind = android_pointer_icon(style);
+        if self.pointer_icon.replace(kind) != kind {
+            set_pointer_icon(&self.app, kind);
+        }
+    }
 
     fn hide_cursor_until_mouse_moves(&self) {}
 
     fn is_cursor_visible(&self) -> bool {
-        false
+        true
     }
 
     fn should_auto_hide_scrollbars(&self) -> bool {
@@ -630,10 +779,14 @@ impl Platform for AndroidPlatform {
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        None
+        clipboard_get_text(&self.app).map(ClipboardItem::new_string)
     }
 
-    fn write_to_clipboard(&self, _item: ClipboardItem) {}
+    fn write_to_clipboard(&self, item: ClipboardItem) {
+        if let Some(text) = item.text() {
+            clipboard_set_text(&self.app, &text);
+        }
+    }
 
     fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
         Task::ready(Err(anyhow::anyhow!(

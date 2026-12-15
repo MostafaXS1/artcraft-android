@@ -1,12 +1,13 @@
 use crate::window::AndroidWindowInner;
 use android_activity::input::{
-    InputEvent, KeyAction, KeyCharacterMap, KeyMapChar, Keycode, MetaState, MotionAction,
+    Axis, Button, ButtonState, InputEvent, KeyAction, KeyCharacterMap, KeyMapChar, Keycode,
+    MetaState, MotionAction, Source, ToolType,
 };
 use android_activity::{AndroidApp, InputStatus};
 use gpui::{
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, ScrollSource, TouchPhase, point, px,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px,
 };
 use std::collections::HashMap;
 use std::time::Instant;
@@ -56,6 +57,217 @@ impl ClickState {
         self.last_time = Some(now);
         self.current_count
     }
+
+    /// The click count a press at `position` would receive, without consuming it.
+    fn predicted_click_count(&self, position: Point<Pixels>) -> usize {
+        let now = Instant::now();
+        let distance = ((f32::from(position.x) - f32::from(self.last_position.x)).powi(2)
+            + (f32::from(position.y) - f32::from(self.last_position.y)).powi(2))
+        .sqrt();
+        let within = self
+            .last_time
+            .is_some_and(|last| now.duration_since(last).as_millis() < DOUBLE_TAP_MILLIS)
+            && distance < DOUBLE_TAP_DISTANCE;
+        if within {
+            self.current_count + 1
+        } else {
+            1
+        }
+    }
+}
+
+fn mouse_button_from_android(button: Button) -> Option<MouseButton> {
+    match button {
+        Button::Primary | Button::StylusPrimary => Some(MouseButton::Left),
+        Button::Secondary | Button::StylusSecondary => Some(MouseButton::Right),
+        Button::Tertiary => Some(MouseButton::Middle),
+        Button::Back => Some(MouseButton::Navigate(NavigationDirection::Back)),
+        Button::Forward => Some(MouseButton::Navigate(NavigationDirection::Forward)),
+        _ => None,
+    }
+}
+
+fn pressed_mouse_button(state: ButtonState) -> Option<MouseButton> {
+    if state.primary() || state.stylus_primary() {
+        Some(MouseButton::Left)
+    } else if state.secondary() || state.stylus_secondary() {
+        Some(MouseButton::Right)
+    } else if state.teriary() {
+        Some(MouseButton::Middle)
+    } else if state.back() {
+        Some(MouseButton::Navigate(NavigationDirection::Back))
+    } else if state.forward() {
+        Some(MouseButton::Navigate(NavigationDirection::Forward))
+    } else {
+        None
+    }
+}
+
+fn is_mouse_motion(motion_event: &android_activity::input::MotionEvent<'_>) -> bool {
+    if matches!(
+        motion_event.source(),
+        Source::Mouse | Source::MouseRelative | Source::Touchpad | Source::Trackball
+    ) {
+        return true;
+    }
+    let index = motion_event.pointer_index();
+    index < motion_event.pointer_count()
+        && motion_event.pointer_at_index(index).tool_type() == ToolType::Mouse
+}
+
+fn press_mouse(
+    window: &AndroidWindowInner,
+    button: MouseButton,
+    position: Point<Pixels>,
+    modifiers: Modifiers,
+) {
+    if *window.mouse_pressed.borrow() == Some(button) {
+        return;
+    }
+    let click_count = if button == MouseButton::Left {
+        window.click_state.borrow_mut().register_click(position)
+    } else {
+        1
+    };
+    *window.mouse_pressed.borrow_mut() = Some(button);
+    window.mouse_click_count.set(click_count);
+    window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        pressed_button: None,
+        modifiers,
+    }));
+    window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+        button,
+        position,
+        modifiers,
+        click_count,
+        first_mouse: false,
+    }));
+}
+
+fn release_mouse(
+    window: &AndroidWindowInner,
+    button: MouseButton,
+    position: Point<Pixels>,
+    modifiers: Modifiers,
+) {
+    let click_count = if button == MouseButton::Left {
+        window.mouse_click_count.get().max(1)
+    } else {
+        1
+    };
+    window.mouse_pressed.replace(None);
+    window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+        button,
+        position,
+        modifiers,
+        click_count,
+    }));
+}
+
+fn handle_mouse_motion(
+    motion_event: &android_activity::input::MotionEvent<'_>,
+    window: &AndroidWindowInner,
+    position: Point<Pixels>,
+) -> InputStatus {
+    let modifiers = modifiers_from_meta_state(motion_event.meta_state());
+    {
+        let mut state = window.state.borrow_mut();
+        state.modifiers = modifiers;
+        state.capslock = gpui::Capslock {
+            on: motion_event.meta_state().caps_lock_on(),
+        };
+    }
+    match motion_event.action() {
+        MotionAction::HoverEnter => {
+            window.set_hovered(true);
+            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers,
+            }));
+        }
+        MotionAction::HoverExit => {
+            window.set_hovered(false);
+            window.dispatch_input(PlatformInput::MouseExited(MouseExitEvent {
+                position,
+                pressed_button: None,
+                modifiers,
+            }));
+        }
+        MotionAction::HoverMove => {
+            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers,
+            }));
+        }
+        MotionAction::Down => {
+            let button = mouse_button_from_android(motion_event.action_button())
+                .or_else(|| pressed_mouse_button(motion_event.button_state()))
+                .unwrap_or(MouseButton::Left);
+            press_mouse(window, button, position, modifiers);
+        }
+        MotionAction::ButtonPress => {
+            let button = mouse_button_from_android(motion_event.action_button())
+                .or_else(|| pressed_mouse_button(motion_event.button_state()))
+                .unwrap_or(MouseButton::Left);
+            press_mouse(window, button, position, modifiers);
+        }
+        MotionAction::Move => {
+            let pressed = pressed_mouse_button(motion_event.button_state())
+                .or(*window.mouse_pressed.borrow());
+            *window.mouse_pressed.borrow_mut() = pressed;
+            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: pressed,
+                modifiers,
+            }));
+        }
+        MotionAction::Up => {
+            let button = mouse_button_from_android(motion_event.action_button())
+                .or(*window.mouse_pressed.borrow())
+                .unwrap_or(MouseButton::Left);
+            release_mouse(window, button, position, modifiers);
+        }
+        MotionAction::ButtonRelease => {
+            let button = mouse_button_from_android(motion_event.action_button())
+                .or(*window.mouse_pressed.borrow())
+                .unwrap_or(MouseButton::Left);
+            release_mouse(window, button, position, modifiers);
+        }
+        MotionAction::Scroll => {
+            let pointer = motion_event.pointer_at_index(motion_event.pointer_index());
+            let vertical = pointer.axis_value(Axis::Vscroll);
+            let horizontal = pointer.axis_value(Axis::Hscroll);
+            let vertical = if vertical.is_finite() { vertical } else { 0.0 };
+            let horizontal = if horizontal.is_finite() { horizontal } else { 0.0 };
+            if vertical != 0.0 || horizontal != 0.0 {
+                window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                    position,
+                    delta: ScrollDelta::Lines(Point {
+                        x: horizontal,
+                        y: vertical,
+                    }),
+                    modifiers,
+                    touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
+                }));
+            }
+        }
+        MotionAction::Cancel => {
+            if let Some(button) = window.mouse_pressed.replace(None) {
+                window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                }));
+            }
+        }
+        _ => return InputStatus::Unhandled,
+    }
+    InputStatus::Handled
 }
 
 /// Single-finger gesture recognizer. GPUI has no touch event variants, so we
@@ -92,6 +304,11 @@ pub(crate) fn handle_input_event(
             let position = point(px(pointer.x() / scale), px(pointer.y() / scale));
             window.state.borrow_mut().mouse_position = position;
 
+            if is_mouse_motion(motion_event) {
+                return handle_mouse_motion(motion_event, window, position);
+            }
+            let modifiers = modifiers_from_meta_state(motion_event.meta_state());
+
             match motion_event.action() {
                 MotionAction::Down => {
                     *gesture = TouchGesture::Pending {
@@ -113,32 +330,57 @@ pub(crate) fn handle_input_event(
                             window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
                                 position: anchor,
                                 pressed_button: None,
-                                modifiers: Modifiers::default(),
+                                modifiers,
                             }));
                             window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
                                 button: MouseButton::Left,
                                 position: anchor,
-                                modifiers: Modifiers::default(),
+                                modifiers,
                                 click_count: 1,
                                 first_mouse: false,
                             }));
                             window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
                                 position,
                                 pressed_button: Some(MouseButton::Left),
-                                modifiers: Modifiers::default(),
+                                modifiers,
                             }));
                             *gesture = TouchGesture::Selecting;
                         } else if moved > TOUCH_SLOP {
-                            let delta = point(position.x - last.x, position.y - last.y);
-                            let anchor = *start;
-                            *gesture = TouchGesture::Scrolling { last: position };
-                            window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
-                                position: anchor,
-                                delta: ScrollDelta::Pixels(delta),
-                                modifiers: Modifiers::default(),
-                                touch_phase: TouchPhase::Started,
-                                source: ScrollSource::Touch,
-                            }));
+                            let click_count = window.click_state.borrow().predicted_click_count(*start);
+                            if click_count >= 2 {
+                                // Dragging right after a double tap selects by words/lines
+                                // instead of scrolling, like a desktop double-click drag.
+                                let anchor = *start;
+                                window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                                    position: anchor,
+                                    pressed_button: None,
+                                    modifiers,
+                                }));
+                                window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                                    button: MouseButton::Left,
+                                    position: anchor,
+                                    modifiers,
+                                    click_count,
+                                    first_mouse: false,
+                                }));
+                                window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                                    position,
+                                    pressed_button: Some(MouseButton::Left),
+                                    modifiers,
+                                }));
+                                *gesture = TouchGesture::Selecting;
+                            } else {
+                                let delta = point(position.x - last.x, position.y - last.y);
+                                let anchor = *start;
+                                *gesture = TouchGesture::Scrolling { last: position };
+                                window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                                    position: anchor,
+                                    delta: ScrollDelta::Pixels(delta),
+                                    modifiers,
+                                    touch_phase: TouchPhase::Started,
+                                    source: ScrollSource::Touch,
+                                }));
+                            }
                         } else {
                             *last = position;
                         }
@@ -149,7 +391,7 @@ pub(crate) fn handle_input_event(
                         window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
                             position,
                             delta: ScrollDelta::Pixels(delta),
-                            modifiers: Modifiers::default(),
+                            modifiers,
                             touch_phase: TouchPhase::Moved,
                             source: ScrollSource::Touch,
                         }));
@@ -158,42 +400,65 @@ pub(crate) fn handle_input_event(
                         window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
                             position,
                             pressed_button: Some(MouseButton::Left),
-                            modifiers: Modifiers::default(),
+                            modifiers,
                         }));
                     }
                     TouchGesture::None => {}
                 },
                 MotionAction::Up => match std::mem::take(gesture) {
-                    TouchGesture::Pending { start, .. } => {
-                        let click_count = window.click_state.borrow_mut().register_click(start);
-                        window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
-                            position: start,
-                            pressed_button: None,
-                            modifiers: Modifiers::default(),
-                        }));
-                        window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
-                            button: MouseButton::Left,
-                            position: start,
-                            modifiers: Modifiers::default(),
-                            click_count,
-                            first_mouse: false,
-                        }));
-                        window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
-                            button: MouseButton::Left,
-                            position: start,
-                            modifiers: Modifiers::default(),
-                            click_count,
-                        }));
-                        // The click's focus and input handler are installed by GPUI while
-                        // the next frame draws; window.draw decides whether the tap landed
-                        // on a text input and shows or hides the soft keyboard there.
-                        window.pending_soft_input_tap.set(Some(start));
+                    TouchGesture::Pending { start, started, .. } => {
+                        if started.elapsed().as_millis() >= LONG_PRESS_MILLIS {
+                            // Holding without moving and lifting acts as a right click,
+                            // opening context menus on touchscreens.
+                            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                                position: start,
+                                pressed_button: None,
+                                modifiers,
+                            }));
+                            window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                                button: MouseButton::Right,
+                                position: start,
+                                modifiers,
+                                click_count: 1,
+                                first_mouse: false,
+                            }));
+                            window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                                button: MouseButton::Right,
+                                position: start,
+                                modifiers,
+                                click_count: 1,
+                            }));
+                        } else {
+                            let click_count = window.click_state.borrow_mut().register_click(start);
+                            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                                position: start,
+                                pressed_button: None,
+                                modifiers,
+                            }));
+                            window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                                button: MouseButton::Left,
+                                position: start,
+                                modifiers,
+                                click_count,
+                                first_mouse: false,
+                            }));
+                            window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                                button: MouseButton::Left,
+                                position: start,
+                                modifiers,
+                                click_count,
+                            }));
+                            // The click's focus and input handler are installed by GPUI while
+                            // the next frame draws; window.draw decides whether the tap landed
+                            // on a text input and shows or hides the soft keyboard there.
+                            window.pending_soft_input_tap.set(Some(start));
+                        }
                     }
                     TouchGesture::Scrolling { .. } => {
                         window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
                             position,
                             delta: ScrollDelta::Pixels(Point::default()),
-                            modifiers: Modifiers::default(),
+                            modifiers,
                             touch_phase: TouchPhase::Ended,
                             source: ScrollSource::Touch,
                         }));
@@ -202,7 +467,7 @@ pub(crate) fn handle_input_event(
                         window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
                             button: MouseButton::Left,
                             position,
-                            modifiers: Modifiers::default(),
+                            modifiers,
                             click_count: 1,
                         }));
                     }
@@ -213,7 +478,7 @@ pub(crate) fn handle_input_event(
                         window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
                             position,
                             delta: ScrollDelta::Pixels(Point::default()),
-                            modifiers: Modifiers::default(),
+                            modifiers,
                             touch_phase: TouchPhase::Ended,
                             source: ScrollSource::Touch,
                         }));
@@ -221,7 +486,7 @@ pub(crate) fn handle_input_event(
                         window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
                             button: MouseButton::Left,
                             position,
-                            modifiers: Modifiers::default(),
+                            modifiers,
                             click_count: 1,
                         }));
                     }

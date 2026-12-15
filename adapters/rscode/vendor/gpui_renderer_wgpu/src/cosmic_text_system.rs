@@ -502,6 +502,20 @@ impl CosmicTextSystemState {
             _ => Vec::new(),
         };
 
+        // The port asks for Menlo (macOS) for the editor and terminal; on Android use the
+        // system monospace face loaded by gpui_android so cells get real monospace metrics.
+        let name = if cfg!(target_os = "android")
+            && name.eq_ignore_ascii_case("Menlo")
+            && self
+                .font_system
+                .db()
+                .faces()
+                .any(|face| face.families.iter().any(|family| family.0.as_str() == "Droid Sans Mono"))
+        {
+            "Droid Sans Mono"
+        } else {
+            name
+        };
         let name = gpui::font_name_with_fallbacks(name, &self.system_font_fallback);
 
         let families = self

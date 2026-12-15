@@ -1174,7 +1174,7 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
-            .with_max_level(log::LevelFilter::Trace)
+            .with_max_level(log::LevelFilter::Info)
             .with_tag("rscode-shim"),
     );
     log::info!("stage: android_main enter");
@@ -1549,6 +1549,92 @@ package = "com.termux"
     c = c.replace(anchor, addition + anchor, 1)
     cargo_toml.write_text(c)
 print("DEST Cargo.toml: Termux RUN_COMMAND permission + queries package")
+PY
+
+# Soft keyboard inset + clipboard host for the GPUI Android platform.
+# - getImeInsetBottom() reports the visible IME height (physical px) from the latest
+#   WindowInsets dispatch; gpui_android polls it and shrinks the GPUI layout height so
+#   the UI redraws above the keyboard even when edge-to-edge adjustResize is ignored.
+# - setClipboardText()/getClipboardText() back GPUI's clipboard API (editor copy/paste).
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+
+if "imeInsetBottom" not in t:
+    anchor = "    private int lastInsetsHash = -1;\n"
+    if anchor not in t:
+        raise SystemExit("RSCodeActivity.java lastInsetsHash anchor gone")
+    t = t.replace(anchor, anchor + "    // Bottom IME inset in physical pixels, refreshed from WindowInsets dispatches.\n    private volatile int imeInsetBottom = 0;\n", 1)
+
+hash_anchor = "            int hash = (top & 0xFF) ^ ((bottom & 0xFF) << 8) ^ ((left & 0xFF) << 16) ^ ((right & 0xFF) << 24);\n"
+ime_update = '''            int imeBottom = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsets currentInsets = insets != null ? insets : decor.getRootWindowInsets();
+                if (currentInsets != null) {
+                    imeBottom = currentInsets.getInsets(WindowInsets.Type.ime()).bottom;
+                }
+            }
+            if (imeBottom != imeInsetBottom) {
+                imeInsetBottom = imeBottom;
+                try {
+                    dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_UNKNOWN));
+                    dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_UNKNOWN));
+                } catch (Throwable ignored) {}
+            }
+'''
+if ime_update not in t:
+    if t.count(hash_anchor) != 1:
+        raise SystemExit(f"RSCodeActivity.java applyCaptionBarInsets anchor gone (count={t.count(hash_anchor)})")
+    t = t.replace(hash_anchor, ime_update + hash_anchor, 1)
+
+if "getImeInsetBottom" not in t:
+    method_anchor = "    public int getSafeInsetBottom() {"
+    if method_anchor not in t:
+        raise SystemExit("RSCodeActivity.java getSafeInsetBottom anchor gone")
+    methods = '''    public int getImeInsetBottom() {
+        return imeInsetBottom;
+    }
+
+    public void setPointerIcon(final int type) {
+        runOnUiThread(() -> {
+            try {
+                Window window = getWindow();
+                if (window != null) {
+                    window.getDecorView().setPointerIcon(android.view.PointerIcon.getSystemIcon(this, type));
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public void setClipboardText(final String text) {
+        try {
+            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("RSCode", text == null ? "" : text));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public String getClipboardText() {
+        try {
+            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null && clipboard.hasPrimaryClip()) {
+                ClipData clip = clipboard.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0) {
+                    CharSequence text = clip.getItemAt(0).coerceToText(this);
+                    if (text != null) return text.toString();
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+'''
+    t = t.replace(method_anchor, methods + method_anchor, 1)
+p.write_text(t)
+print("RSCodeActivity.java: IME inset getter + clipboard bridge added")
 PY
 
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true

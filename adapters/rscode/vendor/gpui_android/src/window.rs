@@ -3,7 +3,7 @@ use android_activity::AndroidApp;
 use anyhow::Context as _;
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels, DispatchEventResult, GpuSpecs,
-    Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    Modifiers, MouseButton, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     FrameRequestSource, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
     RequestFrameOptions, WindowVisibility,
     ResizeEdge, Scene, Size, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
@@ -89,6 +89,13 @@ pub(crate) struct AndroidWindowInner {
     /// show or hide the soft keyboard.
     pub(crate) pending_soft_input_tap: Cell<Option<Point<Pixels>>>,
     pending_physical_size: Cell<Option<Size<DevicePixels>>>,
+    /// Visible soft-keyboard height in physical pixels; the GPUI layout height shrinks
+    /// by this while the renderer surface stays full-size.
+    pub(crate) ime_inset_bottom: Cell<i32>,
+    pub(crate) hovered: Cell<bool>,
+    pub(crate) mouse_pressed: RefCell<Option<MouseButton>>,
+    pub(crate) mouse_click_count: Cell<usize>,
+    pub(crate) cursor_visible: Cell<bool>,
 }
 
 pub struct AndroidWindow {
@@ -164,6 +171,11 @@ impl AndroidWindow {
             appearance: Cell::new(appearance),
             pending_soft_input_tap: Cell::new(None),
             pending_physical_size: Cell::new(None),
+            ime_inset_bottom: Cell::new(0),
+            hovered: Cell::new(false),
+            mouse_pressed: RefCell::new(None),
+            mouse_click_count: Cell::new(1),
+            cursor_visible: Cell::new(true),
         });
 
         Ok(Self {
@@ -227,25 +239,53 @@ impl AndroidWindowInner {
 
     pub(crate) fn update_size(&self) {
         let scale = scale_factor(&self.app);
-        let (physical_size, changed) = {
+        let (physical_size, logical, changed) = {
             let mut state = self.state.borrow_mut();
             let physical_size = state.raw_window.physical_size();
-            let logical = logical_size(physical_size, scale);
+            let ime_bottom = self
+                .ime_inset_bottom
+                .get()
+                .clamp(0, (physical_size.height.0 - 1).max(0));
+            let visible_size = Size {
+                width: physical_size.width,
+                height: DevicePixels((physical_size.height.0 - ime_bottom).max(1)),
+            };
+            let logical = logical_size(visible_size, scale);
             let changed = state.bounds.size != logical || state.scale_factor != scale;
             state.bounds.size = logical;
             state.scale_factor = scale;
-            (physical_size, changed)
+            (physical_size, logical, changed)
         };
 
         if !changed {
             return;
         }
+        // The renderer keeps the full native surface; only the GPUI layout height shrinks
+        // above the soft keyboard, so the top-left of the scene stays 1:1 with the surface.
         self.pending_physical_size.set(Some(physical_size));
 
-        let logical = logical_size(physical_size, scale);
         let mut callbacks = self.callbacks.borrow_mut();
         if let Some(ref mut callback) = callbacks.resize {
             callback(logical, scale);
+        }
+    }
+
+    pub(crate) fn set_ime_inset_bottom(&self, bottom: i32) {
+        let bottom = bottom.max(0);
+        if self.ime_inset_bottom.replace(bottom) == bottom {
+            return;
+        }
+        self.update_size();
+        self.request_frame(true);
+    }
+
+    pub(crate) fn set_hovered(&self, hovered: bool) {
+        if self.hovered.replace(hovered) == hovered {
+            return;
+        }
+        let mut callbacks = self.callbacks.borrow_mut();
+        if let Some(ref mut callback) = callbacks.hover_status_change {
+            callback(hovered);
         }
     }
 
@@ -390,7 +430,7 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn is_hovered(&self) -> bool {
-        false
+        self.inner.hovered.get()
     }
 
     fn background_appearance(&self) -> WindowBackgroundAppearance {
