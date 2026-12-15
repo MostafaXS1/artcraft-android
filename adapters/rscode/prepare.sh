@@ -135,11 +135,11 @@ PY
 
 # --------------------------------------------------------------------------------------------------
 # exthost Android fallbacks: the extension-host crate gates its platform items to
-# macos/linux/windows. Android reuses the Linux ones (target platform name, curl-based
-# request service - curl is absent on Android, so requests fail gracefully at runtime;
-# secrets fall back to the in-memory store via the io::Error alias like Windows).
+# macos/linux/windows. Android reuses the Linux target name and in-memory secrets (via the
+# io::Error alias like Windows); HTTP requests go through RSCodeHttp in the APK (Android
+# HttpURLConnection) because many devices ship no curl binary.
 # --------------------------------------------------------------------------------------------------
-python3 - "$SRC_ABS/native/crates/exthost/src/stores/mod.rs" "$SRC_ABS/native/crates/exthost/src/main_thread_secret_state.rs" "$SRC_ABS/native/crates/exthost/src/request.rs" "$SRC_ABS/native/crates/exthost/src/request/linux.rs" <<'PY'
+python3 - "$SRC_ABS/native/crates/exthost/src/stores/mod.rs" "$SRC_ABS/native/crates/exthost/src/main_thread_secret_state.rs" "$SRC_ABS/native/crates/exthost/src/request.rs" "$SRC_ABS/native/crates/exthost/Cargo.toml" <<'PY'
 from pathlib import Path
 import sys
 
@@ -176,24 +176,47 @@ patch(sys.argv[2], [(
     '    #[cfg(target_os = "macos")]\n'
     '    fn accounts(&self) -> Result<Vec<String>, KeychainError> {',
 )])
-patch(sys.argv[3], [
-    ('#[cfg(any(target_os = "linux", target_os = "windows"))]\nmod linux;',
-     '#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]\nmod linux;'),
-    ('#[cfg(target_os = "linux")]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};',
-     '#[cfg(any(target_os = "linux", target_os = "android"))]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};'),
-])
-p = Path(sys.argv[4])
+p = Path(sys.argv[3])
 t = p.read_text()
-for fn in ("resolve_proxy_with", "lookup_kerberos_authorization"):
-    old = f'#[cfg(target_os = "linux")]\npub(super) fn {fn}'
-    new = f'#[cfg(any(target_os = "linux", target_os = "android"))]\npub(super) fn {fn}'
-    if t.count(old) == 1:
-        t = t.replace(old, new, 1)
-    elif t.count(new) != 1:
-        raise SystemExit(f"request/linux.rs anchor gone for {fn}")
+old_mod = '#[cfg(any(target_os = "linux", target_os = "windows"))]\nmod linux;'
+old_mod_with_android = '#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]\nmod linux;'
+new_mod = old_mod + '\n#[cfg(target_os = "android")]\nmod android;'
+if old_mod in t and 'mod android;' not in t:
+    t = t.replace(old_mod, new_mod, 1)
+elif old_mod_with_android in t:
+    t = t.replace(old_mod_with_android, new_mod, 1)
+elif 'mod android;' not in t:
+    raise SystemExit("request.rs linux module anchor gone")
+old_use = '#[cfg(target_os = "linux")]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};'
+old_use_with_android = '#[cfg(any(target_os = "linux", target_os = "android"))]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};'
+if old_use in t and 'use android::' not in t:
+    t = t.replace(old_use, old_use + '\n#[cfg(target_os = "android")]\nuse android::{lookup_kerberos_authorization, resolve_proxy_with, send};', 1)
+elif old_use_with_android in t:
+    t = t.replace(old_use_with_android, old_use + '\n#[cfg(target_os = "android")]\nuse android::{lookup_kerberos_authorization, resolve_proxy_with, send};', 1)
+elif 'use android::' not in t:
+    raise SystemExit("request.rs linux use anchor gone")
 p.write_text(t)
-print("request/linux.rs: Android fallbacks added")
+print("request.rs: Android request module wired")
+
+cargo = Path(sys.argv[4])
+t = cargo.read_text()
+anchor = "[target.'cfg(target_os = \"linux\")'.dependencies]"
+if "ndk-context" not in t:
+    if anchor not in t:
+        raise SystemExit("exthost Cargo.toml linux target deps anchor gone")
+    t = t.replace(anchor, "[target.'cfg(target_os = \"android\")'.dependencies]\njni = \"0.21\"\nndk-context = \"0.1\"\n\n" + anchor, 1)
+    cargo.write_text(t)
+    print("exthost Cargo.toml: Android jni + ndk-context added")
+else:
+    print("exthost Cargo.toml: Android deps already present")
 PY
+mkdir -p "$SRC_ABS/native/crates/exthost/src/request"
+cp -f "$ADAPTER/exthost/request_android.rs" "$SRC_ABS/native/crates/exthost/src/request/android.rs"
+echo "request/android.rs: RSCodeHttp JNI sender copied"
+
+# Settings search performance: keep the Settings model across query edits, O(1) key index,
+# cached query parsing/filter terms, ASCII filter fast paths.
+python3 "$ADAPTER/patch_settings_search.py" "$SRC_ABS"
 
 # exthost runtime: the APK bundles Bun's Android arm64 executable in the native
 # library directory (librscode_bun.so); RSCODE_BUN points at it from the shell.
@@ -906,68 +929,7 @@ patch('workbench/part_grid.rs', [
     ),
 ])
 
-# webview: no WebView on Android yet - inert Native/View/ClipView, supported() = false
-# (workbench panels that need a webview stay hidden/disabled).
-patch('webview.rs', [(
-    '#[cfg(target_os = "windows")]\npub use windows::{ClipView, Retained, View, place, supported};',
-    '#[cfg(target_os = "windows")]\npub use windows::{ClipView, Retained, View, place, supported};\n'
-    '#[cfg(target_os = "android")]\n'
-    'mod android {\n'
-    '    use super::{Resources, Webview};\n'
-    '    use gpui::{App, Bounds, Pixels, Window};\n'
-    '    use std::rc::Rc;\n\n'
-    '    pub struct Offscreen;\n\n'
-    '    pub type View = Rc<Offscreen>;\n'
-    '    pub type Retained<T> = Rc<T>;\n\n'
-    '    pub struct Native {\n'
-    '        view: View,\n'
-    '    }\n\n'
-    '    impl Native {\n'
-    '        pub fn new(_window: &Window, _resources: Rc<Resources>, _url: String) -> Self {\n'
-    '            Native { view: Rc::new(Offscreen) }\n'
-    '        }\n\n'
-    '        pub(super) fn view(&self) -> View {\n'
-    '            self.view.clone()\n'
-    '        }\n\n'
-    '        pub(super) fn hide(&self) {}\n\n'
-    '        pub(super) fn take_keyboard(&self) {}\n\n'
-    '        pub(super) fn release_keyboard(&self) {}\n\n'
-    '        pub(super) fn has_keyboard(&self) -> bool {\n'
-    '            false\n'
-    '        }\n\n'
-    '        pub(super) fn evaluate(&self, _script: &str) {}\n\n'
-    '        pub(super) fn edit_command(&self, _command: &str) {}\n\n'
-    '        pub(super) fn open_inspector(&self) {}\n'
-    '    }\n\n'
-    '    pub fn supported() -> bool {\n'
-    '        false\n'
-    '    }\n\n'
-    '    pub fn place(_view: &View, _window: &mut Window, _bounds: Bounds<Pixels>, _cx: &mut App) {}\n\n'
-    '    pub struct ClipView;\n\n'
-    '    impl ClipView {\n'
-    '        pub fn hide(&self) {}\n\n'
-    '        pub fn remove(&self) {}\n\n'
-    '        pub fn new(_window: &Window, _webview: &Webview) -> Retained<Self> {\n'
-    '            Rc::new(ClipView)\n'
-    '        }\n\n'
-    '        pub fn place(\n'
-    '            &self,\n'
-    '            _webview: &View,\n'
-    '            _window: &mut Window,\n'
-    '            _bounds: Bounds<Pixels>,\n'
-    '            _webview_frame: Bounds<Pixels>,\n'
-    '            _hit_rects: Vec<Bounds<Pixels>>,\n'
-    '            _hole: Option<Bounds<Pixels>>,\n'
-    '            _cx: &mut App,\n'
-    '        ) {\n'
-    '        }\n'
-    '    }\n'
-    '}\n'
-    '#[cfg(target_os = "android")]\n'
-    'use android::Native;\n'
-    '#[cfg(target_os = "android")]\n'
-    'pub use android::{ClipView, Retained, View, place, supported};',
-)])
+# webview: real Android WebView overlay (patched + copied after this python block).
 
 # power: inert assertions, no idle/battery/thermal signals, no watchers
 patch('power.rs', [(
@@ -1201,6 +1163,11 @@ patch('workbench.rs', [(
     '#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]\nfn is_tahoe_or_newer() -> bool {',
 )])
 PY
+
+# webview: real Android WebView overlay (Java RSCodeWebView + Rust webview/android.rs).
+mkdir -p "$SRC_ABS/native/crates/app/src/webview"
+cp -f "$ADAPTER/webview/android.rs" "$SRC_ABS/native/crates/app/src/webview/android.rs"
+python3 "$ADAPTER/patch_webview_android.py" "$SRC_ABS"
 
 # App-crate Android fallbacks, round 2 (surfaced by the first full compile):
 # GPUI clipboard-format methods are cfg'd to linux/windows/wasm in the vendored gpui
@@ -1918,6 +1885,10 @@ PY
 # The Termux broker (builder's, from the Coiman ports): forwards shim requests to
 # Termux's RUN_COMMAND service. Wired into the activity like the tablet variant does.
 cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxBroker.java" "$DEST/java/com/artcraft/rscode/TermuxBroker.java"
+# In-process HTTP bridge for exthost requests (Open VSX search/download without curl).
+cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeHttp.java" "$DEST/java/com/artcraft/rscode/RSCodeHttp.java"
+# Android WebView host manager for platform/webview (panels, README, welcome media, notebooks).
+cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeWebView.java" "$DEST/java/com/artcraft/rscode/RSCodeWebView.java"
 python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
 from pathlib import Path
 import sys
@@ -2239,6 +2210,87 @@ if "getImeInsetBottom" not in t:
     t = t.replace(method_anchor, methods + method_anchor, 1)
 p.write_text(t)
 print("RSCodeActivity.java: IME inset getter + clipboard bridge added")
+PY
+
+# Android WebView host: delegates called from gpui_android's JNI bridge (webview_bridge.rs)
+# to the RSCodeWebView manager copied beside the activity.
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+if "webviewCreate" not in t:
+    field_anchor = "    private volatile int imeInsetBottom = 0;\n"
+    if field_anchor not in t:
+        raise SystemExit("RSCodeActivity.java imeInsetBottom anchor gone")
+    t = t.replace(field_anchor, field_anchor + "    private RSCodeWebView webviewHost;\n", 1)
+    init_anchor = "        termuxBroker.start();\n"
+    if init_anchor not in t:
+        raise SystemExit("RSCodeActivity.java termuxBroker start anchor gone")
+    t = t.replace(init_anchor, init_anchor + "        webviewHost = new RSCodeWebView(this);\n", 1)
+    method_anchor = "    public int getSafeInsetBottom() {"
+    if method_anchor not in t:
+        raise SystemExit("RSCodeActivity.java getSafeInsetBottom anchor gone")
+    methods = '''    public void webviewCreate(final long handle, final String url) {
+        if (webviewHost != null) {
+            webviewHost.create(handle, url);
+        }
+    }
+
+    public void webviewDestroy(final long handle) {
+        if (webviewHost != null) {
+            webviewHost.destroy(handle);
+        }
+    }
+
+    public void webviewSetFrame(final long handle, final int clipLeft, final int clipTop, final int clipWidth, final int clipHeight, final int frameLeft, final int frameTop, final int frameWidth, final int frameHeight) {
+        if (webviewHost != null) {
+            webviewHost.setFrame(handle, clipLeft, clipTop, clipWidth, clipHeight, frameLeft, frameTop, frameWidth, frameHeight);
+        }
+    }
+
+    public void webviewSetVisible(final long handle, final boolean visible) {
+        if (webviewHost != null) {
+            webviewHost.setVisible(handle, visible);
+        }
+    }
+
+    public void webviewSetHitRects(final long handle, final int[] rects, final int[] hole) {
+        if (webviewHost != null) {
+            webviewHost.setHitRects(handle, rects, hole);
+        }
+    }
+
+    public void webviewEvaluate(final long handle, final String script) {
+        if (webviewHost != null) {
+            webviewHost.evaluate(handle, script);
+        }
+    }
+
+    public void webviewFocus(final long handle) {
+        if (webviewHost != null) {
+            webviewHost.focus(handle);
+        }
+    }
+
+    public void webviewReleaseFocus(final long handle) {
+        if (webviewHost != null) {
+            webviewHost.releaseFocus(handle);
+        }
+    }
+
+    public void webviewOpenInspector(final long handle) {
+        if (webviewHost != null) {
+            webviewHost.openInspector(handle);
+        }
+    }
+
+'''
+    t = t.replace(method_anchor, methods + method_anchor, 1)
+    p.write_text(t)
+    print("RSCodeActivity.java: WebView host delegates added")
+else:
+    print("RSCodeActivity.java: WebView host delegates already present")
 PY
 
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true

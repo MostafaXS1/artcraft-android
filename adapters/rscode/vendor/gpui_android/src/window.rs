@@ -92,6 +92,9 @@ pub(crate) struct AndroidWindowInner {
     /// Visible soft-keyboard height in physical pixels; the GPUI layout height shrinks
     /// by this while the renderer surface stays full-size.
     pub(crate) ime_inset_bottom: Cell<i32>,
+    /// Safe-area inset above the app content in physical pixels (Samsung DeX / freeform
+    /// caption bar, status bar in non-immersive mode).
+    pub(crate) safe_inset_top: Cell<i32>,
     pub(crate) hovered: Cell<bool>,
     pub(crate) mouse_pressed: RefCell<Option<MouseButton>>,
     pub(crate) mouse_click_count: Cell<usize>,
@@ -177,6 +180,7 @@ impl AndroidWindow {
             pending_soft_input_tap: Cell::new(None),
             pending_physical_size: Cell::new(None),
             ime_inset_bottom: Cell::new(0),
+            safe_inset_top: Cell::new(0),
             hovered: Cell::new(false),
             mouse_pressed: RefCell::new(None),
             mouse_click_count: Cell::new(1),
@@ -247,13 +251,17 @@ impl AndroidWindowInner {
         let (physical_size, logical, changed) = {
             let mut state = self.state.borrow_mut();
             let physical_size = state.raw_window.physical_size();
+            let top = self
+                .safe_inset_top
+                .get()
+                .clamp(0, (physical_size.height.0 - 1).max(0));
             let ime_bottom = self
                 .ime_inset_bottom
                 .get()
-                .clamp(0, (physical_size.height.0 - 1).max(0));
+                .clamp(0, (physical_size.height.0 - 1 - top).max(0));
             let visible_size = Size {
                 width: physical_size.width,
-                height: DevicePixels((physical_size.height.0 - ime_bottom).max(1)),
+                height: DevicePixels((physical_size.height.0 - top - ime_bottom).max(1)),
             };
             let logical = logical_size(visible_size, scale);
             let changed = state.bounds.size != logical || state.scale_factor != scale;
@@ -278,6 +286,16 @@ impl AndroidWindowInner {
     pub(crate) fn set_ime_inset_bottom(&self, bottom: i32) {
         let bottom = bottom.max(0);
         if self.ime_inset_bottom.replace(bottom) == bottom {
+            return;
+        }
+        self.update_size();
+        self.request_frame(true);
+    }
+
+    pub(crate) fn set_safe_inset_top(&self, top: i32) {
+        let top = top.max(0);
+        crate::platform::record_safe_inset_top(top);
+        if self.safe_inset_top.replace(top) == top {
             return;
         }
         self.update_size();
@@ -506,6 +524,9 @@ impl PlatformWindow for AndroidWindow {
         if let Some(physical_size) = self.inner.pending_physical_size.take() {
             state.renderer.update_drawable_size(physical_size);
         }
+        state
+            .renderer
+            .set_content_insets(self.inner.safe_inset_top.get(), self.inner.ime_inset_bottom.get());
         state.renderer.draw(scene);
     }
 

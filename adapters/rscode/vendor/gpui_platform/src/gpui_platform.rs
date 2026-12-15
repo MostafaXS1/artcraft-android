@@ -66,6 +66,12 @@ pub fn android_init(app: gpui_android::AndroidApp) {
     gpui_android::init(app);
 }
 
+/// Android-only helpers for the app crate's WebView bridge and DeX safe-area placement.
+#[cfg(target_os = "android")]
+pub use gpui_android::{
+    android_webview, safe_inset_top, set_main_loop_tick, wake_main_loop,
+};
+
 /// Returns the default [`Platform`] for the current OS.
 pub fn current_platform(headless: bool) -> Rc<dyn Platform> {
     cfg_select! {

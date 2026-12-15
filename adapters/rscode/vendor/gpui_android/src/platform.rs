@@ -23,12 +23,54 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
+static MAIN_LOOP_WAKER: OnceLock<android_activity::AndroidAppWaker> = OnceLock::new();
+static SAFE_INSET_TOP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+thread_local! {
+    static MAIN_LOOP_TICK: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+}
 
 /// Stores the `AndroidApp` handed to `android_main` so that
 /// `gpui_platform::current_platform` (which takes no arguments) can reach it.
 /// Must be called before constructing the platform.
 pub fn init(app: AndroidApp) {
+    let waker = app.create_waker();
+    let _ = MAIN_LOOP_WAKER.set(waker);
     ANDROID_APP.set(app).ok();
+}
+
+/// Wakes the Android event loop from another thread (JNI WebView callbacks).
+pub fn wake_main_loop() {
+    if let Some(waker) = MAIN_LOOP_WAKER.get() {
+        waker.wake();
+    }
+}
+
+/// Registers a callback run on GPUI's main thread after each event-loop iteration.
+pub fn set_main_loop_tick(callback: Box<dyn FnMut()>) {
+    MAIN_LOOP_TICK.with(|tick| *tick.borrow_mut() = Some(callback));
+}
+
+pub(crate) fn run_main_loop_tick() {
+    MAIN_LOOP_TICK.with(|tick| {
+        if let Ok(mut slot) = tick.try_borrow_mut()
+            && let Some(callback) = slot.as_mut()
+        {
+            callback();
+        }
+    });
+}
+
+pub fn safe_inset_top() -> i32 {
+    SAFE_INSET_TOP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn record_safe_inset_top(top: i32) {
+    SAFE_INSET_TOP.store(top.max(0), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn android_app() -> Option<&'static AndroidApp> {
+    ANDROID_APP.get()
 }
 
 const POLL_TIMEOUT: Duration = Duration::from_millis(8);
@@ -51,6 +93,7 @@ pub struct AndroidPlatform {
     last_frame: Cell<Instant>,
     last_ime_poll: Cell<Instant>,
     last_ime_inset: Cell<i32>,
+    last_safe_inset_top: Cell<i32>,
     pointer_icon: Cell<i32>,
 }
 
@@ -106,6 +149,7 @@ impl AndroidPlatform {
             last_frame: Cell::new(Instant::now()),
             last_ime_poll: Cell::new(Instant::now() - Duration::from_secs(1)),
             last_ime_inset: Cell::new(0),
+            last_safe_inset_top: Cell::new(0),
             pointer_icon: Cell::new(1000),
         }
     }
@@ -292,14 +336,17 @@ impl AndroidPlatform {
             return;
         }
         self.last_ime_poll.set(Instant::now());
-        let Some(bottom) = query_ime_inset(&self.app) else {
-            return;
-        };
-        if self.last_ime_inset.replace(bottom) == bottom {
-            return;
-        }
-        if let Some(window) = self.window() {
+        if let Some(bottom) = query_ime_inset(&self.app)
+            && self.last_ime_inset.replace(bottom) != bottom
+            && let Some(window) = self.window()
+        {
             window.set_ime_inset_bottom(bottom);
+        }
+        if let Some(top) = query_safe_inset_top(&self.app)
+            && self.last_safe_inset_top.replace(top) != top
+            && let Some(window) = self.window()
+        {
+            window.set_safe_inset_top(top);
         }
     }
 }
@@ -326,6 +373,10 @@ fn call_activity_int(app: &AndroidApp, method: &str) -> Option<i32> {
 
 fn query_ime_inset(app: &AndroidApp) -> Option<i32> {
     call_activity_int(app, "getImeInsetBottom")
+}
+
+fn query_safe_inset_top(app: &AndroidApp) -> Option<i32> {
+    call_activity_int(app, "getSafeInsetTop")
 }
 
 pub(crate) fn smallest_screen_width_dp(app: &AndroidApp) -> Option<i32> {
@@ -587,6 +638,7 @@ impl Platform for AndroidPlatform {
                 self.maybe_request_frame();
                 self.check_pending_soft_input();
                 self.poll_ime_inset();
+                run_main_loop_tick();
             });
         }
         let mut callbacks = self.callbacks.borrow_mut();

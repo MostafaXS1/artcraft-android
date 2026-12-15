@@ -10,10 +10,12 @@ mod display;
 mod events;
 mod keyboard;
 mod platform;
+mod webview_bridge;
 mod window;
 
 pub use android_activity::AndroidApp;
-pub use platform::{AndroidPlatform, init};
+pub use platform::{AndroidPlatform, init, safe_inset_top, set_main_loop_tick, wake_main_loop};
+pub use webview_bridge as android_webview;
 
 pub fn init_logging() {
     // Debug for the sync stack, info elsewhere (wgpu and friends are noisy).

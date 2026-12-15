@@ -230,6 +230,8 @@ pub(crate) struct WgpuRendererCore {
     pub(crate) target_format: wgpu::TextureFormat, // read by crate::fast::frame
     max_texture_size: u32,
     pub(crate) fast_frame: crate::fast::frame::FrameState,
+    /// Safe-area insets (top, bottom) in physical pixels reserved inside the surface.
+    pub(crate) content_insets: (u32, u32),
 }
 
 /// GPU resources of a windowed renderer. A surface is only ever configured against the
@@ -267,6 +269,7 @@ pub struct WgpuRenderer {
     observed_error_generation: u64,
     last_surface_error: Option<String>,
     needs_redraw: bool,
+    content_insets: (u32, u32),
 }
 
 /// The format of a surface's textures, and the format GPUI draws into them with.
@@ -582,7 +585,21 @@ impl WgpuRenderer {
             observed_error_generation: 0,
             last_surface_error: None,
             needs_redraw: false,
+            content_insets: (0, 0),
         })
+    }
+
+    /// Reserves `top` and `bottom` physical pixels of the surface for system chrome
+    /// (Samsung DeX caption bar, safe areas) while keeping the swapchain full-size.
+    pub fn set_content_insets(&mut self, top: i32, bottom: i32) {
+        let insets = (top.max(0) as u32, bottom.max(0) as u32);
+        if self.content_insets == insets {
+            return;
+        }
+        self.content_insets = insets;
+        if let Some(core) = self.core_mut() {
+            core.content_insets = insets;
+        }
     }
 }
 
@@ -1229,6 +1246,7 @@ impl WgpuRenderer {
             format: Some(SurfaceFormats::of(&self.surface_config).view),
             ..Default::default()
         });
+        core.content_insets = self.content_insets;
         if let Err(error) =
             core.render_frame(scene, &frame_view, size, wgpu::Color::TRANSPARENT, None)
         {
@@ -1376,6 +1394,7 @@ impl WgpuRendererCore {
             fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::clone(
                 &context.fast_dynamic_textures,
             ),
+            content_insets: (0, 0),
         }
     }
 
@@ -1470,9 +1489,17 @@ impl WgpuRendererCore {
                     scene.polychrome_sprites.len(),
                 )
             })?;
+        let full_height = size.height.0.max(1) as u32;
+        let top_inset = self.content_insets.0.min(full_height.saturating_sub(1));
+        let bottom_inset = self
+            .content_insets
+            .1
+            .min(full_height.saturating_sub(1).saturating_sub(top_inset));
+        let content_width = size.width.0.max(1) as u32;
+        let content_height = (full_height - top_inset - bottom_inset).max(1);
         let depth_scale = quad_depth_scale(scene.quads.len());
         let globals = GlobalParams {
-            viewport_size: [size.width.0 as f32, size.height.0 as f32],
+            viewport_size: [content_width as f32, content_height as f32],
             path_paint_base: instance_bindings.path_tiles.paint_base,
             path_curve_base: instance_bindings.path_tiles.curve_base,
             depth_scale,
@@ -1533,6 +1560,14 @@ impl WgpuRendererCore {
                 queries.pass_began(&mut pass);
             }
             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+            pass.set_viewport(
+                0.0,
+                top_inset as f32,
+                content_width as f32,
+                content_height as f32,
+                0.0,
+                1.0,
+            );
 
             self.draw_instances(
                 &instance_bindings.quads,
@@ -1541,8 +1576,8 @@ impl WgpuRendererCore {
                 &mut pass,
             );
 
-            let viewport_width = size.width.0 as f32;
-            let viewport_height = size.height.0 as f32;
+            let viewport_width = content_width as f32;
+            let viewport_height = content_height as f32;
             let mut quad_cursor: u32 = 0;
             let mut path_tile_cursor = 0;
             for batch in scene.batches() {
@@ -1556,7 +1591,7 @@ impl WgpuRendererCore {
                 };
                 pass.set_viewport(
                     0.0,
-                    0.0,
+                    top_inset as f32,
                     viewport_width,
                     viewport_height,
                     minimum_depth,

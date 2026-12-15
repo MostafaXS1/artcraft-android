@@ -353,7 +353,11 @@ pub(crate) fn handle_input_event(
             let scale = window.state.borrow().scale_factor;
             let pointer_index = motion_event.pointer_index();
             let pointer = motion_event.pointer_at_index(pointer_index);
-            let position = point(px(pointer.x() / scale), px(pointer.y() / scale));
+            let safe_top = window.safe_inset_top.get() as f32;
+            let position = point(
+                px(pointer.x() / scale),
+                px(((pointer.y() - safe_top) / scale).max(0.0)),
+            );
             window.state.borrow_mut().mouse_position = position;
 
             if is_mouse_motion(motion_event) {
