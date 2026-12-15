@@ -214,6 +214,52 @@ impl AndroidPlatform {
             window.request_frame(false);
         }
     }
+
+    /// A tap was queued by events.rs: force one frame so GPUI has processed the click and
+    /// installed the focused input handler, then show the soft keyboard if the tap landed on
+    /// that text input (editor, input box, terminal) or hide it for taps on chrome.
+    fn check_pending_soft_input(&self) {
+        let Some(window) = self.window() else {
+            return;
+        };
+        let Some(tap) = window.pending_soft_input_tap.take() else {
+            return;
+        };
+        window.request_frame(true);
+        let hit = window
+            .with_input_handler(|handler| {
+                let Some(selection) = handler.selected_text_range(false) else {
+                    return false;
+                };
+                let Some(bounds) = handler.bounds_for_range(selection.range.clone()) else {
+                    return false;
+                };
+                let (x, y) = (f32::from(tap.x), f32::from(tap.y));
+                let slack_x = 16.0_f32;
+                let slack_y = 12.0_f32;
+                let inside = x >= f32::from(bounds.left()) - slack_x
+                    && x <= f32::from(bounds.right()) + slack_x
+                    && y >= f32::from(bounds.top()) - slack_y
+                    && y <= f32::from(bounds.bottom()) + slack_y;
+                log::info!(
+                    "soft input tap=({x:.1},{y:.1}) bounds=({:.1},{:.1})-({:.1},{:.1}) hit={inside}",
+                    f32::from(bounds.left()),
+                    f32::from(bounds.top()),
+                    f32::from(bounds.right()),
+                    f32::from(bounds.bottom())
+                );
+                inside
+            })
+            .unwrap_or_else(|| {
+                log::info!("soft input tap=({:.1},{:.1}) no input handler", f32::from(tap.x), f32::from(tap.y));
+                false
+            });
+        if hit {
+            self.app.show_soft_input(true);
+        } else {
+            self.app.hide_soft_input(false);
+        }
+    }
 }
 
 fn system_fonts() -> Vec<Cow<'static, [u8]>> {
@@ -370,6 +416,7 @@ impl Platform for AndroidPlatform {
                 }
                 self.drain_main_runnables();
                 self.maybe_request_frame();
+                self.check_pending_soft_input();
             });
         }
         let mut callbacks = self.callbacks.borrow_mut();

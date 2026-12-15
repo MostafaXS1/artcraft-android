@@ -288,45 +288,6 @@ impl AndroidWindowInner {
         Some(callback(input))
     }
 
-    /// Called after a frame has drawn: the tap's click has been processed and GPUI has
-    /// installed the focused text input handler, so its geometry tells whether the tap was
-    /// on a text surface (editor, input box, terminal): show the keyboard there and hide it
-    /// for taps on menus, tabs, sidebars and buttons.
-    pub(crate) fn check_pending_soft_input(&self) {
-        let Some(tap) = self.pending_soft_input_tap.take() else {
-            return;
-        };
-        let hit = self
-            .with_input_handler(|handler| {
-                let Some(selection) = handler.selected_text_range(false) else {
-                    return false;
-                };
-                let bounds = if selection.range.is_empty() {
-                    handler.bounds_for_range(selection.range.clone())
-                } else {
-                    handler
-                        .bounds_for_range(selection.range.clone())
-                        .or_else(|| handler.selection_bounds_for_range(selection.range.clone()).into_iter().next())
-                };
-                let Some(bounds) = bounds else {
-                    return false;
-                };
-                let (x, y) = (f32::from(tap.x), f32::from(tap.y));
-                let slack_x = 16.0_f32;
-                let slack_y = 12.0_f32;
-                x >= f32::from(bounds.left()) - slack_x
-                    && x <= f32::from(bounds.right()) + slack_x
-                    && y >= f32::from(bounds.top()) - slack_y
-                    && y <= f32::from(bounds.bottom()) + slack_y
-            })
-            .unwrap_or(false);
-        if hit {
-            self.app.show_soft_input(true);
-        } else {
-            self.app.hide_soft_input(false);
-        }
-    }
-
     pub(crate) fn with_input_handler<R>(
         &self,
         f: impl FnOnce(&mut PlatformInputHandler) -> R,
@@ -496,14 +457,11 @@ impl PlatformWindow for AndroidWindow {
         if !self.inner.surface_configured.get() {
             return;
         }
-        {
-            let mut state = self.inner.state.borrow_mut();
-            if let Some(physical_size) = self.inner.pending_physical_size.take() {
-                state.renderer.update_drawable_size(physical_size);
-            }
-            state.renderer.draw(scene);
+        let mut state = self.inner.state.borrow_mut();
+        if let Some(physical_size) = self.inner.pending_physical_size.take() {
+            state.renderer.update_drawable_size(physical_size);
         }
-        self.inner.check_pending_soft_input();
+        state.renderer.draw(scene);
     }
 
     fn visibility(&self) -> WindowVisibility {
