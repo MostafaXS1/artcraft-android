@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "2fed98c30dcfdd2f89a0891a60c9f2655403adf9",
+  "head": "212e73e0a0aff8df2c73f5de23f1d97cadbda49d",
   "head_date": "2026-12-13T17:39:38Z",
-  "commits": 6526,
+  "commits": 6528,
   "unattributed_commits": 14,
   "contributors": [
     {
@@ -64,13 +64,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 92,
-      "commits": 462,
+      "commits": 463,
       "lines_added": 71253,
       "lines_deleted": 29655,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T20:25:40Z",
-      "last_commit": "2026-12-12T23:55:17Z"
+      "last_commit": "2026-12-13T17:39:38Z"
     },
     {
       "login": "dylanmtaylor",
@@ -281,6 +281,19 @@
       "last_commit": "2026-11-10T17:18:54Z"
     },
     {
+      "login": "barchukmov",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 21,
+      "commits": 29,
+      "lines_added": 13579,
+      "lines_deleted": 1180,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-02T18:36:56Z",
+      "last_commit": "2026-12-04T09:07:24Z"
+    },
+    {
       "login": "Silvertree2010",
       "people_entry": true,
       "github_name": null,
@@ -292,19 +305,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-16T21:50:29Z",
       "last_commit": "2026-12-06T08:14:12Z"
-    },
-    {
-      "login": "barchukmov",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 20,
-      "commits": 28,
-      "lines_added": 13565,
-      "lines_deleted": 1180,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-02T18:36:56Z",
-      "last_commit": "2026-12-04T09:07:24Z"
     },
     {
       "login": "ki2pixel",
@@ -2445,8 +2445,8 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1391,
-      "lines_added": 474706,
+      "commits": 1392,
+      "lines_added": 474720,
       "lines_deleted": 37724
     },
     {

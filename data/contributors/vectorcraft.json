@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/vectorcraft",
   "branch": "main",
-  "head": "6bd9b311e57d03b8a4266c42378b1de0517143e9",
-  "head_date": "2026-12-14T02:51:48Z",
-  "commits": 31097,
+  "head": "5194c6cc977a1e4909b6aa2a07a2021702769ea6",
+  "head_date": "2026-12-15T02:20:11Z",
+  "commits": 31625,
   "unattributed_commits": 16,
   "contributors": [
     {
       "login": "dotCooCoo",
       "people_entry": true,
       "github_name": ".CooCoo",
-      "prs": 5223,
-      "commits": 18311,
-      "lines_added": 1905778,
-      "lines_deleted": 273368,
+      "prs": 5295,
+      "commits": 18827,
+      "lines_added": 1948269,
+      "lines_deleted": 279499,
       "binary_added": 15,
       "binary_deleted": 0,
       "first_commit": "2026-10-08T22:18:57Z",
-      "last_commit": "2026-12-14T02:51:48Z"
+      "last_commit": "2026-12-15T02:20:11Z"
     },
     {
       "login": "bflatastic",
@@ -37,14 +37,14 @@
       "login": "yoriswind",
       "people_entry": false,
       "github_name": null,
-      "prs": 60,
-      "commits": 376,
-      "lines_added": 22694,
-      "lines_deleted": 2675,
+      "prs": 64,
+      "commits": 385,
+      "lines_added": 23561,
+      "lines_deleted": 2780,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-11T03:17:39Z",
-      "last_commit": "2026-12-13T14:37:17Z"
+      "last_commit": "2026-12-14T07:32:04Z"
     },
     {
       "login": "Taha-Mahmoodi",
@@ -90,13 +90,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 54,
-      "commits": 297,
+      "commits": 300,
       "lines_added": 15070,
       "lines_deleted": 6638,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T16:21:10Z",
-      "last_commit": "2026-12-11T23:15:36Z"
+      "last_commit": "2026-12-14T15:58:34Z"
     },
     {
       "login": "mockydevs",
@@ -3113,6 +3113,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-13T23:18:38Z",
       "last_commit": "2026-10-13T23:18:38Z"
+    },
+    {
+      "login": "mocenigo",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 2,
+      "lines_deleted": 2,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-30T23:40:02Z",
+      "last_commit": "2026-11-30T23:40:02Z"
     },
     {
       "login": "mohamedwithai",
