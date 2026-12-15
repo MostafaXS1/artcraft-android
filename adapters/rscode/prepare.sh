@@ -1029,18 +1029,31 @@ fn read_asset_text(assets: &android_activity::ndk::asset::AssetManager, path: &s
     Some(text)
 }
 
+#[cfg(target_os = "android")]
+fn valid_relative(relative: &str) -> bool {
+    !relative.is_empty()
+        && !relative.starts_with('/')
+        && !relative.contains('\0')
+        && relative
+            .split('/')
+            .all(|component| !component.is_empty() && component != "." && component != "..")
+}
+
 /// Extract the bundled VS Code app root (assets/app) into files/resources/app on
-/// first launch, before rscode_main reads product.json from it. The assets hold
-/// regular files plus manifests (files.txt, symlinks.txt, bundle-id.txt) because
-/// Android assets keep neither symlinks nor directory entries; the extraction is
-/// versioned and redone when the APK's staged bundle changed.
+/// first launch, before rscode_main reads product.json from it. Android assets
+/// keep neither symlinks, directory entries, nor hidden files (aapt2 drops every
+/// component starting with a dot), so the APK stores regular files under
+/// app/data with hidden leading dots percent-encoded, plus manifests under
+/// app/manifest describing the original paths, modes and symlinks. Extraction is
+/// versioned by bundle-id and redone when the APK's staged bundle changed.
 #[cfg(target_os = "android")]
 fn extract_app_root(app: &android_activity::AndroidApp) {
+    use std::time::Instant;
     let Some(base) = app.internal_data_path() else { return };
     let root = std::path::PathBuf::from(base).join("resources/app");
     let assets = app.asset_manager();
-    let Some(bundle_id) = read_asset_text(&assets, "app/bundle-id.txt").map(|text| text.trim().to_owned()) else {
-        log::error!("stage: assets/app/bundle-id.txt missing");
+    let Some(bundle_id) = read_asset_text(&assets, "app/manifest/bundle-id.txt").map(|text| text.trim().to_owned()) else {
+        log::error!("stage: assets/app/manifest/bundle-id.txt missing");
         return;
     };
     let marker = root.join(".bundle-id");
@@ -1049,6 +1062,7 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
     {
         return;
     }
+    let started = Instant::now();
     if root.exists() {
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1056,26 +1070,41 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
         log::error!("stage: cannot create app root: {error}");
         return;
     }
-    let Some(files) = read_asset_text(&assets, "app/files.txt") else {
-        log::error!("stage: assets/app/files.txt missing");
+    let Some(files) = read_asset_text(&assets, "app/manifest/files.txt") else {
+        log::error!("stage: assets/app/manifest/files.txt missing");
         return;
     };
     let mut extracted = 0usize;
     let mut failed = 0usize;
+    let mut logged = 0usize;
+    let mut log_error = |message: String| {
+        if logged < 8 {
+            log::error!("stage: {message}");
+        }
+        logged += 1;
+    };
     for line in files.lines() {
         if line.is_empty() {
             continue;
         }
-        let (relative, mode) = match line.split_once('\t') {
-            Some((relative, mode)) => (relative, u32::from_str_radix(mode, 8).unwrap_or(0o644)),
-            None => (line, 0o644),
+        let mut parts = line.split('\t');
+        let (Some(asset_rel), Some(relative), Some(mode)) = (parts.next(), parts.next(), parts.next()) else {
+            log_error(format!("malformed files.txt line: {line}"));
+            failed += 1;
+            continue;
         };
-        let Ok(asset_path) = std::ffi::CString::new(format!("app/{relative}")) else {
+        let mode = u32::from_str_radix(mode, 8).unwrap_or(0o644);
+        if !valid_relative(relative) || !valid_relative(asset_rel) {
+            log_error(format!("unsafe path in files.txt: {relative}"));
+            failed += 1;
+            continue;
+        }
+        let Ok(asset_path) = std::ffi::CString::new(format!("app/data/{asset_rel}")) else {
             failed += 1;
             continue;
         };
         let Some(mut asset) = assets.open(&asset_path) else {
-            log::error!("stage: missing asset app/{relative}");
+            log_error(format!("missing asset app/data/{asset_rel}"));
             failed += 1;
             continue;
         };
@@ -1086,7 +1115,7 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
         match std::fs::File::create(&target) {
             Ok(mut file) => {
                 if let Err(error) = std::io::copy(&mut asset, &mut file) {
-                    log::error!("stage: write failed for {relative}: {error}");
+                    log_error(format!("write failed for {relative}: {error}"));
                     failed += 1;
                 } else {
                     #[cfg(unix)]
@@ -1098,15 +1127,21 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
                 }
             }
             Err(error) => {
-                log::error!("stage: create failed for {relative}: {error}");
+                log_error(format!("create failed for {relative}: {error}"));
                 failed += 1;
             }
         }
     }
-    if let Some(links) = read_asset_text(&assets, "app/symlinks.txt") {
+    let mut linked = 0usize;
+    if let Some(links) = read_asset_text(&assets, "app/manifest/symlinks.txt") {
         for line in links.lines() {
             let Some((relative, target)) = line.split_once('\t') else { continue };
             if relative.is_empty() || target.is_empty() {
+                continue;
+            }
+            if !valid_relative(relative) {
+                log_error(format!("unsafe symlink path: {relative}"));
+                failed += 1;
                 continue;
             }
             let link = root.join(relative);
@@ -1115,17 +1150,23 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
             }
             let _ = std::fs::remove_file(&link);
             if let Err(error) = std::os::unix::fs::symlink(target, &link) {
-                log::error!("stage: symlink failed for {relative} -> {target}: {error}");
+                log_error(format!("symlink failed for {relative} -> {target}: {error}"));
                 failed += 1;
+            } else {
+                linked += 1;
             }
         }
     }
     if failed != 0 {
-        log::error!("stage: app root extraction incomplete ({failed} failures)");
+        log::error!("stage: app root extraction incomplete ({failed} failures, {extracted} files, {linked} symlinks)");
         return;
     }
     let _ = std::fs::write(&marker, &bundle_id);
-    log::info!("stage: extracted app root to {} ({extracted} files)", root.display());
+    log::info!(
+        "stage: extracted app root to {} ({extracted} files, {linked} symlinks, {:.1}s)",
+        root.display(),
+        started.elapsed().as_secs_f32()
+    );
 }
 
 #[cfg(target_os = "android")]

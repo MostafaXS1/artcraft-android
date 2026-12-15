@@ -2,15 +2,17 @@
 """Stage RSCode's Android app root inside APK assets.
 
 Android's asset system stores regular files only: it neither preserves symlinks
-(pnpm's node_modules layout is symlink-heavy) nor asset directory entries.  This
-copies the staged app tree as regular files and writes two manifests the Rust
-shim can replay on first launch:
+(pnpm's node_modules layout is symlink-heavy) nor asset directory entries, and
+aapt2 drops every path component that starts with a dot (which would lose the
+whole node_modules/.pnpm store).  This copies the staged app tree as regular
+files under assets/app/data/ with hidden leading dots percent-encoded, and
+writes manifests the Rust shim replays on first launch:
 
-  * files.txt     "<relative path>\\t<octal mode>" for every regular file
-  * symlinks.txt  "<relative path>\\t<symlink target>" for every symlink
-  * bundle-id.txt content hash of everything staged
+  * assets/app/manifest/files.txt     "<asset path>\\t<app path>\\t<octal mode>"
+  * assets/app/manifest/symlinks.txt  "<app path>\\t<symlink target>"
+  * assets/app/manifest/bundle-id.txt content hash of everything staged
 
-Usage: stage_app.py <staged-app-dir> <assets/app-dir>
+Usage: stage_app.py <staged-app-dir> <assets-app-dir>
 """
 from __future__ import annotations
 
@@ -19,6 +21,19 @@ import os
 import shutil
 import sys
 from pathlib import Path
+
+
+def encode_component(component: str) -> str:
+    # Percent-encode '%' everywhere so decoding is unambiguous, and encode a
+    # leading dot so aapt2 does not treat the asset path as hidden.
+    encoded = component.replace("%", "%25")
+    if encoded.startswith("."):
+        encoded = "%2E" + encoded[1:]
+    return encoded
+
+
+def encode_rel(path: str) -> str:
+    return "/".join(encode_component(part) for part in path.split("/"))
 
 
 def main() -> int:
@@ -33,10 +48,13 @@ def main() -> int:
 
     if dst.exists():
         shutil.rmtree(dst)
-    dst.mkdir(parents=True)
+    data_dir = dst / "data"
+    manifest_dir = dst / "manifest"
+    data_dir.mkdir(parents=True)
+    manifest_dir.mkdir(parents=True)
 
     digest = hashlib.sha256()
-    files: list[tuple[str, int]] = []
+    files: list[tuple[str, str, int]] = []
     links: list[tuple[str, str]] = []
     total_bytes = 0
 
@@ -70,8 +88,9 @@ def main() -> int:
                 continue
             if "\t" in rel or "\n" in rel:
                 raise SystemExit(f"error: unsupported character in staged path {rel!r}")
+            asset_rel = encode_rel(rel)
             mode = 0o755 if (st.st_mode & 0o111 or rel.endswith(".sh")) else 0o644
-            out = dst / rel
+            out = data_dir / asset_rel
             out.parent.mkdir(parents=True, exist_ok=True)
             digest.update(b"F")
             digest.update(rel.encode("utf-8"))
@@ -84,7 +103,7 @@ def main() -> int:
                     digest.update(chunk)
                     fout.write(chunk)
             os.chmod(out, mode)
-            files.append((rel, mode))
+            files.append((asset_rel, rel, mode))
             total_bytes += st.st_size
 
     for rel, target in links:
@@ -98,10 +117,16 @@ def main() -> int:
 
     files.sort()
     links.sort()
-    (dst / "files.txt").write_text("".join(f"{rel}\t{mode:o}\n" for rel, mode in files), encoding="utf-8")
-    (dst / "symlinks.txt").write_text("".join(f"{rel}\t{target}\n" for rel, target in links), encoding="utf-8")
+    (manifest_dir / "files.txt").write_text(
+        "".join(f"{asset_rel}\t{rel}\t{mode:o}\n" for asset_rel, rel, mode in files),
+        encoding="utf-8",
+    )
+    (manifest_dir / "symlinks.txt").write_text(
+        "".join(f"{rel}\t{target}\n" for rel, target in links),
+        encoding="utf-8",
+    )
     bundle_id = digest.hexdigest()
-    (dst / "bundle-id.txt").write_text(bundle_id + "\n", encoding="utf-8")
+    (manifest_dir / "bundle-id.txt").write_text(bundle_id + "\n", encoding="utf-8")
 
     print(
         f"assets/app staged: {len(files)} files ({total_bytes / 1048576:.1f} MiB), "
