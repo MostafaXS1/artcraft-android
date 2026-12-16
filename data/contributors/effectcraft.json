@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "212e73e0a0aff8df2c73f5de23f1d97cadbda49d",
-  "head_date": "2026-12-13T17:39:38Z",
-  "commits": 6528,
+  "head": "40a9e70bf3cf69671cec237faa132309f650643c",
+  "head_date": "2026-12-15T12:36:57Z",
+  "commits": 6535,
   "unattributed_commits": 14,
   "contributors": [
     {
@@ -63,14 +63,14 @@
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 92,
-      "commits": 463,
-      "lines_added": 71253,
-      "lines_deleted": 29655,
+      "prs": 94,
+      "commits": 470,
+      "lines_added": 72071,
+      "lines_deleted": 29997,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T20:25:40Z",
-      "last_commit": "2026-12-13T17:39:38Z"
+      "last_commit": "2026-12-15T12:36:57Z"
     },
     {
       "login": "dylanmtaylor",
