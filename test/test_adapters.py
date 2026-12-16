@@ -690,6 +690,9 @@ class TestAdapters(unittest.TestCase):
             "Copy command",
             "onActivityResumed",
             "termux-setup-storage",
+            "hasAllFilesAccess",
+            "Allow file access for terminal",
+            "ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION",
         ):
             self.assertIn(needle, src, f"TermuxBroker.java missing {needle!r}")
         prep = (adapter / "prepare.sh").read_text()

@@ -110,6 +110,8 @@ final class TermuxBroker {
     private volatile boolean checkingAllowExternal = false;
     private volatile boolean setupDialogShowing = false;
     private volatile boolean setupDialogShown = false;
+    private volatile boolean storageDialogShowing = false;
+    private volatile boolean storageDialogShown = false;
     private Thread thread;
 
     TermuxBroker(Activity activity) {
@@ -144,14 +146,24 @@ final class TermuxBroker {
      * triggers another allow-external-apps probe without user action.
      */
     void onActivityResumed() {
-        if (!started || allowExternalOk || checkingAllowExternal) return;
+        if (!started) return;
         if (allowExternalFailed) {
             allowExternalFailed = false;
             setupDialogShown = false;
-            refreshStatus();
-        } else {
-            maybeProbeExternalApps(false);
         }
+        if (!hasAllFilesAccess()) {
+            storageDialogShown = false;
+        }
+        refreshStatus();
+    }
+
+    /** All files access is required to read Termux's scratch files in shared storage. */
+    private boolean hasAllFilesAccess() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            return Environment.isExternalStorageManager();
+        }
+        return activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            == PackageManager.PERMISSION_GRANTED;
     }
 
     /**
@@ -162,6 +174,19 @@ final class TermuxBroker {
      * command.</p>
      */
     private void requestPermission() {
+        if (android.os.Build.VERSION.SDK_INT < 30
+                && activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    != PackageManager.PERMISSION_GRANTED) {
+            activity.runOnUiThread(() -> {
+                try {
+                    activity.requestPermissions(new String[]{
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                        android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_TERMUX_PERMISSION + 1);
+                } catch (Throwable error) {
+                    ALogger.w(TAG, "Could not ask for storage permission", error);
+                }
+            });
+        }
         if (activity.checkSelfPermission(RUN_COMMAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
             return;
         }
@@ -347,6 +372,8 @@ final class TermuxBroker {
             writeStatus();
             if (next.startsWith("error: Termux is not installed")) {
                 maybeAskToInstallTermux();
+            } else if (next.startsWith("error: RSCode needs 'All files access'")) {
+                maybeShowStorageGuide();
             }
         }
         if (started && "ready".equals(status)) {
@@ -419,6 +446,10 @@ final class TermuxBroker {
         if (activity.checkSelfPermission(RUN_COMMAND_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
             return "error: RSCode does not have Termux's RUN_COMMAND permission yet. Grant it "
                 + "when Android asks (the request appears the first time the app starts).";
+        }
+        if (!hasAllFilesAccess()) {
+            return "error: RSCode needs 'All files access' to read and write Termux's terminal "
+                + "files. Grant it in Android Settings > Apps > RSCode > All files access.";
         }
         if (!publicRoot.isDirectory() && !publicRoot.mkdirs()) {
             return "error: RSCode cannot create " + publicRoot.getAbsolutePath()
@@ -589,6 +620,59 @@ final class TermuxBroker {
                 ALogger.w(TAG, "Could not show Termux setup guide", error);
             }
         });
+    }
+
+    /**
+     * Prompts for All files access, which Android grants only from the special Settings screen.
+     * Termux writes terminal output into shared storage, and without this access the shim's
+     * reads are denied by MediaProvider so the terminal never shows output.
+     */
+    private void maybeShowStorageGuide() {
+        if (storageDialogShowing || storageDialogShown) return;
+        storageDialogShown = true;
+        storageDialogShowing = true;
+        activity.runOnUiThread(() -> {
+            try {
+                new android.app.AlertDialog.Builder(activity)
+                        .setTitle("Allow file access for terminal")
+                        .setMessage("RSCode needs 'All files access' to exchange terminal input and output with Termux through shared storage.\n\n"
+                                + "Tap Open Settings, enable All files access for RSCode, then return here; it will check again automatically.")
+                        .setPositiveButton("Open Settings", (dialog, which) -> openAllFilesSettings())
+                        .setNegativeButton("Later", null)
+                        .setOnDismissListener(dialog -> storageDialogShowing = false)
+                        .show();
+            } catch (Throwable error) {
+                storageDialogShowing = false;
+                storageDialogShown = false;
+                ALogger.w(TAG, "Could not show All files access guide", error);
+            }
+        });
+    }
+
+    private void openAllFilesSettings() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            try {
+                Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                intent.setData(android.net.Uri.parse("package:" + activity.getPackageName()));
+                activity.startActivity(intent);
+                return;
+            } catch (Throwable error) {
+                ALogger.w(TAG, "Could not open app All files access screen", error);
+            }
+            try {
+                activity.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                return;
+            } catch (Throwable error) {
+                ALogger.w(TAG, "Could not open All files access list", error);
+            }
+        }
+        try {
+            Intent intent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(android.net.Uri.parse("package:" + activity.getPackageName()));
+            activity.startActivity(intent);
+        } catch (Throwable error) {
+            ALogger.w(TAG, "Could not open app settings", error);
+        }
     }
 
     private void copySetupCommand() {
