@@ -363,7 +363,7 @@ pub extern "system" fn Java_com_artcraft_rscode_RSCodeWebView_nativeServe<'local
     url: JString<'local>,
     range: JString<'local>,
     result: JObjectArray<'local>,
-) -> JByteArray<'local> {
+) -> jni::sys::jbyteArray {
     let url = jstring(&mut env, &url);
     let range = jstring(&mut env, &range);
     let range = (!range.is_empty()).then_some(range);
@@ -391,12 +391,12 @@ pub extern "system" fn Java_com_artcraft_rscode_RSCodeWebView_nativeServe<'local
     match outcome {
         ServeOutcome::Skip => {
             set_result_string(&mut env, &result, 0, "skip");
-            JByteArray::default()
+            JByteArray::default().into_raw()
         }
         ServeOutcome::Error(message) => {
             set_result_string(&mut env, &result, 0, "error");
             set_result_string(&mut env, &result, 3, &message);
-            JByteArray::default()
+            JByteArray::default().into_raw()
         }
         ServeOutcome::Response { status, reason, mime, headers, body } => {
             set_result_string(&mut env, &result, 0, &status.to_string());
@@ -409,10 +409,10 @@ pub extern "system" fn Java_com_artcraft_rscode_RSCodeWebView_nativeServe<'local
                 .join("\n");
             set_result_string(&mut env, &result, 3, &header_text);
             match env.byte_array_from_slice(&body) {
-                Ok(array) => array,
+                Ok(array) => array.into_raw(),
                 Err(_) => {
                     let _ = env.exception_clear();
-                    JByteArray::default()
+                    JByteArray::default().into_raw()
                 }
             }
         }

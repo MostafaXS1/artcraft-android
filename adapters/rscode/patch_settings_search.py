@@ -186,7 +186,7 @@ impl SearchTerms {
     fn new(search: &str) -> Self {
         let mut query_words: Vec<String> = Vec::new();
         for word in search.split(' ') {
-            if !query_words.iter().any(|existing| existing == word) {
+            if !query_words.iter().any(|existing| existing.as_str() == word) {
                 query_words.push(word.to_string());
             }
         }

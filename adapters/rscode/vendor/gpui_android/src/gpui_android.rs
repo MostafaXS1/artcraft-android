@@ -10,7 +10,7 @@ mod display;
 mod events;
 mod keyboard;
 mod platform;
-mod webview_bridge;
+pub mod webview_bridge;
 mod window;
 
 pub use android_activity::AndroidApp;

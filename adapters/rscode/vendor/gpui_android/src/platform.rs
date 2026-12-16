@@ -92,8 +92,6 @@ pub struct AndroidPlatform {
     touch_gesture: RefCell<TouchGesture>,
     last_frame: Cell<Instant>,
     last_ime_poll: Cell<Instant>,
-    last_ime_inset: Cell<i32>,
-    last_safe_inset_top: Cell<i32>,
     pointer_icon: Cell<i32>,
 }
 
@@ -148,8 +146,6 @@ impl AndroidPlatform {
             touch_gesture: RefCell::new(TouchGesture::default()),
             last_frame: Cell::new(Instant::now()),
             last_ime_poll: Cell::new(Instant::now() - Duration::from_secs(1)),
-            last_ime_inset: Cell::new(0),
-            last_safe_inset_top: Cell::new(0),
             pointer_icon: Cell::new(1000),
         }
     }
@@ -336,17 +332,15 @@ impl AndroidPlatform {
             return;
         }
         self.last_ime_poll.set(Instant::now());
-        if let Some(bottom) = query_ime_inset(&self.app)
-            && self.last_ime_inset.replace(bottom) != bottom
-            && let Some(window) = self.window()
-        {
-            window.set_ime_inset_bottom(bottom);
-        }
-        if let Some(top) = query_safe_inset_top(&self.app)
-            && self.last_safe_inset_top.replace(top) != top
-            && let Some(window) = self.window()
-        {
-            window.set_safe_inset_top(top);
+        // Apply to the current window every poll: the window setters early-return when the
+        // inset did not change, and a window recreated after a relaunch starts at zero.
+        if let Some(window) = self.window() {
+            if let Some(bottom) = query_ime_inset(&self.app) {
+                window.set_ime_inset_bottom(bottom);
+            }
+            if let Some(top) = query_safe_inset_top(&self.app) {
+                window.set_safe_inset_top(top);
+            }
         }
     }
 }
