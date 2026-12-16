@@ -600,8 +600,6 @@ public final class RSCodeWebView {
                 Map<String, String> requestHeaders = request.getRequestHeaders();
                 String accept = headerIgnoreCase(requestHeaders, "Accept");
                 String destination = headerIgnoreCase(requestHeaders, "Sec-Fetch-Dest");
-                logInfo("loopback request " + target.getPath() + " main=" + request.isForMainFrame()
-                        + " dest=" + destination + " accept=" + (accept == null ? "" : accept.length()));
                 boolean htmlFrame = accept != null && accept.toLowerCase(Locale.US).contains("text/html");
                 if (!htmlFrame && destination != null) {
                     String dest = destination.toLowerCase(Locale.US);
@@ -715,27 +713,27 @@ public final class RSCodeWebView {
                         if (joined.isEmpty()) continue;
                         if (lower.equals("content-security-policy")
                                 || lower.equals("content-security-policy-report-only")) {
-                            continue;
+                            String stripped = stripFrameAncestors(joined);
+                            if (!stripped.isEmpty()) responseHeaders.put(name, stripped);
+                        } else {
+                            responseHeaders.put(name, joined);
                         }
-                        responseHeaders.put(name, joined);
                     }
                 }
                 if (reason == null || reason.isEmpty()) reason = "OK";
                 String html = new String(bytes, StandardCharsets.UTF_8);
-                String diagnostics = "<script>"
-                        + "window.addEventListener('error',function(e){var t=e.target;if(t&&(t.tagName==='SCRIPT'||t.tagName==='LINK'||t.tagName==='IMG')){console.error('[AGY-RES-ERR] '+t.tagName+' '+(t.src||t.href));}else{console.error('[AGY-ERR] '+e.message+' @'+(e.filename||'')+':'+e.lineno);}},true);"
-                        + "window.addEventListener('unhandledrejection',function(e){console.error('[AGY-REJ] '+(e.reason&&(e.reason.stack||e.reason.message||String(e.reason))));});"
-                        + "(function(){var f=window.fetch;if(f){window.fetch=function(u,o){var s=typeof u==='string'?u:(u&&u.url||'');return f.apply(this,arguments).then(function(r){console.error('[AGY-FETCH] '+r.status+' '+s);return r;},function(e){console.error('[AGY-FETCH-ERR] '+s+' '+(e&&e.message||e));throw e;});};}"
-                        + "var W=window.WebSocket;if(W){window.WebSocket=function(u,p){console.error('[AGY-WS] new '+u);var w=p!==undefined?new W(u,p):new W(u);w.addEventListener('open',function(){console.error('[AGY-WS] open');});w.addEventListener('error',function(){console.error('[AGY-WS] error state='+w.readyState);});w.addEventListener('close',function(ev){console.error('[AGY-WS] close code='+ev.code+' clean='+ev.wasClean);});var n=0;w.addEventListener('message',function(){n++;if(n<=2)console.error('[AGY-WS] msg#'+n);});return w;};window.WebSocket.prototype=W.prototype;window.WebSocket.CONNECTING=W.CONNECTING;window.WebSocket.OPEN=W.OPEN;window.WebSocket.CLOSING=W.CLOSING;window.WebSocket.CLOSED=W.CLOSED;}"
-                        + "setTimeout(function(){var r=document.getElementById('root');var c=!!(window.__APP_CONFIG__&&window.__APP_CONFIG__.csrfToken);console.error('[AGY-STATE] csrf='+c+' rootLen='+(r?r.innerHTML.length:-1)+' bodyRect='+(document.body?document.body.getBoundingClientRect().width+'x'+document.body.getBoundingClientRect().height:'?'));},3000);})();"
-                        + "console.error('[AGY-DIAG] intercepted html loaded');"
-                        + "</script>";
-                int headIndex = html.indexOf("<head>");
-                if (headIndex >= 0) {
-                    html = html.substring(0, headIndex + 6) + diagnostics + html.substring(headIndex + 6);
-                    bytes = html.getBytes(StandardCharsets.UTF_8);
+                if (html.contains("__APP_CONFIG__")) {
+                    // RSCode hosts webviews directly at https://<hash>.vscode-webview.vscode-cdn.net
+                    // without Electron's vscode-file:// outer ancestor; whitelist that host site in
+                    // __APP_CONFIG__.allowedDomains so embedded extension UIs accept parent replies.
+                    String allowHostSite = "<script>(function(){var c=window.__APP_CONFIG__=window.__APP_CONFIG__||{};var d=c.allowedDomains=Array.isArray(c.allowedDomains)?c.allowedDomains:[];if(d.indexOf('vscode-webview.vscode-cdn.net')<0)d.push('vscode-webview.vscode-cdn.net');})();</script>";
+                    int headClose = html.toLowerCase(Locale.US).indexOf("</head>");
+                    if (headClose >= 0) {
+                        html = html.substring(0, headClose) + allowHostSite + html.substring(headClose);
+                        bytes = html.getBytes(StandardCharsets.UTF_8);
+                    }
                 }
-                logInfo("relaxed loopback frame CSP for " + target.getHost() + ":" + target.getPort() + target.getPath() + " (" + bytes.length + " bytes)");
+                logInfo("relaxed loopback frame CSP for " + target.getHost() + ":" + target.getPort() + target.getPath());
                 return new WebResourceResponse(mime, encoding, status, reason, responseHeaders, new ByteArrayInputStream(bytes));
             } catch (Throwable error) {
                 logWarn("loopback frame intercept failed", error);
