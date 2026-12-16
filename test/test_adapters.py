@@ -646,6 +646,19 @@ class TestAdapters(unittest.TestCase):
         self.assertIn('"node_modules.zip"', runtime_java)
         self.assertIn('"extensions.zip"', runtime_java)
         self.assertIn("public static void extract(Context context)", runtime_java)
+        for shim_target in (
+            "node_modules/@vscode/spdlog/index.js",
+            "node_modules/@vscode/native-watchdog/index.js",
+            "node_modules/node-pty/lib/index.js",
+            "node_modules/@parcel/watcher/index.js",
+            "node_modules/keytar/index.js",
+            "node_modules/native-keymap/index.js",
+            "node_modules/@vscode/policy-watcher/index.js",
+            "node_modules/@vscode/sqlite3/index.js",
+        ):
+            self.assertIn(shim_target, runtime_java)
+        self.assertIn('SHIM_ASSET_DIR="$DEST/assets/exthost-assets/shims"', prep)
+        self.assertIn('copyShims(context, targetRoot)', runtime_java)
         shims = sorted(p.name for p in (adapter / "shims").glob("*.js"))
         self.assertEqual(
             shims,
@@ -662,6 +675,25 @@ class TestAdapters(unittest.TestCase):
         )
         for tool in ("fetch-node-android.sh", "prepare-upstream.sh"):
             self.assertTrue((adapter / "tools" / tool).is_file(), f"adapters/rscode/tools/{tool} missing")
+
+    def test_rscode_termux_setup_guide(self):
+        """Termux allow-external-apps is detected by a probe and guided with copy/open/retry."""
+        adapter = ADAPTERS_DIR / "rscode"
+        src = (adapter / "java" / "com" / "artcraft" / "rscode" / "TermuxBroker.java").read_text()
+        for needle in (
+            "allow-external-apps=true",
+            "termux-reload-settings",
+            "PREF_ALLOW_EXTERNAL_OK",
+            "maybeProbeExternalApps",
+            "Finish Termux setup",
+            "Open Termux",
+            "Copy command",
+            "onActivityResumed",
+            "termux-setup-storage",
+        ):
+            self.assertIn(needle, src, f"TermuxBroker.java missing {needle!r}")
+        prep = (adapter / "prepare.sh").read_text()
+        self.assertIn("termuxBroker.onActivityResumed();", prep)
 
 if __name__ == "__main__":
     unittest.main()

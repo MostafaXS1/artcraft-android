@@ -77,6 +77,13 @@ final class TermuxBroker {
     /** The settings the "always ignore" choice is remembered in. */
     private static final String PREFS = "coiman_termux";
     private static final String PREF_NEVER_ASK = "never_ask_to_install";
+    /** Set once Termux has actually run a probe command for RSCode (allow-external-apps works). */
+    private static final String PREF_ALLOW_EXTERNAL_OK = "allow_external_ok";
+    /** The one-line Termux setup the guide asks the user to run; copied to the clipboard. */
+    private static final String TERMUX_SETUP_COMMAND =
+        "printf '\\nallow-external-apps=true\\n' >> ~/.termux/termux.properties && termux-reload-settings";
+    /** How long Termux has to create the probe marker file after the intent is sent. */
+    private static final long PROBE_WAIT_MS = 6000L;
 
     private static final String EXTRA_COMMAND_PATH = "com.termux.RUN_COMMAND_PATH";
     private static final String EXTRA_ARGUMENTS = "com.termux.RUN_COMMAND_ARGUMENTS";
@@ -97,6 +104,12 @@ final class TermuxBroker {
     private volatile String status = "error: RSCode's Termux bridge is starting.";
     private volatile long lastWriteProbeMs = 0L;
     private volatile boolean running = true;
+    private volatile boolean started = false;
+    private volatile boolean allowExternalOk = false;
+    private volatile boolean allowExternalFailed = false;
+    private volatile boolean checkingAllowExternal = false;
+    private volatile boolean setupDialogShowing = false;
+    private volatile boolean setupDialogShown = false;
     private Thread thread;
 
     TermuxBroker(Activity activity) {
@@ -106,6 +119,8 @@ final class TermuxBroker {
         // the same folder here.
         this.requestRoot = new File(activity.getFilesDir(), "coiman-termux");
         this.publicRoot = new File(Environment.getExternalStorageDirectory(), "Documents/RSCodeTermux");
+        this.allowExternalOk = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE)
+            .getBoolean(PREF_ALLOW_EXTERNAL_OK, false);
         refreshStatus();
     }
 
@@ -118,9 +133,25 @@ final class TermuxBroker {
         sweep();
         writeStatus();
         requestPermission();
+        started = true;
         thread = new Thread(this::run, "coiman-termux-broker");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    /**
+     * Called from the Activity's onResume. Returning from Termux after enabling external apps
+     * triggers another allow-external-apps probe without user action.
+     */
+    void onActivityResumed() {
+        if (!started || allowExternalOk || checkingAllowExternal) return;
+        if (allowExternalFailed) {
+            allowExternalFailed = false;
+            setupDialogShown = false;
+            refreshStatus();
+        } else {
+            maybeProbeExternalApps(false);
+        }
     }
 
     /**
@@ -318,6 +349,9 @@ final class TermuxBroker {
                 maybeAskToInstallTermux();
             }
         }
+        if (started && "ready".equals(status)) {
+            maybeProbeExternalApps(false);
+        }
     }
 
     /**
@@ -391,7 +425,7 @@ final class TermuxBroker {
                 + ". Grant 'All files access' in Android Settings > Apps > RSCode.";
         }
         long now = System.currentTimeMillis();
-        if (!"ready".equals(status) || now - lastWriteProbeMs > 60_000L) {
+        if (lastWriteProbeMs == 0L || now - lastWriteProbeMs > 60_000L) {
             File probe = new File(publicRoot, ".write-test");
             try (FileOutputStream out = new FileOutputStream(probe)) {
                 out.write(1);
@@ -404,7 +438,191 @@ final class TermuxBroker {
                 probe.delete();
             }
         }
+        if (allowExternalFailed) {
+            return "error: Termux blocks commands from RSCode (allow-external-apps is off). "
+                + "Open Termux and run: " + TERMUX_SETUP_COMMAND;
+        }
         return "ready";
+    }
+
+    /**
+     * Termux refuses commands from other apps unless allow-external-apps=true is set in its
+     * private termux.properties; that file cannot be read or written from RSCode's sandbox.
+     * Send a tiny probe command and watch for a marker file it writes instead: a marker means
+     * Termux accepted and ran the command, a timeout means external apps are still blocked.
+     */
+    private void maybeProbeExternalApps(boolean force) {
+        if (!started || allowExternalOk || checkingAllowExternal) return;
+        if (allowExternalFailed && !force) return;
+        if (activity.checkSelfPermission(RUN_COMMAND_PERMISSION) != PackageManager.PERMISSION_GRANTED) return;
+        boolean installed;
+        try {
+            activity.getPackageManager().getPackageInfo(TERMUX_PACKAGE, 0);
+            installed = true;
+        } catch (PackageManager.NameNotFoundException missing) {
+            installed = false;
+        }
+        if (!installed) return;
+        if (!publicRoot.isDirectory() && !publicRoot.mkdirs()) return;
+        if (activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE)
+                .getBoolean(PREF_ALLOW_EXTERNAL_OK, false)) {
+            allowExternalOk = true;
+            allowExternalFailed = false;
+            return;
+        }
+        checkingAllowExternal = true;
+        Thread probe = new Thread(() -> {
+            boolean ok = false;
+            File marker = new File(publicRoot,
+                ".probe-" + android.os.Process.myPid() + "-" + System.nanoTime());
+            try {
+                String path = marker.getAbsolutePath().replace("'", "'\\''");
+                Intent intent = new Intent(ACTION_RUN_COMMAND);
+                intent.setClassName(TERMUX_PACKAGE, TERMUX_SERVICE);
+                intent.putExtra(EXTRA_COMMAND_PATH, TERMUX_BASH);
+                intent.putExtra(EXTRA_ARGUMENTS, new String[]{"-c", "echo ok > '" + path + "'"});
+                intent.putExtra(EXTRA_BACKGROUND, true);
+                intent.putExtra(EXTRA_SESSION_ACTION, "0");
+                intent.putExtra(EXTRA_COMMAND_LABEL, "RSCode setup check");
+                if (sendServiceIntent(intent, 4000L)) {
+                    long deadline = System.currentTimeMillis() + PROBE_WAIT_MS;
+                    while (running && System.currentTimeMillis() < deadline) {
+                        if (marker.isFile()) {
+                            ok = true;
+                            break;
+                        }
+                        try {
+                            Thread.sleep(100);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable error) {
+                ALogger.w(TAG, "allow-external-apps check failed to run", error);
+            } finally {
+                //noinspection ResultOfMethodCallIgnored
+                marker.delete();
+            }
+            checkingAllowExternal = false;
+            if (ok) {
+                boolean wasFailed = allowExternalFailed;
+                allowExternalOk = true;
+                allowExternalFailed = false;
+                activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE).edit()
+                    .putBoolean(PREF_ALLOW_EXTERNAL_OK, true).apply();
+                ALogger.i(TAG, "Termux allow-external-apps check passed");
+                refreshStatus();
+                if (wasFailed) toast("Termux is ready for RSCode.");
+            } else {
+                allowExternalOk = false;
+                allowExternalFailed = true;
+                ALogger.i(TAG, "Termux allow-external-apps check failed");
+                refreshStatus();
+                maybeShowSetupGuide();
+            }
+        }, "coiman-termux-probe");
+        probe.setDaemon(true);
+        probe.start();
+    }
+
+    /**
+     * Starts Termux's RunCommandService, retrying while Android refuses to start a foreground
+     * service from a not-yet-foreground app. Returns false when no attempt could start it.
+     */
+    private boolean sendServiceIntent(Intent intent, long waitMs) {
+        long deadline = System.currentTimeMillis() + waitMs;
+        for (;;) {
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    activity.startForegroundService(intent);
+                } else {
+                    activity.startService(intent);
+                }
+                return true;
+            } catch (android.app.BackgroundServiceStartNotAllowedException blocked) {
+                if (System.currentTimeMillis() >= deadline) return false;
+                try {
+                    Thread.sleep(250);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            } catch (Throwable error) {
+                ALogger.w(TAG, "Could not start Termux's RUN_COMMAND service", error);
+                return false;
+            }
+        }
+    }
+
+    /** Guided setup when Termux blocks external apps: one-tap copy + open Termux, auto re-check. */
+    private void maybeShowSetupGuide() {
+        if (setupDialogShowing || setupDialogShown) return;
+        setupDialogShown = true;
+        setupDialogShowing = true;
+        activity.runOnUiThread(() -> {
+            try {
+                new android.app.AlertDialog.Builder(activity)
+                        .setTitle("Finish Termux setup")
+                        .setMessage("Termux blocks commands from other apps unless external apps are enabled.\n\n"
+                                + "1. Open Termux.\n"
+                                + "2. Paste and run this line:\n\n"
+                                + TERMUX_SETUP_COMMAND + "\n\n"
+                                + "3. Return to RSCode; it will check again automatically.\n\n"
+                                + "If Termux has never accessed storage, also run: termux-setup-storage")
+                        .setPositiveButton("Open Termux", (dialog, which) -> {
+                            copySetupCommand();
+                            openTermuxApp();
+                            toast("Command copied. Paste it in Termux and press Enter.");
+                        })
+                        .setNeutralButton("Copy command", (dialog, which) -> {
+                            copySetupCommand();
+                            toast("Command copied. Paste it in Termux and press Enter.");
+                        })
+                        .setNegativeButton("Later", null)
+                        .setOnDismissListener(dialog -> setupDialogShowing = false)
+                        .show();
+            } catch (Throwable error) {
+                setupDialogShowing = false;
+                setupDialogShown = false;
+                ALogger.w(TAG, "Could not show Termux setup guide", error);
+            }
+        });
+    }
+
+    private void copySetupCommand() {
+        try {
+            android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
+                activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Termux setup", TERMUX_SETUP_COMMAND));
+            }
+        } catch (Throwable error) {
+            ALogger.w(TAG, "Could not copy Termux setup command", error);
+        }
+    }
+
+    private void openTermuxApp() {
+        try {
+            Intent launch = activity.getPackageManager().getLaunchIntentForPackage(TERMUX_PACKAGE);
+            if (launch != null) {
+                activity.startActivity(launch);
+                return;
+            }
+        } catch (Throwable error) {
+            ALogger.w(TAG, "Could not open Termux app", error);
+        }
+        openTermuxPage();
+    }
+
+    private void toast(String message) {
+        activity.runOnUiThread(() -> {
+            try {
+                android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show();
+            } catch (Throwable ignored) {
+            }
+        });
     }
 
     private void writeStatus() {

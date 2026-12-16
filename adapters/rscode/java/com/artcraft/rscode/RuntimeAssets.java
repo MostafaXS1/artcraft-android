@@ -42,6 +42,22 @@ public final class RuntimeAssets {
     };
 
     /**
+     * Desktop native addons have no Android build; each package entry point is replaced by a
+     * JS shim staged under exthost-assets/shims/ (copied on every launch so an existing
+     * extraction picks up new shims without re-expanding the archives).
+     */
+    private static final String[][] SHIMS = {
+        {"shims/@vscode/spdlog/index.js", "node_modules/@vscode/spdlog/index.js"},
+        {"shims/@vscode/native-watchdog/index.js", "node_modules/@vscode/native-watchdog/index.js"},
+        {"shims/node-pty/lib/index.js", "node_modules/node-pty/lib/index.js"},
+        {"shims/@parcel/watcher/index.js", "node_modules/@parcel/watcher/index.js"},
+        {"shims/keytar/index.js", "node_modules/keytar/index.js"},
+        {"shims/native-keymap/index.js", "node_modules/native-keymap/index.js"},
+        {"shims/@vscode/policy-watcher/index.js", "node_modules/@vscode/policy-watcher/index.js"},
+        {"shims/@vscode/sqlite3/index.js", "node_modules/@vscode/sqlite3/index.js"},
+    };
+
+    /**
      * ZipEntry.getUnixMode() exists in libcore but is hidden from SDK stubs, so
      * resolve it reflectively once. null means no mode metadata on this device;
      * permissions are then left at the process umask defaults.
@@ -67,8 +83,13 @@ public final class RuntimeAssets {
             File targetRoot = new File(context.getFilesDir(), "resources/app");
             File marker = new File(targetRoot, MARKER);
             File bootstrap = new File(targetRoot, "out-exthost/bootstrap-exthost.js");
+            // Existing installs already have the extraction marker but may still contain the
+            // desktop addon entry points, so refresh the small shim files on every launch.
             // Re-walking 112k entries on every launch would be painfully slow.
-            if (marker.exists() && bootstrap.isFile()) return;
+            if (marker.exists() && bootstrap.isFile()) {
+                copyShims(context, targetRoot);
+                return;
+            }
             if (!targetRoot.mkdirs() && !targetRoot.isDirectory()) {
                 Log.e(TAG, "Cannot create runtime root: " + targetRoot);
                 return;
@@ -98,6 +119,9 @@ public final class RuntimeAssets {
                     Log.w(TAG, "Failed reading " + zip[0] + ": " + e);
                 }
             }
+            // After the archives so desktop addon entry points in node_modules.zip (if any)
+            // are replaced by the Android shims, and before the marker blesses the tree.
+            copyShims(context, targetRoot);
             // Only bless the extraction when the two things node actually needs exist.
             File nodeModules = new File(targetRoot, "node_modules");
             if (bootstrap.isFile() && nodeModules.isDirectory()) {
@@ -111,6 +135,38 @@ public final class RuntimeAssets {
         } catch (Exception e) {
             // Still safe to launch: native extraction can retry on the next run.
             Log.e(TAG, "Runtime asset extraction failed", e);
+        }
+    }
+
+    private static void copyShims(Context context, File targetRoot) {
+        for (String[] shim : SHIMS) {
+            File out = new File(targetRoot, shim[1]);
+            InputStream in;
+            try {
+                in = context.getAssets().open("exthost-assets/" + shim[0]);
+            } catch (IOException missing) {
+                // Older builds without staged shims keep working as before.
+                continue;
+            }
+            try (InputStream source = in) {
+                File parent = out.getParentFile();
+                if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory()) {
+                    Log.w(TAG, "Cannot create shim directory: " + parent);
+                    continue;
+                }
+                if (java.nio.file.Files.isSymbolicLink(out.toPath())) {
+                    java.nio.file.Files.deleteIfExists(out.toPath());
+                }
+                try (FileOutputStream target = new FileOutputStream(out)) {
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = source.read(buffer)) != -1) {
+                        target.write(buffer, 0, read);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Cannot install runtime shim " + shim[1] + ": " + e);
+            }
         }
     }
 
