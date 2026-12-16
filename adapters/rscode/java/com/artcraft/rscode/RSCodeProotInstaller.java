@@ -98,7 +98,7 @@ final class RSCodeProotInstaller {
             0xFF0F6FA8, 3439136L,
             "https://github.com/termux/proot-distro/releases/download/v4.30.1/alpine-aarch64-pd-v4.30.1.tar.xz",
             "bb23e51cd5b5ae56bf946a34992876902de1bb2ecc0f639d59c702c6371adc62",
-            "set -e; apk update; apk add --no-cache git curl ca-certificates wget less nano unzip zip xz ripgrep python3 py3-pip nodejs npm bash sudo shadow"
+            "set -e; apk update; apk add --no-cache git curl ca-certificates wget less nano unzip zip xz ripgrep python3 py3-pip nodejs npm bash sudo shadow gcompat"
         ),
         new Distro(
             "arch", "Arch Linux", "A",

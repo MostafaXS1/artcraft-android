@@ -3156,6 +3156,25 @@ PY
 
 RSCode_RELEASE_TAG="v1.151.0.1"
 RSCode_RELEASE_VERSION="${RSCode_RELEASE_TAG#v}"
+# Android: route child_process launches of Linux binaries from shared/app storage through
+# the selected proot container. Shared storage is noexec and targetSdk 35 blocks direct
+# execve of app-private files, so extensions like Claude Code/Antigravity otherwise fail
+# with EACCES when spawning their bundled Linux executables.
+python3 - "$SRC_ABS/out-exthost/bootstrap-exthost.js" "$ADAPTER/exthost/android_exec_bridge.js" <<'PY'
+from pathlib import Path
+import sys
+
+target_path, bridge_path = (Path(item) for item in sys.argv[1:3])
+target_text = target_path.read_text()
+bridge_text = bridge_path.read_text()
+marker = "// RSCode Android extension exec bridge."
+if marker in target_text:
+    print("exthost bundle: Android exec bridge already present")
+else:
+    target_path.write_text(bridge_text.rstrip() + "\n" + target_text)
+    print("exthost bundle: Android exec bridge prepended")
+PY
+
 RELEASE_CACHE="$SRC_ABS/.rscode-release-${RSCode_RELEASE_TAG}"
 RELEASE_TAR="$RELEASE_CACHE/release-linux-x64.tar.gz"
 RELEASE_APP="$RELEASE_CACHE/RSCode-linux-x64/resources/app"
