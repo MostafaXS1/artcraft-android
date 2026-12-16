@@ -730,8 +730,10 @@ class TestAdapters(unittest.TestCase):
             "RSCODE_GLIBC_LIBS",
             "RSCODE_CLAUDE_WRAPPER",
             "ACCESS_NETWORK_STATE",
+            'cfg!(target_os = "android") || self.setting("window.dialogStyle") == "custom"',
         ):
             self.assertIn(needle, prep, f"prepare.sh missing {needle!r}")
+        self.assertIn("patch('workbench/dialogs.rs'", prep)
         launcher = (adapter / "shim" / "claude_launcher.c").read_text()
         for needle in ("--library-path", "libclaude_cli.so", "RSCODE_GLIBC_LIBS", "native-binary"):
             self.assertIn(needle, launcher)

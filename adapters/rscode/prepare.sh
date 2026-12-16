@@ -562,6 +562,23 @@ def patch(rel, pairs):
     p.write_text(t)
     print(f"{rel}: Android fallbacks added")
 
+# Dialogs: dialog::show_message_box only implements macOS, Linux and Windows message boxes
+# (dialog.rs). On Android a non-custom call spawns a task that sends nothing and drops the
+# reply, so every modal message box (extension host showWarningMessage/showErrorMessage,
+# "Review trust" in Claude Code, About, ...) resolves as refused/closed without showing.
+# Route every dialog through the GPUI custom dialog instead; webview_panels already hides
+# native Android WebViews while a custom dialog is open.
+patch('workbench/dialogs.rs', [(
+    '    /// `useCustomDialog`: `window.dialogStyle` is `custom`.\n'
+    '    pub(crate) fn uses_custom_dialogs(&self) -> bool {\n'
+    '        self.setting("window.dialogStyle") == "custom"\n'
+    '    }',
+    '    /// `useCustomDialog`: `window.dialogStyle` is `custom`.\n'
+    '    pub(crate) fn uses_custom_dialogs(&self) -> bool {\n'
+    '        cfg!(target_os = "android") || self.setting("window.dialogStyle") == "custom"\n'
+    '    }',
+)])
+
 # terminal profiles: on Android the default terminal is the Termux shim in $SHELL, not the
 # local bash a settings-default profile resolves to on PATH.
 patch('terminal/profiles.rs', [(
