@@ -213,6 +213,211 @@ PY
 mkdir -p "$SRC_ABS/native/crates/exthost/src/request"
 cp -f "$ADAPTER/exthost/request_android.rs" "$SRC_ABS/native/crates/exthost/src/request/android.rs"
 echo "request/android.rs: RSCodeHttp JNI sender copied"
+# Android extension installs stream the VSIX to disk through RSCodeHttp.download instead
+# of buffering and returning the whole response through JNI (large extensions OOM the
+# Java heap). This ports PR #287's extension-download fix onto RSCodeHttp.
+python3 - "$SRC_ABS/native/crates/exthost/src/request.rs" "$SRC_ABS/native/crates/exthost/src/stores/vscode.rs" <<'PY'
+from pathlib import Path
+import sys
+
+request_path, vscode_path = (Path(arg) for arg in sys.argv[1:3])
+
+t = request_path.read_text()
+if "pub fn download_to_file(" in t:
+    print("request.rs: Android download_to_file already added")
+else:
+    old = '#[cfg(target_os = "android")]\nuse android::{lookup_kerberos_authorization, resolve_proxy_with, send};'
+    new = old + '''
+
+/// Streams an Android GET response straight into `dest` through RSCodeHttp.download (no
+/// whole-body buffer in the Java or native heap).
+#[cfg(target_os = "android")]
+pub fn download_to_file(url: &str, headers: &[(&str, &str)], dest: &std::path::Path) -> anyhow::Result<u16> {
+    let proxy = current_session_proxy();
+    let authorization = PROXY_AUTHORIZATION.lock().unwrap().clone();
+    android::download(url, headers, dest, proxy.as_ref(), authorization.as_deref())
+}'''
+    if t.count(old) != 1:
+        raise SystemExit(f"request.rs android use anchor gone ({t.count(old)})")
+    request_path.write_text(t.replace(old, new, 1))
+    print("request.rs: Android download_to_file helper added")
+
+t = vscode_path.read_text()
+if "#[cfg(target_os = \"android\")]\n    fn get_to_file(" in t:
+    print("vscode.rs: Android streamed downloads already added")
+else:
+    old_get_end = '''        request(&Request { url, method: "GET", headers: &headers, body: None, timeout: Duration::from_secs(60) })
+    }
+'''
+    new_get_end = old_get_end + '''
+    /// Android: stream a store GET straight into `dest` (no whole-file buffer in the JNI/Java heap).
+    #[cfg(target_os = "android")]
+    fn get_to_file(&self, url: &str, accept: &str, dest: &Path) -> anyhow::Result<u16> {
+        let plain = |url: &str| url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
+        anyhow::ensure!(is_store_url(url) && (!plain(url) || plain(&self.store.url)), "The store '{}' sent the URL '{url}', which is not https.", self.store.name);
+        let [client, agent] = self.headers();
+        let headers = [(client.0, client.1.as_str()), (agent.0, agent.1.as_str()), ("Accept", accept), ("Content-Type", "application/json")];
+        crate::request::download_to_file(url, &headers, dest)
+    }
+
+    /// Android getAsset to a file: the asset's uri, then its fallback uri.
+    #[cfg(target_os = "android")]
+    fn get_asset_to_file(&self, asset: &Asset, dest: &Path) -> anyhow::Result<()> {
+        let first = self.get_to_file(&asset.uri, "*/*", dest);
+        match first {
+            Ok(200) => Ok(()),
+            _ => {
+                let _ = std::fs::remove_file(dest);
+                let status = self.get_to_file(&asset.fallback_uri, "*/*", dest)?;
+                if status != 200 {
+                    bail!("Expected 200, got back {status} instead.");
+                }
+                Ok(())
+            }
+        }
+    }
+'''
+    if t.count(old_get_end) != 1:
+        raise SystemExit(f"vscode.rs get end anchor gone ({t.count(old_get_end)})")
+    t = t.replace(old_get_end, new_get_end, 1)
+
+    old_fn = '''    /// `None` is "not verified": `extensions.verifySignature` is off, or the store asks for no signature.
+    fn download_and_verify(&self, extension: &GalleryExtension, operation: Operation, folder: &Path, verify_signature: bool) -> anyhow::Result<(PathBuf, Option<VerificationCode>)> {
+        let location = download_location(extension, folder)?;
+        let vsix = match std::fs::read(&location) {
+            Ok(vsix) => vsix,
+            Err(_) => {
+                let vsix = self.download_vsix(extension, operation).context("Download")?;
+                std::fs::write(&location, &vsix)?;
+                vsix
+            }
+        };
+        if !verify_signature || self.store.verify == Verify::None {
+            return Ok((location, None));
+        }
+        let (Some(signature), Some(public_key)) = (&extension.signature, &extension.public_key) else {
+            return Ok((location, Some(VerificationCode::NotSigned)));
+        };
+        let code = self.download_signature_and_verify(&vsix, signature, public_key);
+        if !matches!(code, Ok(code) if code != VerificationCode::PackageIsInvalidZip && code != VerificationCode::SignatureArchiveIsInvalidZip) {
+            let _ = std::fs::remove_file(&location);
+        }
+        match code? {
+            VerificationCode::PackageIsInvalidZip | VerificationCode::SignatureArchiveIsInvalidZip => bail!("{CORRUPT_ZIP_MESSAGE}"),
+            code => Ok((location, Some(code))),
+        }
+    }
+'''
+    new_fn = '''    /// `None` is "not verified": `extensions.verifySignature` is off, or the store asks for no signature.
+    fn download_and_verify(&self, extension: &GalleryExtension, operation: Operation, folder: &Path, verify_signature: bool) -> anyhow::Result<(PathBuf, Option<VerificationCode>)> {
+        let location = download_location(extension, folder)?;
+        #[cfg(target_os = "android")]
+        {
+            if !location.is_file() {
+                self.download_vsix_to_file(extension, operation, &location).context("Download")?;
+            }
+            if !verify_signature || self.store.verify == Verify::None {
+                return Ok((location, None));
+            }
+            let (Some(signature), Some(public_key)) = (&extension.signature, &extension.public_key) else {
+                return Ok((location, Some(VerificationCode::NotSigned)));
+            };
+            let vsix = std::fs::read(&location)?;
+            let code = self.download_signature_and_verify(&vsix, signature, public_key);
+            if !matches!(code, Ok(code) if code != VerificationCode::PackageIsInvalidZip && code != VerificationCode::SignatureArchiveIsInvalidZip) {
+                let _ = std::fs::remove_file(&location);
+            }
+            return match code? {
+                VerificationCode::PackageIsInvalidZip | VerificationCode::SignatureArchiveIsInvalidZip => bail!("{CORRUPT_ZIP_MESSAGE}"),
+                code => Ok((location, Some(code))),
+            };
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let vsix = match std::fs::read(&location) {
+                Ok(vsix) => vsix,
+                Err(_) => {
+                    let vsix = self.download_vsix(extension, operation).context("Download")?;
+                    std::fs::write(&location, &vsix)?;
+                    vsix
+                }
+            };
+            if !verify_signature || self.store.verify == Verify::None {
+                return Ok((location, None));
+            }
+            let (Some(signature), Some(public_key)) = (&extension.signature, &extension.public_key) else {
+                return Ok((location, Some(VerificationCode::NotSigned)));
+            };
+            let code = self.download_signature_and_verify(&vsix, signature, public_key);
+            if !matches!(code, Ok(code) if code != VerificationCode::PackageIsInvalidZip && code != VerificationCode::SignatureArchiveIsInvalidZip) {
+                let _ = std::fs::remove_file(&location);
+            }
+            match code? {
+                VerificationCode::PackageIsInvalidZip | VerificationCode::SignatureArchiveIsInvalidZip => bail!("{CORRUPT_ZIP_MESSAGE}"),
+                code => Ok((location, Some(code))),
+            }
+        }
+    }
+'''
+    if t.count(old_fn) != 1:
+        raise SystemExit(f"vscode.rs download_and_verify anchor gone ({t.count(old_fn)})")
+    t = t.replace(old_fn, new_fn, 1)
+
+    old_download_to = '''    /// `download(extension, location, InstallOperation.None)`: the VSIX as the gallery serves it, unchecked.
+    pub fn download_to(&self, extension: &GalleryExtension, location: &Path) -> anyhow::Result<()> {
+        Ok(std::fs::write(location, self.get_asset(&extension.download)?.body)?)
+    }
+'''
+    new_download_to = '''    /// `download(extension, location, InstallOperation.None)`: the VSIX as the gallery serves it, unchecked.
+    pub fn download_to(&self, extension: &GalleryExtension, location: &Path) -> anyhow::Result<()> {
+        #[cfg(target_os = "android")]
+        {
+            let _ = std::fs::remove_file(location);
+            return self.get_asset_to_file(&extension.download, location);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Ok(std::fs::write(location, self.get_asset(&extension.download)?.body)?)
+        }
+    }
+
+    /// Android downloadVSIX: stream to `location`, two attempts, each checked to be a zip with extension/package.json.
+    #[cfg(target_os = "android")]
+    fn download_vsix_to_file(&self, extension: &GalleryExtension, operation: Operation, location: &Path) -> anyhow::Result<()> {
+        let parameter = match operation {
+            Operation::Install => "install",
+            Operation::Update => "update",
+        };
+        let with_parameter = |uri: &str| format!("{uri}{}{parameter}=true", if uri.contains('?') { '&' } else { '?' });
+        let asset = Asset { uri: with_parameter(&extension.download.uri), fallback_uri: with_parameter(&extension.download.fallback_uri) };
+        let mut last_error = None;
+        for _ in 0..2 {
+            let _ = std::fs::remove_file(location);
+            let check = self.get_asset_to_file(&asset, location).and_then(|()| {
+                Archive::open(std::fs::read(location)?)?.entry("extension/package.json").context("extension/package.json not found in zip")?;
+                Ok(())
+            });
+            match check {
+                Ok(()) => return Ok(()),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error.expect("two attempts ran"))
+    }
+'''
+    if t.count(old_download_to) != 1:
+        raise SystemExit(f"vscode.rs download_to anchor gone ({t.count(old_download_to)})")
+    t = t.replace(old_download_to, new_download_to, 1)
+
+    old_vsix_fn = "    /// `downloadVSIX`: two attempts, each checked to be a zip with `extension/package.json`.\n    fn download_vsix("
+    new_vsix_fn = "    /// `downloadVSIX`: two attempts, each checked to be a zip with `extension/package.json`.\n    #[cfg(not(target_os = \"android\"))]\n    fn download_vsix("
+    if t.count(old_vsix_fn) == 1:
+        t = t.replace(old_vsix_fn, new_vsix_fn, 1)
+    elif new_vsix_fn not in t:
+        raise SystemExit("vscode.rs download_vsix signature anchor gone")
+    vscode_path.write_text(t)
+    print("vscode.rs: Android streamed VSIX downloads added")
+PY
 
 # Settings search performance: keep the Settings model across query edits, O(1) key index,
 # cached query parsing/filter terms, ASCII filter fast paths.
@@ -2026,6 +2231,156 @@ else:
         raise SystemExit(f"extension_host_start.rs condition anchor gone (count={t.count(old_condition)})")
     start_path.write_text(t.replace(old_condition, new_condition, 1))
     print("extension_host_start.rs: Android startup failure handling added")
+PY
+
+# Android user data (`~/.rscode`): live in shared media storage so settings and extensions can
+# be edited with file managers outside the app; add `.nomedia` so the media scanner skips it.
+# Existing internal data is copied once, and never overwrites content already in the new place.
+python3 - \
+    "$SRC_ABS/native/crates/app/src/main.rs" \
+    "$SRC_ABS/native/crates/app/src/output/log_levels.rs" <<'PY'
+from pathlib import Path
+import sys
+
+main_path, log_levels_path = (Path(arg) for arg in sys.argv[1:3])
+
+t = main_path.read_text()
+if "ANDROID_USER_DATA_DIR" in t:
+    print("main.rs: Android user data directory already applied")
+else:
+    anchor = '''/// `os.homedir()`: a Windows session started from Explorer has `USERPROFILE` but no `HOME`.
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
+fn default_user_data() -> anyhow::Result<PathBuf> {
+    let home = home_dir().ok_or_else(|| anyhow::anyhow!("HOME or USERPROFILE is not set"))?;
+    // Artur: all user data lives in ~/.rscode, product.json `dataFolderName`.
+    let dir = home.join(".rscode");
+    move_legacy_user_data(&home.join(".vsrustium"), &dir)?;
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+'''
+    replacement = '''/// `os.homedir()`: a Windows session started from Explorer has `USERPROFILE` but no `HOME`.
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
+/// RSCode's `~/.rscode` on Android: shared media storage, so settings and extensions can be
+/// edited outside the app, without the media scanner picking up its files.
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_USER_DATA_DIR: &str = "/storage/emulated/0/Android/media/com.rscode";
+
+/// Copy the previous internal `~/.rscode` contents into the shared media directory once, so
+/// existing settings and extensions survive the move. Best effort: unreadable files are skipped
+/// and the caller still uses the new directory.
+#[cfg(target_os = "android")]
+fn android_migrate_user_data(legacy: &Path, target: &Path) {
+    fn copy_missing(source: &Path, target: &Path) {
+        let Ok(metadata) = std::fs::symlink_metadata(source) else {
+            return;
+        };
+        if metadata.is_dir() {
+            if target.exists() && !target.is_dir() {
+                return;
+            }
+            let _ = std::fs::create_dir_all(target);
+            let Ok(entries) = std::fs::read_dir(source) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                copy_missing(&entry.path(), &target.join(entry.file_name()));
+            }
+        } else if metadata.file_type().is_symlink() {
+            // Emulated storage may not support symlinks, so follow the link and copy its contents.
+            let Ok(real) = std::fs::canonicalize(source) else {
+                return;
+            };
+            if real.is_dir() {
+                copy_missing(&real, target);
+            } else if !target.exists() {
+                if let Some(parent) = target.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::copy(&real, target);
+            }
+        } else if metadata.is_file() && !target.exists() {
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::copy(source, target);
+        }
+    }
+    let marker = target.join(".migrated-from-internal");
+    if marker.exists() || !legacy.is_dir() {
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(legacy) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            // Rebuildable caches and logs are skipped; settings and extensions are migrated.
+            if matches!(name.as_ref(), "logs" | "CachedData" | "CachedProfilesData" | "Cache" | "Code Cache" | "GPUCache") {
+                continue;
+            }
+            copy_missing(&entry.path(), &target.join(&*name));
+        }
+    }
+    let _ = std::fs::write(marker, b"");
+}
+
+fn default_user_data() -> anyhow::Result<PathBuf> {
+    let home = home_dir().ok_or_else(|| anyhow::anyhow!("HOME or USERPROFILE is not set"))?;
+    #[cfg(target_os = "android")]
+    {
+        let dir = PathBuf::from(ANDROID_USER_DATA_DIR);
+        if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(dir.join(".nomedia"), b"").is_ok() {
+            android_migrate_user_data(&home.join(".rscode"), &dir);
+            eprintln!("[user-data] using {}", dir.display());
+            return Ok(dir);
+        }
+        eprintln!(
+            "[user-data] cannot use {}, falling back to {}",
+            dir.display(),
+            home.join(".rscode").display()
+        );
+    }
+    let dir = home.join(".rscode");
+    move_legacy_user_data(&home.join(".vsrustium"), &dir)?;
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+'''
+    if t.count(anchor) != 1:
+        raise SystemExit(f"main.rs default_user_data anchor gone (count={t.count(anchor)})")
+    main_path.write_text(t.replace(anchor, replacement, 1))
+    print("main.rs: Android user data directory added")
+
+t = log_levels_path.read_text()
+if "crate::ANDROID_USER_DATA_DIR" in t:
+    print("output/log_levels.rs: Android argv.json path already applied")
+else:
+    old_argv = '''pub fn argv_file(home: &Path) -> PathBuf {
+    home.join(".rscode/argv.json")
+}
+'''
+    new_argv = '''pub fn argv_file(home: &Path) -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        let _ = home;
+        PathBuf::from(crate::ANDROID_USER_DATA_DIR).join("argv.json")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        home.join(".rscode/argv.json")
+    }
+}
+'''
+    if t.count(old_argv) != 1:
+        raise SystemExit(f"output/log_levels.rs argv_file anchor gone (count={t.count(old_argv)})")
+    log_levels_path.write_text(t.replace(old_argv, new_argv, 1))
+    print("output/log_levels.rs: Android argv.json path added")
 PY
 
 # Android WebView host manager for platform/webview (panels, README, welcome media, notebooks).

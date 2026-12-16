@@ -1,6 +1,10 @@
 package com.artcraft.rscode;
 
+import android.util.Log;
+
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -23,6 +27,7 @@ import java.util.zip.InflaterInputStream;
  * are the UTF-8 error message.</p>
  */
 public final class RSCodeHttp {
+    private static final String TAG = "RSCodeHttp";
     private static final int MAX_REDIRECTS = 10;
     private static final int MAX_TIMEOUT_SECONDS = 600;
 
@@ -155,6 +160,158 @@ public final class RSCodeHttp {
                 result[0] = -1;
             }
             return error(error);
+        }
+    }
+
+    /**
+     * Streams a GET response into {@code destPath} instead of buffering it in the Java
+     * heap. Used for extension VSIX downloads, which can be far larger than the Dalvik
+     * heap limit. Follows redirects (refusing https to http downgrades), writes a
+     * temporary file and renames it into place. Returns the HTTP status, or a negative
+     * code on failure (-1 error, -2 refused redirect, -3 file/rename setup error, -4
+     * rename error).
+     */
+    public static int download(
+            String urlText,
+            String[] headerNames,
+            String[] headerValues,
+            String destPath,
+            int timeoutSeconds,
+            String proxyRules,
+            String proxyBypass,
+            String proxyAuthorization) {
+        File temp = null;
+        HttpURLConnection connection = null;
+        try {
+            if (urlText == null || urlText.isEmpty() || destPath == null || destPath.isEmpty()) {
+                return -1;
+            }
+            int timeoutMs = Math.max(1, Math.min(timeoutSeconds, MAX_TIMEOUT_SECONDS)) * 1000;
+            boolean allowInsecureRedirect = !urlText.regionMatches(true, 0, "https://", 0, 8);
+            URL current = new URL(urlText);
+            for (int redirect = 0; ; redirect++) {
+                Proxy.Type proxyType = Proxy.Type.HTTP;
+                Proxy proxy = chooseProxy(current, proxyRules, proxyBypass);
+                if (proxy == null) {
+                    connection = (HttpURLConnection) current.openConnection();
+                } else {
+                    connection = (HttpURLConnection) current.openConnection(proxy);
+                    proxyType = proxy.type();
+                }
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(timeoutMs);
+                connection.setReadTimeout(timeoutMs);
+                connection.setUseCaches(false);
+                connection.setRequestMethod("GET");
+
+                if (headerNames != null && headerValues != null) {
+                    int count = Math.min(headerNames.length, headerValues.length);
+                    for (int i = 0; i < count; i++) {
+                        String name = headerNames[i];
+                        String value = headerValues[i];
+                        if (name == null || value == null || name.isEmpty()) {
+                            continue;
+                        }
+                        if (name.equalsIgnoreCase("Content-Length")
+                                || name.equalsIgnoreCase("Host")
+                                || name.equalsIgnoreCase("Accept-Encoding")) {
+                            continue;
+                        }
+                        connection.setRequestProperty(name, value);
+                    }
+                }
+                // Keep the byte stream identical to the VSIX on disk; decode if a server ignores this.
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                if (proxyAuthorization != null
+                        && !proxyAuthorization.isEmpty()
+                        && proxyType != Proxy.Type.DIRECT
+                        && proxy != null) {
+                    connection.setRequestProperty("Proxy-Authorization", proxyAuthorization);
+                }
+
+                int status = connection.getResponseCode();
+                if (isRedirect(status)) {
+                    String location = connection.getHeaderField("Location");
+                    connection.disconnect();
+                    connection = null;
+                    if (location == null || location.isEmpty()) {
+                        return -1;
+                    }
+                    if (redirect >= MAX_REDIRECTS) {
+                        return -1;
+                    }
+                    URL next = new URL(current, location);
+                    String scheme = next.getProtocol().toLowerCase(Locale.ROOT);
+                    if (!scheme.equals("http") && !scheme.equals("https")) {
+                        return -1;
+                    }
+                    if (!allowInsecureRedirect && scheme.equals("http")) {
+                        return -2;
+                    }
+                    current = next;
+                    continue;
+                }
+                if (status < 200 || status >= 300) {
+                    connection.disconnect();
+                    connection = null;
+                    return status;
+                }
+
+                File dest = new File(destPath);
+                File parent = dest.getParentFile();
+                if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                    connection.disconnect();
+                    connection = null;
+                    return -3;
+                }
+                temp = new File(destPath + ".part");
+                InputStream raw = connection.getInputStream();
+                InputStream stream = raw;
+                String encoding = connection.getContentEncoding();
+                if (encoding != null) {
+                    String normalized = encoding.toLowerCase(Locale.ROOT).trim();
+                    if (normalized.equals("gzip") || normalized.equals("x-gzip")) {
+                        stream = new GZIPInputStream(raw);
+                    } else if (normalized.equals("deflate")) {
+                        stream = new InflaterInputStream(raw);
+                    }
+                }
+                long written = 0;
+                try (InputStream in = stream; FileOutputStream out = new FileOutputStream(temp)) {
+                    byte[] buffer = new byte[65536];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                        written += read;
+                    }
+                } finally {
+                    connection.disconnect();
+                    connection = null;
+                }
+                if (dest.exists() && !dest.delete()) {
+                    temp.delete();
+                    return -3;
+                }
+                if (!temp.renameTo(dest)) {
+                    temp.delete();
+                    return -4;
+                }
+                temp = null;
+                Log.i(TAG, "downloaded " + written + " bytes to " + dest.getName());
+                return status;
+            }
+        } catch (Throwable error) {
+            if (connection != null) {
+                try {
+                    connection.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (temp != null) {
+                temp.delete();
+            }
+            Log.w(TAG, "download failed", error);
+            return -1;
         }
     }
 

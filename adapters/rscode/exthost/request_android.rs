@@ -69,6 +69,143 @@ pub(super) fn send(
     Ok(Response { status, body })
 }
 
+/// Streams a GET response straight to `dest` through RSCodeHttp.download (no whole-body
+/// buffer in the Java or native heap), used for extension VSIX downloads.
+pub(super) fn download(
+    url: &str,
+    headers: &[(&str, &str)],
+    dest: &std::path::Path,
+    proxy: Option<&SessionProxy>,
+    proxy_authorization: Option<&str>,
+) -> anyhow::Result<u16> {
+    let status = jni_download(
+        url,
+        headers,
+        dest,
+        proxy.map(|proxy| proxy.rules.as_str()),
+        proxy.map(|proxy| proxy.bypass_rules.as_str()),
+        proxy_authorization,
+        600,
+    )?;
+    if status < 0 {
+        bail!("Android HTTP download failed (code {status}; see logcat)");
+    }
+    let status = u16::try_from(status).context("Android HTTP download returned an out-of-range status")?;
+    Ok(status)
+}
+
+fn jni_download(
+    url: &str,
+    headers: &[(&str, &str)],
+    dest: &std::path::Path,
+    proxy_rules: Option<&str>,
+    proxy_bypass: Option<&str>,
+    proxy_authorization: Option<&str>,
+    timeout: i32,
+) -> anyhow::Result<i32> {
+    use jni::objects::{JClass, JObject, JObjectArray, JString, JValue};
+    use jni::JavaVM;
+
+    fn string_array<'local>(
+        env: &mut jni::JNIEnv<'local>,
+        values: &[&str],
+    ) -> jni::errors::Result<JObjectArray<'local>> {
+        let array = env.new_object_array(
+            values.len() as i32,
+            "java/lang/String",
+            JObject::null(),
+        )?;
+        for (index, value) in values.iter().enumerate() {
+            let string = env.new_string(*value)?;
+            env.set_object_array_element(&array, index as i32, &string)?;
+        }
+        Ok(array)
+    }
+
+    let context = ndk_context::android_context();
+    // SAFETY: ndk-context exposes the process's live JavaVM pointer for the lifetime of the runtime.
+    let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }
+        .map_err(|error| anyhow::anyhow!("Android JavaVM unavailable: {error}"))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|error| anyhow::anyhow!("attach Android download thread: {error}"))?;
+    // SAFETY: the context jobject is a global reference owned by android-activity for the process
+    // lifetime; borrow it without dropping it.
+    let context_ref = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(context.context().cast()) });
+
+    env.with_local_frame(32, |env| -> anyhow::Result<i32> {
+        let loader = env
+            .call_method(
+                &*context_ref,
+                "getClassLoader",
+                "()Ljava/lang/ClassLoader;",
+                &[],
+            )?
+            .l()?;
+        let class_name = env.new_string("com.artcraft.rscode.RSCodeHttp")?;
+        let class_object = env
+            .call_method(
+                &loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&class_name)],
+            )?
+            .l()?;
+        let class = JClass::from(class_object);
+
+        let url_string = env.new_string(url)?;
+        let dest_string = env.new_string(dest.to_string_lossy().as_ref())?;
+        let names: Vec<&str> = headers.iter().map(|(name, _)| *name).collect();
+        let values: Vec<&str> = headers.iter().map(|(_, value)| *value).collect();
+        let names_array = string_array(env, &names)?;
+        let values_array = string_array(env, &values)?;
+        let rules_string = match proxy_rules {
+            Some(rules) => Some(env.new_string(rules)?),
+            None => None,
+        };
+        let bypass_string = match proxy_bypass {
+            Some(bypass) => Some(env.new_string(bypass)?),
+            None => None,
+        };
+        let auth_string = match proxy_authorization {
+            Some(auth) => Some(env.new_string(auth)?),
+            None => None,
+        };
+
+        let null = JObject::null();
+        let rules_object: &JObject = match &rules_string {
+            Some(value) => AsRef::<JObject>::as_ref(value),
+            None => &null,
+        };
+        let bypass_object: &JObject = match &bypass_string {
+            Some(value) => AsRef::<JObject>::as_ref(value),
+            None => &null,
+        };
+        let auth_object: &JObject = match &auth_string {
+            Some(value) => AsRef::<JObject>::as_ref(value),
+            None => &null,
+        };
+
+        let arguments = [
+            JValue::Object(&url_string),
+            JValue::Object(&names_array),
+            JValue::Object(&values_array),
+            JValue::Object(&dest_string),
+            JValue::Int(timeout),
+            JValue::Object(rules_object),
+            JValue::Object(bypass_object),
+            JValue::Object(auth_object),
+        ];
+        let status = env.call_static_method(
+            &class,
+            "download",
+            "(Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+            &arguments,
+        )?;
+        Ok(status.i()?)
+    })
+}
+
 fn jni_request(
     method: &str,
     url: &str,
