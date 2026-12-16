@@ -33,6 +33,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -598,6 +599,8 @@ public final class RSCodeWebView {
                 Map<String, String> requestHeaders = request.getRequestHeaders();
                 String accept = headerIgnoreCase(requestHeaders, "Accept");
                 String destination = headerIgnoreCase(requestHeaders, "Sec-Fetch-Dest");
+                logInfo("loopback request " + target.getPath() + " main=" + request.isForMainFrame()
+                        + " dest=" + destination + " accept=" + (accept == null ? "" : accept.length()));
                 boolean htmlFrame = accept != null && accept.toLowerCase(Locale.US).contains("text/html");
                 if (!htmlFrame && destination != null) {
                     String dest = destination.toLowerCase(Locale.US);
@@ -711,15 +714,20 @@ public final class RSCodeWebView {
                         if (joined.isEmpty()) continue;
                         if (lower.equals("content-security-policy")
                                 || lower.equals("content-security-policy-report-only")) {
-                            String stripped = stripFrameAncestors(joined);
-                            if (!stripped.isEmpty()) responseHeaders.put(name, stripped);
-                        } else {
-                            responseHeaders.put(name, joined);
+                            continue;
                         }
+                        responseHeaders.put(name, joined);
                     }
                 }
                 if (reason == null || reason.isEmpty()) reason = "OK";
-                logInfo("relaxed loopback frame CSP for " + target.getHost() + ":" + target.getPort() + target.getPath());
+                String html = new String(bytes, StandardCharsets.UTF_8);
+                String diagnostics = "<script>window.addEventListener('error',function(e){var t=e.target;if(t&&(t.tagName==='SCRIPT'||t.tagName==='LINK'||t.tagName==='IMG')){console.error('[AGY-RES-ERR] '+t.tagName+' '+(t.src||t.href));}else{console.error('[AGY-ERR] '+e.message+' @'+(e.filename||'')+':'+e.lineno);}},true);window.addEventListener('unhandledrejection',function(e){console.error('[AGY-REJ] '+(e.reason&&(e.reason.stack||e.reason.message||String(e.reason))));});console.error('[AGY-DIAG] intercepted html loaded '+document.location.href);</script>";
+                int headIndex = html.indexOf("<head>");
+                if (headIndex >= 0) {
+                    html = html.substring(0, headIndex + 6) + diagnostics + html.substring(headIndex + 6);
+                    bytes = html.getBytes(StandardCharsets.UTF_8);
+                }
+                logInfo("relaxed loopback frame CSP for " + target.getHost() + ":" + target.getPort() + target.getPath() + " (" + bytes.length + " bytes)");
                 return new WebResourceResponse(mime, encoding, status, reason, responseHeaders, new ByteArrayInputStream(bytes));
             } catch (Throwable error) {
                 logWarn("loopback frame intercept failed", error);
