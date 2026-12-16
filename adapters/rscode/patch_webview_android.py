@@ -75,6 +75,15 @@ text = replace_once(
     'target_os = "android", test))]\nfn https_url_parts',
 )
 
+notebook = root / "native/crates/app/src/workbench/notebook_editor.rs"
+replace_once(
+    notebook,
+    '        let Some((tab, notebook)) = active.filter(|_| crate::webview::supported()) else { return };',
+    '        // Android overlays live in their own windows and cannot pass touches through cell holes.\n'
+    '        let Some((tab, notebook)) = active.filter(|_| crate::webview::supported() && !cfg!(target_os = "android")) else { return };',
+    '!cfg!(target_os = "android")',
+)
+
 cargo_text = cargo.read_text()
 if 'jni = "0.21"' not in cargo_text:
     anchor = "[target.'cfg(target_os = \"macos\")'.dependencies]"

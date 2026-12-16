@@ -2231,9 +2231,9 @@ if "webviewCreate" not in t:
     method_anchor = "    public int getSafeInsetBottom() {"
     if method_anchor not in t:
         raise SystemExit("RSCodeActivity.java getSafeInsetBottom anchor gone")
-    methods = '''    public void webviewCreate(final long handle, final String url) {
+    methods = '''    public void webviewCreate(final long handle, final String url, final float gpuiScale) {
         if (webviewHost != null) {
-            webviewHost.create(handle, url);
+            webviewHost.create(handle, url, gpuiScale);
         }
     }
 
@@ -2282,6 +2282,12 @@ if "webviewCreate" not in t:
     public void webviewOpenInspector(final long handle) {
         if (webviewHost != null) {
             webviewHost.openInspector(handle);
+        }
+    }
+
+    public void webviewTouchDown() {
+        if (webviewHost != null) {
+            webviewHost.onNativeTouchDown();
         }
     }
 

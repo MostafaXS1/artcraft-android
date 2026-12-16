@@ -18,14 +18,14 @@ macro_rules! with_activity {
     }};
 }
 
-pub fn create(handle: i64, url: &str) {
+pub fn create(handle: i64, url: &str, render_scale: f32) {
     with_activity!(|env, activity| {
         let Ok(url) = env.new_string(url) else { return; };
         let _ = env.call_method(
             &*activity,
             "webviewCreate",
-            "(JLjava/lang/String;)V",
-            &[JValue::Long(handle), JValue::Object(&url)],
+            "(JLjava/lang/String;F)V",
+            &[JValue::Long(handle), JValue::Object(&url), JValue::Float(render_scale)],
         );
     });
 }
@@ -140,5 +140,11 @@ pub fn release_focus(handle: i64) {
 pub fn open_inspector(handle: i64) {
     with_activity!(|env, activity| {
         let _ = env.call_method(&*activity, "webviewOpenInspector", "(J)V", &[JValue::Long(handle)]);
+    });
+}
+
+pub fn touch_down() {
+    with_activity!(|env, activity| {
+        let _ = env.call_method(&*activity, "webviewTouchDown", "()V", &[]);
     });
 }

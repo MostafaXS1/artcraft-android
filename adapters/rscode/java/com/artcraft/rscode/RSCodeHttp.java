@@ -151,6 +151,9 @@ public final class RSCodeHttp {
                 return responseBody;
             }
         } catch (Throwable error) {
+            if (result != null) {
+                result[0] = -1;
+            }
             return error(error);
         }
     }

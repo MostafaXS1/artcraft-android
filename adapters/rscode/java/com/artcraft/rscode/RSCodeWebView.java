@@ -1,19 +1,19 @@
 package com.artcraft.rscode;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.ViewParent;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -31,36 +31,84 @@ import java.util.Map;
 
 /**
  * Android WebView hosts for RSCode's webviews (webview panels, extension README/details,
- * custom editors, welcome media, notebook back layer and editor insets).
+ * custom editors, welcome media and editor insets).
  *
- * <p>Each webview is an overlay in the activity's content FrameLayout above GPUI's native
- * surface. Rust places it with logical GPUI bounds converted to physical pixels; requests
- * for the upstream host page and {@code vscode-resource} URLs are answered by Rust through
- * {@link #nativeServe} (the same {@code Resources::serve} the macOS/Linux/Windows hosts use),
- * and the bridge script talks to the page via the {@code RSCodeWebViewHost} JavaScript
- * interface. All view operations are posted to the Java main thread; the native methods are
- * called from WebView threads and marshal requests to GPUI's main loop.</p>
+ * <p>NativeActivity takes ownership of the activity window's surface, so HWUI does not draw
+ * views added to {@code android.R.id.content}. Each webview therefore lives in its own
+ * {@code TYPE_APPLICATION_PANEL} window managed by {@link WindowManager}; the window follows
+ * the GPUI bounds given by Rust, sits above the Vulkan surface, and passes touches outside its
+ * bounds to the activity behind it. Requests for the host page and {@code vscode-resource}
+ * URLs are answered by Rust through {@link #nativeServe} (the same {@code Resources::serve}
+ * the macOS/Linux/Windows hosts use), and the bridge script talks to the page via the
+ * {@code RSCodeWebViewHost} JavaScript interface. The window is made focusable while the page
+ * owns the keyboard and non-focusable while GPUI owns it.
  */
 public final class RSCodeWebView {
     private static final String TAG = "RSCodeWebView";
 
+    private static void logInfo(String message) {
+        System.err.println("I/" + TAG + ": " + message);
+    }
+
+    private static void logWarn(String message) {
+        System.err.println("W/" + TAG + ": " + message);
+    }
+
+    private static void logWarn(String message, Throwable error) {
+        System.err.println("W/" + TAG + ": " + message);
+        if (error != null) {
+            error.printStackTrace(System.err);
+        }
+    }
+
+    private static void logError(String message, Throwable error) {
+        System.err.println("E/" + TAG + ": " + message);
+        if (error != null) {
+            error.printStackTrace(System.err);
+        }
+    }
+
     private final Activity activity;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final WindowManager windowManager;
     private final Map<Long, Entry> entries = new HashMap<>();
-    private ViewGroup content;
+    private volatile boolean anyFocusable = false;
     private boolean debuggingEnabled = false;
 
     public RSCodeWebView(Activity activity) {
         this.activity = activity;
+        this.windowManager = activity.getWindowManager();
     }
 
     private static final class Entry {
         final WebViewOverlay overlay;
         final WebView webView;
+        final String url;
+        final WindowManager.LayoutParams params;
+        boolean loaded;
+        boolean showing;
+        boolean focusable;
 
-        Entry(WebViewOverlay overlay, WebView webView) {
+        Entry(long handle, Activity activity, WebViewOverlay overlay, WebView webView, String url) {
             this.overlay = overlay;
             this.webView = webView;
+            this.url = url;
+            int flags = WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                    | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+            this.params = new WindowManager.LayoutParams(
+                    0,
+                    0,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+                    flags,
+                    PixelFormat.TRANSLUCENT);
+            this.params.gravity = Gravity.TOP | Gravity.START;
+            this.params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED;
+            this.params.windowAnimations = 0;
+            this.params.setTitle("RSCodeWebView-" + handle);
+            this.params.token = activity.getWindow() == null || activity.getWindow().getDecorView() == null
+                    ? null : activity.getWindow().getDecorView().getWindowToken();
         }
     }
 
@@ -76,22 +124,23 @@ public final class RSCodeWebView {
             try {
                 nativePostMessage(handle, message == null ? "" : message);
             } catch (Throwable error) {
-                Log.w(TAG, "webview bridge postMessage failed", error);
+                logWarn("webview bridge postMessage failed", error);
             }
         }
     }
 
-    public void create(final long handle, final String url) {
+    public void create(final long handle, final String url, final float gpuiScale) {
         mainHandler.post(() -> {
             try {
                 if (entries.containsKey(handle)) {
                     return;
                 }
-                if (!ensureContent()) {
-                    Log.w(TAG, "No content view to host webview");
-                    return;
-                }
                 enableDebuggingIfDebuggable();
+                float density = activity.getResources().getDisplayMetrics().density;
+                float renderFactor = (density > 0f && gpuiScale > 0f) ? gpuiScale / density : 1f;
+                if (!(renderFactor > 0f) || Math.abs(renderFactor - 1f) < 0.01f) {
+                    renderFactor = 1f;
+                }
                 WebView webView = new WebView(activity);
                 webView.setBackgroundColor(Color.TRANSPARENT);
                 webView.setFocusable(true);
@@ -117,7 +166,7 @@ public final class RSCodeWebView {
                         if (message == null) return false;
                         ConsoleMessage.MessageLevel level = message.messageLevel();
                         if (level == ConsoleMessage.MessageLevel.ERROR || level == ConsoleMessage.MessageLevel.WARNING) {
-                            Log.w(TAG, "console " + level + ": " + message.message() + " (" + message.sourceId() + ":" + message.lineNumber() + ")");
+                            logWarn("console " + level + ": " + message.message() + " (" + message.sourceId() + ":" + message.lineNumber() + ")");
                         }
                         return true;
                     }
@@ -128,18 +177,12 @@ public final class RSCodeWebView {
                     } catch (Throwable ignored) {}
                 });
 
-                WebViewOverlay overlay = new WebViewOverlay(activity);
-                overlay.addView(webView, new FrameLayout.LayoutParams(0, 0));
-                overlay.setVisibility(View.GONE);
-                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(0, 0);
-                lp.gravity = Gravity.TOP | Gravity.START;
-                content.addView(overlay, lp);
-                entries.put(handle, new Entry(overlay, webView));
-                if (url != null && !url.isEmpty()) {
-                    webView.loadUrl(url);
-                }
+                WebViewOverlay overlay = new WebViewOverlay(activity, handle);
+                overlay.setRenderFactor(renderFactor);
+                overlay.addView(webView, new FrameLayout.LayoutParams(1, 1));
+                entries.put(handle, new Entry(handle, activity, overlay, webView, url));
             } catch (Throwable error) {
-                Log.e(TAG, "webviewCreate failed", error);
+                logError("webviewCreate failed", error);
             }
         });
     }
@@ -151,15 +194,17 @@ public final class RSCodeWebView {
                 return;
             }
             try {
-                ViewParent parent = entry.overlay.getParent();
-                if (parent instanceof ViewGroup) {
-                    ((ViewGroup) parent).removeView(entry.overlay);
+                if (entry.showing) {
+                    entry.showing = false;
+                    windowManager.removeViewImmediate(entry.overlay);
                 }
                 entry.overlay.removeAllViews();
                 entry.webView.stopLoading();
                 entry.webView.destroy();
             } catch (Throwable error) {
-                Log.w(TAG, "webviewDestroy failed", error);
+                logWarn("webviewDestroy failed", error);
+            } finally {
+                refreshFocusFlag();
             }
         });
     }
@@ -179,9 +224,33 @@ public final class RSCodeWebView {
             if (entry == null) {
                 return;
             }
-            entry.overlay.setGeometry(clipLeft, clipTop, clipWidth, clipHeight, frameLeft, frameTop, frameWidth, frameHeight);
-            if (entry.overlay.getVisibility() != View.VISIBLE) {
-                entry.overlay.setVisibility(View.VISIBLE);
+            int width = Math.max(1, clipWidth);
+            int height = Math.max(1, clipHeight);
+            entry.params.x = clipLeft;
+            entry.params.y = clipTop;
+            entry.params.width = width;
+            entry.params.height = height;
+            entry.overlay.setGeometry(clipLeft, clipTop, width, height, frameLeft, frameTop, frameWidth, frameHeight);
+            try {
+                if (!entry.showing) {
+                    if (entry.params.token == null) {
+                        logWarn("webview window token is null");
+                        return;
+                    }
+                    entry.showing = true;
+                    windowManager.addView(entry.overlay, entry.params);
+                    if (entry.focusable) {
+                        entry.webView.requestFocus();
+                    }
+                } else {
+                    windowManager.updateViewLayout(entry.overlay, entry.params);
+                }
+                if (!entry.loaded && entry.url != null && !entry.url.isEmpty()) {
+                    entry.loaded = true;
+                    entry.webView.loadUrl(entry.url);
+                }
+            } catch (Throwable error) {
+                logWarn("webviewSetFrame failed", error);
             }
         });
     }
@@ -192,11 +261,8 @@ public final class RSCodeWebView {
             if (entry == null) {
                 return;
             }
-            if (visible) {
-                entry.overlay.setVisibility(View.VISIBLE);
-            } else {
-                entry.overlay.setVisibility(View.GONE);
-                clearWebViewFocus(entry.webView);
+            if (!visible) {
+                hide(entry);
             }
         });
     }
@@ -223,7 +289,7 @@ public final class RSCodeWebView {
             try {
                 entry.webView.evaluateJavascript(script, null);
             } catch (Throwable error) {
-                Log.w(TAG, "webviewEvaluate failed", error);
+                logWarn("webviewEvaluate failed", error);
             }
         });
     }
@@ -235,11 +301,10 @@ public final class RSCodeWebView {
                 return;
             }
             try {
-                entry.webView.setFocusable(true);
-                entry.webView.setFocusableInTouchMode(true);
+                setEntryFocusable(entry, true);
                 entry.webView.requestFocus();
             } catch (Throwable error) {
-                Log.w(TAG, "webviewFocus failed", error);
+                logWarn("webviewFocus failed", error);
             }
         });
     }
@@ -250,16 +315,87 @@ public final class RSCodeWebView {
             if (entry == null) {
                 return;
             }
-            clearWebViewFocus(entry.webView);
+            clearWebViewFocus(entry);
         });
     }
 
     public void openInspector(final long handle) {
         mainHandler.post(() -> {
             if (enableDebuggingIfDebuggable()) {
-                Log.i(TAG, "WebView debugging enabled; inspect with chrome://inspect");
+                logInfo("WebView debugging enabled; inspect with chrome://inspect");
             }
         });
+    }
+
+    /** Called from GPUI's input path: a touch reached the native surface behind every webview. */
+    public void onNativeTouchDown() {
+        if (!anyFocusable) {
+            return;
+        }
+        mainHandler.post(() -> {
+            for (Entry entry : entries.values()) {
+                if (entry.focusable) {
+                    clearWebViewFocus(entry);
+                }
+            }
+        });
+    }
+
+    private void hide(Entry entry) {
+        try {
+            clearWebViewFocus(entry);
+            if (entry.showing) {
+                entry.showing = false;
+                windowManager.removeViewImmediate(entry.overlay);
+            }
+        } catch (Throwable error) {
+            logWarn("webview hide failed", error);
+        } finally {
+            refreshFocusFlag();
+        }
+    }
+
+    private void setEntryFocusable(Entry entry, boolean focusable) {
+        if (entry.focusable == focusable) {
+            return;
+        }
+        entry.focusable = focusable;
+        if (focusable) {
+            entry.params.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        } else {
+            entry.params.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        }
+        entry.params.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+        if (entry.showing) {
+            try {
+                windowManager.updateViewLayout(entry.overlay, entry.params);
+            } catch (Throwable error) {
+                logWarn("webview focus update failed", error);
+            }
+        }
+        refreshFocusFlag();
+    }
+
+    private void clearWebViewFocus(Entry entry) {
+        if (entry.focusable) {
+            setEntryFocusable(entry, false);
+        }
+        try {
+            if (entry.webView.hasFocus()) {
+                entry.webView.clearFocus();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void refreshFocusFlag() {
+        boolean any = false;
+        for (Entry entry : entries.values()) {
+            if (entry.focusable) {
+                any = true;
+                break;
+            }
+        }
+        anyFocusable = any;
     }
 
     private boolean enableDebuggingIfDebuggable() {
@@ -275,50 +411,6 @@ public final class RSCodeWebView {
             }
         } catch (Throwable ignored) {}
         return false;
-    }
-
-    private boolean ensureContent() {
-        if (content != null) {
-            return true;
-        }
-        if (activity.getWindow() == null) {
-            return false;
-        }
-        View decor = activity.getWindow().getDecorView();
-        if (decor == null) {
-            return false;
-        }
-        View found = decor.findViewById(android.R.id.content);
-        if (found instanceof ViewGroup) {
-            content = (ViewGroup) found;
-            return true;
-        }
-        return false;
-    }
-
-    private void clearWebViewFocus(WebView webView) {
-        try {
-            if (webView.hasFocus()) {
-                webView.clearFocus();
-            }
-        } catch (Throwable ignored) {}
-        // Put the Android focus back on the native content view so keys reach GPUI's input queue.
-        if (content != null) {
-            try {
-                for (int i = 0; i < content.getChildCount(); i++) {
-                    View child = content.getChildAt(i);
-                    if (!(child instanceof WebViewOverlay)) {
-                        child.setFocusable(true);
-                        child.setFocusableInTouchMode(true);
-                        child.requestFocus();
-                        return;
-                    }
-                }
-                content.setFocusable(true);
-                content.setFocusableInTouchMode(true);
-                content.requestFocus();
-            } catch (Throwable ignored) {}
-        }
     }
 
     private final class Client extends WebViewClient {
@@ -351,7 +443,7 @@ public final class RSCodeWebView {
                     return null;
                 }
                 if ("error".equals(meta[0])) {
-                    Log.w(TAG, "webview request failed: " + meta[3]);
+                    logWarn("webview request failed: " + meta[3]);
                     return null;
                 }
                 int status = 200;
@@ -376,7 +468,7 @@ public final class RSCodeWebView {
                 }
                 return new WebResourceResponse(mime, encoding, status, reason, headers, new ByteArrayInputStream(bytes));
             } catch (Throwable error) {
-                Log.w(TAG, "shouldInterceptRequest failed", error);
+                logWarn("shouldInterceptRequest failed", error);
                 return null;
             }
         }
@@ -384,34 +476,43 @@ public final class RSCodeWebView {
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (request != null && request.isForMainFrame()) {
-                Log.w(TAG, "webview load error: " + (error == null ? "" : error.getDescription()) + " for " + request.getUrl());
+                logWarn("webview load error: " + (error == null ? "" : error.getDescription()) + " for " + request.getUrl());
             }
         }
 
         @Override
         public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
             if (request != null && request.isForMainFrame() && response != null) {
-                Log.w(TAG, "webview HTTP " + response.getStatusCode() + " for " + request.getUrl());
+                logWarn("webview HTTP " + response.getStatusCode() + " for " + request.getUrl());
             }
         }
 
         @Override
         public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
-            Log.w(TAG, "webview renderer gone (crashed=" + (detail == null ? "?" : detail.didCrash()) + ")");
+            logWarn("webview renderer gone (crashed=" + (detail == null ? "?" : detail.didCrash()) + ")");
             destroy(handle);
             return true;
         }
     }
 
     private final class WebViewOverlay extends FrameLayout {
+        private final long handle;
         private int[] hitRects;
         private int[] hole;
+        private float renderFactor = 1f;
 
-        WebViewOverlay(Context context) {
+        WebViewOverlay(Context context, long handle) {
             super(context);
+            this.handle = handle;
             setBackgroundColor(Color.TRANSPARENT);
             setClipChildren(true);
             setClipToPadding(true);
+            setFocusable(false);
+            setFocusableInTouchMode(false);
+        }
+
+        void setRenderFactor(float factor) {
+            this.renderFactor = factor > 0f ? factor : 1f;
         }
 
         void setHitRects(int[] rects, int[] hole) {
@@ -420,43 +521,53 @@ public final class RSCodeWebView {
         }
 
         void setGeometry(int clipLeft, int clipTop, int clipWidth, int clipHeight, int frameLeft, int frameTop, int frameWidth, int frameHeight) {
-            int width = Math.max(1, clipWidth);
-            int height = Math.max(1, clipHeight);
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) getLayoutParams();
-            if (lp == null) {
-                lp = new FrameLayout.LayoutParams(width, height);
-            }
-            lp.width = width;
-            lp.height = height;
-            lp.leftMargin = clipLeft;
-            lp.topMargin = clipTop;
-            lp.gravity = Gravity.TOP | Gravity.START;
-            setLayoutParams(lp);
             if (getChildCount() > 0) {
                 View child = getChildAt(0);
+                int layoutWidth = Math.max(1, Math.round(frameWidth / renderFactor));
+                int layoutHeight = Math.max(1, Math.round(frameHeight / renderFactor));
                 FrameLayout.LayoutParams cp = (FrameLayout.LayoutParams) child.getLayoutParams();
                 if (cp == null) {
-                    cp = new FrameLayout.LayoutParams(Math.max(1, frameWidth), Math.max(1, frameHeight));
+                    cp = new FrameLayout.LayoutParams(layoutWidth, layoutHeight);
                 }
-                cp.width = Math.max(1, frameWidth);
-                cp.height = Math.max(1, frameHeight);
+                cp.width = layoutWidth;
+                cp.height = layoutHeight;
                 cp.leftMargin = frameLeft - clipLeft;
                 cp.topMargin = frameTop - clipTop;
                 cp.gravity = Gravity.TOP | Gravity.START;
                 child.setLayoutParams(cp);
+                child.setPivotX(0f);
+                child.setPivotY(0f);
+                child.setScaleX(renderFactor);
+                child.setScaleY(renderFactor);
             }
         }
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent event) {
             if (event != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                float x = event.getX();
-                float y = event.getY();
-                if (!allowedTouch(x, y)) {
+                if (!allowedTouch(event.getX(), event.getY())) {
                     return false;
+                }
+                Entry entry = entries.get(handle);
+                if (entry != null) {
+                    onOverlayTouch(entry);
                 }
             }
             return super.dispatchTouchEvent(event);
+        }
+
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            if (event != null && (event.getKeyCode() == KeyEvent.KEYCODE_BACK || event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE)) {
+                if (event.getAction() == KeyEvent.ACTION_UP) {
+                    Entry entry = entries.get(handle);
+                    if (entry != null) {
+                        onOverlayBack(entry);
+                    }
+                }
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
         }
 
         private boolean allowedTouch(float x, float y) {
@@ -464,7 +575,7 @@ public final class RSCodeWebView {
                 return false;
             }
             if (hitRects == null || hitRects.length < 4) {
-                return false;
+                return true;
             }
             for (int i = 0; i + 3 < hitRects.length; i += 4) {
                 if (inside(x, y, hitRects[i], hitRects[i + 1], hitRects[i + 2], hitRects[i + 3])) {
@@ -477,6 +588,30 @@ public final class RSCodeWebView {
         private boolean inside(float x, float y, int left, int top, int width, int height) {
             return x >= left && y >= top && x < left + width && y < top + height;
         }
+    }
+
+    private void onOverlayTouch(Entry entry) {
+        try {
+            setEntryFocusable(entry, true);
+            entry.webView.requestFocus();
+        } catch (Throwable error) {
+            logWarn("webview touch focus failed", error);
+        }
+    }
+
+    private void onOverlayBack(Entry entry) {
+        try {
+            InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && imm.isAcceptingText()) {
+                imm.hideSoftInputFromWindow(entry.webView.getWindowToken(), 0);
+                return;
+            }
+            if (entry.webView.canGoBack()) {
+                entry.webView.goBack();
+                return;
+            }
+            clearWebViewFocus(entry);
+        } catch (Throwable ignored) {}
     }
 
     private static native byte[] nativeServe(long handle, String url, String range, String[] result);

@@ -350,6 +350,12 @@ pub(crate) fn handle_input_event(
 ) -> InputStatus {
     match event {
         InputEvent::MotionEvent(motion_event) => {
+            if matches!(
+                motion_event.action(),
+                MotionAction::Down | MotionAction::PointerDown
+            ) {
+                crate::webview_bridge::touch_down();
+            }
             let scale = window.state.borrow().scale_factor;
             let pointer_index = motion_event.pointer_index();
             let pointer = motion_event.pointer_at_index(pointer_index);

@@ -53,7 +53,7 @@ fn schedule(task: MainTask) {
         let mut tasks = TASKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         tasks.push_back(task);
     }
-    gpui_platform::android_webview::wake_main_loop();
+    gpui_platform::wake_main_loop();
 }
 
 fn ensure_tick() {
@@ -61,7 +61,7 @@ fn ensure_tick() {
         if installed.replace(true) {
             return;
         }
-        gpui_platform::android_webview::set_main_loop_tick(Box::new(drain_tasks));
+        gpui_platform::set_main_loop_tick(Box::new(drain_tasks));
     });
 }
 
@@ -202,7 +202,7 @@ fn relative_physical_rect(rect: Bounds<Pixels>, scale: f32) -> (i32, i32, i32, i
 impl Host {
     fn show(&self, window: &Window, clip: Bounds<Pixels>, frame: Bounds<Pixels>, hit_rects: Vec<Bounds<Pixels>>, hole: Option<Bounds<Pixels>>) {
         let scale = window.scale_factor();
-        let safe_top = gpui_platform::android_webview::safe_inset_top();
+        let safe_top = gpui_platform::safe_inset_top();
         let clip = physical_rect(clip, scale, safe_top);
         let frame = physical_rect(frame, scale, safe_top);
         let hit_rects: Vec<(i32, i32, i32, i32)> = hit_rects.into_iter().map(|rect| relative_physical_rect(rect, scale)).collect();
@@ -240,14 +240,14 @@ pub(super) struct Native {
 }
 
 impl Native {
-    pub(super) fn new(_window: &Window, resources: Rc<Resources>, url: String) -> Self {
+    pub(super) fn new(window: &Window, resources: Rc<Resources>, url: String) -> Self {
         ensure_tick();
         let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
         MAIN_WEBVIEWS.with(|webviews| {
             webviews.borrow_mut().insert(handle, resources);
         });
         FOCUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(handle, false);
-        gpui_platform::android_webview::create(handle, &url);
+        gpui_platform::android_webview::create(handle, &url, window.scale_factor());
         Native { host: Rc::new(Host { handle, state: RefCell::new(None) }) }
     }
 
