@@ -563,6 +563,14 @@ static int run_proot_exec(int argc, char **argv, const char *tool, const char *d
     ensure_rootfs_dir(rootfs, "/dev");
     ensure_rootfs_dir(rootfs, "/tmp");
     ensure_rootfs_dir(rootfs, "/etc");
+    if (access("/system", F_OK) == 0) ensure_rootfs_dir(rootfs, "/system");
+    if (access("/apex", F_OK) == 0) ensure_rootfs_dir(rootfs, "/apex");
+    if (access("/system_ext", F_OK) == 0) ensure_rootfs_dir(rootfs, "/system_ext");
+    if (access("/product", F_OK) == 0) ensure_rootfs_dir(rootfs, "/product");
+    if (access("/vendor", F_OK) == 0) ensure_rootfs_dir(rootfs, "/vendor");
+    if (access("/odm", F_OK) == 0) ensure_rootfs_dir(rootfs, "/odm");
+    if (access("/linkerconfig", F_OK) == 0) ensure_rootfs_dir(rootfs, "/linkerconfig");
+    if (access("/system_dlkm", F_OK) == 0) ensure_rootfs_dir(rootfs, "/system_dlkm");
     if (access(resolv, F_OK) == 0) {
         char guest_resolv[PATH_MAX_LEN * 2 + 32];
         snprintf(guest_resolv, sizeof(guest_resolv), "%s/etc/resolv.conf", rootfs);
@@ -631,6 +639,14 @@ static int run_proot_exec(int argc, char **argv, const char *tool, const char *d
         ADD_ARG("--bind=/storage/emulated/0:/storage/emulated/0");
         ADD_ARG("--bind=/storage/emulated/0:/sdcard");
     }
+    if (access("/system", F_OK) == 0) ADD_ARG("--bind=/system:/system");
+    if (access("/apex", F_OK) == 0) ADD_ARG("--bind=/apex:/apex");
+    if (access("/system_ext", F_OK) == 0) ADD_ARG("--bind=/system_ext:/system_ext");
+    if (access("/product", F_OK) == 0) ADD_ARG("--bind=/product:/product");
+    if (access("/vendor", F_OK) == 0) ADD_ARG("--bind=/vendor:/vendor");
+    if (access("/odm", F_OK) == 0) ADD_ARG("--bind=/odm:/odm");
+    if (access("/linkerconfig", F_OK) == 0) ADD_ARG("--bind=/linkerconfig:/linkerconfig");
+    if (access("/system_dlkm", F_OK) == 0) ADD_ARG("--bind=/system_dlkm:/system_dlkm");
     ADD_ARG(files_bind_arg);
     if (alt_files[0]) ADD_ARG(alt_bind_arg);
     ADD_ARG("/usr/bin/env");

@@ -59,6 +59,14 @@ import * as __rscodeExecBridgeModule from "module";
   const prootTmp = process.env.RSCODE_PROOT_TMP || path.join(prootBase, "tmp");
   const rootfs = path.join(prootBase, distro, "rootfs");
   if (!fs.existsSync(rootfs) || !fs.existsSync(prootBin) || !fs.existsSync(prootLoader)) return;
+  const androidHostDirs = ["/system", "/apex", "/system_ext", "/product", "/vendor", "/odm", "/linkerconfig", "/system_dlkm"]
+    .filter((directory) => {
+      try {
+        return fs.existsSync(directory);
+      } catch {
+        return false;
+      }
+    });
 
   function rootfsFile(guestPath) {
     if (!guestPath || !guestPath.startsWith("/")) return false;
@@ -349,23 +357,8 @@ import * as __rscodeExecBridgeModule from "module";
     if (isAndroidInterpreter(interpreter)) {
       result.android = true;
       // Some extensions ship Android-native helpers (PT_INTERP /system/bin/linker64
-      // -> /apex/...). Bind the host Android runtime into the container so those ELFs
-      // also run through proot instead of failing with a missing interpreter.
-      for (const directory of [
-        "/system",
-        "/apex",
-        "/system_ext",
-        "/product",
-        "/vendor",
-        "/odm",
-        "/linkerconfig",
-        "/system_dlkm",
-      ]) {
-        try {
-          if (fs.existsSync(directory)) result.binds.push([directory, directory]);
-        } catch {
-        }
-      }
+      // -> /apex/...). The host Android runtime directories are bound into every
+      // proot invocation below so those ELFs work even from shell command strings.
       if (!loggedAndroid.has(interpreter)) {
         loggedAndroid.add(interpreter);
         try {
@@ -461,7 +454,9 @@ import * as __rscodeExecBridgeModule from "module";
         if (!env[key]) env[key] = defaults[key];
       }
     }
-    const allBinds = (Array.isArray(binds) ? binds : []).concat(runtime.binds);
+    const allBinds = (Array.isArray(binds) ? binds : [])
+      .concat(androidHostDirs.map((directory) => [directory, directory]))
+      .concat(runtime.binds);
     // Proot only maps bind points that exist in the rootfs, and Android paths such
     // as /data/data/<pkg>/files and /storage/emulated/0 do not exist in a Linux
     // rootfs. Create the mount points inside the container before starting proot.
