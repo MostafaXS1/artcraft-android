@@ -92,6 +92,39 @@ fn java_fetch(options: &Request, proxy_authorization: Option<&str>) -> anyhow::R
     result.context("cannot complete the HTTP request through the Java host")
 }
 
+/// Streams a GET response straight into `dest` through the Java host's `HttpBridge.httpDownload`
+/// (extension VSIX downloads are too large to buffer and base64 through the JNI string).
+pub(super) fn download(url: &str, headers: &[(&str, &str)], dest: &std::path::Path) -> anyhow::Result<u16> {
+    let headers = headers_json(headers, None);
+    let timeout_ms = 60_000i64;
+    let vm = android_vm().context("cannot reach the JVM")?;
+    let mut guard = vm.attach_current_thread().context("cannot attach the calling thread to the JVM")?;
+    let env = &mut *guard;
+    let result = (|| -> anyhow::Result<u16> {
+        let context = context_object(env)?;
+        let class = bridge_class(env, &context)?;
+        let url = env.new_string(url)?;
+        let headers = env.new_string(&headers)?;
+        let dest = env.new_string(dest.to_string_lossy().as_ref())?;
+        let status = env
+            .call_static_method(
+                &class,
+                "httpDownload",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)I",
+                &[(&url).into(), (&headers).into(), (&dest).into(), timeout_ms.into()],
+            )
+            .context("HttpBridge.httpDownload is not implemented in the Java host")?
+            .i()?;
+        if status < 0 {
+            bail!("HttpBridge.httpDownload failed (code {status}; see logcat)");
+        }
+        let status = u16::try_from(status).context("HttpBridge.httpDownload returned an out-of-range status")?;
+        Ok(status)
+    })();
+    clear_exception(env);
+    result.context("cannot download the file through the Java host")
+}
+
 /// The android-activity runtime's global context, or an error outside the app process (host unit tests, a bare
 /// device test binary) where `ndk_context` was never initialized.
 fn android_context() -> anyhow::Result<ndk_context::AndroidContext> {

@@ -635,10 +635,17 @@ class TestAdapters(unittest.TestCase):
         rs = (adapter / "patches" / "exthost-request-android.rs").read_text()
         self.assertIn('"com.artcraft.rscode.HttpBridge"', rs)
         self.assertIn('"httpFetch"', rs)
+        self.assertIn('"httpDownload"', rs)
+        self.assertIn("pub(super) fn download(", rs)
         self.assertNotIn("com.rscode.android", rs)
         http_java = (adapter / "java" / "com" / "artcraft" / "rscode" / "HttpBridge.java").read_text()
         self.assertIn("package com.artcraft.rscode;", http_java)
         self.assertIn("public static String httpFetch(", http_java)
+        self.assertIn("public static int httpDownload(", http_java)
+        self.assertIn("FileOutputStream", http_java)
+        self.assertIn("get_to_file", prep)
+        self.assertIn("download_vsix_to_file", prep)
+        self.assertIn("download_to_file", prep)
         runtime_java = (adapter / "java" / "com" / "artcraft" / "rscode" / "RuntimeAssets.java").read_text()
         self.assertIn("package com.artcraft.rscode;", runtime_java)
         self.assertIn('"exthost-assets/"', runtime_java)
@@ -708,6 +715,36 @@ class TestAdapters(unittest.TestCase):
         prep = (adapter / "prepare.sh").read_text()
         self.assertIn("ANDROID_MONOSPACE_FAMILIES", prep)
         self.assertIn('"Droid Sans Mono"', prep)
+
+    def test_rscode_claude_code_glibc_runtime(self):
+        """Claude Code's linux-arm64 CLI must run through the bundled glibc loader and wrapper."""
+        adapter = ADAPTERS_DIR / "rscode"
+        prep = (adapter / "prepare.sh").read_text()
+        for needle in (
+            "libclaude_cli.so",
+            "libclaude_launcher.so",
+            "claude-code-${CLAUDE_VERSION}-linux-arm64.bin",
+            "glibc_${GLIBC_VERSION}_aarch64.deb",
+            "Claude Code launcher",
+            "android_patch_extension_package",
+            "RSCODE_GLIBC_LIBS",
+            "RSCODE_CLAUDE_WRAPPER",
+            "ACCESS_NETWORK_STATE",
+        ):
+            self.assertIn(needle, prep, f"prepare.sh missing {needle!r}")
+        launcher = (adapter / "shim" / "claude_launcher.c").read_text()
+        for needle in ("--library-path", "libclaude_cli.so", "RSCODE_GLIBC_LIBS", "native-binary"):
+            self.assertIn(needle, launcher)
+        runtime_java = (adapter / "java" / "com" / "artcraft" / "rscode" / "RuntimeAssets.java").read_text()
+        for needle in (
+            "prepareClaudeRuntime",
+            "claudeCode.claudeProcessWrapper",
+            "resolv.conf",
+            "libglibc_ld.so",
+            "ConnectivityManager",
+            "claude-wrapper",
+        ):
+            self.assertIn(needle, runtime_java)
 
 if __name__ == "__main__":
     unittest.main()

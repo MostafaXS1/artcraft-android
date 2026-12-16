@@ -1,7 +1,13 @@
 package com.artcraft.rscode;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -13,8 +19,12 @@ import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.net.InetAddress;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -80,6 +90,9 @@ public final class RuntimeAssets {
      */
     public static void extract(Context context) {
         try {
+            // Runs every launch so config/symlinks/extension overrides catch newly installed
+            // Claude Code extensions even when the big runtime archives are already extracted.
+            prepareClaudeRuntime(context);
             File targetRoot = new File(context.getFilesDir(), "resources/app");
             File marker = new File(targetRoot, MARKER);
             File bootstrap = new File(targetRoot, "out-exthost/bootstrap-exthost.js");
@@ -167,6 +180,180 @@ public final class RuntimeAssets {
             } catch (Exception e) {
                 Log.w(TAG, "Cannot install runtime shim " + shim[1] + ": " + e);
             }
+        }
+    }
+
+    /**
+     * Wires the bundled Android-compatible Claude Code runtime.
+     *
+     * The extension's linux-arm64 binary needs a glibc loader and Android forbids
+     * executing app data files. The APK ships libglibc_*.so and libclaude_cli.so in
+     * its native library directory (executable). This creates the glibc search
+     * directory (exact sonames linked to the APK copies), writes resolver config
+     * (the Termux glibc build reads its prefix's etc/resolv.conf), links the wrapper,
+     * and sets the Claude extension's claudeCode.claudeProcessWrapper default.
+     */
+    private static final String GLIBC_PREFIX_DIR = "glib";
+
+    private static final String[][] GLIBC_LINKS = {
+        {"libc.so.6", "libglibc_c.so"},
+        {"libm.so.6", "libglibc_m.so"},
+        {"libpthread.so.0", "libglibc_pthread.so"},
+        {"libdl.so.2", "libglibc_dl.so"},
+        {"librt.so.1", "libglibc_rt.so"},
+        {"libresolv.so.2", "libglibc_resolv.so"},
+        {"ld-linux-aarch64.so.1", "libglibc_ld.so"},
+        {"libnss_dns.so.2", "libglibc_nss_dns.so"},
+        {"libnss_files.so.2", "libglibc_nss_files.so"},
+    };
+
+    private static void prepareClaudeRuntime(Context context) {
+        try {
+            File filesDir = context.getFilesDir();
+            File dataRoot = filesDir.getParentFile();
+            String nativeDir = context.getApplicationInfo().nativeLibraryDir;
+            if (dataRoot == null || nativeDir == null) return;
+            File glibcRoot = new File(dataRoot, GLIBC_PREFIX_DIR);
+            File libDir = new File(glibcRoot, "lib");
+            File etcDir = new File(glibcRoot, "etc");
+            libDir.mkdirs();
+            etcDir.mkdirs();
+
+            for (String[] entry : GLIBC_LINKS) {
+                File target = new File(nativeDir, entry[1]);
+                if (!target.isFile()) continue;
+                Path link = new File(libDir, entry[0]).toPath();
+                try {
+                    Path existing = new File(libDir, entry[0]).toPath();
+                    if (Files.exists(existing, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        Files.delete(existing);
+                    }
+                    Files.createSymbolicLink(link, target.toPath());
+                } catch (Exception error) {
+                    Log.w(TAG, "Cannot link glibc library " + entry[0] + ": " + error);
+                }
+            }
+
+            writeTextFile(new File(etcDir, "nsswitch.conf"),
+                "passwd: files\n"
+                + "group: files\n"
+                + "shadow: files\n"
+                + "hosts: files dns\n"
+                + "networks: files\n"
+                + "protocols: files\n"
+                + "services: files\n");
+            writeTextFile(new File(etcDir, "hosts"),
+                "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n");
+            writeTextFile(new File(etcDir, "resolv.conf"), buildResolvConf(context));
+
+            File userDir = new File(filesDir, ".rscode");
+            userDir.mkdirs();
+            File launcher = new File(nativeDir, "libclaude_launcher.so");
+            File wrapper = new File(userDir, "claude-wrapper");
+            if (launcher.isFile()) {
+                try {
+                    Path wrapperPath = wrapper.toPath();
+                    if (Files.exists(wrapperPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        Files.delete(wrapperPath);
+                    }
+                    Files.createSymbolicLink(wrapperPath, launcher.toPath());
+                    patchClaudeExtensions(new File(userDir, "extensions"), wrapper.getAbsolutePath());
+                } catch (Exception error) {
+                    Log.w(TAG, "Cannot link Claude Code launcher: " + error);
+                }
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "Cannot prepare Claude Code runtime: " + error);
+        }
+    }
+
+    private static String buildResolvConf(Context context) {
+        StringBuilder out = new StringBuilder();
+        Set<String> seen = new LinkedHashSet<>();
+        try {
+            ConnectivityManager manager = (ConnectivityManager)
+                context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (manager != null) {
+                Network active = manager.getActiveNetwork();
+                if (active != null) {
+                    addDnsServers(manager.getLinkProperties(active), seen, out);
+                }
+                if (out.length() == 0) {
+                    for (Network network : manager.getAllNetworks()) {
+                        addDnsServers(manager.getLinkProperties(network), seen, out);
+                    }
+                }
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "Could not read DNS servers for glibc: " + error);
+        }
+        if (out.length() == 0) {
+            out.append("nameserver 1.1.1.1\nnameserver 8.8.8.8\n");
+        }
+        return out.toString();
+    }
+
+    private static void addDnsServers(LinkProperties properties, Set<String> seen, StringBuilder out) {
+        if (properties == null) return;
+        for (InetAddress address : properties.getDnsServers()) {
+            if (address == null) continue;
+            String host = address.getHostAddress();
+            if (host == null || host.isEmpty()) continue;
+            int zone = host.indexOf('%');
+            if (zone >= 0) host = host.substring(0, zone);
+            if (host.toLowerCase().startsWith("fe80:")) continue;
+            if (seen.add(host)) {
+                out.append("nameserver ").append(host).append('\n');
+            }
+        }
+    }
+
+    private static void writeTextFile(File file, String text) throws IOException {
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static void patchClaudeExtensions(File extensionsDir, String wrapperPath) {
+        File[] directories = extensionsDir.listFiles();
+        if (directories == null) return;
+        for (File directory : directories) {
+            if (!directory.isDirectory() || !directory.getName().startsWith("anthropic.claude-code")) {
+                continue;
+            }
+            patchClaudePackage(new File(directory, "package.json"), wrapperPath);
+        }
+    }
+
+    private static void patchClaudePackage(File packageJson, String wrapperPath) {
+        try {
+            if (!packageJson.isFile()) return;
+            JSONObject root = new JSONObject(
+                new String(Files.readAllBytes(packageJson.toPath()), StandardCharsets.UTF_8));
+            JSONObject contributes = root.optJSONObject("contributes");
+            if (contributes == null) return;
+            Object configuration = contributes.opt("configuration");
+            JSONObject properties = null;
+            if (configuration instanceof JSONObject) {
+                properties = ((JSONObject) configuration).optJSONObject("properties");
+            } else if (configuration instanceof JSONArray) {
+                JSONArray items = (JSONArray) configuration;
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject item = items.optJSONObject(i);
+                    if (item != null && item.optJSONObject("properties") != null) {
+                        properties = item.optJSONObject("properties");
+                        break;
+                    }
+                }
+            }
+            if (properties == null) return;
+            JSONObject setting = properties.optJSONObject("claudeCode.claudeProcessWrapper");
+            if (setting == null) return;
+            if (wrapperPath.equals(setting.optString("default", ""))) return;
+            setting.put("default", wrapperPath);
+            writeTextFile(packageJson, root.toString(2));
+        } catch (Throwable error) {
+            Log.w(TAG, "Cannot patch Claude extension defaults: " + error);
         }
     }
 

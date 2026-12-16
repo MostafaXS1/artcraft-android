@@ -226,6 +226,206 @@ PY
 # Android shell), requests go through HttpBridge (JNI), and app main always picks Node.
 # --------------------------------------------------------------------------------------------------
 cp -f "$ADAPTER/patches/exthost-request-android.rs" "$SRC_ABS/native/crates/exthost/src/request/android.rs"
+# Android extension installs stream the VSIX to disk through HttpBridge.httpDownload instead
+# of buffering + base64 in the Java heap (large extensions OOM the 256 MB Dalvik heap).
+python3 - "$SRC_ABS/native/crates/exthost/src/request.rs" "$SRC_ABS/native/crates/exthost/src/stores/vscode.rs" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+t = p.read_text()
+marker = "#[cfg(target_os = \"android\")]\npub fn download_to_file("
+if marker not in t:
+    old = '#[cfg(target_os = "android")]\nuse android::{lookup_kerberos_authorization, resolve_proxy_with, send};'
+    new = old + '''
+
+/// Streams a GET response into `dest` (Android: HttpBridge.httpDownload over JNI, no whole-body buffer).
+#[cfg(target_os = "android")]
+pub fn download_to_file(url: &str, headers: &[(&str, &str)], dest: &std::path::Path) -> anyhow::Result<u16> {
+    android::download(url, headers, dest)
+}'''
+    if t.count(old) != 1:
+        raise SystemExit(f"request.rs android use anchor gone ({t.count(old)})")
+    t = t.replace(old, new, 1)
+    p.write_text(t)
+print("request.rs: Android download_to_file helper added")
+
+p = Path(sys.argv[2])
+t = p.read_text()
+if "#[cfg(target_os = \"android\")]\n    fn get_to_file(" not in t:
+    old_get_end = '''        request(&Request { url, method: "GET", headers: &headers, body: None, timeout: Duration::from_secs(60) })
+    }
+'''
+    new_get_end = old_get_end + '''
+    /// Android: stream a store GET straight into `dest` (no whole-file buffer in the JNI/Java heap).
+    #[cfg(target_os = "android")]
+    fn get_to_file(&self, url: &str, accept: &str, dest: &Path) -> anyhow::Result<u16> {
+        let plain = |url: &str| url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
+        anyhow::ensure!(is_store_url(url) && (!plain(url) || plain(&self.store.url)), "The store '{}' sent the URL '{url}', which is not https.", self.store.name);
+        let [client, agent] = self.headers();
+        let headers = [(client.0, client.1.as_str()), (agent.0, agent.1.as_str()), ("Accept", accept), ("Content-Type", "application/json")];
+        crate::request::download_to_file(url, &headers, dest)
+    }
+
+    /// Android getAsset to a file: the asset's uri, then its fallback uri.
+    #[cfg(target_os = "android")]
+    fn get_asset_to_file(&self, asset: &Asset, dest: &Path) -> anyhow::Result<()> {
+        let first = self.get_to_file(&asset.uri, "*/*", dest);
+        match first {
+            Ok(200) => Ok(()),
+            _ => {
+                let _ = std::fs::remove_file(dest);
+                let status = self.get_to_file(&asset.fallback_uri, "*/*", dest)?;
+                if status != 200 {
+                    bail!("Expected 200, got back {status} instead.");
+                }
+                Ok(())
+            }
+        }
+    }
+'''
+    if t.count(old_get_end) != 1:
+        raise SystemExit(f"vscode.rs get end anchor gone ({t.count(old_get_end)})")
+    t = t.replace(old_get_end, new_get_end, 1)
+
+    old_fn = '''    /// `None` is "not verified": `extensions.verifySignature` is off, or the store asks for no signature.
+    fn download_and_verify(&self, extension: &GalleryExtension, operation: Operation, folder: &Path, verify_signature: bool) -> anyhow::Result<(PathBuf, Option<VerificationCode>)> {
+        let location = download_location(extension, folder)?;
+        let vsix = match std::fs::read(&location) {
+            Ok(vsix) => vsix,
+            Err(_) => {
+                let vsix = self.download_vsix(extension, operation).context("Download")?;
+                std::fs::write(&location, &vsix)?;
+                vsix
+            }
+        };
+        if !verify_signature || self.store.verify == Verify::None {
+            return Ok((location, None));
+        }
+        let (Some(signature), Some(public_key)) = (&extension.signature, &extension.public_key) else {
+            return Ok((location, Some(VerificationCode::NotSigned)));
+        };
+        let code = self.download_signature_and_verify(&vsix, signature, public_key);
+        if !matches!(code, Ok(code) if code != VerificationCode::PackageIsInvalidZip && code != VerificationCode::SignatureArchiveIsInvalidZip) {
+            let _ = std::fs::remove_file(&location);
+        }
+        match code? {
+            VerificationCode::PackageIsInvalidZip | VerificationCode::SignatureArchiveIsInvalidZip => bail!("{CORRUPT_ZIP_MESSAGE}"),
+            code => Ok((location, Some(code))),
+        }
+    }
+'''
+    new_fn = '''    /// `None` is "not verified": `extensions.verifySignature` is off, or the store asks for no signature.
+    fn download_and_verify(&self, extension: &GalleryExtension, operation: Operation, folder: &Path, verify_signature: bool) -> anyhow::Result<(PathBuf, Option<VerificationCode>)> {
+        let location = download_location(extension, folder)?;
+        #[cfg(target_os = "android")]
+        {
+            if !location.is_file() {
+                self.download_vsix_to_file(extension, operation, &location).context("Download")?;
+            }
+            if !verify_signature || self.store.verify == Verify::None {
+                return Ok((location, None));
+            }
+            let (Some(signature), Some(public_key)) = (&extension.signature, &extension.public_key) else {
+                return Ok((location, Some(VerificationCode::NotSigned)));
+            };
+            let vsix = std::fs::read(&location)?;
+            let code = self.download_signature_and_verify(&vsix, signature, public_key);
+            if !matches!(code, Ok(code) if code != VerificationCode::PackageIsInvalidZip && code != VerificationCode::SignatureArchiveIsInvalidZip) {
+                let _ = std::fs::remove_file(&location);
+            }
+            return match code? {
+                VerificationCode::PackageIsInvalidZip | VerificationCode::SignatureArchiveIsInvalidZip => bail!("{CORRUPT_ZIP_MESSAGE}"),
+                code => Ok((location, Some(code))),
+            };
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let vsix = match std::fs::read(&location) {
+                Ok(vsix) => vsix,
+                Err(_) => {
+                    let vsix = self.download_vsix(extension, operation).context("Download")?;
+                    std::fs::write(&location, &vsix)?;
+                    vsix
+                }
+            };
+            if !verify_signature || self.store.verify == Verify::None {
+                return Ok((location, None));
+            }
+            let (Some(signature), Some(public_key)) = (&extension.signature, &extension.public_key) else {
+                return Ok((location, Some(VerificationCode::NotSigned)));
+            };
+            let code = self.download_signature_and_verify(&vsix, signature, public_key);
+            if !matches!(code, Ok(code) if code != VerificationCode::PackageIsInvalidZip && code != VerificationCode::SignatureArchiveIsInvalidZip) {
+                let _ = std::fs::remove_file(&location);
+            }
+            match code? {
+                VerificationCode::PackageIsInvalidZip | VerificationCode::SignatureArchiveIsInvalidZip => bail!("{CORRUPT_ZIP_MESSAGE}"),
+                code => Ok((location, Some(code))),
+            }
+        }
+    }
+'''
+    if t.count(old_fn) != 1:
+        raise SystemExit(f"vscode.rs download_and_verify anchor gone ({t.count(old_fn)})")
+    t = t.replace(old_fn, new_fn, 1)
+
+    old_download_to = '''    /// `download(extension, location, InstallOperation.None)`: the VSIX as the gallery serves it, unchecked.
+    pub fn download_to(&self, extension: &GalleryExtension, location: &Path) -> anyhow::Result<()> {
+        Ok(std::fs::write(location, self.get_asset(&extension.download)?.body)?)
+    }
+'''
+    new_download_to = '''    /// `download(extension, location, InstallOperation.None)`: the VSIX as the gallery serves it, unchecked.
+    pub fn download_to(&self, extension: &GalleryExtension, location: &Path) -> anyhow::Result<()> {
+        #[cfg(target_os = "android")]
+        {
+            let _ = std::fs::remove_file(location);
+            return self.get_asset_to_file(&extension.download, location);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Ok(std::fs::write(location, self.get_asset(&extension.download)?.body)?)
+        }
+    }
+
+    /// Android downloadVSIX: stream to `location`, two attempts, each checked to be a zip with extension/package.json.
+    #[cfg(target_os = "android")]
+    fn download_vsix_to_file(&self, extension: &GalleryExtension, operation: Operation, location: &Path) -> anyhow::Result<()> {
+        let parameter = match operation {
+            Operation::Install => "install",
+            Operation::Update => "update",
+        };
+        let with_parameter = |uri: &str| format!("{uri}{}{parameter}=true", if uri.contains('?') { '&' } else { '?' });
+        let asset = Asset { uri: with_parameter(&extension.download.uri), fallback_uri: with_parameter(&extension.download.fallback_uri) };
+        let mut last_error = None;
+        for _ in 0..2 {
+            let _ = std::fs::remove_file(location);
+            let check = self.get_asset_to_file(&asset, location).and_then(|()| {
+                Archive::open(std::fs::read(location)?)?.entry("extension/package.json").context("extension/package.json not found in zip")?;
+                Ok(())
+            });
+            match check {
+                Ok(()) => return Ok(()),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error.expect("two attempts ran"))
+    }
+'''
+    if t.count(old_download_to) != 1:
+        raise SystemExit(f"vscode.rs download_to anchor gone ({t.count(old_download_to)})")
+    t = t.replace(old_download_to, new_download_to, 1)
+
+    # The non-Android download_vsix stays for other targets; silence dead-code on Android by cfg.
+    old_vsix_fn = "    /// `downloadVSIX`: two attempts, each checked to be a zip with `extension/package.json`.\n    fn download_vsix("
+    new_vsix_fn = "    /// `downloadVSIX`: two attempts, each checked to be a zip with `extension/package.json`.\n    #[cfg(not(target_os = \"android\"))]\n    fn download_vsix("
+    if t.count(old_vsix_fn) == 1:
+        t = t.replace(old_vsix_fn, new_vsix_fn, 1)
+    elif new_vsix_fn not in t:
+        raise SystemExit("vscode.rs download_vsix signature anchor gone")
+    p.write_text(t)
+print("vscode.rs: Android VSIX downloads stream to disk")
+PY
 python3 - "$SRC_ABS/native/crates/exthost/src/lib.rs" "$SRC_ABS/native/crates/exthost/Cargo.toml" "$SRC_ABS/native/crates/app/src/main.rs" <<'PY'
 from pathlib import Path
 import sys
@@ -287,6 +487,52 @@ if t.count(old) == 1:
     print("main.rs: Android exthost runtime is Node")
 elif new not in t:
     raise SystemExit("main.rs runtime selection anchor gone")
+PY
+
+# Android: extension package.json defaults can point claudeCode.claudeProcessWrapper at our
+# bundled glibc launcher so Claude Code runs through the packaged linux-arm64 binary.
+python3 - "$SRC_ABS/native/crates/exthost/src/extension_management.rs" <<'PY'
+from pathlib import Path
+import sys
+
+patch_ext = Path(sys.argv[1])
+t = patch_ext.read_text()
+if "android_patch_extension_package" not in t:
+    anchor = "        let file = if application_scoped { &default_file } else { &self.extensions_file };\n        let metadata = Value::Object(metadata);\n"
+    inject = '''        #[cfg(target_os = "android")]
+        if let Some(wrapper) = std::env::var_os("RSCODE_CLAUDE_WRAPPER").filter(|value| !value.is_empty()) {
+            android_patch_extension_package(&location, &wrapper);
+        }
+'''
+    if t.count(anchor) != 1:
+        raise SystemExit(f"extension_management.rs profile file anchor gone ({t.count(anchor)})")
+    t = t.replace(anchor, inject + anchor, 1)
+    helper = '''
+
+/// Android: point Claude Code's claudeProcessWrapper default at the adapter's glibc launcher.
+#[cfg(target_os = "android")]
+fn android_patch_extension_package(extension: &Path, wrapper: &std::ffi::OsStr) {
+    let package = extension.join("package.json");
+    let Ok(bytes) = std::fs::read(&package) else { return };
+    let Ok(mut manifest) = serde_json::from_slice::<Value>(&bytes) else { return };
+    let Some(contributes) = manifest.get_mut("contributes") else { return };
+    let Some(configuration) = contributes.get_mut("configuration") else { return };
+    let properties = match configuration {
+        Value::Object(object) => object.get_mut("properties"),
+        Value::Array(items) => items.iter_mut().find_map(|item| item.get_mut("properties")),
+        _ => None,
+    };
+    let Some(properties) = properties else { return };
+    let Some(property) = properties.get_mut("claudeCode.claudeProcessWrapper").and_then(Value::as_object_mut) else { return };
+    property.insert("default".into(), json!(wrapper.to_string_lossy()));
+    if let Ok(text) = serde_json::to_vec_pretty(&manifest) {
+        let _ = std::fs::write(&package, text);
+    }
+}
+'''
+    t = t.rstrip() + helper
+    patch_ext.write_text(t)
+    print("exthost extension_management.rs: Android Claude process wrapper default")
 PY
 
 # --------------------------------------------------------------------------------------------------
@@ -1033,6 +1279,14 @@ fn termux_env(app: &android_activity::AndroidApp) {
             // The app process starts in `/`; run the extension-host child in the app root like
             // the desktop launch does from the workspace/app directory.
             let _ = std::env::set_current_dir(&root);
+            // Claude Code runs the bundled linux-arm64 CLI through the APK's glibc loader and
+            // symlinked glibc runtime directory; the launcher receives the lib search path here.
+            let data_root = std::path::PathBuf::from(&dir)
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| std::path::PathBuf::from(&dir));
+            std::env::set_var("RSCODE_GLIBC_LIBS", data_root.join("glib").join("lib"));
+            std::env::set_var("RSCODE_CLAUDE_WRAPPER", std::path::PathBuf::from(&dir).join(".rscode/claude-wrapper"));
         }
         // The bundled Node launcher is an executable in the APK's native library directory
         // (the only app-owned place exec is allowed), beside libnode.so and libc++_shared.so.
@@ -1592,6 +1846,12 @@ package = "com.termux"
     c = c.replace(anchor, addition + anchor, 1)
     cargo_toml.write_text(c)
 print("DEST Cargo.toml: Termux RUN_COMMAND permission + queries package")
+# Claude Code glibc resolver writes/reads Android's active-network DNS servers.
+if 'android.permission.ACCESS_NETWORK_STATE' not in c:
+    assert anchor in c, "DEST Cargo.toml application section gone"
+    c = c.replace(anchor, '\n[[package.metadata.android.uses_permission]]\nname = "android.permission.ACCESS_NETWORK_STATE"\n' + anchor, 1)
+    cargo_toml.write_text(c)
+print("DEST Cargo.toml: ACCESS_NETWORK_STATE permission for Claude Code DNS config")
 PY
 
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true
@@ -1775,6 +2035,99 @@ fi
 
 ASSET_CACHE="$SRC_ABS/.runtime-assets"
 mkdir -p "$ASSET_CACHE" "$DEST/assets/exthost-assets"
+
+# --------------------------------------------------------------------------------------------------
+# Claude Code runtime: the Open VSX extension bundles a Linux arm64 glibc CLI which Android
+# cannot execute from app data (W^X) and has no glibc loader for. Ship the CLI and Termux's
+# glibc runtime in extra-jniLibs, with the Termux prefix rewritten to the app's own data dir
+# (37 bytes: /data/user/0/com.artcraft.rscode/glib), and a launcher that runs the CLI through
+# the bundled loader. RuntimeAssets creates the symlinked library dir and resolver config.
+# --------------------------------------------------------------------------------------------------
+CLAUDE_VERSION=2.1.348
+CLAUDE_BIN_CACHE="$ASSET_CACHE/claude-code-${CLAUDE_VERSION}-linux-arm64.bin"
+if [[ ! -s "$CLAUDE_BIN_CACHE" ]]; then
+    echo "Fetching Claude Code linux-arm64 binary (Open VSX $CLAUDE_VERSION)..."
+    CLAUDE_VSIX_TMP="$ASSET_CACHE/claude-code-${CLAUDE_VERSION}.vsix"
+    curl -fL --retry 3 -o "$CLAUDE_VSIX_TMP" \
+        "https://open-vsx.org/api/Anthropic/claude-code/linux-arm64/${CLAUDE_VERSION}/file/Anthropic.claude-code-${CLAUDE_VERSION}@linux-arm64.vsix" || {
+        echo "ERROR: could not download Claude Code VSIX" >&2; exit 1; }
+    python3 - "$CLAUDE_VSIX_TMP" "$CLAUDE_BIN_CACHE" <<'PY'
+import shutil, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf, zf.open("extension/resources/native-binary/claude") as src, open(sys.argv[2], "wb") as out:
+    shutil.copyfileobj(src, out, 1024 * 1024)
+PY
+    rm -f "$CLAUDE_VSIX_TMP"
+fi
+ln -f "$CLAUDE_BIN_CACHE" "$SHIM_DIR/libclaude_cli.so" 2>/dev/null || cp -f "$CLAUDE_BIN_CACHE" "$SHIM_DIR/libclaude_cli.so"
+chmod 0755 "$SHIM_DIR/libclaude_cli.so"
+
+GLIBC_VERSION=2.44
+GLIBC_DEB_CACHE="$ASSET_CACHE/glibc_${GLIBC_VERSION}_aarch64.deb"
+if [[ ! -s "$GLIBC_DEB_CACHE" ]]; then
+    echo "Fetching Termux glibc $GLIBC_VERSION runtime..."
+    curl -fL --retry 3 -o "$GLIBC_DEB_CACHE" \
+        "https://packages-cf.termux.dev/apt/termux-glibc/pool/stable/g/glibc/glibc_${GLIBC_VERSION}_aarch64.deb" || {
+        echo "ERROR: could not download Termux glibc" >&2; exit 1; }
+fi
+GLIBC_OUT="$ASSET_CACHE/glibc-android"
+if [[ ! -s "$GLIBC_OUT/libc.so.6" ]]; then
+    rm -rf "$GLIBC_OUT"; mkdir -p "$GLIBC_OUT"
+    python3 - "$GLIBC_DEB_CACHE" "$GLIBC_OUT" <<'PY'
+import io, sys, tarfile
+from pathlib import Path
+deb, out = Path(sys.argv[1]), Path(sys.argv[2])
+data = deb.read_bytes()
+# Debian ar archive: find the data.tar.* member's bytes.
+pos = 8
+payload = None
+while pos + 60 <= len(data):
+    name = data[pos:pos + 16].decode("ascii", "replace").rstrip()
+    size = int(data[pos + 48:pos + 58].decode("ascii").strip() or "0")
+    start = pos + 60
+    if name.startswith("data.tar"):
+        payload = data[start:start + size]
+        break
+    pos = start + size + (size & 1)
+if payload is None:
+    raise SystemExit("no data.tar in glibc deb")
+mode = "r:xz" if payload[:6] == b"\xfd7zXZ\x00" else "r:gz"
+wanted = {
+    "libc.so.6": "libglibc_c.so",
+    "libm.so.6": "libglibc_m.so",
+    "libpthread.so.0": "libglibc_pthread.so",
+    "libdl.so.2": "libglibc_dl.so",
+    "librt.so.1": "libglibc_rt.so",
+    "libresolv.so.2": "libglibc_resolv.so",
+    "libnss_dns.so.2": "libglibc_nss_dns.so",
+    "libnss_files.so.2": "libglibc_nss_files.so",
+    "ld-linux-aarch64.so.1": "libglibc_ld.so",
+}
+old = b"/data/data/com.termux/files/usr/glibc"
+new = b"/data/user/0/com.artcraft.rscode/glib"
+assert len(old) == len(new) == 37, (len(old), len(new))
+found = 0
+with tarfile.open(fileobj=io.BytesIO(payload), mode=mode) as archive:
+    for member in archive.getmembers():
+        base = member.name.rsplit("/", 1)[-1]
+        if base in wanted and member.isfile():
+            source = archive.extractfile(member)
+            if source is not None:
+                (out / wanted[base]).write_bytes(source.read().replace(old, new))
+                found += 1
+if found != len(wanted):
+    raise SystemExit(f"expected {len(wanted)} glibc libraries, extracted {found}")
+print(f"glibc libraries staged: {found}")
+PY
+fi
+for lib in "$GLIBC_OUT"/*.so; do
+    ln -f "$lib" "$SHIM_DIR/$(basename "$lib")" 2>/dev/null || cp -f "$lib" "$SHIM_DIR/$(basename "$lib")"
+done
+chmod 0755 "$SHIM_DIR"/libglibc_*.so
+
+echo "Compiling the Claude Code launcher with $CC"
+"$CC" -O2 -fPIE -pie -o "$SHIM_DIR/libclaude_launcher.so" "$ADAPTER/shim/claude_launcher.c"
+chmod 0755 "$SHIM_DIR/libclaude_launcher.so"
+
 if [[ ! -f "$ASSET_CACHE/out-exthost.zip" || "$EXTHOST_DIR/bootstrap-exthost.js" -nt "$ASSET_CACHE/out-exthost.zip" ]]; then
     echo "Staging extension host bundle zip..."
     rm -f "$ASSET_CACHE/out-exthost.zip"

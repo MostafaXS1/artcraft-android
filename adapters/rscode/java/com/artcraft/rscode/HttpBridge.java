@@ -7,6 +7,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -83,9 +85,75 @@ public final class HttpBridge {
                 envelope.put("body", Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP));
                 return envelope.toString();
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "httpFetch failed for " + url, e);
             return null;
+        }
+    }
+
+    /**
+     * Streams a GET response into destPath (used for extension VSIX downloads that can be
+     * well over 100 MB, which must not be buffered/base64-encoded in the Dalvik heap).
+     * Follows redirects, refuses https -> http downgrades, writes a temp file and renames
+     * it into place. Returns the HTTP status, or a negative code on failure (-1 error,
+     * -2 refused redirect, -3/-4 rename error).
+     */
+    public static int httpDownload(String url, String headersJson, String destPath, long timeoutMs) {
+        File temp = null;
+        try {
+            List<String[]> headers = new ArrayList<>();
+            JSONArray array = new JSONArray(headersJson);
+            for (int i = 0; i < array.length(); i++) {
+                JSONArray pair = array.getJSONArray(i);
+                headers.add(new String[]{pair.getString(0), pair.getString(1)});
+            }
+            URL current = new URL(url);
+            for (int redirects = 0; ; redirects++) {
+                HttpURLConnection connection = (HttpURLConnection) current.openConnection();
+                int timeout = (int) Math.min(Math.max(timeoutMs, 1), Integer.MAX_VALUE);
+                connection.setConnectTimeout(timeout);
+                connection.setReadTimeout(timeout);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("GET");
+                for (String[] header : headers) connection.setRequestProperty(header[0], header[1]);
+                int status = connection.getResponseCode();
+                if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
+                        && redirects < 10) {
+                    String location = connection.getHeaderField("Location");
+                    connection.disconnect();
+                    if (location == null) return -1;
+                    URL next = new URL(current, location);
+                    if ("https".equals(current.getProtocol()) && !"https".equals(next.getProtocol())) {
+                        return -2;
+                    }
+                    current = next;
+                    continue;
+                }
+                if (status < 200 || status >= 300) {
+                    connection.disconnect();
+                    return status;
+                }
+                File dest = new File(destPath);
+                File parent = dest.getParentFile();
+                if (parent != null && !parent.exists() && !parent.mkdirs()) return -3;
+                temp = new File(destPath + ".part");
+                try (InputStream in = connection.getInputStream();
+                     FileOutputStream out = new FileOutputStream(temp)) {
+                    byte[] chunk = new byte[65536];
+                    int n;
+                    while ((n = in.read(chunk)) > 0) out.write(chunk, 0, n);
+                } finally {
+                    connection.disconnect();
+                }
+                if (dest.exists() && !dest.delete()) return -3;
+                if (!temp.renameTo(dest)) return -4;
+                temp = null;
+                return status;
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "httpDownload failed for " + url, e);
+            if (temp != null) temp.delete();
+            return -1;
         }
     }
 }
