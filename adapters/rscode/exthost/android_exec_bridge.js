@@ -59,11 +59,12 @@ import * as __rscodeExecBridgeModule from "module";
   const prootTmp = process.env.RSCODE_PROOT_TMP || path.join(prootBase, "tmp");
   const rootfs = path.join(prootBase, distro, "rootfs");
   if (!fs.existsSync(rootfs) || !fs.existsSync(prootBin) || !fs.existsSync(prootLoader)) return;
-  const androidHostDirs = ["/system", "/apex", "/system_ext", "/product", "/vendor", "/odm", "/linkerconfig", "/system_dlkm"]
+  // /linkerconfig and /system_dlkm are root-only on Android; binding them only
+  // makes proot warn (the Android linker falls back to the default namespace).
+  const androidHostDirs = ["/system", "/apex", "/system_ext", "/product", "/vendor", "/odm"]
     .filter((directory) => {
       try {
-        fs.accessSync(directory, fs.constants.R_OK | fs.constants.X_OK);
-        return true;
+        return fs.existsSync(directory);
       } catch {
         return false;
       }

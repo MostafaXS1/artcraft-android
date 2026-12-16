@@ -514,7 +514,7 @@ static void ensure_rootfs_dir(const char *rootfs, const char *guest) {
 }
 
 static bool readable_host_dir(const char *path) {
-    return access(path, R_OK | X_OK) == 0;
+    return access(path, F_OK) == 0;
 }
 
 static int run_proot_exec(int argc, char **argv, const char *tool, const char *distro) {
@@ -573,8 +573,6 @@ static int run_proot_exec(int argc, char **argv, const char *tool, const char *d
     if (readable_host_dir("/product")) ensure_rootfs_dir(rootfs, "/product");
     if (readable_host_dir("/vendor")) ensure_rootfs_dir(rootfs, "/vendor");
     if (readable_host_dir("/odm")) ensure_rootfs_dir(rootfs, "/odm");
-    if (readable_host_dir("/linkerconfig")) ensure_rootfs_dir(rootfs, "/linkerconfig");
-    if (readable_host_dir("/system_dlkm")) ensure_rootfs_dir(rootfs, "/system_dlkm");
     if (access(resolv, F_OK) == 0) {
         char guest_resolv[PATH_MAX_LEN * 2 + 32];
         snprintf(guest_resolv, sizeof(guest_resolv), "%s/etc/resolv.conf", rootfs);
@@ -649,8 +647,6 @@ static int run_proot_exec(int argc, char **argv, const char *tool, const char *d
     if (readable_host_dir("/product")) ADD_ARG("--bind=/product:/product");
     if (readable_host_dir("/vendor")) ADD_ARG("--bind=/vendor:/vendor");
     if (readable_host_dir("/odm")) ADD_ARG("--bind=/odm:/odm");
-    if (readable_host_dir("/linkerconfig")) ADD_ARG("--bind=/linkerconfig:/linkerconfig");
-    if (readable_host_dir("/system_dlkm")) ADD_ARG("--bind=/system_dlkm:/system_dlkm");
     ADD_ARG(files_bind_arg);
     if (alt_files[0]) ADD_ARG(alt_bind_arg);
     ADD_ARG("/usr/bin/env");
