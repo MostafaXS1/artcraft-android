@@ -2583,7 +2583,7 @@ if init_anchor not in t:
     raise SystemExit("RSCodeActivity.java template super.onCreate anchor gone")
 if "termuxBroker = new TermuxBroker(this);" not in t:
     t = t.replace(init_anchor,
-        init_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n        termuxBroker = new TermuxBroker(this);\n        termuxBroker.start();\n", 1)
+        init_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n        RSCodeProotInstaller.ensurePackageWrappers(this);\n        termuxBroker = new TermuxBroker(this);\n        termuxBroker.start();\n", 1)
 resume_anchor = "    protected void onResume() {\n        super.onResume();\n"
 if resume_anchor not in t:
     raise SystemExit("RSCodeActivity.java template onResume anchor gone")

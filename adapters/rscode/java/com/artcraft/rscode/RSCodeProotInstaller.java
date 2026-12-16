@@ -262,6 +262,7 @@ final class RSCodeProotInstaller {
             File resolv = new File(prootRoot, "resolv.conf");
 
             if (isInstalled(context, distro.id)) {
+                ensurePackageWrappers(distroDir, rootfs);
                 appendLog("Existing " + distro.name + " container found.");
                 progress = 100;
                 phase = "Ready";
@@ -335,6 +336,7 @@ final class RSCodeProotInstaller {
                 throw new IOException("Package installation failed (exit " + rc + "). " + lastMeaningfulLog());
             }
             appendLog("Essential packages installed.");
+            ensurePackageWrappers(distroDir, rootfs);
 
             progress = 93;
             indeterminate = true;
@@ -378,6 +380,64 @@ final class RSCodeProotInstaller {
         } finally {
             indeterminate = false;
             running = false;
+        }
+    }
+
+    static void ensurePackageWrappers(Context context) {
+        if (context == null) return;
+        for (Distro distro : DISTROS) {
+            try {
+                if (!isInstalled(context, distro.id)) continue;
+                ensurePackageWrappers(distroDir(context, distro.id), rootfsDir(context, distro.id));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * Rootfs system directories are read-only for the default non-root `rscode` user
+     * (as in proot-distro images), so package managers invoked directly from the
+     * integrated terminal fail with permission/unpack errors even though passwordless
+     * sudo is configured. Install small PATH wrappers in /usr/local/bin that re-exec the
+     * real package manager through `sudo -n` when not already root.
+     */
+    private static void ensurePackageWrappers(File distroDir, File rootfs) {
+        if (distroDir == null || rootfs == null || !rootfs.isDirectory()) return;
+        File localBin = new File(rootfs, "usr/local/bin");
+        try {
+            ensureDir(localBin);
+        } catch (IOException ignored) {
+            return;
+        }
+        ensurePackageWrapper(localBin, rootfs, "apt", "/usr/bin/apt");
+        ensurePackageWrapper(localBin, rootfs, "apt-get", "/usr/bin/apt-get");
+        ensurePackageWrapper(localBin, rootfs, "aptitude", "/usr/bin/aptitude");
+        ensurePackageWrapper(localBin, rootfs, "dpkg", "/usr/bin/dpkg");
+        ensurePackageWrapper(localBin, rootfs, "dnf", "/usr/bin/dnf");
+        ensurePackageWrapper(localBin, rootfs, "dnf5", "/usr/bin/dnf5");
+        ensurePackageWrapper(localBin, rootfs, "yum", "/usr/bin/yum");
+        ensurePackageWrapper(localBin, rootfs, "rpm", "/usr/bin/rpm");
+        ensurePackageWrapper(localBin, rootfs, "pacman", "/usr/bin/pacman");
+        ensurePackageWrapper(localBin, rootfs, "apk", "/sbin/apk");
+        ensurePackageWrapper(localBin, rootfs, "apk", "/usr/bin/apk");
+    }
+
+    private static void ensurePackageWrapper(File localBin, File rootfs, String name, String guestBinary) {
+        File real = new File(rootfs, guestBinary.replaceFirst("^/+", ""));
+        if (!real.exists()) return;
+        String script = "#!/bin/sh\n"
+                + "# RSCode package manager wrapper: use passwordless sudo when not root.\n"
+                + "if [ \"$(id -u)\" -eq 0 ]; then\n"
+                + "  exec " + guestBinary + " \"$@\"\n"
+                + "fi\n"
+                + "exec /usr/bin/sudo -n " + guestBinary + " \"$@\"\n";
+        File wrapper = new File(localBin, name);
+        try {
+            writeText(wrapper, script);
+            wrapper.setReadable(true, false);
+            wrapper.setWritable(true, true);
+            wrapper.setExecutable(true, false);
+        } catch (Throwable ignored) {
         }
     }
 
