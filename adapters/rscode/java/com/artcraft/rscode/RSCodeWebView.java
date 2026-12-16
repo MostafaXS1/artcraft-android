@@ -192,7 +192,8 @@ public final class RSCodeWebView {
                 settings.setJavaScriptCanOpenWindowsAutomatically(false);
                 settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+                    settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
                 }
                 webView.addJavascriptInterface(new JsBridge(handle), "RSCodeWebViewHost");
                 webView.setWebViewClient(new Client(handle));
@@ -721,7 +722,14 @@ public final class RSCodeWebView {
                 }
                 if (reason == null || reason.isEmpty()) reason = "OK";
                 String html = new String(bytes, StandardCharsets.UTF_8);
-                String diagnostics = "<script>window.addEventListener('error',function(e){var t=e.target;if(t&&(t.tagName==='SCRIPT'||t.tagName==='LINK'||t.tagName==='IMG')){console.error('[AGY-RES-ERR] '+t.tagName+' '+(t.src||t.href));}else{console.error('[AGY-ERR] '+e.message+' @'+(e.filename||'')+':'+e.lineno);}},true);window.addEventListener('unhandledrejection',function(e){console.error('[AGY-REJ] '+(e.reason&&(e.reason.stack||e.reason.message||String(e.reason))));});console.error('[AGY-DIAG] intercepted html loaded '+document.location.href);</script>";
+                String diagnostics = "<script>"
+                        + "window.addEventListener('error',function(e){var t=e.target;if(t&&(t.tagName==='SCRIPT'||t.tagName==='LINK'||t.tagName==='IMG')){console.error('[AGY-RES-ERR] '+t.tagName+' '+(t.src||t.href));}else{console.error('[AGY-ERR] '+e.message+' @'+(e.filename||'')+':'+e.lineno);}},true);"
+                        + "window.addEventListener('unhandledrejection',function(e){console.error('[AGY-REJ] '+(e.reason&&(e.reason.stack||e.reason.message||String(e.reason))));});"
+                        + "(function(){var f=window.fetch;if(f){window.fetch=function(u,o){var s=typeof u==='string'?u:(u&&u.url||'');return f.apply(this,arguments).then(function(r){console.error('[AGY-FETCH] '+r.status+' '+s);return r;},function(e){console.error('[AGY-FETCH-ERR] '+s+' '+(e&&e.message||e));throw e;});};}"
+                        + "var W=window.WebSocket;if(W){window.WebSocket=function(u,p){console.error('[AGY-WS] new '+u);var w=p!==undefined?new W(u,p):new W(u);w.addEventListener('open',function(){console.error('[AGY-WS] open');});w.addEventListener('error',function(){console.error('[AGY-WS] error state='+w.readyState);});w.addEventListener('close',function(ev){console.error('[AGY-WS] close code='+ev.code+' clean='+ev.wasClean);});var n=0;w.addEventListener('message',function(){n++;if(n<=2)console.error('[AGY-WS] msg#'+n);});return w;};window.WebSocket.prototype=W.prototype;window.WebSocket.CONNECTING=W.CONNECTING;window.WebSocket.OPEN=W.OPEN;window.WebSocket.CLOSING=W.CLOSING;window.WebSocket.CLOSED=W.CLOSED;}"
+                        + "setTimeout(function(){var r=document.getElementById('root');var c=!!(window.__APP_CONFIG__&&window.__APP_CONFIG__.csrfToken);console.error('[AGY-STATE] csrf='+c+' rootLen='+(r?r.innerHTML.length:-1)+' bodyRect='+(document.body?document.body.getBoundingClientRect().width+'x'+document.body.getBoundingClientRect().height:'?'));},3000);})();"
+                        + "console.error('[AGY-DIAG] intercepted html loaded');"
+                        + "</script>";
                 int headIndex = html.indexOf("<head>");
                 if (headIndex >= 0) {
                     html = html.substring(0, headIndex + 6) + diagnostics + html.substring(headIndex + 6);
