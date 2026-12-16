@@ -506,6 +506,13 @@ static bool path_has_prefix(const char *path, const char *prefix) {
     return next == '\0' || next == '/';
 }
 
+static void ensure_rootfs_dir(const char *rootfs, const char *guest) {
+    if (!rootfs || !guest || guest[0] != '/') return;
+    char path[PATH_MAX_LEN * 2 + 2];
+    int written = snprintf(path, sizeof(path), "%s%s", rootfs, guest);
+    if (written > 0 && (size_t)written < sizeof(path)) mkdirs(path);
+}
+
 static int run_proot_exec(int argc, char **argv, const char *tool, const char *distro) {
     const char *base = getenv("RSCODE_PROOT_BASE");
     const char *bin = getenv("RSCODE_PROOT_BIN");
@@ -540,6 +547,26 @@ static int run_proot_exec(int argc, char **argv, const char *tool, const char *d
         path_has_prefix(host_cwd, "/storage/self/primary") || path_has_prefix(host_cwd, files_dir) ||
         (alt_files[0] && path_has_prefix(host_cwd, alt_files))) {
         guest_cwd = host_cwd;
+    }
+
+    /* Proot only binds onto mount points that already exist in the rootfs. Fresh
+     * Fedora/Alpine/Arch images have no Android directories, so create the targets
+     * before adding the binds (otherwise shared storage and app-private files are
+     * silently missing inside the container). */
+    ensure_rootfs_dir(rootfs, guest_cwd);
+    ensure_rootfs_dir(rootfs, files_dir);
+    if (alt_files[0]) ensure_rootfs_dir(rootfs, alt_files);
+    ensure_rootfs_dir(rootfs, "/storage/emulated/0");
+    ensure_rootfs_dir(rootfs, "/sdcard");
+    ensure_rootfs_dir(rootfs, "/proc");
+    ensure_rootfs_dir(rootfs, "/sys");
+    ensure_rootfs_dir(rootfs, "/dev");
+    ensure_rootfs_dir(rootfs, "/tmp");
+    ensure_rootfs_dir(rootfs, "/etc");
+    if (access(resolv, F_OK) == 0) {
+        char guest_resolv[PATH_MAX_LEN * 2 + 32];
+        snprintf(guest_resolv, sizeof(guest_resolv), "%s/etc/resolv.conf", rootfs);
+        if (!file_exists(guest_resolv)) touch_file(guest_resolv);
     }
 
     setenv("PROOT_LOADER", loader, 1);

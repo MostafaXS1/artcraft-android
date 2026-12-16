@@ -3443,6 +3443,87 @@ else:
     print("main.rs: Linux backend setup auto-opened in workbench")
 LINUX_SETUP_MAIN
 
+# Android fullscreen (immersive mode) setting: registered as a searchable RSCode setting and
+# mirrored into the activity's native system-bar state on startup and on every setting change.
+python3 - "$SRC_ABS/native/crates/config/port-settings.json" <<'IMMERSIVE_SETTING_PATCH'
+from pathlib import Path
+import json, sys
+path = Path(sys.argv[1])
+settings = json.loads(path.read_text())
+settings["window.androidImmersiveFullscreen"] = {
+    "type": "boolean",
+    "default": True,
+    "scope": 4,
+    "description": "RSCode: enable Android fullscreen (immersive mode), hiding the status bar and navigation bar while RSCode is active. Swipe from the screen edge to reveal the system bars temporarily.",
+    "keywords": ["fullscreen", "full screen", "immersive", "immersive mode", "status bar", "navigation bar", "system bars", "android"],
+    "section": {"id": "window", "title": "Window", "order": 8},
+    "restricted": False,
+}
+path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+print("port-settings.json: Android immersive fullscreen setting registered")
+IMMERSIVE_SETTING_PATCH
+
+python3 - "$SRC_ABS/native/crates/app/src/workbench.rs" "$SRC_ABS/native/crates/app/src/workbench/configuration.rs" "$SRC_ABS/native/crates/app/src/main.rs" <<'IMMERSIVE_WIRE_PATCH'
+from pathlib import Path
+import sys
+
+workbench_path, configuration_path, main_path = (Path(arg) for arg in sys.argv[1:4])
+
+workbench = workbench_path.read_text()
+old = '''    /// No color resolves to transparent, as an unset CSS variable does.
+    fn color(&self, key: &str) -> Rgba {
+'''
+new = '''    /// Android: mirror `window.androidImmersiveFullscreen` into the activity so the status
+    /// and navigation bars are hidden (immersive fullscreen) or shown.
+    #[cfg(target_os = "android")]
+    pub(crate) fn sync_android_immersive_fullscreen(&self) {
+        let enabled = self.setting("window.androidImmersiveFullscreen").as_bool().unwrap_or(true);
+        gpui_platform::rscode_set_immersive_fullscreen(enabled);
+    }
+
+''' + old
+if "sync_android_immersive_fullscreen" in workbench:
+    print("workbench.rs: immersive fullscreen sync already present")
+elif workbench.count(old) != 1:
+    raise SystemExit(f"workbench.rs color anchor gone (count={workbench.count(old)})")
+else:
+    workbench_path.write_text(workbench.replace(old, new, 1))
+    print("workbench.rs: Android immersive fullscreen sync added")
+
+configuration = configuration_path.read_text()
+old = '''        if affects(change, "window.appIcon") {
+            self.sync_app_icon();
+        }
+'''
+new = old + '''        #[cfg(target_os = "android")]
+        if affects(change, "window.androidImmersiveFullscreen") {
+            self.sync_android_immersive_fullscreen();
+        }
+'''
+if "window.androidImmersiveFullscreen" in configuration:
+    print("configuration.rs: immersive fullscreen listener already present")
+elif configuration.count(old) != 1:
+    raise SystemExit(f"configuration.rs appIcon anchor gone (count={configuration.count(old)})")
+else:
+    configuration_path.write_text(configuration.replace(old, new, 1))
+    print("configuration.rs: Android immersive fullscreen setting listener added")
+
+main = main_path.read_text()
+old = '''                #[cfg(target_os = "android")]
+                workbench.open_linux_backend_setup_if_needed(window, cx);
+'''
+new = old + '''                #[cfg(target_os = "android")]
+                workbench.sync_android_immersive_fullscreen();
+'''
+if "sync_android_immersive_fullscreen" in main:
+    print("main.rs: immersive fullscreen startup sync already present")
+elif main.count(old) != 1:
+    raise SystemExit(f"main.rs setup startup anchor gone (count={main.count(old)})")
+else:
+    main_path.write_text(main.replace(old, new, 1))
+    print("main.rs: Android immersive fullscreen applied on window startup")
+IMMERSIVE_WIRE_PATCH
+
 # Manifest: RSCodeActivity is the launcher and owns the workbench; the Linux backend
 # setup is now a modal editor inside it (the same modal window as Settings), not a
 # separate Android activity.

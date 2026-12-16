@@ -152,7 +152,7 @@ import * as __rscodeExecBridgeModule from "module";
         // Linux tools invoked by absolute path (e.g. /usr/bin/env, /bin/bash or a tool
         // installed inside the container) exist only in the rootfs.
         if (rootfsFile(absolute)) {
-          return { guestExe: absolute, binds: [] };
+          return { guestExe: absolute, binds: [], hostFile: path.join(rootfs, absolute.replace(/^\/+/, "")) };
         }
         return null;
       }
@@ -178,7 +178,7 @@ import * as __rscodeExecBridgeModule from "module";
         for (const directory of ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]) {
           const guestTool = directory + "/" + command;
           if (rootfsFile(guestTool)) {
-            return { guestExe: guestTool, binds: [] };
+            return { guestExe: guestTool, binds: [], hostFile: path.join(rootfs, guestTool.replace(/^\/+/, "")) };
           }
         }
         return null;
@@ -193,12 +193,13 @@ import * as __rscodeExecBridgeModule from "module";
       return null;
     }
     if (under(real, rootfs)) {
-      return { guestExe: real.slice(rootfs.length) || "/", binds: [] };
+      const guestExe = real.slice(rootfs.length) || "/";
+      return { guestExe, binds: [], hostFile: real };
     }
     if (isSharedPath(real)) {
       const cached = cacheSharedBinary(real);
       if (!cached) return null;
-      return { guestExe: real, binds: [[cached, real]] };
+      return { guestExe: real, binds: [[cached, real]], hostFile: cached };
     }
     if (isAppDataPath(real)) {
       let mode = 0;
@@ -207,7 +208,7 @@ import * as __rscodeExecBridgeModule from "module";
         if ((mode & 0o111) === 0) fs.chmodSync(real, mode | 0o111);
       } catch {
       }
-      return { guestExe: real, binds: [] };
+      return { guestExe: real, binds: [], hostFile: real };
     }
     return null;
   }
@@ -299,7 +300,141 @@ import * as __rscodeExecBridgeModule from "module";
     }
   }
 
-  function buildInvocation(guestExe, guestArgs, options, binds) {
+  function readElfInterpreter(hostFile) {
+    if (!hostFile) return "";
+    let fd;
+    try {
+      fd = fs.openSync(hostFile, "r");
+      const header = Buffer.alloc(64);
+      if (fs.readSync(fd, header, 0, 64, 0) < 64) return "";
+      if (header[0] !== 0x7f || header[1] !== 0x45 || header[2] !== 0x4c || header[3] !== 0x46) return "";
+      if (header[4] !== 2 || header[5] !== 1) return "";
+      const phoff = Number(header.readBigUInt64LE(32));
+      const phentsize = header.readUInt16LE(54);
+      const phnum = header.readUInt16LE(56);
+      if (!phoff || phentsize < 56 || phnum <= 0 || phnum > 256) return "";
+      const table = Buffer.alloc(phentsize * phnum);
+      if (fs.readSync(fd, table, 0, table.length, phoff) < phentsize) return "";
+      for (let index = 0; index < phnum; index++) {
+        const offset = index * phentsize;
+        if (table.readUInt32LE(offset) !== 3) continue; // PT_INTERP
+        const fileOffset = Number(table.readBigUInt64LE(offset + 8));
+        const fileSize = Number(table.readBigUInt64LE(offset + 32));
+        if (!fileOffset || !fileSize || fileSize > 1024) return "";
+        const data = Buffer.alloc(fileSize);
+        fs.readSync(fd, data, 0, fileSize, fileOffset);
+        return data.toString("utf8").replace(/\0+$/, "").trim();
+      }
+    } catch {
+    } finally {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+        }
+      }
+    }
+    return "";
+  }
+
+  function isAndroidInterpreter(interpreter) {
+    return interpreter.startsWith("/system/") || interpreter.startsWith("/apex/");
+  }
+
+  const loggedAndroid = new Set();
+  function prepareElfExecution(hostFile) {
+    const result = { binds: [], android: false };
+    const interpreter = readElfInterpreter(hostFile);
+    if (!interpreter) return result;
+    if (isAndroidInterpreter(interpreter)) {
+      result.android = true;
+      // Some extensions ship Android-native helpers (PT_INTERP /system/bin/linker64
+      // -> /apex/...). Bind the host Android runtime into the container so those ELFs
+      // also run through proot instead of failing with a missing interpreter.
+      for (const directory of [
+        "/system",
+        "/apex",
+        "/system_ext",
+        "/product",
+        "/vendor",
+        "/odm",
+        "/linkerconfig",
+        "/system_dlkm",
+      ]) {
+        try {
+          if (fs.existsSync(directory)) result.binds.push([directory, directory]);
+        } catch {
+        }
+      }
+      if (!loggedAndroid.has(interpreter)) {
+        loggedAndroid.add(interpreter);
+        try {
+          console.log("[rscode-exec] Android ELF interpreter " + interpreter + " bound into proot");
+        } catch {
+        }
+      }
+      return result;
+    }
+    if (!interpreter.startsWith("/")) return result;
+    const target = path.join(rootfs, interpreter.replace(/^\/+/, ""));
+    try {
+      if (fs.existsSync(target)) return result;
+    } catch {
+    }
+    // Linux ELF binaries from different distributions expect different loader paths
+    // (for example /lib64/ld-linux-aarch64.so.1 vs /lib/ld-linux-aarch64.so.1).
+    // Map a missing interpreter path to the loader actually present in this rootfs.
+    const base = path.basename(interpreter);
+    if (!base) return result;
+    const candidates = [];
+    for (const directory of [
+      "/lib",
+      "/usr/lib",
+      "/lib64",
+      "/usr/lib64",
+      "/lib/aarch64-linux-gnu",
+      "/usr/lib/aarch64-linux-gnu",
+      "/lib/x86_64-linux-gnu",
+      "/usr/lib/x86_64-linux-gnu",
+    ]) {
+      candidates.push(directory + "/" + base);
+    }
+    for (const candidate of candidates) {
+      const candidateHost = path.join(rootfs, candidate.replace(/^\/+/, ""));
+      try {
+        if (!fs.statSync(candidateHost).isFile()) continue;
+        const targetDir = path.dirname(target);
+        fs.mkdirSync(targetDir, { recursive: true });
+        let realTargetDir = targetDir;
+        let realCandidate = candidateHost;
+        try {
+          realTargetDir = fs.realpathSync(targetDir);
+        } catch {
+        }
+        try {
+          realCandidate = fs.realpathSync(candidateHost);
+        } catch {
+        }
+        try {
+          const info = fs.lstatSync(target);
+          if (info.isSymbolicLink()) fs.unlinkSync(target);
+        } catch {
+        }
+        const relative = path.relative(realTargetDir, realCandidate);
+        if (!relative) break;
+        try {
+          fs.symlinkSync(relative, target);
+          console.log("[rscode-exec] linked ELF interpreter " + interpreter + " to " + candidate);
+        } catch {
+        }
+        break;
+      } catch {
+      }
+    }
+    return result;
+  }
+
+  function buildInvocation(guestExe, guestArgs, options, binds, hostFile) {
     const baseOptions = options && typeof options === "object" ? options : {};
     let hostCwd = safeCwd();
     if (baseOptions.cwd != null) {
@@ -310,6 +445,23 @@ import * as __rscodeExecBridgeModule from "module";
     }
     const guestCwd = guestCwdFor(hostCwd);
     const env = buildGuestEnv(baseOptions.env, guestCwd);
+    const resolvedHostFile = hostFile || (typeof guestExe === "string" && guestExe.startsWith("/")
+      ? path.join(rootfs, guestExe.replace(/^\/+/, ""))
+      : "");
+    const runtime = prepareElfExecution(resolvedHostFile);
+    if (runtime.android) {
+      const defaults = {
+        ANDROID_ROOT: "/system",
+        ANDROID_DATA: "/data",
+        ANDROID_ART_ROOT: "/apex/com.android.art",
+        ANDROID_I18N_ROOT: "/apex/com.android.i18n",
+        ANDROID_TZDATA_ROOT: "/apex/com.android.tzdata",
+      };
+      for (const key of Object.keys(defaults)) {
+        if (!env[key]) env[key] = defaults[key];
+      }
+    }
+    const allBinds = (Array.isArray(binds) ? binds : []).concat(runtime.binds);
     // Proot only maps bind points that exist in the rootfs, and Android paths such
     // as /data/data/<pkg>/files and /storage/emulated/0 do not exist in a Linux
     // rootfs. Create the mount points inside the container before starting proot.
@@ -319,7 +471,7 @@ import * as __rscodeExecBridgeModule from "module";
     ensureGuestBindTarget("/storage/emulated/0", true);
     ensureGuestBindTarget("/sdcard", true);
     ensureGuestBindTarget("/etc/resolv.conf", false);
-    for (const pair of binds || []) {
+    for (const pair of allBinds) {
       if (!pair || !pair[0] || !pair[1]) continue;
       let sourceIsDir = false;
       try {
@@ -354,7 +506,7 @@ import * as __rscodeExecBridgeModule from "module";
     }
     args.push("--bind=" + filesDir + ":" + filesDir);
     if (altFiles) args.push("--bind=" + altFiles + ":" + altFiles);
-    for (const pair of binds || []) {
+    for (const pair of allBinds) {
       if (pair && pair[0] && pair[1]) args.push("--bind=" + pair[0] + ":" + pair[1]);
     }
     args.push("/usr/bin/env", "-i");
@@ -382,7 +534,7 @@ import * as __rscodeExecBridgeModule from "module";
       guestExe = shellExe;
       guestArgs = ["-c", commandLine];
     }
-    return buildInvocation(guestExe, guestArgs, baseOptions, target.binds);
+    return buildInvocation(guestExe, guestArgs, baseOptions, target.binds, target.hostFile);
   }
 
   function readSpawnArgs(argsLike) {

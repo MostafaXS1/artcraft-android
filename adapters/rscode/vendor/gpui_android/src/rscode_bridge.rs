@@ -62,3 +62,21 @@ pub fn rscode_start_install(id: &str) {
 pub fn rscode_select_backend(backend: &str) {
     call_void1("rscodeSelectBackend", backend);
 }
+
+pub fn rscode_set_immersive_fullscreen(enabled: bool) {
+    let Some(app) = android_app() else { return };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    let _ = env.call_method(&*activity, "setImmersiveFullscreen", "(Z)V", &[JValue::Bool(if enabled { 1 } else { 0 })]);
+    let _ = env.exception_clear();
+}
