@@ -609,5 +609,59 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("public static native String serveResource(int id, String url, String method);", java)
         self.assertIn('System.loadLibrary("rscode_android");', java)
 
+    def test_rscode_android_exthost_runtime_wiring(self):
+        """RSCode's Android extension host, runtime extraction, HTTP bridge and shims must stay wired."""
+        adapter = ADAPTERS_DIR / "rscode"
+        prep = (adapter / "prepare.sh").read_text()
+        for needle in (
+            'cp -f "$ADAPTER/patches/exthost-request-android.rs"',
+            'cp -f "$ADAPTER/java/com/artcraft/rscode/RuntimeAssets.java"',
+            'cp -f "$ADAPTER/java/com/artcraft/rscode/HttpBridge.java"',
+            'extract_runtime_assets(&app);',
+            'com.artcraft.rscode.RuntimeAssets',
+            'com/artcraft/rscode/RuntimeAssets',
+            'RSCODE_NODE_BIN',
+            'VSCODE_CWD',
+            'use android::{lookup_kerberos_authorization, resolve_proxy_with, send};',
+            'Runtime::executable',
+            'let runtime = Runtime::Node;',
+            'exthost-assets/',
+            'out-exthost.zip',
+            'node_modules.zip',
+            'extensions.zip',
+            'libnode_bin.so',
+        ):
+            self.assertIn(needle, prep, f"prepare.sh missing {needle!r}")
+        rs = (adapter / "patches" / "exthost-request-android.rs").read_text()
+        self.assertIn('"com.artcraft.rscode.HttpBridge"', rs)
+        self.assertIn('"httpFetch"', rs)
+        self.assertNotIn("com.rscode.android", rs)
+        http_java = (adapter / "java" / "com" / "artcraft" / "rscode" / "HttpBridge.java").read_text()
+        self.assertIn("package com.artcraft.rscode;", http_java)
+        self.assertIn("public static String httpFetch(", http_java)
+        runtime_java = (adapter / "java" / "com" / "artcraft" / "rscode" / "RuntimeAssets.java").read_text()
+        self.assertIn("package com.artcraft.rscode;", runtime_java)
+        self.assertIn('"exthost-assets/"', runtime_java)
+        self.assertIn('"out-exthost.zip"', runtime_java)
+        self.assertIn('"node_modules.zip"', runtime_java)
+        self.assertIn('"extensions.zip"', runtime_java)
+        self.assertIn("public static void extract(Context context)", runtime_java)
+        shims = sorted(p.name for p in (adapter / "shims").glob("*.js"))
+        self.assertEqual(
+            shims,
+            [
+                "keytar.js",
+                "native-keymap.js",
+                "native-watchdog.js",
+                "node-pty.js",
+                "parcel-watcher.js",
+                "policy-watcher.js",
+                "spdlog-shim.js",
+                "sqlite3.js",
+            ],
+        )
+        for tool in ("fetch-node-android.sh", "prepare-upstream.sh"):
+            self.assertTrue((adapter / "tools" / tool).is_file(), f"adapters/rscode/tools/{tool} missing")
+
 if __name__ == "__main__":
     unittest.main()

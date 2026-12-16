@@ -1,0 +1,91 @@
+package com.artcraft.rscode;
+
+import android.util.Base64;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Synchronous HTTP fetch for the exthost request module, called from native
+ * code through JNI on the calling (native) thread, never the UI thread.
+ * HttpURLConnection applies the system proxy and trust store. Returns
+ * {"status":N,"body":"<base64 NO_WRAP>"} or null on error.
+ */
+public final class HttpBridge {
+    private static final String TAG = "RSCodeHttp";
+
+    private HttpBridge() {}
+
+    public static String httpFetch(String url, String method, String headersJson,
+                                   byte[] body, long timeoutMs) {
+        try {
+            List<String[]> headers = new ArrayList<>();
+            JSONArray array = new JSONArray(headersJson);
+            for (int i = 0; i < array.length(); i++) {
+                JSONArray pair = array.getJSONArray(i);
+                headers.add(new String[]{pair.getString(0), pair.getString(1)});
+            }
+            URL current = new URL(url);
+            String currentMethod = method;
+            byte[] currentBody = body;
+            for (int redirects = 0; ; redirects++) {
+                HttpURLConnection connection = (HttpURLConnection) current.openConnection();
+                int timeout = (int) Math.min(Math.max(timeoutMs, 1), Integer.MAX_VALUE);
+                connection.setConnectTimeout(timeout);
+                connection.setReadTimeout(timeout);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod(currentMethod);
+                for (String[] header : headers) connection.setRequestProperty(header[0], header[1]);
+                if (currentBody != null && currentBody.length > 0) {
+                    connection.setDoOutput(true);
+                    connection.setFixedLengthStreamingMode(currentBody.length);
+                    try (OutputStream out = connection.getOutputStream()) {
+                        out.write(currentBody);
+                    }
+                }
+                int status = connection.getResponseCode();
+                if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
+                        && redirects < 10) {
+                    String location = connection.getHeaderField("Location");
+                    connection.disconnect();
+                    if (location == null) return null;
+                    URL next = new URL(current, location);
+                    if ("https".equals(current.getProtocol()) && !"https".equals(next.getProtocol())) {
+                        return null;
+                    }
+                    current = next;
+                    if (status == 303) {
+                        currentMethod = "GET";
+                        currentBody = new byte[0];
+                    }
+                    continue;
+                }
+                InputStream in = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                if (in != null) {
+                    byte[] chunk = new byte[16384];
+                    int n;
+                    while ((n = in.read(chunk)) > 0) buffer.write(chunk, 0, n);
+                    in.close();
+                }
+                connection.disconnect();
+                JSONObject envelope = new JSONObject();
+                envelope.put("status", status);
+                envelope.put("body", Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP));
+                return envelope.toString();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "httpFetch failed for " + url, e);
+            return null;
+        }
+    }
+}

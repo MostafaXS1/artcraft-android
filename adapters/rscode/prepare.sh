@@ -176,12 +176,37 @@ patch(sys.argv[2], [(
     '    #[cfg(target_os = "macos")]\n'
     '    fn accounts(&self) -> Result<Vec<String>, KeychainError> {',
 )])
-patch(sys.argv[3], [
-    ('#[cfg(any(target_os = "linux", target_os = "windows"))]\nmod linux;',
-     '#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]\nmod linux;'),
-    ('#[cfg(target_os = "linux")]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};',
-     '#[cfg(any(target_os = "linux", target_os = "android"))]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};'),
-])
+# request.rs on Android: no curl binary on device, so HTTP goes through the Java
+# HttpBridge class (HttpURLConnection) over JNI (request/android.rs). The Linux
+# module stays for linux/windows only (its Android cfg helpers above are unused).
+# Normalize any earlier state first (raw upstream, intermediate Linux-on-Android,
+# or already final) and then write the final cfg selection.
+rreq = Path(sys.argv[3])
+t = rreq.read_text()
+t = t.replace(
+    '#[cfg(any(target_os = "linux", target_os = "windows"))]\nmod linux;\n#[cfg(target_os = "android")]\nmod android;',
+    '#[cfg(any(target_os = "linux", target_os = "windows"))]\nmod linux;', 1)
+t = t.replace(
+    '#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]\nmod linux;',
+    '#[cfg(any(target_os = "linux", target_os = "windows"))]\nmod linux;', 1)
+t = t.replace(
+    '#[cfg(target_os = "linux")]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};\n'
+    '#[cfg(target_os = "android")]\nuse android::{lookup_kerberos_authorization, resolve_proxy_with, send};',
+    '#[cfg(target_os = "linux")]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};', 1)
+t = t.replace(
+    '#[cfg(any(target_os = "linux", target_os = "android"))]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};',
+    '#[cfg(target_os = "linux")]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};', 1)
+old_mod = '#[cfg(any(target_os = "linux", target_os = "windows"))]\nmod linux;'
+new_mod = ('#[cfg(any(target_os = "linux", target_os = "windows"))]\nmod linux;\n'
+           '#[cfg(target_os = "android")]\nmod android;')
+old_use = '#[cfg(target_os = "linux")]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};'
+new_use = ('#[cfg(target_os = "linux")]\nuse linux::{lookup_kerberos_authorization, resolve_proxy_with, send};\n'
+           '#[cfg(target_os = "android")]\nuse android::{lookup_kerberos_authorization, resolve_proxy_with, send};')
+if t.count(old_mod) != 1 or t.count(old_use) != 1:
+    raise SystemExit(f"request.rs mod/use anchors gone (mod={t.count(old_mod)}, use={t.count(old_use)})")
+t = t.replace(old_mod, new_mod, 1).replace(old_use, new_use, 1)
+rreq.write_text(t)
+print("request.rs: Android module selected (HttpBridge over JNI)")
 p = Path(sys.argv[4])
 t = p.read_text()
 for fn in ("resolve_proxy_with", "lookup_kerberos_authorization"):
@@ -193,6 +218,75 @@ for fn in ("resolve_proxy_with", "lookup_kerberos_authorization"):
         raise SystemExit(f"request/linux.rs anchor gone for {fn}")
 p.write_text(t)
 print("request/linux.rs: Android fallbacks added")
+PY
+
+# --------------------------------------------------------------------------------------------------
+# Android extension host: the bundled Node launcher (libnode_bin.so) runs the exthost bundle
+# staged under app_root/out-exthost. Runtime::executable uses RSCODE_NODE_BIN (set by the
+# Android shell), requests go through HttpBridge (JNI), and app main always picks Node.
+# --------------------------------------------------------------------------------------------------
+cp -f "$ADAPTER/patches/exthost-request-android.rs" "$SRC_ABS/native/crates/exthost/src/request/android.rs"
+python3 - "$SRC_ABS/native/crates/exthost/src/lib.rs" "$SRC_ABS/native/crates/exthost/Cargo.toml" "$SRC_ABS/native/crates/app/src/main.rs" <<'PY'
+from pathlib import Path
+import sys
+
+# Runtime::executable: Android has no bundled `node` beside app_process64; use RSCODE_NODE_BIN.
+p = Path(sys.argv[1])
+t = p.read_text()
+if "#[cfg(target_os = \"android\")]\n        if matches!(self, Runtime::Node)" not in t:
+    old = "    pub fn executable(self) -> PathBuf {\n        let name = match self {"
+    new = (
+        "    pub fn executable(self) -> PathBuf {\n"
+        "        // Android: `current_exe()` is the system's app_process64. The bundled Node launcher\n"
+        "        // ships as libnode_bin.so in the APK's native library directory (the only exec-allowed\n"
+        "        // place) and the Android shell passes its absolute path as RSCODE_NODE_BIN.\n"
+        "        #[cfg(target_os = \"android\")]\n"
+        "        if matches!(self, Runtime::Node) {\n"
+        "            if let Some(node_bin) = std::env::var_os(\"RSCODE_NODE_BIN\").filter(|node_bin| !node_bin.is_empty()) {\n"
+        "                return PathBuf::from(node_bin);\n"
+        "            }\n"
+        "            return PathBuf::from(\"libnode_bin.so\");\n"
+        "        }\n"
+        "        let name = match self {"
+    )
+    if t.count(old) == 1:
+        t = t.replace(old, new, 1)
+        p.write_text(t)
+        print("exthost lib.rs: Runtime::executable uses RSCODE_NODE_BIN on Android")
+    elif new not in t:
+        raise SystemExit("exthost lib.rs Runtime::executable anchor gone")
+else:
+    print("exthost lib.rs: Runtime::executable already patched")
+
+# exthost Cargo.toml: JNI deps for request/android.rs.
+p = Path(sys.argv[2])
+t = p.read_text()
+if "[target.'cfg(target_os = \"android\")'.dependencies]" not in t:
+    anchor = "[target.'cfg(target_os = \"macos\")'.dependencies]"
+    if anchor not in t:
+        raise SystemExit("exthost Cargo.toml macOS anchor gone")
+    t = t.replace(anchor, "[target.'cfg(target_os = \"android\")'.dependencies]\njni = \"0.21\"\nndk-context = \"0.1\"\n\n" + anchor, 1)
+    p.write_text(t)
+print("exthost Cargo.toml: jni + ndk-context on Android")
+
+# app main: Android has no `--node` argv and no Bun binary; always run the Node exthost.
+p = Path(sys.argv[3])
+t = p.read_text()
+old = "    let runtime = if args.iter().any(|arg| arg == \"--node\") { Runtime::Node } else { Runtime::Bun };"
+new = (
+    "    // Android: the app process never receives `--node` (no command line) and no Bun\n"
+    "    // binary exists on device, so the bundled Node launcher always runs the host.\n"
+    "    #[cfg(target_os = \"android\")]\n"
+    "    let runtime = Runtime::Node;\n"
+    "    #[cfg(not(target_os = \"android\"))]\n"
+    "    let runtime = if args.iter().any(|arg| arg == \"--node\") { Runtime::Node } else { Runtime::Bun };"
+)
+if t.count(old) == 1:
+    t = t.replace(old, new, 1)
+    p.write_text(t)
+    print("main.rs: Android exthost runtime is Node")
+elif new not in t:
+    raise SystemExit("main.rs runtime selection anchor gone")
 PY
 
 # --------------------------------------------------------------------------------------------------
@@ -923,8 +1017,18 @@ fn termux_env(app: &android_activity::AndroidApp) {
         std::env::set_var("RSCODE_TERMUX_PUBLIC", "/sdcard/Documents/RSCodeTermux");
         std::env::set_var("SHELL", &shell);
         if let Some(dir) = app.internal_data_path() {
-            std::env::set_var("VSCODE_SRC", std::path::PathBuf::from(dir).join("resources/app"));
+            let root = std::path::PathBuf::from(&dir).join("resources/app");
+            std::env::set_var("NODE_PATH", format!("{}:{}", root.join("node_modules").display(), root.join("out-exthost/node_modules").display()));
+            std::env::set_var("VSCODE_CWD", &root);
+            std::env::set_var("RSCODE_APP_ROOT", &root);
+            std::env::set_var("VSCODE_SRC", &root);
+            // The app process starts in `/`; run the extension-host child in the app root like
+            // the desktop launch does from the workspace/app directory.
+            let _ = std::env::set_current_dir(&root);
         }
+        // The bundled Node launcher is an executable in the APK's native library directory
+        // (the only app-owned place exec is allowed), beside libnode.so and libc++_shared.so.
+        std::env::set_var("RSCODE_NODE_BIN", format!("{libdir}/libnode_bin.so"));
         let old_path = std::env::var("PATH").unwrap_or_default();
         match &bindir {
             Some(bin) => std::env::set_var(
@@ -1035,6 +1139,38 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
     log::info!("stage: extracted product={} extensions_dir={}", root.join("product.json").is_file(), root.join("extensions").is_dir());
 }
 
+/// Extract the extension-host runtime archives (assets/exthost-assets/*.zip) into
+/// files/resources/app with the Java RuntimeAssets helper, before rscode_main scans the
+/// built-in extensions and starts the extension host. Uses the same app handle as
+/// native_library_dir; failures are logged and leave the app running without the host.
+#[cfg(target_os = "android")]
+fn extract_runtime_assets(app: &android_activity::AndroidApp) {
+    use jni::objects::{JClass, JObject, JValue};
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else { return };
+    let Ok(mut env) = vm.attach_current_thread() else { return };
+    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+    // find_class from an attached native thread uses the bootstrap loader, which cannot see
+    // app classes; resolve RuntimeAssets through the Activity's application class loader.
+    let result = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+        let loader = env.call_method(&activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("com.artcraft.rscode.RuntimeAssets")?;
+        let loaded = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[(&name).into()])?.l()?;
+        let class = JClass::from(loaded);
+        env.call_static_method(&class, "extract", "(Landroid/content/Context;)V", &[JValue::Object(&activity)])?;
+        Ok(())
+    });
+    match result {
+        Ok(()) => log::info!("stage: runtime assets extracted"),
+        Err(error) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_describe();
+                let _ = env.exception_clear();
+            }
+            log::warn!("stage: RuntimeAssets.extract failed: {error}");
+        }
+    }
+}
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
@@ -1045,6 +1181,7 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     );
     log::info!("stage: android_main enter");
     extract_app_root(&app);
+    extract_runtime_assets(&app);
     termux_env(&app);
     log::info!("stage: termux_env done");
     if let Some(dir) = app.internal_data_path() {
@@ -1246,6 +1383,10 @@ PY
 
 # Android WebView host: the Java class beside RSCodeActivity plus its attach/detach hooks.
 cp -f "$ADAPTER/java/com/artcraft/rscode/GpuiWebView.java" "$DEST/java/com/artcraft/rscode/GpuiWebView.java"
+# Extension host helpers: RuntimeAssets extracts exthost-assets/*.zip into files/resources/app;
+# HttpBridge implements HTTP for the exthost request module over HttpURLConnection.
+cp -f "$ADAPTER/java/com/artcraft/rscode/RuntimeAssets.java" "$DEST/java/com/artcraft/rscode/RuntimeAssets.java"
+cp -f "$ADAPTER/java/com/artcraft/rscode/HttpBridge.java" "$DEST/java/com/artcraft/rscode/HttpBridge.java"
 python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
 from pathlib import Path
 import sys
@@ -1577,6 +1718,107 @@ echo "Compiling the Termux shim with $CC"
 "$CC" -O2 -fPIE -pie -pthread -o "$SHIM_DIR/librscode_termux_shim.so" "$ADAPTER/shim/termux_shim.c"
 for tool in rscode_termux_shell git rg python3 node cargo rust-analyzer; do
     cp -f "$SHIM_DIR/librscode_termux_shim.so" "$SHIM_DIR/lib${tool}.so"
+done
+
+# --------------------------------------------------------------------------------------------------
+# Extension host runtime: bundled Android Node (libnode_bin.so + libnode.so + libc++_shared.so
+# from the pinned digidem/nodejs-mobile release), the exthost bundle built by bun, and the
+# built-in extension JS (runtime/assets staged as zips, extracted on first launch by
+# RuntimeAssets). Native libraries go in extra-jniLibs (exec-allowed, extracted by the
+# platform because extra-jniLibs enables legacy packaging).
+# --------------------------------------------------------------------------------------------------
+NODE_CACHE="$ROOT/.cache/node-android"
+NODE_VERSION=24.20.0-0
+NODE_DIR="$NODE_CACHE/$NODE_VERSION"
+if [[ ! -s "$NODE_DIR/libnode_bin.so" || ! -s "$NODE_DIR/libnode.so" || ! -s "$NODE_DIR/libc++_shared.so" ]]; then
+    echo "Fetching the Android Node runtime (digidem/nodejs-mobile $NODE_VERSION)..."
+    RSCODE_NODE_CACHE="$NODE_CACHE" bash "$ADAPTER/tools/fetch-node-android.sh" || {
+        echo "ERROR: could not fetch the Android Node runtime" >&2; exit 1; }
+fi
+for lib in libnode.so libnode_bin.so libc++_shared.so; do
+    cp -f "$NODE_DIR/$lib" "$SHIM_DIR/$lib"
+done
+chmod 0755 "$SHIM_DIR"/libnode.so "$SHIM_DIR"/libnode_bin.so "$SHIM_DIR"/libc++_shared.so
+
+# The upstream VS Code checkout needs pnpm deps and compiled built-in extensions (tsc + media
+# esbuild bundles). Prepared once; skipped when the compiled outputs already exist.
+UP="$SRC_ABS/upstream"
+if [[ ! -f "$UP/node_modules/.modules.yaml" || ! -f "$UP/extensions/git/out/main.js" \
+      || ! -f "$UP/extensions/markdown-language-features/media/index.js" ]]; then
+    echo "Preparing the VS Code upstream tree (pnpm install + built-in extension builds)..."
+    export PATH="$HOME/.bun/bin:$PATH"
+    RSCODE_PNPM="${RSCODE_PNPM:-pnpm}" RSCODE_VSCODE_SRC_DIR="$UP" \
+        RSCODE_STAMP_DIR="$SRC_ABS/.rscode-upstream" \
+        bash "$ADAPTER/tools/prepare-upstream.sh" || {
+        echo "ERROR: prepare-upstream.sh failed (set GITHUB_TOKEN if pnpm hit rate limits)" >&2; exit 1; }
+fi
+EXTHOST_DIR="$SRC_ABS/out-exthost"
+if [[ ! -f "$EXTHOST_DIR/bootstrap-exthost.js" ]]; then
+    echo "Building the extension host bundle (bun port/tools/build-exthost)..."
+    (cd "$SRC_ABS" && PATH="$HOME/.bun/bin:$PATH" VSCODE_SRC=upstream bun port/tools/build-exthost) || {
+        echo "ERROR: bun port/tools/build-exthost failed" >&2; exit 1; }
+fi
+
+ASSET_CACHE="$SRC_ABS/.runtime-assets"
+mkdir -p "$ASSET_CACHE" "$DEST/assets/exthost-assets"
+if [[ ! -f "$ASSET_CACHE/out-exthost.zip" || "$EXTHOST_DIR/bootstrap-exthost.js" -nt "$ASSET_CACHE/out-exthost.zip" ]]; then
+    echo "Staging extension host bundle zip..."
+    rm -f "$ASSET_CACHE/out-exthost.zip"
+    (cd "$EXTHOST_DIR" && zip -qr "$ASSET_CACHE/out-exthost.zip" . -x 'node_modules' 'node_modules/*') || {
+        echo "ERROR: could not zip out-exthost" >&2; exit 1; }
+fi
+if [[ ! -f "$ASSET_CACHE/extensions.zip" ]]; then
+    echo "Staging built-in extensions zip..."
+    (cd "$UP/extensions" && zip -qr "$ASSET_CACHE/extensions.zip" .) || {
+        echo "ERROR: could not zip extensions" >&2; exit 1; }
+fi
+# Shims replace desktop native addons that have no Android build. They are baked into
+# node_modules.zip at the package entry points so extraction installs a working tree at once.
+shims_json="$(python3 - "$ADAPTER/shims" <<'PY'
+import hashlib, sys
+from pathlib import Path
+h = hashlib.sha256()
+for f in sorted(Path(sys.argv[1]).rglob("*.js")):
+    h.update(f.relative_to(sys.argv[1]).as_posix().encode()); h.update(f.read_bytes())
+print(h.hexdigest())
+PY
+)"
+shims_stamp="$ASSET_CACHE/node_modules.shims"
+if [[ ! -f "$ASSET_CACHE/node_modules.zip" || ! -f "$shims_stamp" || "$(cat "$shims_stamp" 2>/dev/null)" != "$shims_json" ]]; then
+    echo "Staging node_modules zip with Android shims..."
+    rm -f "$ASSET_CACHE/node_modules.zip"
+    (cd "$UP/node_modules" && zip -qr "$ASSET_CACHE/node_modules.zip" . \
+        -x '[@]vscode/spdlog/index.js' \
+           '[@]vscode/native-watchdog/index.js' \
+           'node-pty/lib/index.js' \
+           '[@]parcel/watcher/index.js' \
+           'keytar/index.js' \
+           'native-keymap/index.js' \
+           '[@]vscode/policy-watcher/index.js' \
+           '[@]vscode/sqlite3/index.js') || {
+        echo "ERROR: could not zip node_modules" >&2; exit 1; }
+    shim_tmp="$(mktemp -d)"
+    mkdir -p "$shim_tmp/@vscode/spdlog" "$shim_tmp/@vscode/native-watchdog" \
+        "$shim_tmp/node-pty/lib" "$shim_tmp/@parcel/watcher" "$shim_tmp/keytar" \
+        "$shim_tmp/native-keymap" "$shim_tmp/@vscode/policy-watcher" "$shim_tmp/@vscode/sqlite3"
+    cp -f "$ADAPTER/shims/spdlog-shim.js" "$shim_tmp/@vscode/spdlog/index.js"
+    cp -f "$ADAPTER/shims/native-watchdog.js" "$shim_tmp/@vscode/native-watchdog/index.js"
+    cp -f "$ADAPTER/shims/node-pty.js" "$shim_tmp/node-pty/lib/index.js"
+    cp -f "$ADAPTER/shims/parcel-watcher.js" "$shim_tmp/@parcel/watcher/index.js"
+    cp -f "$ADAPTER/shims/keytar.js" "$shim_tmp/keytar/index.js"
+    cp -f "$ADAPTER/shims/native-keymap.js" "$shim_tmp/native-keymap/index.js"
+    cp -f "$ADAPTER/shims/policy-watcher.js" "$shim_tmp/@vscode/policy-watcher/index.js"
+    cp -f "$ADAPTER/shims/sqlite3.js" "$shim_tmp/@vscode/sqlite3/index.js"
+    (cd "$shim_tmp" && zip -qr "$ASSET_CACHE/node_modules.zip" .) || {
+        rm -rf "$shim_tmp"; echo "ERROR: could not add shims to node_modules.zip" >&2; exit 1; }
+    rm -rf "$shim_tmp"
+    printf '%s' "$shims_json" > "$shims_stamp"
+fi
+for zip in out-exthost.zip node_modules.zip extensions.zip; do
+    # Hardlink when the cache and destination share a filesystem: the zips are read-only
+    # assets and copying ~1 GB per build on a slow mount is needless.
+    ln -f "$ASSET_CACHE/$zip" "$DEST/assets/exthost-assets/$zip" 2>/dev/null \
+        || cp -f "$ASSET_CACHE/$zip" "$DEST/assets/exthost-assets/$zip"
 done
 chmod 0755 "$SHIM_DIR"/*.so
 
