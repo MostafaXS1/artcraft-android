@@ -698,5 +698,16 @@ class TestAdapters(unittest.TestCase):
         prep = (adapter / "prepare.sh").read_text()
         self.assertIn("termuxBroker.onActivityResumed();", prep)
 
+    def test_rscode_monospace_font_loaded(self):
+        """Android GPUI loads a real monospace family for editor/terminal rendering."""
+        adapter = ADAPTERS_DIR / "rscode"
+        platform = (adapter / "vendor" / "gpui_android" / "src" / "platform.rs").read_text()
+        self.assertIn('name.starts_with("DroidSansMono")', platform)
+        self.assertIn('name.starts_with("RobotoMono")', platform)
+        self.assertIn('name.starts_with("NotoSansMono")', platform)
+        prep = (adapter / "prepare.sh").read_text()
+        self.assertIn("ANDROID_MONOSPACE_FAMILIES", prep)
+        self.assertIn('"Droid Sans Mono"', prep)
+
 if __name__ == "__main__":
     unittest.main()

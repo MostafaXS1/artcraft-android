@@ -661,6 +661,14 @@ t = t.replace('#[cfg(any(test, target_os = "linux", target_os = "windows"))]',
 p.write_text(t)
 print("app_icon.rs: Android fallbacks added")
 
+# Fonts: Android ships DroidSansMono (not Menlo/DejaVu). The vendored gpui_android
+# loads the mono faces; name them in the monospace fallback list so editor/terminal
+# family resolution finds a real monospace face instead of falling back to Roboto.
+patch('workbench/editor_view/font_info.rs', [(
+    'const MONOSPACE_FAMILIES: &[&str] = if cfg!(target_os = "linux") {\n    LINUX_MONOSPACE_FAMILIES\n} else if cfg!(target_os = "windows") {\n    &["Consolas", "Courier New"]\n} else {\n    &[EDITOR_FONT]\n};\nconst LINUX_MONOSPACE_FAMILIES: &[&str] = &["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Droid Sans Mono"];',
+    'const MONOSPACE_FAMILIES: &[&str] = if cfg!(target_os = "linux") {\n    LINUX_MONOSPACE_FAMILIES\n} else if cfg!(target_os = "android") {\n    ANDROID_MONOSPACE_FAMILIES\n} else if cfg!(target_os = "windows") {\n    &["Consolas", "Courier New"]\n} else {\n    &[EDITOR_FONT]\n};\nconst LINUX_MONOSPACE_FAMILIES: &[&str] = &["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Droid Sans Mono"];\nconst ANDROID_MONOSPACE_FAMILIES: &[&str] = &["Droid Sans Mono", "Roboto Mono", "Noto Sans Mono", "Cutive Mono", "Menlo"];',
+)])
+
 # themes: host color scheme from GPUI's window appearance (like Linux)
 patch('workbench/themes.rs', [(
     '#[cfg(target_os = "windows")]\npub fn host_color_scheme(cx: &gpui::App) -> HostColorScheme {',

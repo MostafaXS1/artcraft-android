@@ -273,8 +273,16 @@ fn system_fonts() -> Vec<Cow<'static, [u8]>> {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
+        // Mono faces are used by the editor and the integrated terminal: without them
+        // GPUI's family lookup falls back to Roboto (proportional) and terminal cells
+        // render with broken kerning. Android ships DroidSansMono on most images; newer
+        // images may also have RobotoMono / NotoSansMono / CutiveMono.
         let wanted = name.starts_with("Roboto-")
             || name.starts_with("RobotoStatic-")
+            || name.starts_with("DroidSansMono")
+            || name.starts_with("CutiveMono")
+            || name.starts_with("RobotoMono")
+            || name.starts_with("NotoSansMono")
             || name == "NotoColorEmoji.ttf"
             || name.starts_with("NotoSansSymbols-");
         if !wanted {
