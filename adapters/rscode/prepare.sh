@@ -1471,14 +1471,23 @@ patch(sys.argv[4], [
      '        Some(raw)'),
     ('    #[cfg(target_os = "linux")]\n    pub fn cwd(&self) -> Option<String> {',
      '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn cwd(&self) -> Option<String> {'),
-    # Android: the child is the Termux shim (bytes relayed to Termux's own pty, which handles
-    # line discipline); the local pty must be raw so keys reach Termux immediately and are not
-    # echoed twice (local kernel echo + remote readline echo).
+    # Android: the Termux child is a shim relaying bytes to Termux's own pty, which handles
+    # line discipline; the local pty must be raw so keys reach Termux immediately and are not
+    # echoed twice (local kernel echo + remote readline echo). A proot child runs directly on
+    # this pty, so keep the kernel line discipline (echo, canonical editing, ONLCR) intact.
     ('    if unsafe { libc::tcgetattr(master.as_raw_fd(), &mut termios) } == 0 {\n        termios.c_iflag |= libc::IUTF8;',
      '    if unsafe { libc::tcgetattr(master.as_raw_fd(), &mut termios) } == 0 {\n'
      '        #[cfg(target_os = "android")]\n'
-     '        // SAFETY: `termios` was just filled by tcgetattr; cfmakeraw only writes it.\n'
-     '        unsafe { libc::cfmakeraw(&mut termios) };\n'
+     '        {\n'
+     '            let proot_backend = std::env::var_os("RSCODE_BACKEND_FILE")\n'
+     '                .and_then(|path| std::fs::read_to_string(path).ok())\n'
+     '                .map(|value| value.trim_start().starts_with("proot:"))\n'
+     '                .unwrap_or(false);\n'
+     '            if !proot_backend {\n'
+     '                // SAFETY: `termios` was just filled by tcgetattr; cfmakeraw only writes it.\n'
+     '                unsafe { libc::cfmakeraw(&mut termios) };\n'
+     '            }\n'
+     '        }\n'
      '        termios.c_iflag |= libc::IUTF8;'),
 ])
 patch(sys.argv[5], [(

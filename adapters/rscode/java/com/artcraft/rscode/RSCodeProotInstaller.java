@@ -78,7 +78,7 @@ final class RSCodeProotInstaller {
             0xFFA80030, 35409704L,
             "https://github.com/termux/proot-distro/releases/download/v4.29.0/debian-trixie-aarch64-pd-v4.29.0.tar.xz",
             "3834a11cbc6496935760bdc20cca7e2c25724d0cd8f5e4926da8fd5ca1857918",
-            "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends git curl ca-certificates wget less nano unzip zip xz-utils ripgrep python3 python3-pip nodejs npm"
+            "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends git curl ca-certificates wget less nano unzip zip xz-utils ripgrep python3 python3-pip nodejs npm sudo passwd"
         ),
         new Distro(
             "fedora", "Fedora", "F",
@@ -88,7 +88,7 @@ final class RSCodeProotInstaller {
             0xFF3C6EB4, 38525452L,
             "https://github.com/termux/proot-distro/releases/download/v4.31.0/fedora-aarch64-pd-v4.31.0.tar.xz",
             "e3c0aca71572ed343a29c6f41c6150583bf840f903047bb97b1ec45cefe95865",
-            "set -e; dnf -y --setopt=install_weak_deps=False install git curl ca-certificates wget less nano unzip zip xz ripgrep python3 python3-pip nodejs npm"
+            "set -e; dnf -y --setopt=install_weak_deps=False install git curl ca-certificates wget less nano unzip zip xz ripgrep python3 python3-pip nodejs npm sudo shadow-utils"
         ),
         new Distro(
             "alpine", "Alpine", "A",
@@ -98,7 +98,7 @@ final class RSCodeProotInstaller {
             0xFF0F6FA8, 3439136L,
             "https://github.com/termux/proot-distro/releases/download/v4.30.1/alpine-aarch64-pd-v4.30.1.tar.xz",
             "bb23e51cd5b5ae56bf946a34992876902de1bb2ecc0f639d59c702c6371adc62",
-            "set -e; apk update; apk add --no-cache git curl ca-certificates wget less nano unzip zip xz ripgrep python3 py3-pip nodejs npm bash"
+            "set -e; apk update; apk add --no-cache git curl ca-certificates wget less nano unzip zip xz ripgrep python3 py3-pip nodejs npm bash sudo shadow"
         ),
         new Distro(
             "arch", "Arch Linux", "A",
@@ -108,7 +108,7 @@ final class RSCodeProotInstaller {
             0xFF1793D1, 163892644L,
             "https://github.com/termux/proot-distro/releases/download/v4.34.2/archlinux-aarch64-pd-v4.34.2.tar.xz",
             "dabc2382ddcb725969cf7b9e2f3b102ec862ea6e0294198a30c71e9a4b837f81",
-            "set -e; pacman-key --init; pacman-key --populate archlinuxarm || true; pacman -Sy --noconfirm --needed git curl ca-certificates wget less nano unzip zip xz ripgrep python python-pip nodejs npm"
+            "set -e; pacman-key --init; pacman-key --populate archlinuxarm || true; pacman -Sy --noconfirm --needed git curl ca-certificates wget less nano unzip zip xz ripgrep python python-pip nodejs npm sudo shadow"
         )
     };
 
@@ -129,6 +129,32 @@ final class RSCodeProotInstaller {
 
     private static final int MAX_LOG_CHARS = 24000;
     private static final String READY_MARKER = ".rscode-ready";
+    private static final String READY_MARKER_VERSION = "rscode-user-v2";
+    private static final String SETUP_USER_SCRIPT =
+        "set -e; " +
+        "if ! id -u rscode >/dev/null 2>&1; then " +
+          "if ! grep -q ':1000:' /etc/group 2>/dev/null; then " +
+            "if command -v groupadd >/dev/null 2>&1; then groupadd -g 1000 rscode; else addgroup -g 1000 rscode; fi; " +
+          "fi; " +
+          "if command -v useradd >/dev/null 2>&1; then " +
+            "useradd -m -u 1000 -g 1000 -s /bin/bash rscode 2>/dev/null || useradd -m -u 1000 -s /bin/bash rscode; " +
+          "else " +
+            "adduser -D -u 1000 -s /bin/bash rscode; " +
+          "fi; " +
+        "fi; " +
+        "mkdir -p /home/rscode; chown -R 1000:1000 /home/rscode 2>/dev/null || true; " +
+        "mkdir -p /etc/sudoers.d; " +
+        "printf 'rscode ALL=(ALL:ALL) NOPASSWD: ALL\\n' > /etc/sudoers.d/rscode; " +
+        "chmod 0440 /etc/sudoers.d/rscode; chown root:root /etc/sudoers.d/rscode 2>/dev/null || true; " +
+        "if [ -f /etc/sudoers ]; then " +
+          "grep -Eq '^[@#]includedir[[:space:]]+/etc/sudoers.d' /etc/sudoers || printf '\\n@includedir /etc/sudoers.d\\n' >> /etc/sudoers; " +
+          "chmod 0440 /etc/sudoers; " +
+        "fi; " +
+        "SUDO_BIN=$(command -v sudo 2>/dev/null || true); " +
+        "if [ -n \"$SUDO_BIN\" ]; then chown root:root \"$SUDO_BIN\" 2>/dev/null || true; chmod 4755 \"$SUDO_BIN\"; fi; " +
+        "chown root:root /etc/sudo.conf 2>/dev/null || true; " +
+        "passwd -d rscode >/dev/null 2>&1 || true; " +
+        "id rscode";
 
     private RSCodeProotInstaller() {}
 
@@ -156,10 +182,17 @@ final class RSCodeProotInstaller {
         if (distro(id) == null) return false;
         File dir = distroDir(context, id);
         File rootfs = rootfsDir(context, id);
-        return new File(dir, READY_MARKER).isFile()
-            && rootfs.isDirectory()
-            && new File(rootfs, "usr").isDirectory()
-            && new File(rootfs, "bin").isDirectory();
+        File marker = new File(dir, READY_MARKER);
+        if (!marker.isFile() || !rootfs.isDirectory() || !new File(rootfs, "usr").isDirectory()
+                || !new File(rootfs, "bin").isDirectory() || !new File(rootfs, "home/rscode").isDirectory()) {
+            return false;
+        }
+        try {
+            String text = new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8);
+            return text.startsWith(READY_MARKER_VERSION + "\n");
+        } catch (IOException error) {
+            return false;
+        }
     }
 
     static void resetState(String id) {
@@ -303,13 +336,23 @@ final class RSCodeProotInstaller {
             }
             appendLog("Essential packages installed.");
 
+            progress = 93;
+            indeterminate = true;
+            phase = "Configuring rscode user…";
+            appendLog("Configuring default user rscode…");
+            int setupUser = runProot(context, rootfs, libDir, tmpDir, nativeDir, "/bin/sh", new String[]{"-c", SETUP_USER_SCRIPT}, RSCodeProotInstaller::appendLog);
+            if (setupUser != 0) {
+                throw new IOException("Could not configure rscode user (exit " + setupUser + "). " + lastMeaningfulLog());
+            }
+            appendLog("Default user rscode created with passwordless sudo.");
+
             progress = 95;
             indeterminate = true;
             phase = "Verifying the environment…";
             List<String> versions = new ArrayList<>();
-            int check = runProot(context, rootfs, libDir, tmpDir, nativeDir, "/bin/sh", new String[]{
+            int check = runProot(context, rootfs, libDir, tmpDir, nativeDir, true, "/bin/sh", new String[]{
                 "-c",
-                "set -e; git --version; curl --version | head -1; python3 --version; node --version; rg --version | head -1"
+                "set -e; test \"$(id -un)\" = rscode; test \"$(sudo -n id -un)\" = root; git --version; curl --version | head -1; python3 --version; node --version; rg --version | head -1"
             }, line -> {
                 appendLog(line);
                 if (!line.trim().isEmpty()) versions.add(line.trim());
@@ -320,7 +363,7 @@ final class RSCodeProotInstaller {
             ensureDir(new File(rootfs, "proc"));
             ensureDir(new File(rootfs, "sys"));
             ensureDir(new File(rootfs, "root"));
-            writeText(new File(distroDir, READY_MARKER), distro.id + "\n" + System.currentTimeMillis() + "\n");
+            writeText(new File(distroDir, READY_MARKER), READY_MARKER_VERSION + "\n" + distro.id + "\n" + System.currentTimeMillis() + "\n");
             appendLog("Installed: " + (versions.isEmpty() ? "git, curl, python3, node, rg" : String.join(" | ", versions)));
             indeterminate = false;
             progress = 100;
@@ -464,6 +507,11 @@ final class RSCodeProotInstaller {
 
     private static int runProot(Context context, File rootfs, File libDir, File tmpDir, File nativeDir,
                                 String command, String[] args, LineSink sink) throws Exception {
+        return runProot(context, rootfs, libDir, tmpDir, nativeDir, false, command, args, sink);
+    }
+
+    private static int runProot(Context context, File rootfs, File libDir, File tmpDir, File nativeDir,
+                                boolean asRscode, String command, String[] args, LineSink sink) throws Exception {
         File filesDir = context.getFilesDir();
         File resolv = new File(filesDir, "proot/resolv.conf");
         List<String> cmd = new ArrayList<>();
@@ -475,8 +523,8 @@ final class RSCodeProotInstaller {
         cmd.add("--kill-on-exit");
         cmd.add("--sysvipc");
         cmd.add("--rootfs=" + rootfs.getAbsolutePath());
-        cmd.add("--root-id");
-        cmd.add("--cwd=/root");
+        cmd.add(asRscode ? "--change-id=1000:1000" : "--root-id");
+        cmd.add("--cwd=" + (asRscode ? "/home/rscode" : "/root"));
         cmd.add("--bind=/dev");
         cmd.add("--bind=/dev/urandom:/dev/random");
         cmd.add("--bind=/proc");
@@ -494,9 +542,10 @@ final class RSCodeProotInstaller {
         cmd.add("--bind=" + filesDir.getAbsolutePath() + ":" + filesDir.getAbsolutePath());
         cmd.add("/usr/bin/env");
         cmd.add("-i");
-        cmd.add("HOME=/root");
-        cmd.add("USER=root");
-        cmd.add("LOGNAME=root");
+        cmd.add("HOME=" + (asRscode ? "/home/rscode" : "/root"));
+        cmd.add("USER=" + (asRscode ? "rscode" : "root"));
+        cmd.add("LOGNAME=" + (asRscode ? "rscode" : "root"));
+        cmd.add("SHELL=/bin/bash");
         cmd.add("LANG=C.UTF-8");
         cmd.add("TERM=xterm-256color");
         cmd.add("TMPDIR=/tmp");

@@ -535,7 +535,7 @@ static int run_proot_exec(int argc, char **argv, const char *tool, const char *d
     if (strncmp(files_dir, "/data/user/0/", 13) == 0) {
         snprintf(alt_files, sizeof(alt_files), "/data/data/%s", files_dir + 13);
     }
-    const char *guest_cwd = "/root";
+    const char *guest_cwd = "/home/rscode";
     if (path_has_prefix(host_cwd, "/storage/emulated/0") || path_has_prefix(host_cwd, "/sdcard") ||
         path_has_prefix(host_cwd, "/storage/self/primary") || path_has_prefix(host_cwd, files_dir) ||
         (alt_files[0] && path_has_prefix(host_cwd, alt_files))) {
@@ -589,7 +589,7 @@ static int run_proot_exec(int argc, char **argv, const char *tool, const char *d
     ADD_ARG("--kill-on-exit");
     ADD_ARG("--sysvipc");
     ADD_ARG(rootfs_arg);
-    ADD_ARG("--root-id");
+    ADD_ARG("--change-id=1000:1000");
     ADD_ARG(cwd_arg);
     ADD_ARG("--bind=/dev");
     ADD_ARG("--bind=/dev/urandom:/dev/random");
@@ -608,9 +608,10 @@ static int run_proot_exec(int argc, char **argv, const char *tool, const char *d
     if (alt_files[0]) ADD_ARG(alt_bind_arg);
     ADD_ARG("/usr/bin/env");
     ADD_ARG("-i");
-    ADD_ARG("HOME=/root");
-    ADD_ARG("USER=root");
-    ADD_ARG("LOGNAME=root");
+    ADD_ARG("HOME=/home/rscode");
+    ADD_ARG("USER=rscode");
+    ADD_ARG("LOGNAME=rscode");
+    ADD_ARG("SHELL=/bin/bash");
     ADD_ARG("LANG=C.UTF-8");
     ADD_ARG(term_env);
     ADD_ARG("TMPDIR=/tmp");

@@ -34,25 +34,39 @@ import java.nio.charset.StandardCharsets;
 /**
  * First-launch setup for RSCode on Android. Lets the user choose the Termux app or a
  * self-contained proot container (Debian, Fedora, Alpine or Arch Linux), then installs the
- * selected container with a polished progress screen before starting the workbench.
+ * selected container before starting the workbench. The UI follows the RSCode / VS Code
+ * Dark+ workbench chrome so setup feels like part of the editor rather than a separate app.
  */
 public final class RSCodeSetupActivity extends Activity {
     static final String BACKEND_FILE = "linux-backend.conf";
 
-    private static final int COLOR_BG_TOP = 0xFF141922;
-    private static final int COLOR_BG_BOTTOM = 0xFF0B0E13;
-    private static final int COLOR_CARD = 0xFF181D26;
-    private static final int COLOR_CARD_SELECTED = 0xFF17263F;
-    private static final int COLOR_BORDER = 0xFF2B3443;
-    private static final int COLOR_TEXT = 0xFFF3F6FB;
-    private static final int COLOR_MUTED = 0xFFA6B1C4;
-    private static final int COLOR_DIM = 0xFF7C889E;
-    private static final int COLOR_ACCENT = 0xFF3B82F6;
-    private static final int COLOR_GREEN = 0xFF1F9D74;
+    private static final int COLOR_BG = 0xFF1E1E1E;
+    private static final int COLOR_TITLE = 0xFF181818;
+    private static final int COLOR_TAB_INACTIVE = 0xFF181818;
+    private static final int COLOR_TAB_ACTIVE = 0xFF1E1E1E;
+    private static final int COLOR_PANEL = 0xFF252526;
+    private static final int COLOR_PANEL_ALT = 0xFF2D2D30;
+    private static final int COLOR_BORDER = 0xFF3C3C3C;
+    private static final int COLOR_TEXT = 0xFFCCCCCC;
+    private static final int COLOR_STRONG = 0xFFF3F3F3;
+    private static final int COLOR_MUTED = 0xFF9D9D9D;
+    private static final int COLOR_DIM = 0xFF6E7681;
+    private static final int COLOR_ACCENT = 0xFF007ACC;
+    private static final int COLOR_LINK = 0xFF3794FF;
+    private static final int COLOR_BUTTON = 0xFF0078D4;
+    private static final int COLOR_BUTTON_DISABLED = 0xFF2B3A48;
+    private static final int COLOR_STATUS = 0xFF007ACC;
+    private static final int COLOR_GREEN = 0xFF3FB950;
+    private static final int COLOR_RED = 0xFFF14C4C;
+    private static final int COLOR_BADGE = 0xFF333333;
+    private static final int COLOR_SELECTION = 0xFF04395E;
+    private static final int COLOR_LOG_BG = 0xFF181818;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String page = "chooser";
     private String selected = null;
+    private FrameLayout contentHost;
+    private TextView statusRightView;
     private ProgressBar progressBar;
     private TextView phaseView;
     private TextView percentView;
@@ -171,8 +185,8 @@ public final class RSCodeSetupActivity extends Activity {
 
     private void setupWindow() {
         Window window = getWindow();
-        window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(Color.TRANSPARENT);
+        window.setStatusBarColor(COLOR_TITLE);
+        window.setNavigationBarColor(COLOR_TITLE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.setNavigationBarContrastEnforced(false);
         }
@@ -208,8 +222,7 @@ public final class RSCodeSetupActivity extends Activity {
 
     private FrameLayout baseLayout() {
         FrameLayout frame = new FrameLayout(this);
-        GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{COLOR_BG_TOP, COLOR_BG_BOTTOM});
-        frame.setBackground(background);
+        frame.setBackgroundColor(COLOR_BG);
         frame.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -220,20 +233,93 @@ public final class RSCodeSetupActivity extends Activity {
         return frame;
     }
 
+    private View menuBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(COLOR_TITLE);
+        bar.setPadding(dp(8), 0, dp(8), 0);
+        TextView menu = text("File   Edit   Selection   View   Go   Terminal   Help", 10.5f, COLOR_TEXT, false);
+        menu.setSingleLine(true);
+        bar.addView(menu);
+        bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView brand = text("RSCode", 10f, COLOR_MUTED, false);
+        brand.setSingleLine(true);
+        bar.addView(brand);
+        return bar;
+    }
+
+    private View tabBar(String label) {
+        LinearLayout strip = new LinearLayout(this);
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        strip.setBackgroundColor(COLOR_TAB_INACTIVE);
+        FrameLayout tab = new FrameLayout(this);
+        tab.setBackgroundColor(COLOR_TAB_ACTIVE);
+        View accent = new View(this);
+        accent.setBackgroundColor(COLOR_ACCENT);
+        tab.addView(accent, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.TOP));
+        TextView title = text(label, 11f, COLOR_STRONG, false);
+        title.setSingleLine(true);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setPadding(dp(12), dp(2), dp(14), 0);
+        tab.addView(title, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        strip.addView(tab, new LinearLayout.LayoutParams(dp(176), ViewGroup.LayoutParams.MATCH_PARENT));
+        View separator = new View(this);
+        separator.setBackgroundColor(COLOR_BORDER);
+        strip.addView(separator, new LinearLayout.LayoutParams(dp(1), ViewGroup.LayoutParams.MATCH_PARENT));
+        return strip;
+    }
+
+    private View statusBar(String rightText) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(COLOR_STATUS);
+        bar.setPadding(dp(8), 0, dp(8), 0);
+        TextView left = text("RSCode   •   Linux Backend Setup", 10f, Color.WHITE, false);
+        left.setSingleLine(true);
+        bar.addView(left);
+        bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        statusRightView = text(rightText, 10f, Color.WHITE, false);
+        statusRightView.setSingleLine(true);
+        bar.addView(statusRightView);
+        return bar;
+    }
+
+    private FrameLayout workbench(String tabTitle, String statusRight) {
+        FrameLayout frame = baseLayout();
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BG);
+        root.addView(menuBar(), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
+        root.addView(tabBar(tabTitle), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)));
+        contentHost = new FrameLayout(this);
+        root.addView(contentHost, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(statusBar(statusRight), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)));
+        frame.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return frame;
+    }
+
     private LinearLayout column(FrameLayout frame, boolean scrollable) {
-        int screenWidthDp = getResources().getConfiguration().screenWidthDp;
-        int side = Math.max(dp(18), Math.round((screenWidthDp - 540) * getResources().getDisplayMetrics().density / 2f));
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int width = Math.min(dp(640), Math.max(dp(260), screenWidth - dp(40)));
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(side, dp(22), side, dp(26));
+        column.setPadding(dp(2), dp(14), dp(2), dp(18));
+        FrameLayout.LayoutParams columnParams = new FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        columnParams.gravity = Gravity.CENTER_HORIZONTAL;
+        column.setLayoutParams(columnParams);
+        FrameLayout center = new FrameLayout(this);
+        center.addView(column);
         if (scrollable) {
             ScrollView scroll = new ScrollView(this);
             scroll.setFillViewport(true);
             scroll.setClipToPadding(false);
-            scroll.addView(column, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            frame.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            scroll.setVerticalScrollBarEnabled(false);
+            scroll.addView(center, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            contentHost.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         } else {
-            frame.addView(column, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            contentHost.addView(center, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         return column;
     }
@@ -244,13 +330,15 @@ public final class RSCodeSetupActivity extends Activity {
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
         view.setTextColor(color);
         view.setTypeface(Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
-        view.setLineSpacing(0f, 1.18f);
+        view.setLineSpacing(0f, 1.16f);
         view.setIncludeFontPadding(false);
         return view;
     }
 
-    private LinearLayout.LayoutParams params(int width, int height) {
-        return new LinearLayout.LayoutParams(width, height);
+    private TextView monoText(CharSequence value, float sizeSp, int color, boolean bold) {
+        TextView view = text(value, sizeSp, color, bold);
+        view.setTypeface(Typeface.create("monospace", bold ? Typeface.BOLD : Typeface.NORMAL));
+        return view;
     }
 
     private View space(int heightDp) {
@@ -263,19 +351,8 @@ public final class RSCodeSetupActivity extends Activity {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(fill);
         drawable.setCornerRadius(dp(radiusDp));
-        if (strokeColor != 0 && strokeDp > 0) drawable.setStroke(dp(strokeDp), strokeColor);
+        if (strokeColor != 0 && strokeDp > 0) drawable.setStroke(Math.max(1, dp(strokeDp)), strokeColor);
         return drawable;
-    }
-
-    private TextView badge(String label, int color, int sizeDp, float textSize) {
-        TextView badge = text(label, textSize, Color.WHITE, true);
-        badge.setGravity(Gravity.CENTER);
-        badge.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
-        GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{lighten(color, 1.18f), color});
-        background.setCornerRadius(dp(sizeDp * 0.28f));
-        badge.setBackground(background);
-        badge.setElevation(dp(1));
-        return badge;
     }
 
     private int lighten(int color, float factor) {
@@ -285,44 +362,66 @@ public final class RSCodeSetupActivity extends Activity {
         return Color.rgb(red, green, blue);
     }
 
-    private TextView pill(String label, int textColor, int backgroundColor) {
-        TextView pill = text(label, 10.5f, textColor, true);
-        pill.setPadding(dp(9), dp(4), dp(9), dp(4));
-        pill.setBackground(rounded(backgroundColor, 100, 0, 0));
-        return pill;
+    private int blend(int base, int over, float amount) {
+        int red = Math.round(Color.red(base) * (1f - amount) + Color.red(over) * amount);
+        int green = Math.round(Color.green(base) * (1f - amount) + Color.green(over) * amount);
+        int blue = Math.round(Color.blue(base) * (1f - amount) + Color.blue(over) * amount);
+        return Color.rgb(red, green, blue);
     }
 
-    private View brand() {
+    private LinearLayout brandHeader() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView logo = text("R", 22f, Color.WHITE, true);
+        TextView logo = text("R", 13f, Color.WHITE, true);
         logo.setGravity(Gravity.CENTER);
-        logo.setLayoutParams(new LinearLayout.LayoutParams(dp(42), dp(42)));
-        GradientDrawable logoBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFFFF9A5A, 0xFFE65A28});
-        logoBg.setCornerRadius(dp(12));
-        logo.setBackground(logoBg);
-        row.addView(logo);
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleParams.leftMargin = dp(12);
-        TextView name = text("RSCode", 18f, COLOR_TEXT, true);
-        TextView setup = text("FIRST-TIME SETUP", 9.5f, COLOR_DIM, true);
-        setup.setLetterSpacing(0.16f);
-        titles.addView(name);
-        titles.addView(setup);
-        row.addView(titles, titleParams);
+        logo.setBackground(rounded(0xFFE65A28, 4, 0, 0));
+        row.addView(logo, new LinearLayout.LayoutParams(dp(26), dp(26)));
+        TextView app = text("RSCode", 14f, COLOR_STRONG, true);
+        LinearLayout.LayoutParams appParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        appParams.leftMargin = dp(8);
+        row.addView(app, appParams);
+        TextView crumb = text("  ›  Linux Backend Setup", 11.5f, COLOR_MUTED, false);
+        row.addView(crumb);
         return row;
     }
 
+    private TextView sectionLabel(String label) {
+        TextView view = text(label, 9.5f, COLOR_MUTED, true);
+        view.setLetterSpacing(0.09f);
+        return view;
+    }
+
+    private TextView iconBox(String label, int color, int sizeDp, float textSize) {
+        TextView box = monoText(label, textSize, lighten(color, 1.3f), true);
+        box.setGravity(Gravity.CENTER);
+        box.setBackground(rounded(blend(COLOR_PANEL, color, 0.15f), 4, blend(COLOR_BORDER, color, 0.38f), 1));
+        box.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return box;
+    }
+
+    private TextView pill(String label) {
+        TextView pill = text(label, 8.8f, COLOR_MUTED, true);
+        pill.setLetterSpacing(0.04f);
+        pill.setPadding(dp(6), dp(2), dp(6), dp(2));
+        pill.setBackground(rounded(COLOR_BADGE, 3, 0, 0));
+        return pill;
+    }
+
+    private TextView infoNote(String value) {
+        TextView note = text(value, 11.5f, COLOR_MUTED, false);
+        note.setPadding(dp(10), dp(9), dp(10), dp(9));
+        note.setBackground(rounded(COLOR_PANEL, 3, COLOR_BORDER, 1));
+        return note;
+    }
+
     private void addHeader(LinearLayout column, String title, String subtitle) {
-        column.addView(brand());
-        column.addView(space(26));
-        column.addView(text(title, 24f, COLOR_TEXT, true));
-        column.addView(space(10));
-        column.addView(text(subtitle, 14f, COLOR_MUTED, false));
-        column.addView(space(22));
+        column.addView(brandHeader());
+        column.addView(space(14));
+        column.addView(text(title, 21f, COLOR_STRONG, true));
+        column.addView(space(6));
+        column.addView(text(subtitle, 12.5f, COLOR_MUTED, false));
+        column.addView(space(15));
     }
 
     private LinearLayout optionCard(String badgeText, int badgeColor, String title, String tag,
@@ -330,36 +429,37 @@ public final class RSCodeSetupActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(16), dp(16), dp(14), dp(16));
-        card.setBackground(rounded(selected ? COLOR_CARD_SELECTED : COLOR_CARD, 16, selected ? COLOR_ACCENT : COLOR_BORDER, selected ? 1.6f : 1f));
+        card.setPadding(dp(13), dp(10), dp(12), dp(10));
+        card.setBackground(rounded(selected ? COLOR_SELECTION : COLOR_PANEL, 4,
+                selected ? COLOR_ACCENT : COLOR_BORDER, selected ? 1.4f : 1f));
         card.setClickable(true);
         card.setFocusable(true);
         card.setOnClickListener(onClick);
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardParams.bottomMargin = dp(12);
+        cardParams.bottomMargin = dp(8);
         card.setLayoutParams(cardParams);
-        card.addView(badge(badgeText, badgeColor, 44, 19f));
+        card.addView(iconBox(badgeText, badgeColor, 36, 15f));
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        bodyParams.leftMargin = dp(14);
+        bodyParams.leftMargin = dp(12);
         body.setLayoutParams(bodyParams);
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        titleRow.addView(text(title, 17f, COLOR_TEXT, true));
+        titleRow.addView(text(title, 14.5f, COLOR_STRONG, true));
         if (tag != null && !tag.isEmpty()) {
-            TextView tagView = pill(tag, 0xFFBFD7FF, 0x222F6BD8);
             LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             tagParams.leftMargin = dp(8);
-            titleRow.addView(tagView, tagParams);
+            titleRow.addView(pill(tag), tagParams);
         }
         body.addView(titleRow);
-        body.addView(space(5));
-        body.addView(text(description, 13f, COLOR_MUTED, false));
+        body.addView(space(4));
+        TextView desc = text(description, 11.5f, COLOR_MUTED, false);
+        body.addView(desc);
         card.addView(body);
-        if (trailing != null) {
-            TextView tail = text(trailing, trailing.length() <= 2 ? 22f : 12f, selected ? 0xFF9CC4FF : COLOR_DIM, trailing.length() > 2);
+        if (trailing != null && !trailing.isEmpty()) {
+            TextView tail = text(trailing, trailing.length() <= 2 ? 18f : 11.5f, selected ? COLOR_LINK : COLOR_DIM, trailing.length() > 2);
             LinearLayout.LayoutParams tailParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             tailParams.leftMargin = dp(10);
             card.addView(tail, tailParams);
@@ -368,46 +468,47 @@ public final class RSCodeSetupActivity extends Activity {
     }
 
     private TextView primaryButton(String label, int color, View.OnClickListener onClick) {
-        TextView button = text(label, 15f, Color.WHITE, true);
+        TextView button = text(label, 13f, Color.WHITE, false);
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         button.setGravity(Gravity.CENTER);
-        button.setMinHeight(dp(52));
-        button.setPadding(dp(18), dp(14), dp(18), dp(14));
-        GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{lighten(color, 1.12f), color});
-        background.setCornerRadius(dp(14));
-        button.setBackground(background);
-        button.setElevation(dp(2));
+        button.setMinHeight(dp(36));
+        button.setPadding(dp(16), dp(9), dp(16), dp(9));
+        button.setBackground(rounded(color, 2, 0, 0));
         button.setClickable(true);
         button.setFocusable(true);
         button.setOnClickListener(onClick);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(10);
+        params.topMargin = dp(8);
         button.setLayoutParams(params);
         return button;
     }
 
     private TextView secondaryButton(String label, int color, View.OnClickListener onClick) {
-        TextView button = text(label, 14f, color, true);
+        TextView button = text(label, 13f, color, false);
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(14), dp(13), dp(14), dp(13));
-        button.setBackground(rounded(0xFF151A22, 13, COLOR_BORDER, 1f));
+        button.setMinHeight(dp(34));
+        button.setPadding(dp(14), dp(8), dp(14), dp(8));
+        button.setBackground(rounded(COLOR_PANEL_ALT, 2, COLOR_BORDER, 1));
         button.setClickable(true);
         button.setFocusable(true);
         button.setOnClickListener(onClick);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(10);
+        params.topMargin = dp(8);
         button.setLayoutParams(params);
         return button;
     }
 
     private TextView linkButton(String label, int color, View.OnClickListener onClick) {
-        TextView button = text(label, 13.5f, color, true);
-        button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(8), dp(12), dp(8), dp(8));
+        TextView button = text(label, 12.5f, color, false);
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        button.setGravity(Gravity.CENTER_VERTICAL);
+        button.setPadding(dp(2), dp(10), dp(8), dp(8));
         button.setClickable(true);
         button.setFocusable(true);
         button.setOnClickListener(onClick);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(6);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(4);
         button.setLayoutParams(params);
         return button;
     }
@@ -419,52 +520,54 @@ public final class RSCodeSetupActivity extends Activity {
         bytesView = null;
         logView = null;
         logScroll = null;
-        FrameLayout frame = baseLayout();
+        FrameLayout frame = workbench("Linux Backend Setup", "Choose backend");
         LinearLayout column = column(frame, true);
-        addHeader(column, "Choose your Linux backend", "RSCode needs Git, a terminal, and language tools. Pick how they should run on this device.");
+        addHeader(column, "Choose your Linux backend",
+                "Select how Git, the terminal, and language tools should run on this device.");
 
+        column.addView(sectionLabel("BACKEND"));
+        column.addView(space(6));
         column.addView(optionCard(
             ">_", COLOR_GREEN, "Termux", "EXISTING APP",
-            "Connect to the Termux app for git, terminal, Python, Node.js and language servers. Lightweight if you already use Termux.",
+            "Connect to the Termux app for Git, terminal, Python, Node.js and language servers. Lightweight when Termux is already installed.",
             "›", false, view -> finishWithBackend("termux")));
         column.addView(optionCard(
-            "PR", COLOR_ACCENT, "Built-in Proot", "STANDALONE",
-            "Install a self-contained Linux container inside RSCode with git, curl, Python, Node.js and other essentials. No Termux needed.",
+            "PR", COLOR_LINK, "Built-in Proot", "STANDALONE",
+            "Install a self-contained Linux container inside RSCode with Git, curl, Python, Node.js and other essentials. No Termux needed.",
             "›", false, view -> {
                 page = "distros";
                 render();
             }));
-
-        column.addView(space(8));
-        TextView note = text("Your projects stay in shared storage. The backend only provides the Linux tools RSCode runs.", 12.5f, COLOR_DIM, false);
-        note.setGravity(Gravity.CENTER);
-        column.addView(note);
+        column.addView(space(4));
+        column.addView(infoNote("Projects stay in shared storage. The backend only supplies the Linux tools RSCode runs."));
         setContentView(frame);
     }
 
     private void renderDistros() {
-        FrameLayout frame = baseLayout();
+        FrameLayout frame = workbench("Linux Backend Setup", "Select distribution");
         LinearLayout column = column(frame, true);
-        TextView back = text("‹  Back", 14f, 0xFF9CC4FF, true);
-        back.setPadding(0, dp(6), dp(14), dp(8));
-        back.setClickable(true);
-        back.setOnClickListener(view -> {
+        TextView back = linkButton("←  Back", COLOR_LINK, view -> {
             page = "chooser";
             render();
         });
+        back.setPadding(dp(2), 0, dp(8), dp(6));
         column.addView(back);
-        column.addView(space(14));
-        column.addView(text("Pick a Linux distribution", 24f, COLOR_TEXT, true));
-        column.addView(space(10));
-        column.addView(text("RSCode downloads the base image and installs git, curl, Python, Node.js, ripgrep and other essentials.", 14f, COLOR_MUTED, false));
-        column.addView(space(20));
+        column.addView(space(6));
+        column.addView(brandHeader());
+        column.addView(space(12));
+        column.addView(text("Select a Linux distribution", 20f, COLOR_STRONG, true));
+        column.addView(space(5));
+        column.addView(text("RSCode downloads the base image and installs Git, curl, Python, Node.js, ripgrep and essentials for the rscode user.", 12f, COLOR_MUTED, false));
+        column.addView(space(12));
+        column.addView(sectionLabel("DISTRIBUTIONS"));
+        column.addView(space(6));
 
         for (RSCodeProotInstaller.Distro distro : RSCodeProotInstaller.DISTROS) {
             boolean selectedNow = distro.id.equals(selected);
             column.addView(optionCard(
                 distro.badge, distro.accent, distro.name, distro.sizeLabel,
-                distro.description + "\n" + distro.tagline,
-                selectedNow ? "✓" : "○", selectedNow, view -> {
+                distro.description + " " + distro.tagline,
+                selectedNow ? "✓" : "", selectedNow, view -> {
                     selected = distro.id;
                     render();
                 }));
@@ -472,15 +575,15 @@ public final class RSCodeSetupActivity extends Activity {
         column.addView(space(4));
         RSCodeProotInstaller.Distro chosen = RSCodeProotInstaller.distro(selected);
         String label = chosen == null ? "Select a distribution" : "Install " + chosen.name;
-        TextView install = primaryButton(label, chosen == null ? 0xFF34445E : COLOR_ACCENT, view -> {
+        TextView install = primaryButton(label, chosen == null ? COLOR_BUTTON_DISABLED : COLOR_BUTTON, view -> {
             if (selected == null) return;
             RSCodeProotInstaller.start(this, selected);
             page = "progress";
             render();
         });
-        install.setAlpha(chosen == null ? 0.55f : 1f);
+        install.setAlpha(chosen == null ? 0.6f : 1f);
         column.addView(install);
-        column.addView(linkButton("Use Termux instead", 0xFF9CC4FF, view -> finishWithBackend("termux")));
+        column.addView(linkButton("Use Termux instead", COLOR_LINK, view -> finishWithBackend("termux")));
         setContentView(frame);
     }
 
@@ -488,70 +591,55 @@ public final class RSCodeSetupActivity extends Activity {
         if (selected == null) selected = RSCodeProotInstaller.activeDistro;
         RSCodeProotInstaller.Distro distro = RSCodeProotInstaller.distro(RSCodeProotInstaller.activeDistro);
         if (distro == null) distro = RSCodeProotInstaller.distro(selected);
-        FrameLayout frame = baseLayout();
+        FrameLayout frame = workbench("Linux Backend Setup", "Installing");
         LinearLayout column = column(frame, true);
-        column.addView(brand());
-        column.addView(space(24));
-        column.addView(text("Setting up " + (distro == null ? "Linux" : distro.name), 23f, COLOR_TEXT, true));
-        column.addView(space(8));
-
-        phaseView = text(RSCodeProotInstaller.phase, 13.5f, COLOR_MUTED, false);
+        column.addView(brandHeader());
+        column.addView(space(12));
+        column.addView(text("Setting up " + (distro == null ? "Linux" : distro.name), 20f, COLOR_STRONG, true));
+        column.addView(space(6));
+        phaseView = text(RSCodeProotInstaller.phase, 12.5f, COLOR_MUTED, false);
         column.addView(phaseView);
-        column.addView(space(18));
+        column.addView(space(12));
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(18), dp(18), dp(18), dp(16));
-        panel.setBackground(rounded(COLOR_CARD, 16, COLOR_BORDER, 1f));
-
+        panel.setPadding(dp(13), dp(11), dp(13), dp(11));
+        panel.setBackground(rounded(COLOR_PANEL, 4, COLOR_BORDER, 1));
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        percentView = text("0%", 22f, COLOR_TEXT, true);
+        percentView = text("0%", 14f, COLOR_STRONG, true);
         top.addView(percentView);
-        bytesView = text("", 12f, COLOR_DIM, false);
+        bytesView = text("", 11f, COLOR_MUTED, false);
         bytesView.setGravity(Gravity.END);
-        LinearLayout.LayoutParams bytesParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        top.addView(bytesView, bytesParams);
+        top.addView(bytesView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         panel.addView(top);
-        panel.addView(space(12));
+        panel.addView(space(9));
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
-        progressBar.setProgressTintList(ColorStateList.valueOf(distro == null ? COLOR_ACCENT : lighten(distro.accent, 1.35f)));
-        progressBar.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF2A3343));
-        progressBar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
+        progressBar.setProgressTintList(ColorStateList.valueOf(distro == null ? COLOR_ACCENT : lighten(distro.accent, 1.3f)));
+        progressBar.setProgressBackgroundTintList(ColorStateList.valueOf(COLOR_BORDER));
+        progressBar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5)));
         panel.addView(progressBar);
         column.addView(panel);
-        column.addView(space(14));
-
-        TextView logLabel = text("INSTALL LOG", 9.5f, COLOR_DIM, true);
-        logLabel.setLetterSpacing(0.13f);
-        column.addView(logLabel);
-        column.addView(space(7));
-        logScroll = new ScrollView(this);
-        logScroll.setBackground(rounded(0xFF0D1118, 12, COLOR_BORDER, 1f));
-        logScroll.setPadding(dp(12), dp(10), dp(12), dp(10));
-        logView = text("", 10.5f, 0xFFA9BAD4, false);
-        logView.setTypeface(Typeface.create("monospace", Typeface.NORMAL));
-        logView.setLineSpacing(dp(2), 1f);
-        logScroll.addView(logView);
-        LogScrollLayoutParams logParams = new LogScrollLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(168));
-        column.addView(logScroll, logParams);
-
         column.addView(space(12));
-        TextView hint = text("Keep RSCode open while the container is installed. This only happens once.", 12f, COLOR_DIM, false);
-        hint.setGravity(Gravity.CENTER);
-        column.addView(hint);
+
+        column.addView(sectionLabel("INSTALL LOG"));
+        column.addView(space(6));
+        logScroll = new ScrollView(this);
+        logScroll.setBackground(rounded(COLOR_LOG_BG, 3, COLOR_BORDER, 1));
+        logScroll.setPadding(dp(10), dp(8), dp(10), dp(8));
+        logView = monoText("", 9.8f, 0xFF9DB5D0, false);
+        logView.setLineSpacing(dp(1), 1f);
+        logScroll.addView(logView);
+        column.addView(logScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
+
+        column.addView(space(8));
+        column.addView(text("Keep RSCode open while the container is installed. This only happens once.", 11.5f, COLOR_DIM, false));
         setContentView(frame);
         updateProgress();
         ui.postDelayed(ticker, 120);
-    }
-
-    private static final class LogScrollLayoutParams extends LinearLayout.LayoutParams {
-        LogScrollLayoutParams(int width, int height) {
-            super(width, height);
-        }
     }
 
     private void updateProgress() {
@@ -565,6 +653,9 @@ public final class RSCodeSetupActivity extends Activity {
         if (phaseView != null) {
             String phase = RSCodeProotInstaller.phase;
             phaseView.setText(phase == null || phase.isEmpty() ? "Working…" : phase);
+        }
+        if (statusRightView != null) {
+            statusRightView.setText(indeterminate ? "Installing…" : "Installing " + RSCodeProotInstaller.progress + "%");
         }
         if (bytesView != null) {
             long read = RSCodeProotInstaller.bytesRead;
@@ -591,30 +682,37 @@ public final class RSCodeSetupActivity extends Activity {
         RSCodeProotInstaller.Distro distro = RSCodeProotInstaller.distro(RSCodeProotInstaller.activeDistro);
         if (distro == null) distro = RSCodeProotInstaller.distro(selected);
         String id = distro == null ? selected : distro.id;
-        FrameLayout frame = baseLayout();
+        FrameLayout frame = workbench("Linux Backend Setup", "Ready");
         LinearLayout column = column(frame, true);
-        column.addView(brand());
-        column.addView(space(34));
-        TextView check = badge("✓", COLOR_GREEN, 58, 27f);
-        column.addView(check);
-        column.addView(space(20));
-        column.addView(text((distro == null ? "Linux" : distro.name) + " is ready", 26f, COLOR_TEXT, true));
-        column.addView(space(10));
-        column.addView(text("Git, curl, Python, Node.js, ripgrep and essential tools are installed in your RSCode container.", 14f, COLOR_MUTED, false));
-        column.addView(space(20));
+        column.addView(brandHeader());
+        column.addView(space(16));
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView check = iconBox("✓", COLOR_GREEN, 26, 13f);
+        titleRow.addView(check);
+        TextView title = text((distro == null ? "Linux" : distro.name) + " is ready", 20f, COLOR_STRONG, true);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleParams.leftMargin = dp(9);
+        titleRow.addView(title, titleParams);
+        column.addView(titleRow);
+        column.addView(space(8));
+        column.addView(text("Git, curl, Python, Node.js, ripgrep and essential tools are installed for the rscode user.", 12.5f, COLOR_MUTED, false));
+        column.addView(space(14));
+
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        card.setBackground(rounded(COLOR_CARD, 14, COLOR_BORDER, 1f));
-        card.addView(text("BACKEND", 9.5f, COLOR_DIM, true));
+        card.setPadding(dp(13), dp(11), dp(13), dp(11));
+        card.setBackground(rounded(COLOR_PANEL, 4, COLOR_BORDER, 1));
+        card.addView(sectionLabel("BACKEND"));
+        card.addView(space(5));
+        card.addView(text("Proot • " + (distro == null ? id : distro.name), 14f, COLOR_STRONG, true));
         card.addView(space(4));
-        card.addView(text("Proot • " + (distro == null ? id : distro.name), 15f, COLOR_TEXT, true));
-        card.addView(space(4));
-        card.addView(text("You can now use the terminal, Git, Python, Node.js and language servers through this container.", 12.5f, COLOR_MUTED, false));
+        card.addView(text("Default user: rscode   •   Passwordless sudo enabled", 11.5f, COLOR_MUTED, false));
         column.addView(card);
-        column.addView(space(24));
+        column.addView(space(16));
         final String backendId = id;
-        column.addView(primaryButton("Start RSCode", COLOR_ACCENT, view -> finishWithBackend("proot:" + backendId)));
+        column.addView(primaryButton("Start RSCode", COLOR_BUTTON, view -> finishWithBackend("proot:" + backendId)));
         setContentView(frame);
     }
 
@@ -622,33 +720,35 @@ public final class RSCodeSetupActivity extends Activity {
         if (selected == null) selected = RSCodeProotInstaller.activeDistro;
         RSCodeProotInstaller.Distro distro = RSCodeProotInstaller.distro(RSCodeProotInstaller.activeDistro);
         if (distro == null) distro = RSCodeProotInstaller.distro(selected);
-        FrameLayout frame = baseLayout();
+        FrameLayout frame = workbench("Linux Backend Setup", "Setup failed");
         LinearLayout column = column(frame, true);
-        column.addView(brand());
-        column.addView(space(28));
-        column.addView(badge("!", 0xFFD84B4B, 52, 26f));
-        column.addView(space(18));
-        column.addView(text("Setup couldn't finish", 24f, COLOR_TEXT, true));
-        column.addView(space(10));
+        column.addView(brandHeader());
+        column.addView(space(14));
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(iconBox("!", COLOR_RED, 26, 13f));
+        TextView title = text("Setup couldn't finish", 20f, COLOR_STRONG, true);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleParams.leftMargin = dp(9);
+        titleRow.addView(title, titleParams);
+        column.addView(titleRow);
+        column.addView(space(8));
         String message = RSCodeProotInstaller.error;
         if (message == null || message.isEmpty()) message = "The container installation did not complete.";
-        column.addView(text(message, 14f, 0xFFFFB4B4, false));
-        column.addView(space(16));
+        column.addView(text(message, 12.5f, 0xFFF48771, false));
+        column.addView(space(12));
 
-        TextView logLabel = text("DETAILS", 9.5f, COLOR_DIM, true);
-        logLabel.setLetterSpacing(0.13f);
-        column.addView(logLabel);
-        column.addView(space(7));
+        column.addView(sectionLabel("DETAILS"));
+        column.addView(space(6));
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackground(rounded(0xFF0D1118, 12, COLOR_BORDER, 1f));
-        scroll.setPadding(dp(12), dp(10), dp(12), dp(10));
-        TextView log = text(RSCodeProotInstaller.logTail(), 10.5f, 0xFFA9BAD4, false);
-        log.setTypeface(Typeface.create("monospace", Typeface.NORMAL));
-        scroll.addView(log);
-        column.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
-        column.addView(space(16));
+        scroll.setBackground(rounded(COLOR_LOG_BG, 3, COLOR_BORDER, 1));
+        scroll.setPadding(dp(10), dp(8), dp(10), dp(8));
+        scroll.addView(monoText(RSCodeProotInstaller.logTail(), 9.8f, 0xFF9DB5D0, false));
+        column.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(140)));
+        column.addView(space(12));
 
-        column.addView(primaryButton("Try again", COLOR_ACCENT, view -> {
+        column.addView(primaryButton("Try again", COLOR_BUTTON, view -> {
             if (selected == null) return;
             RSCodeProotInstaller.start(this, selected);
             page = "progress";
@@ -658,7 +758,7 @@ public final class RSCodeSetupActivity extends Activity {
             page = "distros";
             render();
         }));
-        column.addView(linkButton("Use Termux instead", 0xFF9CC4FF, view -> finishWithBackend("termux")));
+        column.addView(linkButton("Use Termux instead", COLOR_LINK, view -> finishWithBackend("termux")));
         setContentView(frame);
     }
 }
