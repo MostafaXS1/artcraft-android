@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -135,6 +136,32 @@ public final class RSCodeWebView {
         }
     }
 
+    /**
+     * Android may restore/request focus on the first focusable child of the panel window even while
+     * the window is NOT_FOCUSABLE (for example when the activity handles a hardware key event).
+     * That would make the host page report DOM focus, which RSCode's did-focus handler answers by
+     * taking the keyboard, stealing OS focus back from GPUI. Only allow the WebView view to take
+     * focus while the overlay window itself is focusable.
+     */
+    private final class FocusGuardedWebView extends WebView {
+        private final long handle;
+
+        FocusGuardedWebView(Activity activity, long handle) {
+            super(activity);
+            this.handle = handle;
+        }
+
+        @Override
+        public boolean requestFocus(int direction, Rect previouslyFocusedRect) {
+            Entry entry = entries.get(handle);
+            if (entry == null || !entry.focusable) {
+                logInfo("ignoring requestFocus handle=" + handle);
+                return false;
+            }
+            return super.requestFocus(direction, previouslyFocusedRect);
+        }
+    }
+
     public void create(final long handle, final String url, final float gpuiScale) {
         mainHandler.post(() -> {
             try {
@@ -147,7 +174,7 @@ public final class RSCodeWebView {
                 if (!(renderFactor > 0f) || Math.abs(renderFactor - 1f) < 0.01f) {
                     renderFactor = 1f;
                 }
-                WebView webView = new WebView(activity);
+                WebView webView = new FocusGuardedWebView(activity, handle);
                 webView.setBackgroundColor(Color.TRANSPARENT);
                 webView.setFocusable(true);
                 webView.setFocusableInTouchMode(true);
