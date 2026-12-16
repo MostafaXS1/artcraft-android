@@ -82,7 +82,6 @@ public final class RSCodeWebView {
     }
 
     private static final class Entry {
-        final long handle;
         final WebViewOverlay overlay;
         final WebView webView;
         final String url;
@@ -92,7 +91,6 @@ public final class RSCodeWebView {
         boolean focusable;
 
         Entry(long handle, Activity activity, WebViewOverlay overlay, WebView webView, String url) {
-            this.handle = handle;
             this.overlay = overlay;
             this.webView = webView;
             this.url = url;
@@ -125,11 +123,7 @@ public final class RSCodeWebView {
         @JavascriptInterface
         public void postMessage(String message) {
             try {
-                String text = message == null ? "" : message;
-                if (text.contains("\"did-focus\"") || text.contains("\"did-blur\"")) {
-                    logInfo("bridge handle=" + handle + " " + text);
-                }
-                nativePostMessage(handle, text);
+                nativePostMessage(handle, message == null ? "" : message);
             } catch (Throwable error) {
                 logWarn("webview bridge postMessage failed", error);
             }
@@ -155,7 +149,6 @@ public final class RSCodeWebView {
         public boolean requestFocus(int direction, Rect previouslyFocusedRect) {
             Entry entry = entries.get(handle);
             if (entry == null || !entry.focusable) {
-                logInfo("ignoring requestFocus handle=" + handle);
                 return false;
             }
             return super.requestFocus(direction, previouslyFocusedRect);
@@ -205,7 +198,6 @@ public final class RSCodeWebView {
                     }
                 });
                 webView.setOnFocusChangeListener((view, hasFocus) -> {
-                    logInfo("view focus handle=" + handle + " hasFocus=" + hasFocus);
                     try {
                         nativeFocusChanged(handle, hasFocus);
                     } catch (Throwable ignored) {}
@@ -329,7 +321,6 @@ public final class RSCodeWebView {
     }
 
     public void focus(final long handle) {
-        logInfo("request focus handle=" + handle);
         mainHandler.post(() -> {
             Entry entry = entries.get(handle);
             if (entry == null) {
@@ -345,7 +336,6 @@ public final class RSCodeWebView {
     }
 
     public void releaseFocus(final long handle) {
-        logInfo("release focus handle=" + handle);
         mainHandler.post(() -> {
             Entry entry = entries.get(handle);
             if (entry == null) {
@@ -368,7 +358,6 @@ public final class RSCodeWebView {
         if (!anyFocusable) {
             return;
         }
-        logInfo("native touch down");
         mainHandler.post(() -> {
             for (Entry entry : entries.values()) {
                 if (entry.focusable) {
@@ -396,7 +385,6 @@ public final class RSCodeWebView {
         if (entry.focusable == focusable) {
             return;
         }
-        logInfo("focusable handle=" + entry.handle + " focusable=" + focusable);
         entry.focusable = focusable;
         if (focusable) {
             entry.params.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
@@ -629,7 +617,6 @@ public final class RSCodeWebView {
     }
 
     private void onOverlayTouch(Entry entry) {
-        logInfo("overlay touch focus handle=" + entry.handle);
         try {
             setEntryFocusable(entry, true);
             entry.webView.requestFocus();

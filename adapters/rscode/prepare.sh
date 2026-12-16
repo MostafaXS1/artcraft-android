@@ -1887,6 +1887,28 @@ PY
 cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxBroker.java" "$DEST/java/com/artcraft/rscode/TermuxBroker.java"
 # In-process HTTP bridge for exthost requests (Open VSX search/download without curl).
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeHttp.java" "$DEST/java/com/artcraft/rscode/RSCodeHttp.java"
+# Android has no native message-box implementation in dialog.rs (the cfg branches cover
+# macOS, Linux and Windows only), so window.dialogStyle == native (the default) made every
+# show_message_box silently do nothing: external-link confirmation prompts, confirmations,
+# etc. Force the custom GPUI message box on Android.
+python3 - "$SRC_ABS/native/crates/app/src/dialog.rs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+old = '''    #[cfg(not(target_os = "linux"))]
+    let native_box = true;'''
+new = '''    #[cfg(not(target_os = "linux"))]
+    let native_box = !cfg!(target_os = "android");'''
+if new in t:
+    print("dialog.rs: Android custom message boxes already applied")
+elif t.count(old) == 1:
+    p.write_text(t.replace(old, new, 1))
+    print("dialog.rs: Android custom message boxes")
+else:
+    raise SystemExit(f"dialog.rs native_box anchor gone (count={t.count(old)})")
+PY
+
 # Android WebView host manager for platform/webview (panels, README, welcome media, notebooks).
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeWebView.java" "$DEST/java/com/artcraft/rscode/RSCodeWebView.java"
 python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
