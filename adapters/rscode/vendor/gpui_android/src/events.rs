@@ -1,6 +1,7 @@
 use crate::window::AndroidWindowInner;
 use android_activity::input::{
-    InputEvent, KeyAction, KeyCharacterMap, KeyMapChar, Keycode, MetaState, MotionAction,
+    Axis, Button, ButtonState, InputEvent, KeyAction, KeyCharacterMap, KeyMapChar, Keycode,
+    MetaState, MotionAction, MotionEvent, Pointer, Source, ToolType,
 };
 use android_activity::{AndroidApp, InputStatus};
 use gpui::{
@@ -75,6 +76,10 @@ pub(crate) enum TouchGesture {
     },
     /// A long press started a mouse drag (text selection); moves extend the selection.
     Selecting,
+    /// A mouse/stylus button is held (a real pointer drag: tab drag, sash resize, selection).
+    /// `contact` is set when ACTION_DOWN started it: Android then also sends BUTTON_PRESS and
+    /// BUTTON_RELEASE for the same button, which must not press or release it a second time.
+    MouseDown { button: MouseButton, click_count: usize, contact: bool },
 }
 
 pub(crate) fn handle_input_event(
@@ -91,6 +96,18 @@ pub(crate) fn handle_input_event(
             let pointer = motion_event.pointer_at_index(pointer_index);
             let position = point(px(pointer.x() / scale), px(pointer.y() / scale));
             window.state.borrow_mut().mouse_position = position;
+
+            let source = motion_event.source();
+            let tool = pointer.tool_type();
+            let mouse_like = matches!(source, Source::Mouse | Source::MouseRelative | Source::Trackball)
+                || matches!(tool, ToolType::Mouse)
+                || (matches!(source, Source::Touchpad) && motion_event.pointer_count() <= 1);
+            let stylus_like = matches!(source, Source::Stylus | Source::BluetoothStylus)
+                || matches!(tool, ToolType::Stylus | ToolType::Eraser);
+            if mouse_like || stylus_like {
+                handle_mouse_motion(motion_event, &pointer, position, stylus_like, gesture, window);
+                return InputStatus::Handled;
+            }
 
             match motion_event.action() {
                 MotionAction::Down => {
@@ -161,7 +178,7 @@ pub(crate) fn handle_input_event(
                             modifiers: Modifiers::default(),
                         }));
                     }
-                    TouchGesture::None => {}
+                    TouchGesture::MouseDown { .. } | TouchGesture::None => {}
                 },
                 MotionAction::Up => match std::mem::take(gesture) {
                     TouchGesture::Pending { start, .. } => {
@@ -206,7 +223,7 @@ pub(crate) fn handle_input_event(
                             click_count: 1,
                         }));
                     }
-                    TouchGesture::None => {}
+                    TouchGesture::MouseDown { .. } | TouchGesture::None => {}
                 },
                 MotionAction::Cancel => {
                     if matches!(gesture, TouchGesture::Scrolling { .. }) {
@@ -292,6 +309,199 @@ pub(crate) fn handle_input_event(
         }
         _ => InputStatus::Unhandled,
     }
+}
+
+/// Dispatches real pointer events for a mouse, trackpad or stylus MotionEvent. GPUI drag and
+/// drop (editor tabs, sashes, selection) needs MouseDown/MouseMove(pressed)/MouseUp, not the
+/// touch scroll gesture synthesized for fingers.
+fn handle_mouse_motion(
+    motion_event: &MotionEvent<'_>,
+    pointer: &Pointer<'_>,
+    position: Point<Pixels>,
+    stylus: bool,
+    gesture: &mut TouchGesture,
+    window: &AndroidWindowInner,
+) {
+    let modifiers = modifiers_from_meta_state(motion_event.meta_state());
+    let button_state = motion_event.button_state();
+    let action_button = motion_event.action_button();
+    let held = held_mouse_button(button_state, action_button, stylus);
+
+    match motion_event.action() {
+        MotionAction::Down => {
+            let button = if stylus {
+                if button_state.secondary()
+                    || button_state.stylus_secondary()
+                    || button_state.stylus_primary()
+                {
+                    MouseButton::Right
+                } else {
+                    MouseButton::Left
+                }
+            } else {
+                held.unwrap_or(MouseButton::Left)
+            };
+            let click_count = if button == MouseButton::Left {
+                window.click_state.borrow_mut().register_click(position)
+            } else {
+                1
+            };
+            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers,
+            }));
+            window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+                first_mouse: false,
+            }));
+            *gesture = TouchGesture::MouseDown { button, click_count, contact: true };
+        }
+        MotionAction::Move => {
+            let (pressed, click_count) = match gesture {
+                TouchGesture::MouseDown { button, click_count, .. } => (Some(*button), *click_count),
+                _ => (held, 1),
+            };
+            if let Some(button) = pressed {
+                *gesture = TouchGesture::MouseDown { button, click_count, contact: true };
+            }
+            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: pressed,
+                modifiers,
+            }));
+        }
+        MotionAction::HoverMove => {
+            window.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers,
+            }));
+        }
+        MotionAction::Up => {
+            let (button, click_count) = match std::mem::take(gesture) {
+                TouchGesture::MouseDown { button, click_count, .. } => (button, click_count),
+                _ => (held.unwrap_or(MouseButton::Left), 1),
+            };
+            window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+            }));
+        }
+        MotionAction::ButtonPress => {
+            let button = mouse_button_from_button(action_button)
+                .or(held)
+                .unwrap_or(MouseButton::Left);
+            // ACTION_DOWN already pressed this button; BUTTON_PRESS follows it on real mice.
+            let contact_held = match gesture {
+                TouchGesture::MouseDown { button: down, contact, .. } => {
+                    if *down == button {
+                        return;
+                    }
+                    *contact
+                }
+                _ => false,
+            };
+            let click_count = 1;
+            window.dispatch_input(PlatformInput::MouseDown(MouseDownEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+                first_mouse: false,
+            }));
+            // A second button pressed during a contact (right-click while dragging) is released
+            // by its own BUTTON_RELEASE; the contact's button stays the one ACTION_UP releases.
+            if !contact_held {
+                *gesture = TouchGesture::MouseDown { button, click_count, contact: false };
+            }
+        }
+        MotionAction::ButtonRelease => {
+            let button = mouse_button_from_button(action_button)
+                .or(held)
+                .unwrap_or(MouseButton::Left);
+            let click_count = match gesture {
+                // ACTION_UP releases the button that ACTION_DOWN pressed.
+                TouchGesture::MouseDown { button: down, contact: true, .. } if *down == button => return,
+                TouchGesture::MouseDown { button: down, click_count, contact: false } if *down == button => {
+                    let click_count = *click_count;
+                    *gesture = TouchGesture::None;
+                    click_count
+                }
+                _ => 1,
+            };
+            window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+            }));
+        }
+        MotionAction::Scroll => {
+            let vscroll = pointer.axis_value(Axis::Vscroll);
+            let hscroll = pointer.axis_value(Axis::Hscroll);
+            let generic = pointer.axis_value(Axis::Scroll);
+            let (x, y) = if vscroll != 0.0 || hscroll != 0.0 {
+                (hscroll, vscroll)
+            } else {
+                (0.0, generic)
+            };
+            if x != 0.0 || y != 0.0 {
+                window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                    position,
+                    delta: ScrollDelta::Lines(point(x, y)),
+                    modifiers,
+                    touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
+                }));
+            }
+        }
+        MotionAction::Cancel => {
+            if let TouchGesture::MouseDown { button, click_count, .. } = std::mem::take(gesture) {
+                window.dispatch_input(PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                }));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn mouse_button_from_button(button: Button) -> Option<MouseButton> {
+    match button {
+        Button::Primary => Some(MouseButton::Left),
+        Button::Secondary | Button::StylusPrimary | Button::StylusSecondary => {
+            Some(MouseButton::Right)
+        }
+        Button::Tertiary => Some(MouseButton::Middle),
+        Button::Back => Some(MouseButton::Navigate(gpui::NavigationDirection::Back)),
+        Button::Forward => Some(MouseButton::Navigate(gpui::NavigationDirection::Forward)),
+        _ => None,
+    }
+}
+
+fn held_mouse_button(state: ButtonState, changed: Button, stylus: bool) -> Option<MouseButton> {
+    if state.secondary() || state.stylus_secondary() {
+        return Some(MouseButton::Right);
+    }
+    if state.teriary() {
+        return Some(MouseButton::Middle);
+    }
+    if state.primary() {
+        return Some(MouseButton::Left);
+    }
+    if stylus && state.stylus_primary() {
+        return Some(MouseButton::Right);
+    }
+    mouse_button_from_button(changed)
 }
 
 fn key_char_for(

@@ -9,21 +9,25 @@
 //! the macOS/Linux/Windows message handlers do. Virtual-host resource serving (`shouldInterceptRequest`)
 //! runs through the `serveResource` JNI export below: the Java host calls it on its WebView worker thread
 //! for every http/https subresource, and it answers from `Resources::serve` (host page files and
-//! contained extension resources) or returns null so other hosts go to the network.
+//! contained extension resources) or returns null so other hosts go to the network. `Resources` stays on
+//! the GPUI thread: both exports only queue a `Job`, which a task on the GPUI thread (`start_pump`, started
+//! by the first `place`) runs; a request waits for its answer on a reply channel.
 
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use futures::StreamExt as _;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, Bounds, Pixels, Window, point};
 use jni::{
     JNIEnv, JavaVM,
-    objects::{JClass, JObject, JString, JValue},
+    objects::{GlobalRef, JClass, JObject, JString, JValue},
     sys::{jint, jstring},
 };
 
@@ -45,8 +49,8 @@ static SUPPORTED: OnceLock<bool> = OnceLock::new();
 /// A webview whose native side is one `GpuiWebView` page, created hidden and shown by `place`.
 pub(super) struct Native {
     id: i32,
-    /// Kept for the native view's lifetime, as on other platforms; the registry below holds its own clone
-    /// for the `webviewMessage` JNI export between creation and drop.
+    /// Kept for the native view's lifetime, as on other platforms; the GPUI-thread registry below holds its own
+    /// clone for the queued page messages and requests between creation and drop.
     #[allow(dead_code, reason = "the registry clones it in `new`; the field keeps this view's own reference")]
     resources: Rc<Resources>,
     keyboard: Cell<bool>,
@@ -56,9 +60,10 @@ impl Native {
     pub(super) fn new(_window: &Window, resources: Rc<Resources>, url: String) -> Self {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let html = host_html(&resources, &url);
+        // Registered before the page loads: its first requests must find the id live.
+        register_resources(id, &resources);
         let _ = java_create(id);
         let _ = java_load_html(id, &html, &url);
-        register_resources(id, &resources);
         Native { id, resources, keyboard: Cell::new(false) }
     }
 
@@ -122,7 +127,8 @@ pub fn supported() -> bool {
 }
 
 /// Shows `view` over `bounds`, in GPUI window coordinates converted to device pixels for the popup.
-pub fn place(view: &View, window: &Window, bounds: Bounds<Pixels>, _cx: &mut App) {
+pub fn place(view: &View, window: &Window, bounds: Bounds<Pixels>, cx: &mut App) {
+    start_pump(cx);
     let scale = window.scale_factor();
     let (x, y) = (device(bounds.origin.x, scale), device(bounds.origin.y, scale));
     let (width, height) = (device(bounds.size.width, scale), device(bounds.size.height, scale));
@@ -162,8 +168,9 @@ impl ClipView {
         webview_frame: Bounds<Pixels>,
         _hit_rects: Vec<Bounds<Pixels>>,
         _hole: Option<Bounds<Pixels>>,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
+        start_pump(cx);
         let absolute = Bounds::new(point(bounds.origin.x + webview_frame.origin.x, bounds.origin.y + webview_frame.origin.y), webview_frame.size);
         let clip = bounds.intersect(&absolute);
         if clip.is_empty() {
@@ -216,69 +223,149 @@ fn device(pixels: Pixels, scale: f32) -> i32 {
 
 // ---- Page <-> native: the `webviewMessage`/`serveResource` JNI exports and their registry --------------
 
-/// Webview id -> the `Resources` its page messages go to, registered in `Native::new` and removed in its
-/// `Drop`. The map is only ever accessed under its mutex.
-struct ResourcesRegistry(Mutex<HashMap<i32, Rc<Resources>>>);
+/// What crosses threads. `Resources` is GPUI-thread state (an `Rc`, a `RefCell` of roots, a sender of events
+/// that are not `Send`), so the WebView's worker and bridge threads never touch it: they post a `Job` here and
+/// the GPUI thread runs it (`pump`). `Job` holds plain strings and a `Send` reply channel, so nothing in this
+/// module needs `unsafe`.
+enum Job {
+    /// A page message (`{channel, data}` JSON text) for webview `id`'s `Resources::receive`.
+    Message { id: i32, text: String },
+    /// A virtual-host request for webview `id`'s `Resources::serve`. `reply` gets `Some(response)` once the
+    /// answer exists, or `None` when the request is not served here (another host, or an unknown id) and goes
+    /// to the network; it is dropped unanswered when the workbench drops a read.
+    Serve { id: i32, host: String, path: String, query: String, reply: mpsc::Sender<Option<Response>> },
+}
 
-// SAFETY: the values are only cloned out while the mutex is held, so `receive_message` and
-// `serve_resource` run on a live `Resources` (kept alive by its own clone) even if the owning `Native`
-// drops concurrently; dropping waits for registration removal under the same mutex.
-// `Resources::receive` only reads the immutable `id` and sends on the futures unbounded sender
-// (internally synchronized), never touching the `roots` RefCell. `Resources::serve` reads the
-// immutable `pre_dir`, briefly borrows `roots` for resource hosts, and hands `respond` (an `mpsc`
-// sender) to the workbench through its event channel; the only concurrent `roots` writer is the brief
-// `set_local_resource_roots` on the GPUI thread, and a conflicting borrow panics into the
-// `catch_unwind` at the JNI boundary below rather than unwinding across it. Events built by
-// `host_message` carry `read: None`; a `load-resource` event's `respond` is the `mpsc` closure under
-// `serve_resource`, whose `Response` payload is `Send`.
-unsafe impl Send for ResourcesRegistry {}
-unsafe impl Sync for ResourcesRegistry {}
+/// The state worker threads share: the job queue to the GPUI thread and the ids of the live webviews. Every
+/// field is `Send + Sync` through its mutex.
+struct Shared {
+    /// Where jobs go; the sender is cloned per post, under the lock.
+    jobs: Mutex<UnboundedSender<Job>>,
+    /// The queue's other end, taken by `start_pump` on the GPUI thread.
+    queue: Mutex<Option<UnboundedReceiver<Job>>>,
+    /// Webview ids registered by `Native::new` and not yet dropped: unknown ids pass requests to the network
+    /// and drop messages without queueing.
+    live: Mutex<HashSet<i32>>,
+}
 
-static RESOURCES: OnceLock<ResourcesRegistry> = OnceLock::new();
+static SHARED: OnceLock<Shared> = OnceLock::new();
 
-fn registry() -> &'static ResourcesRegistry {
-    RESOURCES.get_or_init(|| ResourcesRegistry(Mutex::new(HashMap::new())))
+fn shared() -> &'static Shared {
+    SHARED.get_or_init(|| {
+        let (sender, receiver) = unbounded();
+        Shared { jobs: Mutex::new(sender), queue: Mutex::new(Some(receiver)), live: Mutex::new(HashSet::new()) }
+    })
+}
+
+/// Locks `mutex`, recovering a poisoned lock rather than propagating a panic across JNI.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn is_live(id: i32) -> bool {
+    lock(&shared().live).contains(&id)
+}
+
+/// Queues `job` for the GPUI thread; `false` when its pump is gone.
+fn post(job: Job) -> bool {
+    let sender = lock(&shared().jobs).clone();
+    sender.unbounded_send(job).is_ok()
+}
+
+thread_local! {
+    /// The `Resources` of the live webviews, on the GPUI thread that made them and runs their jobs.
+    static LOCAL: RefCell<HashMap<i32, Rc<Resources>>> = RefCell::new(HashMap::new());
+    static PUMP_STARTED: Cell<bool> = const { Cell::new(false) };
 }
 
 fn register_resources(id: i32, resources: &Rc<Resources>) {
-    let mut map = registry().0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    map.insert(id, resources.clone());
+    LOCAL.with(|local| local.borrow_mut().insert(id, resources.clone()));
+    lock(&shared().live).insert(id);
 }
 
 fn unregister_resources(id: i32) {
-    let mut map = registry().0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    map.remove(&id);
+    lock(&shared().live).remove(&id);
+    LOCAL.with(|local| local.borrow_mut().remove(&id));
 }
 
-/// Clones webview `id`'s `Resources` out of the registry, recovering a poisoned lock; `None` for an
-/// unknown or already-destroyed id.
-fn resources_for(id: i32) -> Option<Rc<Resources>> {
-    let map = registry().0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    map.get(&id).cloned()
+fn local_resources(id: i32) -> Option<Rc<Resources>> {
+    LOCAL.with(|local| local.borrow().get(&id).cloned())
 }
 
-/// Routes one page message to its webview's `Resources::receive`; an unknown or already-destroyed id drops
-/// it. A poisoned registry (a panicked registrar) is recovered rather than propagated across JNI.
+/// Runs one job on the GPUI thread; an unknown or already-destroyed id drops a message and passes a request
+/// on to the network.
+fn handle(job: Job) {
+    match job {
+        Job::Message { id, text } => {
+            if let Some(resources) = local_resources(id) {
+                resources.receive(&text);
+            }
+        }
+        Job::Serve { id, host, path, query, reply } => {
+            let Some(resources) = local_resources(id) else {
+                let _ = reply.send(None);
+                return;
+            };
+            let answer = reply.clone();
+            // The Java signature carries no `Range` header, so `serve` sees `None` and answers the full body.
+            let served = resources.serve(&host, &path, &query, None, move |response| {
+                let _ = answer.send(Some(response));
+            });
+            if !served {
+                let _ = reply.send(None);
+            }
+        }
+    }
+}
+
+/// Starts the task that runs the queued jobs on the GPUI thread, once per process; `place` calls it, the first
+/// place a `cx` is at hand. Jobs posted before then wait in the queue (bounded for requests by `SERVE_TIMEOUT`).
+fn start_pump(cx: &mut App) {
+    if PUMP_STARTED.with(|started| started.replace(true)) {
+        return;
+    }
+    let Some(mut queue) = lock(&shared().queue).take() else { return };
+    cx.spawn(async move |_cx| {
+        while let Some(job) = queue.next().await {
+            handle(job);
+        }
+    })
+    .detach();
+}
+
+/// Routes one page message to its webview's `Resources::receive` on the GPUI thread; an unknown or
+/// already-destroyed id drops it.
 fn receive_message(id: i32, text: &str) {
-    if let Some(resources) = resources_for(id) {
-        resources.receive(text);
+    if is_live(id) {
+        let _ = post(Job::Message { id, text: text.to_string() });
+    }
+}
+
+/// The text of `string`, or `None` for null or unreadable, clearing the exception a failed read leaves.
+fn read_string(env: &mut JNIEnv<'_>, string: &JString<'_>) -> Option<String> {
+    if string.is_null() {
+        return None;
+    }
+    match env.get_string(string) {
+        Ok(text) => Some(text.into()),
+        Err(_) => {
+            clear_exception(env);
+            None
+        }
     }
 }
 
 /// `GpuiWebView.webviewMessage(int, String)`: a `{channel, data}` JSON text the page posted through the
-/// `vscodeWebviewHost` JavascriptInterface. Runs on the WebView's JS-bridge thread, so it only parses and
-/// enqueues (via `receive`); it never touches GPUI. Best-effort like every call here: a null or unreadable
-/// string, an unknown id, and even a panic in routing drop the message instead of aborting the process
-/// across the JNI boundary.
+/// `vscodeWebviewHost` JavascriptInterface. Runs on the WebView's JS-bridge thread, so it only queues the text
+/// for the GPUI thread (`receive_message`); it never touches GPUI or `Resources`. Best-effort like every call
+/// here: a null or unreadable string, an unknown id, and even a panic drop the message instead of aborting the
+/// process across the JNI boundary.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_artcraft_rscode_GpuiWebView_webviewMessage(mut env: JNIEnv<'_>, _class: JClass<'_>, id: jint, message: JString<'_>) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if message.is_null() {
-            return;
+        if let Some(message) = read_string(&mut env, &message) {
+            receive_message(id, &message);
         }
-        let Ok(message) = env.get_string(&message) else { return };
-        let message: String = message.into();
-        receive_message(id, &message);
     }));
 }
 
@@ -318,29 +405,34 @@ fn envelope(status: u16, headers: &[(&'static str, String)], body: &[u8]) -> Str
 }
 
 /// Answers one request to a virtual host through `Resources::serve`, or `None` to pass it to the
-/// network (another host, an unknown id, or a bad URL). Runs on the caller's WebView worker thread:
-/// `file` and host-page answers are synchronous, other schemes go out as a `load-resource` event
-/// whose responder sends here over `mpsc`, waited on for at most `SERVE_TIMEOUT`; a dropped or
-/// timed-out read answers 404 (empty), as the Linux proxy answers a dropped read. The Java
+/// network (another host, an unknown id, or a bad URL). Runs on the caller's WebView worker thread, which
+/// only posts a `Job::Serve` (`post`) and waits at most `SERVE_TIMEOUT` for the GPUI thread's answer:
+/// `file` and host-page answers come back at once, other schemes once the workbench read the file; a
+/// dropped or timed-out read answers 404 (empty), as the Linux proxy answers a dropped read. The Java
 /// signature carries no `Range` header, so `serve` sees `None` and answers the full body (200);
 /// only `GET`/`HEAD` are served, other methods on a virtual host answer 405.
 fn serve_resource(id: i32, url: &str, method: &str) -> Option<String> {
+    serve_with(post, id, url, method)
+}
+
+/// `serve_resource` with the job queue as a parameter.
+fn serve_with(post: impl FnOnce(Job) -> bool, id: i32, url: &str, method: &str) -> Option<String> {
     let (host, path, query) = https_parts(url)?;
-    let resources = resources_for(id)?;
-    let method = method.trim().to_ascii_uppercase();
     let virtual_host = is_subdomain(&host, HOST_SITE) || is_subdomain(&host, RESOURCE_AUTHORITY);
-    if !method.is_empty() && method != "GET" && method != "HEAD" {
-        return virtual_host.then(|| envelope(405, &[], &[]));
-    }
-    let (sender, receiver) = mpsc::channel::<Response>();
-    let served = resources.serve(&host, &path, &query, None, move |response| {
-        let _ = sender.send(response);
-    });
-    if !served {
+    if !virtual_host || !is_live(id) {
         return None;
     }
-    let (status, headers, body) = match receiver.recv_timeout(SERVE_TIMEOUT) {
-        Ok(response) => response,
+    let method = method.trim().to_ascii_uppercase();
+    if !method.is_empty() && method != "GET" && method != "HEAD" {
+        return Some(envelope(405, &[], &[]));
+    }
+    let (reply, answer) = mpsc::channel::<Option<Response>>();
+    if !post(Job::Serve { id, host, path, query, reply }) {
+        return None;
+    }
+    let (status, headers, body) = match answer.recv_timeout(SERVE_TIMEOUT) {
+        Ok(Some(response)) => response,
+        Ok(None) => return None,
         Err(_) => return Some(envelope(404, &[], &[])),
     };
     let body: &[u8] = if method == "HEAD" { &[] } else { &body };
@@ -357,14 +449,8 @@ fn serve_resource(id: i32, url: &str, method: &str) -> Option<String> {
 pub extern "system" fn Java_com_artcraft_rscode_GpuiWebView_serveResource(mut env: JNIEnv<'_>, _class: JClass<'_>, id: jint, url: JString<'_>, method: JString<'_>) -> jstring {
     let null = std::ptr::null_mut();
     let envelope = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Option<String> {
-        if url.is_null() {
-            return None;
-        }
-        let url: String = env.get_string(&url).ok()?.into();
-        if method.is_null() {
-            return serve_resource(id, &url, "");
-        }
-        let method: String = env.get_string(&method).ok()?.into();
+        let url = read_string(&mut env, &url)?;
+        let method = read_string(&mut env, &method).unwrap_or_default();
         serve_resource(id, &url, &method)
     }));
     let Ok(Some(envelope)) = envelope else { return null };
@@ -450,17 +536,26 @@ fn java_set_focus(id: i32, focused: bool) -> Result<()> {
     })
 }
 
+/// Local references one `with_jni` call may hold: the class, the call's strings and arguments.
+const LOCAL_FRAME_CAPACITY: i32 = 16;
+
 /// Runs `call` with a `GpuiWebView` class reference on the calling thread, clearing any Java exception it
-/// raised, as in patch 0012's `java_fetch`.
+/// raised, as in patch 0012's `java_fetch`. The call runs in its own local frame, so the references it makes
+/// are freed on return even on a thread that stays attached for the process lifetime (`place` runs every
+/// frame on one).
 fn with_jni<R>(call: impl FnOnce(&mut JNIEnv<'_>, &JClass<'_>) -> Result<R>) -> Result<R> {
     let vm = android_vm().context("cannot reach the JVM")?;
     let mut guard = vm.attach_current_thread().context("cannot attach the calling thread to the JVM")?;
     let env = &mut *guard;
-    let result = (|| {
-        let context = context_object()?;
-        let class = webview_class(env, &context)?;
-        call(env, &class)
-    })();
+    let result = env.with_local_frame(LOCAL_FRAME_CAPACITY, |env| {
+        let result = (|| {
+            let class = webview_class(env)?;
+            call(env, &class)
+        })();
+        // Cleared inside the frame: a pending exception must not reach `PopLocalFrame` or the next call.
+        clear_exception(env);
+        result
+    });
     clear_exception(env);
     result
 }
@@ -489,13 +584,23 @@ fn context_object() -> Result<JObject<'static>> {
     Ok(unsafe { JObject::from_raw(context.context() as jni::sys::jobject) })
 }
 
-/// `com.artcraft.rscode.GpuiWebView` through the app class loader. `find_class` from an attached native thread
-/// uses the bootstrap loader, which cannot see app classes.
-fn webview_class<'local>(env: &mut JNIEnv<'local>, context: &JObject<'_>) -> Result<JClass<'local>> {
-    let loader = env.call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+/// `GpuiWebView` resolved once through the app class loader and kept as a global reference.
+static WEBVIEW_CLASS: OnceLock<GlobalRef> = OnceLock::new();
+
+/// `com.artcraft.rscode.GpuiWebView` through the app class loader (`find_class` from an attached native thread
+/// uses the bootstrap loader, which cannot see app classes), as a local reference of the caller's frame. The
+/// first call loads the class and caches it; later calls only make a local reference from the cache.
+fn webview_class<'local>(env: &mut JNIEnv<'local>) -> Result<JClass<'local>> {
+    if let Some(cached) = WEBVIEW_CLASS.get() {
+        return Ok(JClass::from(env.new_local_ref(cached)?));
+    }
+    let context = context_object()?;
+    let loader = env.call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
     let name = env.new_string("com.artcraft.rscode.GpuiWebView")?;
     let loaded = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[(&name).into()])?.l()?;
-    Ok(JClass::from(loaded))
+    let class = JClass::from(loaded);
+    let _ = WEBVIEW_CLASS.set(env.new_global_ref(&class)?);
+    Ok(class)
 }
 
 /// Clears a pending Java exception after logging it, so later JNI calls do not trip on it; as in gpui_android.
@@ -510,12 +615,26 @@ fn clear_exception(env: &mut JNIEnv<'_>) {
 mod tests {
     use futures::StreamExt as _;
 
-    use super::{device, host_html, https_parts, receive_message, register_resources, serve_resource, unregister_resources};
+    use super::{Job, device, handle, host_html, https_parts, receive_message, register_resources, serve_with, shared, unregister_resources};
     use gpui::px;
     use std::cell::RefCell;
     use std::rc::Rc;
 
     use super::super::Resources;
+
+    /// `serve_resource` as the JNI export runs it: the request on a worker thread, its job run here, on the
+    /// thread that made the `Resources`, as the pump does.
+    fn serve_on_this_thread(id: i32, url: &str, method: &str) -> Option<String> {
+        let (jobs, mut queue) = futures::channel::mpsc::unbounded::<Job>();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(move || serve_with(|job| jobs.unbounded_send(job).is_ok(), id, url, method));
+            // Ends when the worker has answered and dropped its end of the queue.
+            while let Some(job) = futures::executor::block_on(futures::StreamExt::next(&mut queue)) {
+                handle(job);
+            }
+            worker.join().expect("the worker thread finishes")
+        })
+    }
 
     #[test]
     fn device_pixels_round_at_the_scale_factor() {
@@ -544,17 +663,28 @@ mod tests {
         let (events, mut receiver) = futures::channel::mpsc::unbounded();
         let resources = Rc::new(Resources { id: "42".into(), pre_dir: std::path::PathBuf::new(), roots: RefCell::new(Vec::new()), events });
         register_resources(7, &resources);
+        // The pump is not running in a test: this thread takes the queue and runs its jobs.
+        let mut queue = shared().queue.lock().unwrap().take().expect("no pump runs in tests");
+        let mut run_queued = || {
+            while let Ok(Some(job)) = queue.try_next() {
+                handle(job);
+            }
+        };
         receive_message(7, r#"{"channel":"onmessage","data":{"x":1}}"#);
         // Not JSON, and not a registered id: both drop silently, neither panics.
         receive_message(7, "not json");
         receive_message(999, r#"{"channel":"onmessage","data":null}"#);
+        run_queued();
         let event = futures::executor::block_on(receiver.next()).expect("the routed event");
         assert_eq!(event.id, "42");
         assert_eq!(event.channel, "onmessage");
         assert_eq!(event.data["x"], 1);
+        assert!(receiver.try_next().is_err(), "only the one message reached the workbench");
         unregister_resources(7);
         // After removal the id drops its messages again instead of panicking.
         receive_message(7, r#"{"channel":"onmessage","data":{"x":2}}"#);
+        run_queued();
+        assert!(receiver.try_next().is_err());
     }
 
     #[test]
@@ -578,23 +708,23 @@ mod tests {
         let resources = Rc::new(Resources { id: "9".into(), pre_dir: dir.clone(), roots: RefCell::new(Vec::new()), events });
         register_resources(11, &resources);
         let host_url = "https://abc.vscode-webview.vscode-cdn.net/index.html";
-        let envelope: serde_json::Value = serde_json::from_str(&serve_resource(11, host_url, "GET").expect("the host page is served")).unwrap();
+        let envelope: serde_json::Value = serde_json::from_str(&serve_on_this_thread(11, host_url, "GET").expect("the host page is served")).unwrap();
         assert_eq!(envelope["status"], 200);
         assert_eq!(envelope["headers"][0], serde_json::json!(["Content-Type", "text/html"]));
         assert_eq!(base64::engine::general_purpose::STANDARD.decode(envelope["body"].as_str().unwrap()).unwrap(), b"host page");
         // HEAD answers keep the status and headers but no body.
-        let head: serde_json::Value = serde_json::from_str(&serve_resource(11, host_url, "HEAD").expect("HEAD is served")).unwrap();
+        let head: serde_json::Value = serde_json::from_str(&serve_on_this_thread(11, host_url, "HEAD").expect("HEAD is served")).unwrap();
         assert_eq!(head["status"], 200);
         assert_eq!(head["body"], "");
         // A missing host-page file is a served 404, not a pass-through.
-        let missing: serde_json::Value = serde_json::from_str(&serve_resource(11, "https://abc.vscode-webview.vscode-cdn.net/nope.js", "GET").expect("a served 404")).unwrap();
+        let missing: serde_json::Value = serde_json::from_str(&serve_on_this_thread(11, "https://abc.vscode-webview.vscode-cdn.net/nope.js", "GET").expect("a served 404")).unwrap();
         assert_eq!(missing["status"], 404);
         // Other methods on a virtual host answer 405; other hosts and unknown ids pass through.
-        let post: serde_json::Value = serde_json::from_str(&serve_resource(11, host_url, "POST").expect("a served 405")).unwrap();
+        let post: serde_json::Value = serde_json::from_str(&serve_on_this_thread(11, host_url, "POST").expect("a served 405")).unwrap();
         assert_eq!(post["status"], 405);
-        assert_eq!(serve_resource(11, "https://example.com/index.html", "GET"), None);
-        assert_eq!(serve_resource(999, host_url, "GET"), None);
-        assert_eq!(serve_resource(11, "http://abc.vscode-webview.vscode-cdn.net/index.html", "GET"), None);
+        assert_eq!(serve_on_this_thread(11, "https://example.com/index.html", "GET"), None);
+        assert_eq!(serve_on_this_thread(999, host_url, "GET"), None);
+        assert_eq!(serve_on_this_thread(11, "http://abc.vscode-webview.vscode-cdn.net/index.html", "GET"), None);
         unregister_resources(11);
         std::fs::remove_dir_all(&dir).unwrap();
     }

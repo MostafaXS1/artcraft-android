@@ -25,7 +25,31 @@ import java.util.List;
 public final class HttpBridge {
     private static final String TAG = "RSCodeHttp";
 
+    /** httpFetch buffers the body and returns it base64 in JSON (about 2.7x in the heap). */
+    private static final int MAX_FETCH_BYTES = 64 * 1024 * 1024;
+
     private HttpBridge() {}
+
+    /**
+     * A redirect to another origin must not carry the caller's credentials (a marketplace token
+     * would otherwise reach a CDN or any host the server names), as browsers and curl do.
+     */
+    private static List<String[]> forRedirect(List<String[]> headers, URL from, URL to) {
+        boolean sameOrigin = from.getProtocol().equalsIgnoreCase(to.getProtocol())
+                && from.getHost().equalsIgnoreCase(to.getHost())
+                && from.getPort() == to.getPort();
+        if (sameOrigin) return headers;
+        List<String[]> kept = new ArrayList<>();
+        for (String[] header : headers) {
+            String name = header[0];
+            if (name.equalsIgnoreCase("Authorization") || name.equalsIgnoreCase("Proxy-Authorization")
+                    || name.equalsIgnoreCase("Cookie")) {
+                continue;
+            }
+            kept.add(header);
+        }
+        return kept;
+    }
 
     public static String httpFetch(String url, String method, String headersJson,
                                    byte[] body, long timeoutMs) {
@@ -64,6 +88,7 @@ public final class HttpBridge {
                     if ("https".equals(current.getProtocol()) && !"https".equals(next.getProtocol())) {
                         return null;
                     }
+                    headers = forRedirect(headers, current, next);
                     current = next;
                     if (status == 303) {
                         currentMethod = "GET";
@@ -74,10 +99,18 @@ public final class HttpBridge {
                 InputStream in = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream();
                 if (in != null) {
-                    byte[] chunk = new byte[16384];
-                    int n;
-                    while ((n = in.read(chunk)) > 0) buffer.write(chunk, 0, n);
-                    in.close();
+                    try (InputStream response = in) {
+                        byte[] chunk = new byte[16384];
+                        int n;
+                        while ((n = response.read(chunk)) > 0) {
+                            if (buffer.size() + n > MAX_FETCH_BYTES) {
+                                connection.disconnect();
+                                Log.w(TAG, "httpFetch response over " + MAX_FETCH_BYTES + " bytes: " + url);
+                                return null;
+                            }
+                            buffer.write(chunk, 0, n);
+                        }
+                    }
                 }
                 connection.disconnect();
                 JSONObject envelope = new JSONObject();
@@ -126,6 +159,7 @@ public final class HttpBridge {
                     if ("https".equals(current.getProtocol()) && !"https".equals(next.getProtocol())) {
                         return -2;
                     }
+                    headers = forRedirect(headers, current, next);
                     current = next;
                     continue;
                 }

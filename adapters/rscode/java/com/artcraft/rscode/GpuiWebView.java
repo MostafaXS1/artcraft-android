@@ -1,7 +1,9 @@
 package com.artcraft.rscode;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
@@ -28,6 +30,7 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -69,7 +72,16 @@ public final class GpuiWebView {
 
     /** Called by GpuiActivity.onDestroy alongside GpuiBridge.detach. */
     public static void detach(Activity activity) {
-        if (activityRef.get() == activity) activityRef = new WeakReference<>(null);
+        if (activityRef.get() != activity) return;
+        activityRef = new WeakReference<>(null);
+        // The popups and WebViews belong to this activity's window: destroy them with it
+        // instead of leaking them. Later calls for these ids find no page and do nothing.
+        Runnable destroyAll = () -> {
+            for (Page page : new ArrayList<>(pages.values())) page.destroy();
+            pages.clear();
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) destroyAll.run();
+        else UI.post(destroyAll);
     }
 
     private static Activity activity() {
@@ -120,13 +132,17 @@ public final class GpuiWebView {
     /** The object exposed to page JavaScript as {@code vscodeWebviewHost}. */
     private static final class Bridge {
         private final int id;
+        private final Page page;
 
-        Bridge(int id) {
+        Bridge(int id, Page page) {
             this.id = id;
+            this.page = page;
         }
 
         @JavascriptInterface
         public void postMessage(String message) {
+            // Runs on a JS-bridge thread: only the page's virtual host may talk to the workbench.
+            if (!page.messagesAllowed()) return;
             try {
                 webviewMessage(id, message == null ? "" : message);
             } catch (UnsatisfiedLinkError e) {
@@ -172,6 +188,10 @@ public final class GpuiWebView {
         UI.post(() -> {
             Page page = pages.get(id);
             if (page == null || page.destroyed) return;
+            // The virtual host the page loads under is the only origin trusted with the bridge
+            // and with main-frame navigation.
+            page.allowedOrigin = originOf(baseUrl);
+            page.currentOrigin = page.allowedOrigin;
             page.web.loadDataWithBaseURL(baseUrl, html == null ? "" : html,
                     "text/html", "UTF-8", null);
         });
@@ -182,8 +202,44 @@ public final class GpuiWebView {
         UI.post(() -> {
             Page page = pages.get(id);
             if (page == null || page.destroyed) return;
+            // Only a virtual host page is trusted with the bridge; any other URL is not.
+            String origin = originOf(url);
+            Uri parsed = url == null ? null : Uri.parse(url);
+            String host = parsed == null ? null : parsed.getHost();
+            boolean virtualHost = origin != null && host != null
+                    && "https".equals(parsed.getScheme())
+                    && host.toLowerCase(Locale.ROOT).endsWith(VIRTUAL_HOST_SUFFIX);
+            page.allowedOrigin = virtualHost ? origin : null;
+            page.currentOrigin = page.allowedOrigin;
             page.web.loadUrl(url == null ? "about:blank" : url);
         });
+    }
+
+    /** Host suffix of the virtual webview host pages load under (https only). */
+    private static final String VIRTUAL_HOST_SUFFIX = ".vscode-webview.vscode-cdn.net";
+
+    /** {@code scheme://host[:port]} of {@code url} in lower case, or null without a scheme and host. */
+    private static String originOf(String url) {
+        if (url == null) return null;
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (scheme == null || host == null) return null;
+        int port = uri.getPort();
+        return scheme.toLowerCase(Locale.ROOT) + "://" + host.toLowerCase(Locale.ROOT)
+                + (port >= 0 ? ":" + port : "");
+    }
+
+    /** Opens a link the WebView must not navigate to in the user's own app. */
+    private static void openExternally(Context context, Uri uri) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            // No app handles it: the link just does nothing.
+        }
     }
 
     /** Shows the popup at the last bounds set for {@code id}. */
@@ -282,6 +338,10 @@ public final class GpuiWebView {
         final FrameLayout root;
         final PopupWindow popup;
         boolean destroyed;
+        /** Origin the page was loaded under (the virtual host); null trusts no page. */
+        volatile String allowedOrigin;
+        /** Origin of the main frame's current page, kept by the WebViewClient. */
+        volatile String currentOrigin;
         boolean paused = true;
         boolean visible;
         int[] frame; // x, y, width, height (device px, window coordinates)
@@ -317,14 +377,30 @@ public final class GpuiWebView {
             web.removeJavascriptInterface("accessibility");
             web.removeJavascriptInterface("accessibilityTraversal");
             android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
-            web.addJavascriptInterface(new Bridge(id), "vscodeWebviewHost");
+            web.addJavascriptInterface(new Bridge(id, this), "vscodeWebviewHost");
             web.setWebViewClient(new WebViewClient() {
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                    String scheme = request.getUrl().getScheme();
-                    return !("http".equals(scheme) || "https".equals(scheme)
-                            || "about".equals(scheme) || "data".equals(scheme)
-                            || "blob".equals(scheme));
+                    Uri url = request.getUrl();
+                    if (url == null) return true;
+                    String scheme = url.getScheme();
+                    boolean isWeb = "http".equals(scheme) || "https".equals(scheme);
+                    if (!request.isForMainFrame()) {
+                        return !(isWeb || "about".equals(scheme) || "data".equals(scheme)
+                                || "blob".equals(scheme));
+                    }
+                    // The main frame stays on the virtual host it was loaded with; every
+                    // other link is blocked here and, for a user-initiated http(s)/mailto
+                    // one, handed to the system instead.
+                    String origin = originOf(url.toString());
+                    if (origin != null && origin.equals(allowedOrigin)) {
+                        currentOrigin = origin;
+                        return false;
+                    }
+                    if ((isWeb || "mailto".equals(scheme)) && request.hasGesture()) {
+                        openExternally(view.getContext(), url);
+                    }
+                    return true;
                 }
 
                 @Override
@@ -396,6 +472,9 @@ public final class GpuiWebView {
 
                 @Override
                 public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                    // A data:/about: report (no origin) leaves the origin of the load we made.
+                    String origin = originOf(url);
+                    if (origin != null) currentOrigin = origin;
                     view.evaluateJavascript(PAGE_SHIM, null);
                 }
 
@@ -435,6 +514,12 @@ public final class GpuiWebView {
             popup.setTouchModal(false);
             popup.setOutsideTouchable(false);
             popup.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        }
+
+        /** Whether the main frame is the page's virtual host; callable from any thread. */
+        boolean messagesAllowed() {
+            String allowed = allowedOrigin;
+            return allowed != null && allowed.equals(currentOrigin);
         }
 
         void setBounds(int x, int y, int width, int height,
@@ -503,6 +588,7 @@ public final class GpuiWebView {
         void destroy() {
             if (destroyed) return;
             destroyed = true;
+            allowedOrigin = null;
             hide();
             pages.remove(id);
             root.removeView(web);
