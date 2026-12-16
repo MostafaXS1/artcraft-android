@@ -175,7 +175,7 @@ fn backend_label(backend: &str, distros: &[DistroInfo]) -> String {
         return "Termux".to_owned();
     }
     if let Some(id) = backend.strip_prefix("proot:") {
-        let name = distros.iter().find(|distro| distro.id == id).map_or(id, |distro| distro.name.as_str());
+        let name = distros.iter().find(|distro| distro.id.as_str() == id).map_or(id, |distro| distro.name.as_str());
         return format!("Proot • {name}");
     }
     backend.to_owned()
@@ -201,7 +201,7 @@ impl Workbench {
 
     /// On Android first launch (or after uninstalling a container) open the setup modal inside
     /// the workbench, like Settings, instead of showing a separate activity window.
-    pub(super) fn open_linux_backend_setup_if_needed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_linux_backend_setup_if_needed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let status = native_status().unwrap_or_default();
         if status.ready {
             return;
@@ -243,9 +243,9 @@ impl Workbench {
                     self.linux_backend_setup.selected_distro.clone().unwrap_or_default()
                 };
                 if !id.is_empty() {
-                    native_select_backend(&format!("proot:{id}"));
-                    self.linux_backend_setup.selected_distro = Some(id);
                     let backend = format!("proot:{id}");
+                    native_select_backend(&backend);
+                    self.linux_backend_setup.selected_distro = Some(id);
                     self.linux_backend_setup.status.backend = backend;
                     self.linux_backend_setup.status.ready = true;
                 }
@@ -720,7 +720,7 @@ impl Workbench {
             );
             cards = cards.child(card);
         }
-        let chosen = selected.as_deref().and_then(|id| distros.iter().find(|distro| distro.id == id)).map(|distro| (distro.id.clone(), distro.name.clone()));
+        let chosen = selected.as_deref().and_then(|id| distros.iter().find(|distro| distro.id.as_str() == id)).map(|distro| (distro.id.clone(), distro.name.clone()));
         let install_label = match &chosen {
             Some((_, name)) => format!("Install {name}"),
             None => "Select a distribution".to_owned(),
@@ -769,7 +769,7 @@ impl Workbench {
             .linux_backend_setup
             .distros
             .iter()
-            .find(|distro| distro.id == selected || distro.id == status.active_distro)
+            .find(|distro| distro.id.as_str() == selected.as_str() || distro.id.as_str() == status.active_distro.as_str())
             .map(|distro| distro.name.clone())
             .unwrap_or_else(|| if selected.is_empty() { "Linux".to_owned() } else { selected.clone() });
         let muted = self.color("descriptionForeground");
@@ -829,7 +829,7 @@ impl Workbench {
             .linux_backend_setup
             .distros
             .iter()
-            .find(|distro| distro.id == selected)
+            .find(|distro| distro.id.as_str() == selected.as_str())
             .map(|distro| distro.name.clone())
             .unwrap_or_else(|| if selected.is_empty() { "Linux".to_owned() } else { selected.clone() });
         let fg = self.color("foreground");

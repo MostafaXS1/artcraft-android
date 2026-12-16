@@ -5,7 +5,7 @@ use crate::platform::android_app;
 use jni::objects::{JObject, JString, JValue, JValueOwned};
 use jni::JavaVM;
 
-fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> Option<R>) -> Option<R> {
+fn with_activity<'local, R>(f: impl FnOnce(&mut jni::JNIEnv<'local>, &JObject<'local>) -> Option<R>) -> Option<R> {
     let app = android_app()?;
     let vm_ptr = app.vm_as_ptr();
     let act_ptr = app.activity_as_ptr();
@@ -22,7 +22,7 @@ fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> Option<R>) -> 
 
 fn call_string0(method: &str) -> Option<String> {
     with_activity(|env, activity| {
-        let out = env.call_method(&**activity, method, "()Ljava/lang/String;", &[]).ok()?;
+        let out = env.call_method(activity, method, "()Ljava/lang/String;", &[]).ok()?;
         match out {
             JValueOwned::Object(obj) if !obj.is_null() => env
                 .get_string(&JString::from(obj))
@@ -36,7 +36,7 @@ fn call_string0(method: &str) -> Option<String> {
 fn call_void1(method: &str, argument: &str) {
     with_activity(|env, activity| {
         let value = env.new_string(argument).ok()?;
-        let _ = env.call_method(&**activity, method, "(Ljava/lang/String;)V", &[JValue::Object(&value)]);
+        let _ = env.call_method(activity, method, "(Ljava/lang/String;)V", &[JValue::Object(&value)]);
         Some(())
     });
 }
