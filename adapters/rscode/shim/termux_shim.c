@@ -463,6 +463,183 @@ static const char *translate_arg(const char *input, char *out, size_t cap) {
     return input;
 }
 
+/* --- proot backend ---------------------------------------------------------
+ * When the first-run setup selects a proot container, tool invocations and the
+ * terminal are executed directly through the bundled proot binary instead of
+ * being forwarded to Termux. The proot binary, its loader, talloc and
+ * libandroid-shmem are in the APK native library directory; writable runtime
+ * libraries (libtalloc.so.2 etc.) live in files/proot/lib.
+ */
+
+static void trim_line(char *text) {
+    size_t len = strlen(text);
+    while (len > 0 && (text[len - 1] == '\n' || text[len - 1] == '\r' || text[len - 1] == ' ' || text[len - 1] == '\t')) {
+        text[--len] = '\0';
+    }
+}
+
+static bool read_backend_line(char *out, size_t capacity) {
+    const char *path = getenv("RSCODE_BACKEND_FILE");
+    if (!path || !*path) return false;
+    FILE *file = fopen(path, "r");
+    if (!file) return false;
+    bool ok = fgets(out, (int)capacity, file) != NULL;
+    fclose(file);
+    if (!ok) return false;
+    trim_line(out);
+    return out[0] != '\0';
+}
+
+static bool valid_distro_id(const char *id) {
+    if (!id || !*id) return false;
+    for (const char *p = id; *p; p++) {
+        char c = *p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
+    }
+    return true;
+}
+
+static bool path_has_prefix(const char *path, const char *prefix) {
+    size_t length = strlen(prefix);
+    if (strncmp(path, prefix, length) != 0) return false;
+    char next = path[length];
+    return next == '\0' || next == '/';
+}
+
+static int run_proot_exec(int argc, char **argv, const char *tool, const char *distro) {
+    const char *base = getenv("RSCODE_PROOT_BASE");
+    const char *bin = getenv("RSCODE_PROOT_BIN");
+    const char *loader = getenv("RSCODE_PROOT_LOADER");
+    const char *lib = getenv("RSCODE_PROOT_LIB");
+    const char *tmp = getenv("RSCODE_PROOT_TMP");
+    if (!base || !*base || !bin || !*bin || !loader || !*loader || !lib || !*lib || !tmp || !*tmp) {
+        fail("Proot runtime environment is incomplete.");
+        return 127;
+    }
+    char rootfs[PATH_MAX_LEN];
+    char resolv[PATH_MAX_LEN];
+    snprintf(rootfs, sizeof(rootfs), "%s/%s/rootfs", base, distro);
+    snprintf(resolv, sizeof(resolv), "%s/resolv.conf", base);
+    if (access(rootfs, F_OK) != 0) {
+        fail("Proot container '%s' is not installed at %s.", distro, rootfs);
+        return 127;
+    }
+
+    char host_cwd[PATH_MAX_LEN];
+    if (!getcwd(host_cwd, sizeof(host_cwd))) snprintf(host_cwd, sizeof(host_cwd), "/root");
+    char files_dir[PATH_MAX_LEN];
+    snprintf(files_dir, sizeof(files_dir), "%s", base);
+    char *last_slash = strrchr(files_dir, '/');
+    if (last_slash) *last_slash = '\0';
+    char alt_files[PATH_MAX_LEN] = "";
+    if (strncmp(files_dir, "/data/user/0/", 13) == 0) {
+        snprintf(alt_files, sizeof(alt_files), "/data/data/%s", files_dir + 13);
+    }
+    const char *guest_cwd = "/root";
+    if (path_has_prefix(host_cwd, "/storage/emulated/0") || path_has_prefix(host_cwd, "/sdcard") ||
+        path_has_prefix(host_cwd, "/storage/self/primary") || path_has_prefix(host_cwd, files_dir) ||
+        (alt_files[0] && path_has_prefix(host_cwd, alt_files))) {
+        guest_cwd = host_cwd;
+    }
+
+    setenv("PROOT_LOADER", loader, 1);
+    setenv("PROOT_TMP_DIR", tmp, 1);
+    setenv("PROOT_NO_SECCOMP", "1", 1);
+    const char *old_lib = getenv("LD_LIBRARY_PATH");
+    size_t lib_len = strlen(lib) + (old_lib && *old_lib ? strlen(old_lib) + 1 : 0) + 1;
+    char *lib_path = malloc(lib_len);
+    if (!lib_path) {
+        fail("Not enough memory to start proot.");
+        return 127;
+    }
+    if (old_lib && *old_lib) snprintf(lib_path, lib_len, "%s:%s", lib, old_lib);
+    else snprintf(lib_path, lib_len, "%s", lib);
+    setenv("LD_LIBRARY_PATH", lib_path, 1);
+
+    char rootfs_arg[PATH_MAX_LEN + 32];
+    char cwd_arg[PATH_MAX_LEN + 32];
+    char resolv_arg[PATH_MAX_LEN + 64];
+    char files_bind[PATH_MAX_LEN * 2 + 32];
+    char files_bind_arg[PATH_MAX_LEN * 2 + 40];
+    char alt_bind_arg[PATH_MAX_LEN * 2 + 40];
+    snprintf(rootfs_arg, sizeof(rootfs_arg), "--rootfs=%s", rootfs);
+    snprintf(cwd_arg, sizeof(cwd_arg), "--cwd=%s", guest_cwd);
+    snprintf(resolv_arg, sizeof(resolv_arg), "--bind=%s:/etc/resolv.conf", resolv);
+    snprintf(files_bind, sizeof(files_bind), "%s:%s", files_dir, files_dir);
+    snprintf(files_bind_arg, sizeof(files_bind_arg), "--bind=%s", files_bind);
+    if (alt_files[0]) snprintf(alt_bind_arg, sizeof(alt_bind_arg), "--bind=%s:%s", alt_files, alt_files);
+
+    char term_env[256];
+    const char *term = getenv("TERM");
+    if (!term || !*term) term = "xterm-256color";
+    snprintf(term_env, sizeof(term_env), "TERM=%s", term);
+
+    size_t max_args = (size_t)argc + 96;
+    char **args = calloc(max_args, sizeof(char *));
+    if (!args) {
+        fail("Not enough memory to start proot.");
+        return 127;
+    }
+    size_t n = 0;
+#define ADD_ARG(value) do { if (n + 2 < max_args) args[n++] = (char *)(value); } while (0)
+    ADD_ARG(bin);
+    ADD_ARG("-L");
+    ADD_ARG("--kernel-release=6.2.1-PRoot-Distro");
+    ADD_ARG("--link2symlink");
+    ADD_ARG("--kill-on-exit");
+    ADD_ARG("--sysvipc");
+    ADD_ARG(rootfs_arg);
+    ADD_ARG("--root-id");
+    ADD_ARG(cwd_arg);
+    ADD_ARG("--bind=/dev");
+    ADD_ARG("--bind=/dev/urandom:/dev/random");
+    ADD_ARG("--bind=/proc");
+    ADD_ARG("--bind=/proc/self/fd:/dev/fd");
+    ADD_ARG("--bind=/proc/self/fd/0:/dev/stdin");
+    ADD_ARG("--bind=/proc/self/fd/1:/dev/stdout");
+    ADD_ARG("--bind=/proc/self/fd/2:/dev/stderr");
+    ADD_ARG("--bind=/sys");
+    if (access(resolv, F_OK) == 0) ADD_ARG(resolv_arg);
+    if (access("/storage/emulated/0", F_OK) == 0) {
+        ADD_ARG("--bind=/storage/emulated/0:/storage/emulated/0");
+        ADD_ARG("--bind=/storage/emulated/0:/sdcard");
+    }
+    ADD_ARG(files_bind_arg);
+    if (alt_files[0]) ADD_ARG(alt_bind_arg);
+    ADD_ARG("/usr/bin/env");
+    ADD_ARG("-i");
+    ADD_ARG("HOME=/root");
+    ADD_ARG("USER=root");
+    ADD_ARG("LOGNAME=root");
+    ADD_ARG("LANG=C.UTF-8");
+    ADD_ARG(term_env);
+    ADD_ARG("TMPDIR=/tmp");
+    ADD_ARG("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+    ADD_ARG("GIT_CONFIG_COUNT=2");
+    ADD_ARG("GIT_CONFIG_KEY_0=safe.directory");
+    ADD_ARG("GIT_CONFIG_VALUE_0=*");
+    ADD_ARG("GIT_CONFIG_KEY_1=core.filemode");
+    ADD_ARG("GIT_CONFIG_VALUE_1=false");
+
+    if (strcmp(tool, "__terminal__") == 0) {
+        char bash_path[PATH_MAX_LEN];
+        struct stat bash_info;
+        snprintf(bash_path, sizeof(bash_path), "%s/bin/bash", rootfs);
+        if (lstat(bash_path, &bash_info) == 0) ADD_ARG("/bin/bash");
+        else ADD_ARG("/bin/sh");
+        ADD_ARG("-l");
+    } else {
+        ADD_ARG(tool);
+        for (int i = 1; i < argc; i++) ADD_ARG(argv[i]);
+    }
+    args[n] = NULL;
+#undef ADD_ARG
+    execv(bin, args);
+    fail("Cannot start proot: %s", strerror(errno));
+    return 127;
+}
+
+
 int main(int argc, char **argv) {
     const char *tool = getenv("RSCODE_TERMUX_TOOL");
     char derived[64] = "";
@@ -503,6 +680,19 @@ int main(int argc, char **argv) {
             }
         }
     }
+    /* proot backend branch: a completed first-run setup stores `proot:<distro>`. */
+    {
+        char backend[128];
+        if (read_backend_line(backend, sizeof(backend)) && strncmp(backend, "proot:", 6) == 0) {
+            const char *distro = backend + 6;
+            if (!valid_distro_id(distro)) {
+                fail("Invalid proot backend configuration: %s", backend);
+                return 127;
+            }
+            return run_proot_exec(argc, argv, tool, distro);
+        }
+    }
+
     const char *public_root = getenv("RSCODE_TERMUX_PUBLIC");
     if (!public_root || !*public_root) public_root = DEFAULT_PUBLIC;
     const char *request_root = getenv("RSCODE_TERMUX_REQ");

@@ -1369,6 +1369,31 @@ patch('workbench.rs', [(
 )])
 PY
 
+# Terminal profile label follows the selected Linux backend (Termux or proot distro).
+python3 - "$SRC_ABS/native/crates/app/src/terminal/profiles.rs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+old = '''        return Profile { name: "Termux".into(), path: PathBuf::from(system_shell), args: Vec::new(), env: HashMap::new(), icon: None, color: None, override_name: false, auto_detected: false, is_from_path: false };'''
+new = '''        let backend = std::env::var_os("RSCODE_BACKEND_FILE")
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_default();
+        let name = match backend.trim().strip_prefix("proot:") {
+            Some(distro) if !distro.is_empty() => format!("Linux ({distro})"),
+            _ => "Termux".to_owned(),
+        };
+        return Profile { name, path: PathBuf::from(system_shell), args: Vec::new(), env: HashMap::new(), icon: None, color: None, override_name: false, auto_detected: false, is_from_path: false };'''
+if 'strip_prefix("proot:")' in t:
+    print("terminal/profiles.rs: backend profile label already applied")
+elif t.count(old) == 1:
+    p.write_text(t.replace(old, new, 1))
+    print("terminal/profiles.rs: backend profile label applied")
+else:
+    raise SystemExit(f"terminal/profiles.rs profile name anchor gone (count={t.count(old)})")
+PY
+
+
 # webview: real Android WebView overlay (Java RSCodeWebView + Rust webview/android.rs).
 mkdir -p "$SRC_ABS/native/crates/app/src/webview"
 cp -f "$ADAPTER/webview/android.rs" "$SRC_ABS/native/crates/app/src/webview/android.rs"
@@ -1696,6 +1721,16 @@ fn termux_env(app: &android_activity::AndroidApp) {
     if let Some(req) = &req {
         let _ = std::fs::create_dir_all(req);
     }
+    if let Some(dir) = app.internal_data_path() {
+        let dir = std::path::PathBuf::from(dir);
+        let proot = dir.join("proot");
+        let _ = std::fs::create_dir_all(proot.join("lib"));
+        let _ = std::fs::create_dir_all(proot.join("tmp"));
+        let resolv = proot.join("resolv.conf");
+        if !resolv.is_file() {
+            let _ = std::fs::write(&resolv, "nameserver 1.1.1.1\nnameserver 8.8.8.8\n");
+        }
+    }
     // Plain-named tool symlinks first on PATH: the APK lib dir only carries lib<tool>.so
     // copies, but app code spawns tools by name (git, rg, python3, ...). The shim
     // dispatches on argv[0], so files/bin/<tool> -> lib<tool>.so routes into Termux.
@@ -1718,7 +1753,14 @@ fn termux_env(app: &android_activity::AndroidApp) {
         std::env::set_var("RSCODE_BUN", format!("{libdir}/librscode_bun.so"));
         std::env::set_var("SHELL", &shell);
         if let Some(dir) = app.internal_data_path() {
-            std::env::set_var("VSCODE_SRC", std::path::PathBuf::from(dir).join("resources/app"));
+            let dir = std::path::PathBuf::from(dir);
+            std::env::set_var("VSCODE_SRC", dir.join("resources/app"));
+            std::env::set_var("RSCODE_BACKEND_FILE", dir.join("linux-backend.conf"));
+            std::env::set_var("RSCODE_PROOT_BASE", dir.join("proot"));
+            std::env::set_var("RSCODE_PROOT_BIN", format!("{libdir}/libproot.so"));
+            std::env::set_var("RSCODE_PROOT_LOADER", format!("{libdir}/libproot_loader.so"));
+            std::env::set_var("RSCODE_PROOT_LIB", dir.join("proot/lib"));
+            std::env::set_var("RSCODE_PROOT_TMP", dir.join("proot/tmp"));
         }
         let old_path = std::env::var("PATH").unwrap_or_default();
         match &bindir {
@@ -2092,6 +2134,9 @@ PY
 cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxBroker.java" "$DEST/java/com/artcraft/rscode/TermuxBroker.java"
 # In-process HTTP bridge for exthost requests (Open VSX search/download without curl).
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeHttp.java" "$DEST/java/com/artcraft/rscode/RSCodeHttp.java"
+cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeSetupActivity.java" "$DEST/java/com/artcraft/rscode/RSCodeSetupActivity.java"
+cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeProotInstaller.java" "$DEST/java/com/artcraft/rscode/RSCodeProotInstaller.java"
+cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeTarExtractor.java" "$DEST/java/com/artcraft/rscode/RSCodeTarExtractor.java"
 # Android has no native message-box implementation in dialog.rs (the cfg branches cover
 # macOS, Linux and Windows only), so window.dialogStyle == native (the default) made every
 # show_message_box silently do nothing: external-link confirmation prompts, confirmations,
@@ -2440,6 +2485,59 @@ else:
     print("launch.rs: Android internal socket path added")
 PY
 
+
+# Theme changes must also restyle an open extension README/changelog webview. Extension
+# editor webviews are not in webview_panels, so the workbench's restyle pass missed them
+# and a theme switch left the description rendered with the previous theme's colors.
+python3 - \
+    "$SRC_ABS/native/crates/app/src/workbench/webview_panels.rs" \
+    "$SRC_ABS/native/crates/app/src/workbench/extension_editor.rs" <<'PY'
+from pathlib import Path
+import sys
+panels_path, editor_path = (Path(arg) for arg in sys.argv[1:3])
+
+t = panels_path.read_text()
+old = '''        for webview in self.webview_panels.insets.iter_mut().filter_map(|inset| inset.webview.as_mut()) {
+            webview.send("styles", styles.clone());
+        }
+    }'''
+new = '''        for webview in self.webview_panels.insets.iter_mut().filter_map(|inset| inset.webview.as_mut()) {
+            webview.send("styles", styles.clone());
+        }
+        self.restyle_extension_editor_webviews(&styles);
+    }'''
+if "restyle_extension_editor_webviews(&styles)" in t:
+    print("webview_panels.rs: extension editor restyle already wired")
+elif t.count(old) != 1:
+    raise SystemExit(f"webview_panels.rs restyle anchor gone (count={t.count(old)})")
+else:
+    panels_path.write_text(t.replace(old, new, 1))
+    print("webview_panels.rs: extension editor restyle wired")
+
+t = editor_path.read_text()
+if "pub(super) fn restyle_extension_editor_webviews" in t:
+    print("extension_editor.rs: restyle helper already present")
+else:
+    anchor = '''    fn webview_theme_styles(&self) -> Value {
+        let label = self.color_themes.iter().find(|entry| entry.settings_id == self.theme.settings_id).map_or(self.theme.settings_id.clone(), |entry| entry.label.clone());
+        webview::theme_data(&self.theme, &label, &self.setting("editor"), self.setting("accessibility.underlineLinks") == true, self.is_motion_reduced())
+    }
+'''
+    if t.count(anchor) != 1:
+        raise SystemExit(f"extension_editor.rs webview_theme_styles anchor gone (count={t.count(anchor)})")
+    helper = anchor + '''
+    /// Theme changes also restyle an open extension README/changelog webview.
+    pub(crate) fn restyle_extension_editor_webviews(&mut self, styles: &Value) {
+        for editor in &mut self.extension_editors {
+            if let Some((_, webview)) = &mut editor.webview {
+                webview.send("styles", styles.clone());
+            }
+        }
+    }
+'''
+    editor_path.write_text(t.replace(anchor, helper, 1))
+    print("extension_editor.rs: restyle helper added")
+PY
 
 # Android WebView host manager for platform/webview (panels, README, welcome media, notebooks).
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeWebView.java" "$DEST/java/com/artcraft/rscode/RSCodeWebView.java"
@@ -3082,6 +3180,7 @@ done
 # Ensure the workbench's runtime media and tree-sitter highlight queries are from this tag.
 for media_rel in \
     "src/vs/platform/accessibilitySignal/browser/media" \
+    "src/vs/workbench/contrib/extensions/browser/media" \
     "src/vs/workbench/contrib/terminal/common/scripts" \
     "src/vs/workbench/contrib/webview/browser/pre" \
     "src/vs/editor/common/languages/highlights"; do
@@ -3095,6 +3194,13 @@ if [[ -f "$SRC_ABS/upstream/src/vs/workbench/browser/media/code-icon.svg" ]]; th
     cp -f "$SRC_ABS/upstream/src/vs/workbench/browser/media/code-icon.svg" \
         "$APP_STAGE/src/vs/workbench/browser/media/code-icon.svg"
 fi
+for source_file in \
+    "src/vs/workbench/contrib/markdown/browser/markdownDocumentRenderer.ts"; do
+    if [[ -f "$SRC_ABS/upstream/$source_file" ]]; then
+        mkdir -p "$APP_STAGE/$(dirname "$source_file")"
+        cp -f "$SRC_ABS/upstream/$source_file" "$APP_STAGE/$source_file"
+    fi
+done
 
 # Apply the port's extension patches if the release copy does not already carry them.
 for ext_patch in "$SRC_ABS"/port/patches/extensions-*.patch; do
@@ -3183,6 +3289,59 @@ if not file_associations.patch_cargo_toml(path, app):
     print("warning: no intent_filter line to patch in the launcher manifest")
 tomllib.loads(path.read_text())
 PY
+# Manifest: a regular setup Activity is the launcher so the first-run backend picker and
+# proot installer appear before the NativeActivity/workbench starts. RSCodeActivity keeps
+# its file-association filters but no longer owns the launcher filter.
+python3 - "$DEST/Cargo.toml" <<'PY'
+from pathlib import Path
+import re, sys, tomllib
+path = Path(sys.argv[1])
+text = path.read_text()
+if 'RSCodeSetupActivity' in text:
+    print("Cargo.toml: setup activity already declared")
+else:
+    if 'android.permission.ACCESS_NETWORK_STATE' not in text:
+        anchor = '[[package.metadata.android.uses_permission]]\nname = "android.permission.INTERNET"\n'
+        if anchor not in text:
+            anchor = '\n[package.metadata.android.application]\n'
+            if anchor not in text:
+                raise SystemExit("Cargo.toml permission anchor gone")
+            text = text.replace(anchor, '\n[[package.metadata.android.uses_permission]]\nname = "android.permission.ACCESS_NETWORK_STATE"\n' + anchor, 1)
+        else:
+            text = text.replace(anchor, anchor + '\n[[package.metadata.android.uses_permission]]\nname = "android.permission.ACCESS_NETWORK_STATE"\n', 1)
+    activity_anchor = '[[package.metadata.android.application.activity]]\nname = ".RSCodeActivity"'
+    if text.count(activity_anchor) != 1:
+        raise SystemExit(f"Cargo.toml RSCodeActivity anchor gone (count={text.count(activity_anchor)})")
+    setup = '''[[package.metadata.android.application.activity]]
+name = ".RSCodeSetupActivity"
+config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen|colorMode|fontWeightAdjustment|mcc|mnc"
+label = "RSCode"
+launch_mode = "singleTask"
+exported = true
+intent_filter = [{ actions = ["android.intent.action.MAIN"], categories = ["android.intent.category.LAUNCHER"] }]
+
+'''
+    text = text.replace(activity_anchor, setup + activity_anchor, 1)
+    main_filter = '{ actions = ["android.intent.action.MAIN"], categories = ["android.intent.category.LAUNCHER"] }'
+    start = text.index(activity_anchor)
+    match = re.search(r'(?m)^intent_filter = (.*)$', text[start:])
+    if match:
+        line_start = start + match.start()
+        line_end = start + match.end()
+        value = match.group(1).replace(main_filter + ', ', '').replace(main_filter, '')
+        value = value.replace('[, ', '[').replace(', ]', ']')
+        if value.strip() in ('', '[]'):
+            value = '[]'
+        text = text[:line_start] + "intent_filter = " + value + text[line_end:]
+    path.write_text(text)
+    parsed = tomllib.loads(text)
+    activities = parsed["package"]["metadata"]["android"]["application"]["activity"]
+    if not isinstance(activities, list) or activities[0].get("name") != ".RSCodeSetupActivity":
+        raise SystemExit("Cargo.toml setup activity ordering failed")
+    print("Cargo.toml: setup activity is the launcher, RSCodeActivity keeps file associations")
+tomllib.loads(path.read_text())
+PY
+
 
 # The builder's vendoring step patches $SRC/Cargo.toml (the repo root), but RSCode's
 # workspace lives in native/. A root workspace shim with no members satisfies those
@@ -3224,6 +3383,48 @@ echo "Compiling the Termux shim with $CC"
 for tool in rscode_termux_shell git rg python3 node cargo rust-analyzer; do
     cp -f "$SHIM_DIR/librscode_termux_shim.so" "$SHIM_DIR/lib${tool}.so"
 done
+# Bundle the proot runtime (Termux's Android arm64 build) and xz/liblzma from pinned
+# Termux packages. Files live in the APK native library directory so targetSdk 35 permits
+# execve of proot, its loader and xz; writable shared libraries are copied by the installer.
+PROOT_CACHE="$SRC_ABS/.rscode-proot-runtime"
+mkdir -p "$PROOT_CACHE"
+fetch_deb() {
+    local name="$1" url="$2" sha="$3"
+    local deb="$PROOT_CACHE/$name.deb"
+    if [[ ! -f "$deb" ]] || ! printf '%s  %s\n' "$sha" "$deb" | sha256sum -c --status; then
+        echo "Downloading Termux $name package..."
+        curl -fsSL --retry 3 -o "$deb.tmp" "$url" || { echo "ERROR: could not download $name" >&2; exit 1; }
+        printf '%s  %s\n' "$sha" "$deb.tmp" | sha256sum -c --status || { echo "ERROR: checksum mismatch for $name" >&2; exit 1; }
+        mv -f "$deb.tmp" "$deb"
+    fi
+}
+TERMUX_POOL="https://packages.termux.dev/apt/termux-main/pool/main"
+fetch_deb proot "$TERMUX_POOL/p/proot/proot_5.1.107.105_aarch64.deb" da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439
+fetch_deb libtalloc "$TERMUX_POOL/libt/libtalloc/libtalloc_2.5.0_aarch64.deb" 556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7
+fetch_deb libandroid-shmem "$TERMUX_POOL/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb" 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
+fetch_deb xz-utils "$TERMUX_POOL/x/xz-utils/xz-utils_5.8.5_aarch64.deb" a072317e6bfcd3924c4d308c74913fc09662cbdc3c4772fe8aaf2e6b67cfc354
+fetch_deb liblzma "$TERMUX_POOL/libl/liblzma/liblzma_5.8.5_aarch64.deb" 941f2d822b81dd649ff921d14c024f7823ae55d9ddb085292634a9eb430b0de7
+PROOT_EXTRACT="$PROOT_CACHE/extract"
+extract_deb() {
+    local name="$1"
+    local out="$PROOT_EXTRACT/$name"
+    if [[ ! -d "$out/data" ]]; then
+        rm -rf "$out"
+        mkdir -p "$out"
+        if command -v dpkg-deb >/dev/null 2>&1; then
+            dpkg-deb -x "$PROOT_CACHE/$name.deb" "$out" || { echo "ERROR: could not extract $name" >&2; exit 1; }
+        else
+            ar p "$PROOT_CACHE/$name.deb" data.tar.xz | tar -xJf - -C "$out" || { echo "ERROR: could not extract $name" >&2; exit 1; }
+        fi
+    fi
+}
+for pkg in proot libtalloc libandroid-shmem xz-utils liblzma; do extract_deb "$pkg"; done
+cp -f "$PROOT_EXTRACT/proot/data/data/com.termux/files/usr/bin/proot" "$SHIM_DIR/libproot.so"
+cp -f "$PROOT_EXTRACT/proot/data/data/com.termux/files/usr/libexec/proot/loader" "$SHIM_DIR/libproot_loader.so"
+cp -f "$PROOT_EXTRACT/libtalloc/data/data/com.termux/files/usr/lib/libtalloc.so.2.5.0" "$SHIM_DIR/libproot_talloc.so"
+cp -f "$PROOT_EXTRACT/libandroid-shmem/data/data/com.termux/files/usr/lib/libandroid-shmem.so" "$SHIM_DIR/libproot_shmem.so"
+cp -f "$PROOT_EXTRACT/xz-utils/data/data/com.termux/files/usr/bin/xz" "$SHIM_DIR/libxz.so"
+cp -f "$PROOT_EXTRACT/liblzma/data/data/com.termux/files/usr/lib/liblzma.so.5.8.5" "$SHIM_DIR/libproot_lzma.so"
 cp -f "$BUN_ANDROID" "$SHIM_DIR/librscode_bun.so"
 chmod 0755 "$SHIM_DIR"/*.so
 

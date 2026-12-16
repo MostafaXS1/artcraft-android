@@ -99,6 +99,10 @@ final class TermuxBroker {
     private volatile boolean running = true;
     private Thread thread;
 
+    private boolean prootMode() {
+        return RSCodeSetupActivity.isProotBackend(activity);
+    }
+
     TermuxBroker(Activity activity) {
         this.activity = activity;
         // The Rust side publishes its requests in getFilesDir()/coiman-termux (android-activity
@@ -106,11 +110,11 @@ final class TermuxBroker {
         // the same folder here.
         this.requestRoot = new File(activity.getFilesDir(), "coiman-termux");
         this.publicRoot = new File(Environment.getExternalStorageDirectory(), "Documents/RSCodeTermux");
-        refreshStatus();
+        if (!prootMode()) refreshStatus();
     }
 
     void start() {
-        if (thread != null) return;
+        if (thread != null || prootMode()) return;
         // The shared folders must exist before the first request; the Rust side publishes them too,
         // but the broker is the first thing that runs on some cold starts.
         requestRoot.mkdirs();
@@ -131,6 +135,7 @@ final class TermuxBroker {
      * command.</p>
      */
     private void requestPermission() {
+        if (prootMode()) return;
         if (activity.checkSelfPermission(RUN_COMMAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
             return;
         }
@@ -215,6 +220,10 @@ final class TermuxBroker {
     }
 
     private void handle(File request) {
+        if (prootMode()) {
+            deleteRecursively(request);
+            return;
+        }
         String scriptContent = "";
         File scriptFile = new File(request, "run.sh");
         if (scriptFile.exists()) {
@@ -309,6 +318,7 @@ final class TermuxBroker {
     }
 
     private void refreshStatus() {
+        if (prootMode()) return;
         String next = computeStatus();
         if (!next.equals(status)) {
             status = next;
@@ -328,6 +338,7 @@ final class TermuxBroker {
      * once, or never ask again. It is shown on the UI thread, like the update window.</p>
      */
     private void maybeAskToInstallTermux() {
+        if (prootMode()) return;
         SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
         if (prefs.getBoolean(PREF_NEVER_ASK, false)) {
             return;
