@@ -62,7 +62,8 @@ import * as __rscodeExecBridgeModule from "module";
   const androidHostDirs = ["/system", "/apex", "/system_ext", "/product", "/vendor", "/odm", "/linkerconfig", "/system_dlkm"]
     .filter((directory) => {
       try {
-        return fs.existsSync(directory);
+        fs.accessSync(directory, fs.constants.R_OK | fs.constants.X_OK);
+        return true;
       } catch {
         return false;
       }

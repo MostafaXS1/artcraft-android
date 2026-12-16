@@ -16,6 +16,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -27,8 +28,16 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Android WebView hosts for RSCode's webviews (webview panels, extension README/details,
@@ -466,6 +475,10 @@ public final class RSCodeWebView {
                 String[] meta = new String[4];
                 byte[] body = nativeServe(handle, url, range, meta);
                 if (meta[0] == null || "skip".equals(meta[0])) {
+                    WebResourceResponse loopback = interceptLoopbackFrame(request, url);
+                    if (loopback != null) {
+                        return loopback;
+                    }
                     return null;
                 }
                 if ("error".equals(meta[0])) {
@@ -495,6 +508,215 @@ public final class RSCodeWebView {
                 return new WebResourceResponse(mime, encoding, status, reason, headers, new ByteArrayInputStream(bytes));
             } catch (Throwable error) {
                 logWarn("shouldInterceptRequest failed", error);
+                return null;
+            }
+        }
+
+        private static String headerIgnoreCase(Map<String, String> headers, String name) {
+            if (headers == null) return null;
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) {
+                    return entry.getValue();
+                }
+            }
+            return null;
+        }
+
+        private static boolean policyBlocksFraming(String policy) {
+            if (policy == null) return false;
+            for (String directive : policy.split(";")) {
+                String trimmed = directive.trim();
+                String lower = trimmed.toLowerCase(Locale.US);
+                if (lower.equals("frame-ancestors") || lower.startsWith("frame-ancestors ")
+                        || lower.startsWith("frame-ancestors\t")) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static String stripFrameAncestors(String policy) {
+            StringBuilder result = new StringBuilder();
+            for (String directive : policy.split(";")) {
+                String trimmed = directive.trim();
+                if (trimmed.isEmpty()) continue;
+                String lower = trimmed.toLowerCase(Locale.US);
+                if (lower.equals("frame-ancestors") || lower.startsWith("frame-ancestors ")
+                        || lower.startsWith("frame-ancestors\t")) {
+                    continue;
+                }
+                if (result.length() > 0) result.append("; ");
+                result.append(trimmed);
+            }
+            return result.toString();
+        }
+
+        private static byte[] readLimited(InputStream input, int limit) throws IOException {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = input.read(buffer)) > 0) {
+                if (output.size() + read > limit) return null;
+                output.write(buffer, 0, read);
+            }
+            return output.toByteArray();
+        }
+
+        private static String joinHeaderValues(List<String> values) {
+            StringBuilder joined = new StringBuilder();
+            for (String value : values) {
+                if (value == null) continue;
+                if (joined.length() > 0) joined.append(", ");
+                joined.append(value);
+            }
+            return joined.toString();
+        }
+
+        /**
+         * Extension UIs embedded in webviews often frame a localhost server whose CSP
+         * only allows VS Code's vscode-webview: scheme. RSCode's webviews run on the
+         * https vscode-webview.vscode-cdn.net origin, so Chromium blocks that iframe
+         * with frame-ancestors even though the extension binary works. Answer such
+         * loopback HTML frame loads with the same body and headers minus
+         * frame-ancestors (cookies are forwarded through CookieManager).
+         */
+        private WebResourceResponse interceptLoopbackFrame(WebResourceRequest request, String url) {
+            try {
+                if (request == null || request.isForMainFrame() || !"GET".equalsIgnoreCase(request.getMethod())) {
+                    return null;
+                }
+                URL target = new URL(url);
+                if (!"http".equalsIgnoreCase(target.getProtocol())) {
+                    return null;
+                }
+                String host = target.getHost();
+                if (host == null) return null;
+                host = host.toLowerCase(Locale.US);
+                if (!(host.equals("127.0.0.1") || host.equals("localhost") || host.equals("::1") || host.equals("[::1]"))) {
+                    return null;
+                }
+                Map<String, String> requestHeaders = request.getRequestHeaders();
+                String accept = headerIgnoreCase(requestHeaders, "Accept");
+                if (accept == null || !accept.toLowerCase(Locale.US).contains("text/html")) {
+                    return null;
+                }
+                HttpURLConnection connection = (HttpURLConnection) target.openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(30000);
+                connection.setRequestMethod("GET");
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                if (requestHeaders != null) {
+                    for (Map.Entry<String, String> header : requestHeaders.entrySet()) {
+                        String name = header.getKey();
+                        String value = header.getValue();
+                        if (name == null || value == null) continue;
+                        String lower = name.toLowerCase(Locale.US);
+                        if (lower.equals("accept-encoding") || lower.equals("host") || lower.equals("connection")
+                                || lower.equals("content-length") || lower.equals("transfer-encoding")
+                                || lower.equals("upgrade") || lower.equals("proxy-connection")) {
+                            continue;
+                        }
+                        try {
+                            connection.setRequestProperty(name, value);
+                        } catch (Throwable ignored) {}
+                    }
+                }
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) {
+                    connection.setRequestProperty("Cookie", cookie);
+                }
+                int status = connection.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    connection.disconnect();
+                    return null;
+                }
+                String reason = connection.getResponseMessage();
+                Map<String, List<String>> rawHeaders = connection.getHeaderFields();
+                String contentType = connection.getContentType();
+                String mime = "text/html";
+                String encoding = "utf-8";
+                if (contentType != null) {
+                    int semicolon = contentType.indexOf(';');
+                    String base = (semicolon >= 0 ? contentType.substring(0, semicolon) : contentType).trim();
+                    if (!base.isEmpty()) mime = base;
+                    int charset = contentType.toLowerCase(Locale.US).indexOf("charset=");
+                    if (charset >= 0) {
+                        String value = contentType.substring(charset + "charset=".length()).trim();
+                        int end = value.indexOf(';');
+                        if (end >= 0) value = value.substring(0, end);
+                        value = value.trim().replace("\"", "");
+                        if (!value.isEmpty()) encoding = value;
+                    }
+                }
+                if (!mime.toLowerCase(Locale.US).contains("html")) {
+                    connection.disconnect();
+                    return null;
+                }
+                boolean blocksFraming = false;
+                if (rawHeaders != null) {
+                    for (Map.Entry<String, List<String>> entry : rawHeaders.entrySet()) {
+                        String name = entry.getKey();
+                        List<String> values = entry.getValue();
+                        if (name == null || values == null) continue;
+                        if (name.equalsIgnoreCase("Content-Security-Policy")
+                                || name.equalsIgnoreCase("Content-Security-Policy-Report-Only")) {
+                            for (String policy : values) {
+                                if (policyBlocksFraming(policy)) blocksFraming = true;
+                            }
+                        } else if (name.equalsIgnoreCase("Set-Cookie")) {
+                            for (String value : values) {
+                                if (value != null) CookieManager.getInstance().setCookie(url, value);
+                            }
+                        }
+                    }
+                }
+                if (!blocksFraming) {
+                    connection.disconnect();
+                    return null;
+                }
+                InputStream rawStream = connection.getInputStream();
+                String contentEncoding = connection.getContentEncoding();
+                InputStream stream = rawStream;
+                if (contentEncoding != null && contentEncoding.toLowerCase(Locale.US).contains("gzip")) {
+                    stream = new GZIPInputStream(rawStream);
+                }
+                byte[] bytes;
+                try (InputStream managed = stream) {
+                    bytes = readLimited(managed, 4 * 1024 * 1024);
+                }
+                connection.disconnect();
+                if (bytes == null) {
+                    return null;
+                }
+                Map<String, String> responseHeaders = new HashMap<>();
+                if (rawHeaders != null) {
+                    for (Map.Entry<String, List<String>> entry : rawHeaders.entrySet()) {
+                        String name = entry.getKey();
+                        List<String> values = entry.getValue();
+                        if (name == null || values == null || values.isEmpty()) continue;
+                        String lower = name.toLowerCase(Locale.US);
+                        if (lower.equals("content-length") || lower.equals("content-encoding")
+                                || lower.equals("transfer-encoding") || lower.equals("connection")
+                                || lower.equals("set-cookie")) {
+                            continue;
+                        }
+                        String joined = joinHeaderValues(values);
+                        if (joined.isEmpty()) continue;
+                        if (lower.equals("content-security-policy")
+                                || lower.equals("content-security-policy-report-only")) {
+                            String stripped = stripFrameAncestors(joined);
+                            if (!stripped.isEmpty()) responseHeaders.put(name, stripped);
+                        } else {
+                            responseHeaders.put(name, joined);
+                        }
+                    }
+                }
+                if (reason == null || reason.isEmpty()) reason = "OK";
+                logInfo("relaxed loopback frame CSP for " + target.getHost() + ":" + target.getPort() + target.getPath());
+                return new WebResourceResponse(mime, encoding, status, reason, responseHeaders, new ByteArrayInputStream(bytes));
+            } catch (Throwable error) {
+                logWarn("loopback frame intercept failed", error);
                 return null;
             }
         }
