@@ -404,6 +404,34 @@ fn clipboard_get_text(app: &AndroidApp) -> Option<String> {
     None
 }
 
+fn open_external_url(app: &AndroidApp, url: &str) {
+    use jni::{
+        objects::{JObject, JValue},
+        JavaVM,
+    };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    if let Ok(value) = env.new_string(url) {
+        let _ = env.call_method(
+            &*activity,
+            "openExternalUrl",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&value)],
+        );
+        let _ = env.exception_clear();
+    }
+}
+
 fn clipboard_set_text(app: &AndroidApp, text: &str) {
     use jni::{
         objects::{JObject, JValue},
@@ -705,7 +733,11 @@ impl Platform for AndroidPlatform {
     }
 
     fn open_url(&self, url: &str) {
-        log::warn!("AndroidPlatform::open_url is not implemented (url: {url})");
+        if let Some(app) = android_app() {
+            open_external_url(app, url);
+        } else {
+            log::warn!("AndroidPlatform::open_url without an activity (url: {url})");
+        }
     }
 
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {

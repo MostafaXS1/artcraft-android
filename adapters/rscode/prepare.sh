@@ -2174,6 +2174,22 @@ if "getImeInsetBottom" not in t:
         }
     }
 
+    public void openExternalUrl(final String url) {
+        if (url == null || url.isEmpty()) return;
+        runOnUiThread(() -> {
+            try {
+                android.net.Uri uri = android.net.Uri.parse(url);
+                String scheme = uri.getScheme();
+                if (scheme == null) return;
+                scheme = scheme.toLowerCase();
+                if (!scheme.equals("http") && !scheme.equals("https") && !scheme.equals("mailto")) return;
+                startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, uri));
+            } catch (Throwable t) {
+                android.util.Log.w("RSCodeActivity", "openExternalUrl failed: " + url, t);
+            }
+        });
+    }
+
     public String getClipboardText() {
         final String[] holder = new String[1];
         final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
