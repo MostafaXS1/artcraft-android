@@ -2143,7 +2143,7 @@ PY
 cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxBroker.java" "$DEST/java/com/artcraft/rscode/TermuxBroker.java"
 # In-process HTTP bridge for exthost requests (Open VSX search/download without curl).
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeHttp.java" "$DEST/java/com/artcraft/rscode/RSCodeHttp.java"
-cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeSetupActivity.java" "$DEST/java/com/artcraft/rscode/RSCodeSetupActivity.java"
+cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeBackend.java" "$DEST/java/com/artcraft/rscode/RSCodeBackend.java"
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeProotInstaller.java" "$DEST/java/com/artcraft/rscode/RSCodeProotInstaller.java"
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeTarExtractor.java" "$DEST/java/com/artcraft/rscode/RSCodeTarExtractor.java"
 # Android has no native message-box implementation in dialog.rs (the cfg branches cover
@@ -2570,6 +2570,42 @@ if "termuxBroker = new TermuxBroker(this);" not in t:
 p.write_text(t)
 print("RSCodeActivity.java: TermuxBroker wired in")
 PY
+
+# In-workbench Linux Backend Setup: GPUI's modal editor talks to the activity through these
+# small JNI-facing methods; the backend/installer stay in Java.
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'JAVA_PATCH'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+if "rscodeBackendStatus" not in t:
+    anchor = "    public int getSafeInsetBottom() {"
+    if anchor not in t:
+        raise SystemExit("RSCodeActivity.java getSafeInsetBottom anchor gone")
+    methods = """    public String rscodeBackendStatus() {
+        return RSCodeBackend.statusJson(this);
+    }
+
+    public String rscodeDistros() {
+        return RSCodeBackend.distrosJson();
+    }
+
+    public void rscodeStartInstall(final String id) {
+        RSCodeBackend.startInstall(getApplicationContext(), id);
+    }
+
+    public void rscodeSelectBackend(final String value) {
+        RSCodeBackend.writeBackend(this, value);
+        if (termuxBroker != null) termuxBroker.onBackendChanged();
+    }
+
+"""
+    t = t.replace(anchor, methods + anchor, 1)
+    p.write_text(t)
+    print("RSCodeActivity.java: Linux backend setup bridge added")
+else:
+    print("RSCodeActivity.java: Linux backend setup bridge already present")
+JAVA_PATCH
 
 # SAF host for RSCode: all-files-access gate in front of the generated pickers (opened folders
 # and files resolve to real paths the workbench can read only with MANAGE_EXTERNAL_STORAGE),
@@ -3317,59 +3353,115 @@ if not file_associations.patch_cargo_toml(path, app):
     print("warning: no intent_filter line to patch in the launcher manifest")
 tomllib.loads(path.read_text())
 PY
-# Manifest: a regular setup Activity is the launcher so the first-run backend picker and
-# proot installer appear before the NativeActivity/workbench starts. RSCodeActivity keeps
-# its file-association filters but no longer owns the launcher filter.
-python3 - "$DEST/Cargo.toml" <<'PY'
+# In-workbench Linux Backend Setup modal editor (Android): the setup chooser,
+# distro picker, installer progress and result live in the same GPUI modal editor
+# part as Settings, so it is part of RSCode rather than a separate activity.
+cp -f "$ADAPTER/linux_backend_setup_editor.rs" "$SRC_ABS/native/crates/app/src/workbench/linux_backend_setup_editor.rs"
+python3 - "$SRC_ABS/native/crates/app/src" <<'LINUX_SETUP_PATCH'
 from pathlib import Path
-import re, sys, tomllib
+import sys
+
+src = Path(sys.argv[1])
+
+def patch(rel, pairs):
+    p = src / rel
+    t = p.read_text()
+    for old, new in pairs:
+        if new in t:
+            print(f"{rel}: already patched, skipping")
+            continue
+        count = t.count(old)
+        if count != 1:
+            raise SystemExit(f"anchor gone in {rel}: {old[:80]!r} (count={count})")
+        t = t.replace(old, new, 1)
+    p.write_text(t)
+    print(f"{rel}: Linux backend setup wired")
+
+patch("workbench.rs", [
+    ("mod settings_editor_view;\n", "mod linux_backend_setup_editor;\nmod settings_editor_view;\n"),
+    ("    pub settings_editor: settings_editor_view::SettingsEditor,\n", "    pub settings_editor: settings_editor_view::SettingsEditor,\n    pub linux_backend_setup: linux_backend_setup_editor::LinuxBackendSetupEditor,\n"),
+    ("            settings_editor: settings_editor_view::SettingsEditor::new(cx),\n", "            settings_editor: settings_editor_view::SettingsEditor::new(cx),\n            linux_backend_setup: linux_backend_setup_editor::LinuxBackendSetupEditor::new(),\n"),
+    ("        workbench.register_settings_editor_commands();\n", "        workbench.register_settings_editor_commands();\n        workbench.register_linux_backend_setup_commands();\n"),
+])
+
+patch("workbench/modal_editor_group.rs", [
+    ('pub(super) const APPEARANCE_EDITOR_PATH: &str = "/appearanceeditor";\n',
+     'pub(super) const APPEARANCE_EDITOR_PATH: &str = "/appearanceeditor";\npub(super) const LINUX_BACKEND_SETUP_EDITOR_PATH: &str = "/linuxbackendsetup";\n'),
+    ('const PREFERENCES_EDITOR_PATHS: [&str; 5] = [SETTINGS_EDITOR_PATH, KEYBINDINGS_EDITOR_PATH, PROFILES_EDITOR_PATH, WORKSPACE_TRUST_EDITOR_PATH, APPEARANCE_EDITOR_PATH];',
+     'const PREFERENCES_EDITOR_PATHS: [&str; 6] = [SETTINGS_EDITOR_PATH, KEYBINDINGS_EDITOR_PATH, PROFILES_EDITOR_PATH, WORKSPACE_TRUST_EDITOR_PATH, APPEARANCE_EDITOR_PATH, LINUX_BACKEND_SETUP_EDITOR_PATH];'),
+    ('            APPEARANCE_EDITOR_PATH => true,\n',
+     '            APPEARANCE_EDITOR_PATH => true,\n            LINUX_BACKEND_SETUP_EDITOR_PATH => true,\n'),
+    ('let alive = self.settings_editor.open || self.keybindings_editor.open || self.user_data_profiles.editor.open || self.trust_editor.open || self.appearance_editor.open;',
+     'let alive = self.settings_editor.open || self.keybindings_editor.open || self.user_data_profiles.editor.open || self.trust_editor.open || self.appearance_editor.open || self.linux_backend_setup.open;'),
+    ('        if self.appearance_editor.open && !self.preferences_editor_open(APPEARANCE_EDITOR_PATH) {\n            self.dispose_appearance_editor(cx);\n        }\n',
+     '        if self.appearance_editor.open && !self.preferences_editor_open(APPEARANCE_EDITOR_PATH) {\n            self.dispose_appearance_editor(cx);\n        }\n        if self.linux_backend_setup.open && !self.preferences_editor_open(LINUX_BACKEND_SETUP_EDITOR_PATH) {\n            self.dispose_linux_backend_setup_editor(cx);\n        }\n'),
+    ('            APPEARANCE_EDITOR_PATH => self.appearance_editor_focused(window),\n',
+     '            APPEARANCE_EDITOR_PATH => self.appearance_editor_focused(window),\n            LINUX_BACKEND_SETUP_EDITOR_PATH => self.linux_backend_setup_editor_focused(window),\n'),
+    ('            APPEARANCE_EDITOR_PATH => self.focus_appearance_editor(window, cx),\n',
+     '            APPEARANCE_EDITOR_PATH => self.focus_appearance_editor(window, cx),\n            LINUX_BACKEND_SETUP_EDITOR_PATH => self.focus_linux_backend_setup_editor(window, cx),\n'),
+    ('    pub(super) fn modal_can_move_to_editor_area(&self) -> bool {\n        if self.modal_shows(APPEARANCE_EDITOR_PATH) {\n            return false;\n        }',
+     '    pub(super) fn modal_can_move_to_editor_area(&self) -> bool {\n        if self.modal_shows(APPEARANCE_EDITOR_PATH) || self.modal_shows(LINUX_BACKEND_SETUP_EDITOR_PATH) {\n            return false;\n        }'),
+    ('                Some(APPEARANCE_EDITOR_PATH) => Some(self.appearance_editor_widget(window, cx)),\n',
+     '                Some(APPEARANCE_EDITOR_PATH) => Some(self.appearance_editor_widget(window, cx)),\n                Some(LINUX_BACKEND_SETUP_EDITOR_PATH) => Some(self.linux_backend_setup_editor_widget(window, cx)),\n'),
+])
+
+patch("workbench/keybindings_editor_view.rs", [
+    ('            Some(super::modal_editor_group::APPEARANCE_EDITOR_PATH) => self.appearance_editor_part(window, cx),\n',
+     '            Some(super::modal_editor_group::APPEARANCE_EDITOR_PATH) => self.appearance_editor_part(window, cx),\n            Some(super::modal_editor_group::LINUX_BACKEND_SETUP_EDITOR_PATH) => self.linux_backend_setup_editor_part(window, cx),\n'),
+])
+
+patch("workbench/search_editor_view.rs", [
+    ('                Some(super::modal_editor_group::APPEARANCE_EDITOR_PATH) => crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalActions#editTerminalTabTitle"), "Edit Terminal Tab").into_owned(),\n',
+     '                Some(super::modal_editor_group::APPEARANCE_EDITOR_PATH) => crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalActions#editTerminalTabTitle"), "Edit Terminal Tab").into_owned(),\n                Some(super::modal_editor_group::LINUX_BACKEND_SETUP_EDITOR_PATH) => "Linux Backend Setup".into_owned(),\n'),
+])
+
+patch("workbench/unattended_restart.rs", [
+    ('use super::modal_editor_group::{APPEARANCE_EDITOR_PATH, PREFERENCES_EDITOR_SCHEME, PROFILES_EDITOR_PATH, SETTINGS_EDITOR_PATH, WORKSPACE_TRUST_EDITOR_PATH};',
+     'use super::modal_editor_group::{APPEARANCE_EDITOR_PATH, LINUX_BACKEND_SETUP_EDITOR_PATH, PREFERENCES_EDITOR_SCHEME, PROFILES_EDITOR_PATH, SETTINGS_EDITOR_PATH, WORKSPACE_TRUST_EDITOR_PATH};'),
+    ('                Some(APPEARANCE_EDITOR_PATH) => "workbench.input.appearanceEditor",\n',
+     '                Some(APPEARANCE_EDITOR_PATH) => "workbench.input.appearanceEditor",\n                Some(LINUX_BACKEND_SETUP_EDITOR_PATH) => "workbench.input.linuxBackendSetup",\n'),
+])
+
+patch("command_palette.rs", [
+    ('    items.push(MenuItem { id: crate::workbench::manage_stores::MANAGE_STORES.into(),',
+     '    items.push(MenuItem { id: "rscode.openLinuxBackendSetup".into(), title: "Linux Backend Setup".into(), category: Some("RSCode".into()), description: None, when: None, precondition: None, source: None });\n    items.push(MenuItem { id: crate::workbench::manage_stores::MANAGE_STORES.into(),'),
+])
+LINUX_SETUP_PATCH
+python3 - "$SRC_ABS/native/crates/app/src/main.rs" <<'LINUX_SETUP_MAIN'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+old = "                workbench.show_release_notes_after_update(args.iter().any(|arg| arg == \"--skip-release-notes\"), window, cx);\n"
+new = old + "                #[cfg(target_os = \"android\")]\n                workbench.open_linux_backend_setup_if_needed(window, cx);\n"
+if "open_linux_backend_setup_if_needed" in t:
+    print("main.rs: Linux backend setup auto-open already present")
+elif t.count(old) != 1:
+    raise SystemExit(f"main.rs release notes anchor gone (count={t.count(old)})")
+else:
+    p.write_text(t.replace(old, new, 1))
+    print("main.rs: Linux backend setup auto-opened in workbench")
+LINUX_SETUP_MAIN
+
+# Manifest: RSCodeActivity is the launcher and owns the workbench; the Linux backend
+# setup is now a modal editor inside it (the same modal window as Settings), not a
+# separate Android activity.
+python3 - "$DEST/Cargo.toml" <<'MANIFEST_PATCH'
+from pathlib import Path
+import sys, tomllib
 path = Path(sys.argv[1])
 text = path.read_text()
 if 'RSCodeSetupActivity' in text:
-    print("Cargo.toml: setup activity already declared")
-else:
-    if 'android.permission.ACCESS_NETWORK_STATE' not in text:
-        anchor = '[[package.metadata.android.uses_permission]]\nname = "android.permission.INTERNET"\n'
-        if anchor not in text:
-            anchor = '\n[package.metadata.android.application]\n'
-            if anchor not in text:
-                raise SystemExit("Cargo.toml permission anchor gone")
-            text = text.replace(anchor, '\n[[package.metadata.android.uses_permission]]\nname = "android.permission.ACCESS_NETWORK_STATE"\n' + anchor, 1)
-        else:
-            text = text.replace(anchor, anchor + '\n[[package.metadata.android.uses_permission]]\nname = "android.permission.ACCESS_NETWORK_STATE"\n', 1)
-    activity_anchor = '[[package.metadata.android.application.activity]]\nname = ".RSCodeActivity"'
-    if text.count(activity_anchor) != 1:
-        raise SystemExit(f"Cargo.toml RSCodeActivity anchor gone (count={text.count(activity_anchor)})")
-    setup = '''[[package.metadata.android.application.activity]]
-name = ".RSCodeSetupActivity"
-config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen|colorMode|fontWeightAdjustment|mcc|mnc"
-label = "RSCode"
-launch_mode = "singleTask"
-exported = true
-intent_filter = [{ actions = ["android.intent.action.MAIN"], categories = ["android.intent.category.LAUNCHER"] }]
-
-'''
-    text = text.replace(activity_anchor, setup + activity_anchor, 1)
-    main_filter = '{ actions = ["android.intent.action.MAIN"], categories = ["android.intent.category.LAUNCHER"] }'
-    start = text.index(activity_anchor)
-    match = re.search(r'(?m)^intent_filter = (.*)$', text[start:])
-    if match:
-        line_start = start + match.start()
-        line_end = start + match.end()
-        value = match.group(1).replace(main_filter + ', ', '').replace(main_filter, '')
-        value = value.replace('[, ', '[').replace(', ]', ']')
-        if value.strip() in ('', '[]'):
-            value = '[]'
-        text = text[:line_start] + "intent_filter = " + value + text[line_end:]
-    path.write_text(text)
-    parsed = tomllib.loads(text)
-    activities = parsed["package"]["metadata"]["android"]["application"]["activity"]
-    if not isinstance(activities, list) or activities[0].get("name") != ".RSCodeSetupActivity":
-        raise SystemExit("Cargo.toml setup activity ordering failed")
-    print("Cargo.toml: setup activity is the launcher, RSCodeActivity keeps file associations")
-tomllib.loads(path.read_text())
-PY
-
+    raise SystemExit("Cargo.toml still declares the removed RSCodeSetupActivity")
+parsed = tomllib.loads(text)
+activities = parsed["package"]["metadata"]["android"]["application"]["activity"]
+if not isinstance(activities, list) or activities[0].get("name") != ".RSCodeActivity":
+    raise SystemExit("Cargo.toml launcher activity is not RSCodeActivity")
+filters = activities[0].get("intent_filter", [])
+if not any("android.intent.action.MAIN" in (f.get("actions") or []) and "android.intent.category.LAUNCHER" in (f.get("categories") or []) for f in filters):
+    raise SystemExit("RSCodeActivity is missing the MAIN/LAUNCHER filter")
+print("Cargo.toml: RSCodeActivity is the launcher, no setup activity")
+MANIFEST_PATCH
 
 # The builder's vendoring step patches $SRC/Cargo.toml (the repo root), but RSCode's
 # workspace lives in native/. A root workspace shim with no members satisfies those

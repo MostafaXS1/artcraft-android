@@ -97,10 +97,15 @@ final class TermuxBroker {
     private volatile String status = "error: RSCode's Termux bridge is starting.";
     private volatile long lastWriteProbeMs = 0L;
     private volatile boolean running = true;
+    private volatile boolean permissionAsked = false;
     private Thread thread;
 
     private boolean prootMode() {
-        return RSCodeSetupActivity.isProotBackend(activity);
+        return RSCodeBackend.isProotBackend(activity);
+    }
+
+    private boolean termuxSelected() {
+        return "termux".equals(RSCodeBackend.readBackend(activity));
     }
 
     TermuxBroker(Activity activity) {
@@ -110,21 +115,35 @@ final class TermuxBroker {
         // the same folder here.
         this.requestRoot = new File(activity.getFilesDir(), "coiman-termux");
         this.publicRoot = new File(Environment.getExternalStorageDirectory(), "Documents/RSCodeTermux");
-        if (!prootMode()) refreshStatus();
     }
 
     void start() {
-        if (thread != null || prootMode()) return;
+        if (thread != null) return;
         // The shared folders must exist before the first request; the Rust side publishes them too,
         // but the broker is the first thing that runs on some cold starts.
         requestRoot.mkdirs();
         publicRoot.mkdirs();
         sweep();
-        writeStatus();
-        requestPermission();
+        if (termuxSelected() && !prootMode()) {
+            requestPermission();
+            refreshStatus();
+            writeStatus();
+        }
         thread = new Thread(this::run, "coiman-termux-broker");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    /** Called when the in-workbench setup selects a backend. */
+    void onBackendChanged() {
+        if (prootMode()) return;
+        if (termuxSelected()) {
+            requestRoot.mkdirs();
+            publicRoot.mkdirs();
+            requestPermission();
+            refreshStatus();
+            writeStatus();
+        }
     }
 
     /**
@@ -135,10 +154,11 @@ final class TermuxBroker {
      * command.</p>
      */
     private void requestPermission() {
-        if (prootMode()) return;
+        if (prootMode() || permissionAsked) return;
         if (activity.checkSelfPermission(RUN_COMMAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
             return;
         }
+        permissionAsked = true;
         activity.runOnUiThread(() -> {
             try {
                 activity.requestPermissions(new String[]{RUN_COMMAND_PERMISSION}, REQ_TERMUX_PERMISSION);
@@ -184,12 +204,20 @@ final class TermuxBroker {
     private void run() {
         long lastStatusCheck = 0;
         while (running) {
-            long now = System.currentTimeMillis();
-            if (now - lastStatusCheck > 2000) {
-                refreshStatus();
-                lastStatusCheck = now;
-            }
             try {
+                if (prootMode()) {
+                    Thread.sleep(160);
+                    continue;
+                }
+                boolean selected = termuxSelected();
+                if (selected) {
+                    requestPermission();
+                    long now = System.currentTimeMillis();
+                    if (now - lastStatusCheck > 2000) {
+                        refreshStatus();
+                        lastStatusCheck = now;
+                    }
+                }
                 File[] entries = requestRoot.listFiles();
                 if (entries != null) {
                     Arrays.sort(entries, Comparator.comparingLong(File::lastModified));
@@ -199,6 +227,15 @@ final class TermuxBroker {
                         synchronized (handled) {
                             if (handled.contains(entry.getName())) continue;
                             handled.add(entry.getName());
+                        }
+                        if (prootMode()) {
+                            deleteRecursively(entry);
+                            continue;
+                        }
+                        if (!selected) {
+                            // A tool ran before a backend was chosen: fall back to Termux lazily.
+                            requestPermission();
+                            refreshStatus();
                         }
                         handle(entry);
                     }

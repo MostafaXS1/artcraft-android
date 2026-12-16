@@ -30,11 +30,23 @@ import * as __rscodeExecBridgeModule from "module";
   try {
     backend = fs.readFileSync(backendFile, "utf8").trim();
   } catch {
-    return;
   }
-  if (!backend.startsWith("proot:")) return;
-  const distro = backend.slice("proot:".length).trim();
-  if (!/^[A-Za-z0-9_-]+$/.test(distro)) return;
+  let distro = "";
+  if (backend.startsWith("proot:")) {
+    const selected = backend.slice("proot:".length).trim();
+    if (/^[A-Za-z0-9_-]+$/.test(selected)) distro = selected;
+  } else {
+    // Android cannot exec Linux ELF files from shared or app-private storage. If a
+    // proot container is installed, use it for extension binaries even when the shell
+    // backend is Termux (Termux itself cannot provide a glibc userland).
+    for (const candidate of ["fedora", "debian", "alpine", "arch"]) {
+      if (fs.existsSync(path.join(prootBase, candidate, "rootfs")) && fs.existsSync(path.join(prootBase, candidate, ".rscode-ready"))) {
+        distro = candidate;
+        break;
+      }
+    }
+  }
+  if (!distro) return;
 
   let nativeDir = "";
   if (process.env.RSCODE_BUN) nativeDir = path.dirname(process.env.RSCODE_BUN);
@@ -47,6 +59,15 @@ import * as __rscodeExecBridgeModule from "module";
   const prootTmp = process.env.RSCODE_PROOT_TMP || path.join(prootBase, "tmp");
   const rootfs = path.join(prootBase, distro, "rootfs");
   if (!fs.existsSync(rootfs) || !fs.existsSync(prootBin) || !fs.existsSync(prootLoader)) return;
+
+  function rootfsFile(guestPath) {
+    if (!guestPath || !guestPath.startsWith("/")) return false;
+    try {
+      return fs.statSync(path.join(rootfs, guestPath.replace(/^\/+/, ""))).isFile();
+    } catch {
+      return false;
+    }
+  }
 
   const altFiles = filesDir.startsWith("/data/user/0/")
     ? "/data/data/" + filesDir.slice(13)
@@ -128,14 +149,10 @@ import * as __rscodeExecBridgeModule from "module";
     if (command.includes("/")) {
       const absolute = path.isAbsolute(command) ? path.normalize(command) : path.resolve(cwd, command);
       if (!fs.existsSync(absolute)) {
-        // Linux tools invoked by absolute path (e.g. /usr/bin/env or /bin/bash) exist only in the container.
-        if (/^\/(?:usr|bin|sbin|lib|lib64|opt)(?:\/|$)/.test(absolute)) {
-          try {
-            if (fs.statSync(path.join(rootfs, absolute.slice(1))).isFile()) {
-              return { guestExe: absolute, binds: [] };
-            }
-          } catch {
-          }
+        // Linux tools invoked by absolute path (e.g. /usr/bin/env, /bin/bash or a tool
+        // installed inside the container) exist only in the rootfs.
+        if (rootfsFile(absolute)) {
+          return { guestExe: absolute, binds: [] };
         }
         return null;
       }
@@ -155,7 +172,17 @@ import * as __rscodeExecBridgeModule from "module";
         } catch {
         }
       }
-      if (!candidate) return null;
+      if (!candidate) {
+        // A Linux tool without an Android binary (bash, coreutils, ...) lives in the
+        // container only: invoke it there instead of failing with ENOENT on the host.
+        for (const directory of ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]) {
+          const guestTool = directory + "/" + command;
+          if (rootfsFile(guestTool)) {
+            return { guestExe: guestTool, binds: [] };
+          }
+        }
+        return null;
+      }
     }
 
     let real = candidate;
@@ -254,6 +281,24 @@ import * as __rscodeExecBridgeModule from "module";
     }
   }
 
+  function ensureGuestBindTarget(guest, isDir) {
+    if (!guest || !guest.startsWith("/")) return;
+    const target = path.join(rootfs, guest.replace(/^\/+/, ""));
+    try {
+      if (isDir) {
+        fs.mkdirSync(target, { recursive: true });
+      } else {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        if (!fs.existsSync(target)) fs.writeFileSync(target, "");
+      }
+    } catch (error) {
+      try {
+        console.error("[rscode-exec] bind target failed for " + guest + ": " + (error && error.message || error));
+      } catch {
+      }
+    }
+  }
+
   function buildInvocation(guestExe, guestArgs, options, binds) {
     const baseOptions = options && typeof options === "object" ? options : {};
     let hostCwd = safeCwd();
@@ -265,6 +310,24 @@ import * as __rscodeExecBridgeModule from "module";
     }
     const guestCwd = guestCwdFor(hostCwd);
     const env = buildGuestEnv(baseOptions.env, guestCwd);
+    // Proot only maps bind points that exist in the rootfs, and Android paths such
+    // as /data/data/<pkg>/files and /storage/emulated/0 do not exist in a Linux
+    // rootfs. Create the mount points inside the container before starting proot.
+    ensureGuestBindTarget(guestCwd, true);
+    ensureGuestBindTarget(filesDir, true);
+    if (altFiles) ensureGuestBindTarget(altFiles, true);
+    ensureGuestBindTarget("/storage/emulated/0", true);
+    ensureGuestBindTarget("/sdcard", true);
+    ensureGuestBindTarget("/etc/resolv.conf", false);
+    for (const pair of binds || []) {
+      if (!pair || !pair[0] || !pair[1]) continue;
+      let sourceIsDir = false;
+      try {
+        sourceIsDir = fs.statSync(pair[0]).isDirectory();
+      } catch {
+      }
+      ensureGuestBindTarget(pair[1], sourceIsDir);
+    }
     const args = [
       "-L",
       "--kernel-release=6.2.1-PRoot-Distro",
@@ -312,7 +375,11 @@ import * as __rscodeExecBridgeModule from "module";
     if (baseOptions.shell) {
       const quote = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'";
       const commandLine = [guestExe].concat(guestArgs.map(String)).map(quote).join(" ");
-      guestExe = "/bin/sh";
+      let shellExe = "/bin/sh";
+      if (typeof baseOptions.shell === "string" && baseOptions.shell) {
+        if (baseOptions.shell.startsWith("/") && rootfsFile(baseOptions.shell)) shellExe = baseOptions.shell;
+      }
+      guestExe = shellExe;
       guestArgs = ["-c", commandLine];
     }
     return buildInvocation(guestExe, guestArgs, baseOptions, target.binds);
@@ -513,6 +580,24 @@ import * as __rscodeExecBridgeModule from "module";
       try {
         wrappedExec[promisifyCustom] = (command, options) => new Promise((resolve, reject) => {
           wrappedExec(command, options || {}, (error, stdout, stderr) => {
+            if (error) {
+              error.stdout = stdout;
+              error.stderr = stderr;
+              reject(error);
+            } else {
+              resolve({ stdout, stderr });
+            }
+          });
+        });
+        wrappedExecFile[promisifyCustom] = (file, args, options) => new Promise((resolve, reject) => {
+          if (typeof args === "function") {
+            options = {};
+            args = [];
+          } else if (!Array.isArray(args)) {
+            options = args || {};
+            args = [];
+          }
+          wrappedExecFile.call(target, file, args, options || {}, (error, stdout, stderr) => {
             if (error) {
               error.stdout = stdout;
               error.stderr = stderr;
