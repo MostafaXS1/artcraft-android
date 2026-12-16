@@ -14,6 +14,12 @@
  *     process;
  *   - when the remote command ends, the shim exits with its status.
  *
+ * Linux containers: when the user picks a container instead of Termux ("android.linuxEnvironment"
+ * in the settings; the built-in android-environment extension writes <files>/rscode-environment
+ * as "container <name>"), none of the above is used. The shim replaces itself with the bundled
+ * proot (libproot.so beside this binary) running the program in <files>/containers/<name>/rootfs,
+ * so stdin, stdout, stderr, the terminal's pty, signals and the exit status are the program's own.
+ *
  * Shared storage is the only place both apps can write, and Android's shared storage has no named
  * pipes (mkfifo is refused). The stdin bridge is therefore a regular file: the shim appends the
  * bytes it receives to <scratch>/in, and the generated script feeds that file into a FIFO it
@@ -31,6 +37,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -41,6 +48,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -435,6 +443,320 @@ static const char *translate_arg(const char *input, char *out, size_t cap) {
     return input;
 }
 
+/* ---- Linux containers (bundled proot) ------------------------------------------------------ */
+
+static bool container_name_valid(const char *name) {
+    if (!name[0] || strlen(name) > 64) return false;
+    for (const char *p = name; *p; p++) {
+        char c = *p;
+        bool alnum = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        if (!alnum && (p == name || (c != '.' && c != '_' && c != '-'))) return false;
+    }
+    return true;
+}
+
+/* The environment file beside the request root: "termux", or "container <name>". Read on every
+ * start, so a new choice applies to the next terminal or tool without a restart. Returns false
+ * for Termux (also when the file is missing or malformed). */
+static bool read_container_choice(const char *files_dir, char *out, size_t capacity) {
+    char path[PATH_MAX_LEN];
+    snprintf(path, sizeof(path), "%s/rscode-environment", files_dir);
+    char line[256];
+    if (read_file(path, line, sizeof(line)) <= 0) return false;
+    if (strncmp(line, "container", 9) != 0 || (line[9] != ' ' && line[9] != '\t')) return false;
+    char *name = line + 9;
+    while (*name == ' ' || *name == '\t') name++;
+    size_t length = strcspn(name, " \t\r\n");
+    if (length == 0 || length >= capacity) return false;
+    name[length] = '\0';
+    if (!container_name_valid(name)) return false;
+    snprintf(out, capacity, "%s", name);
+    return true;
+}
+
+static const char *container_install_hint(const char *container) {
+    if (strcmp(container, "ubuntu") == 0 || strcmp(container, "debian") == 0) return "apt install";
+    if (strcmp(container, "alpine") == 0) return "apk add";
+    if (strcmp(container, "archlinux") == 0) return "pacman -S";
+    if (strcmp(container, "fedora") == 0) return "dnf install";
+    return NULL;
+}
+
+static bool is_directory(const char *path) {
+    struct stat info;
+    return stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+}
+
+static bool has_prefix_dir(const char *path, const char *prefix) {
+    size_t length = strlen(prefix);
+    return strncmp(path, prefix, length) == 0 && (path[length] == '/' || path[length] == '\0');
+}
+
+/* The part of `path` below the app's data directory ("" for the directory itself, "/files/tmp"
+ * for a folder in it), under whichever of its names `path` uses; NULL outside it. */
+static const char *app_data_rest(const char *path, char aliases[][PATH_MAX_LEN], int count) {
+    for (int i = 0; i < count; i++) {
+        if (has_prefix_dir(path, aliases[i])) return path + strlen(aliases[i]);
+    }
+    return NULL;
+}
+
+/* The integrated terminal makes its pty raw for the Termux relay (Termux's own pty handles the
+ * line discipline there). A program in a container reads this pty directly, so give it the
+ * usual cooked settings: echo, line editing, Ctrl-C as SIGINT, CR/LF translation. */
+static void make_terminal_cooked(int fd) {
+    struct termios settings;
+    if (!isatty(fd) || tcgetattr(fd, &settings) != 0) return;
+    settings.c_iflag |= ICRNL | IXON | IUTF8;
+    settings.c_iflag &= ~(INLCR | IGNCR);
+    settings.c_oflag |= OPOST | ONLCR;
+    settings.c_lflag |= ISIG | ICANON | ECHO | ECHOE | ECHOK | IEXTEN | ECHOCTL | ECHOKE;
+    settings.c_cflag |= CREAD | CS8;
+    settings.c_cc[VMIN] = 1;
+    settings.c_cc[VTIME] = 0;
+    tcsetattr(fd, TCSANOW, &settings);
+}
+
+/* A growing, NULL-terminated argv (a tool can take any number of arguments: `git add` with a
+ * long path list). */
+struct arg_list {
+    char **items;
+    int count;
+    int capacity;
+    bool overflow;
+};
+
+static void add_arg(struct arg_list *list, const char *format, ...) {
+    if (list->overflow) return;
+    if (list->count + 2 > list->capacity) {
+        int capacity = list->capacity ? list->capacity * 2 : 128;
+        char **items = realloc(list->items, (size_t)capacity * sizeof(char *));
+        if (!items) {
+            list->overflow = true;
+            return;
+        }
+        list->items = items;
+        list->capacity = capacity;
+    }
+    va_list args;
+    va_start(args, format);
+    char *value = NULL;
+    if (vasprintf(&value, format, args) < 0) value = NULL;
+    va_end(args);
+    if (!value) {
+        list->overflow = true;
+        return;
+    }
+    list->items[list->count++] = value;
+    list->items[list->count] = NULL;
+}
+
+/* Runs the tool (or the interactive shell) in the container. Only returns on an error, with the
+ * exit status to use; the message is already printed. */
+static int run_in_container(
+    const char *container, const char *files_dir, const char *tool, bool is_terminal, int argc, char **argv) {
+    char rootfs[PATH_MAX_LEN];
+    snprintf(rootfs, sizeof(rootfs), "%s/containers/%s/rootfs", files_dir, container);
+    if (!is_directory(rootfs)) {
+        fail("the Linux container '%s' is not installed. Install it with \"Android: Install Linux Container\" "
+             "in the Command Palette, or pick another environment with \"Android: Select Linux Environment\".",
+             container);
+        return 127;
+    }
+
+    /* proot and its loader are bundled beside this shim, in the APK's native library directory
+     * (the only app-owned place Android lets an app execute files from). */
+    char self[PATH_MAX_LEN];
+    ssize_t self_length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (self_length <= 0) {
+        fail("cannot find the bundled proot: %s", strerror(errno));
+        return 127;
+    }
+    self[self_length] = '\0';
+    char *slash = strrchr(self, '/');
+    if (slash) *slash = '\0';
+    char proot[PATH_MAX_LEN];
+    char loader[PATH_MAX_LEN];
+    snprintf(proot, sizeof(proot), "%s/libproot.so", self);
+    snprintf(loader, sizeof(loader), "%s/libproot_loader.so", self);
+    if (access(proot, X_OK) != 0 || access(loader, X_OK) != 0) {
+        fail("this build of RSCode has no bundled proot, so Linux containers cannot run.");
+        return 127;
+    }
+
+    /* The app's data directory (<data>/files is files_dir) and the package name in it. */
+    char data_root[PATH_MAX_LEN];
+    snprintf(data_root, sizeof(data_root), "%s", files_dir);
+    slash = strrchr(data_root, '/');
+    if (slash && slash != data_root) *slash = '\0';
+    const char *package = strrchr(data_root, '/');
+    package = package ? package + 1 : data_root;
+
+    char proot_tmp[PATH_MAX_LEN];
+    snprintf(proot_tmp, sizeof(proot_tmp), "%s/proot-tmp", files_dir);
+    mkdirs(proot_tmp);
+    setenv("PROOT_LOADER", loader, 1);
+    setenv("PROOT_TMP_DIR", proot_tmp, 1);
+    unsetenv("PROOT_LOADER_32");
+    unsetenv("LD_PRELOAD");
+
+    /* The app's data directory has several names: the one the app uses (/data/user/0/<pkg>),
+     * its real path (getcwd() reports /data/data/<pkg>, which /data/user/0 links to on user 0)
+     * and the other one of those two. A folder in it is bound under every name, so a path the
+     * app hands to a tool works whichever name it uses. */
+    char aliases[3][PATH_MAX_LEN];
+    int alias_count = 0;
+    {
+        char real_root[PATH_MAX]; /* realpath() writes up to PATH_MAX bytes */
+        const char *candidates[4] = { data_root, NULL, NULL, NULL };
+        char user0[PATH_MAX_LEN];
+        char legacy[PATH_MAX_LEN];
+        if (realpath(data_root, real_root)) candidates[1] = real_root;
+        snprintf(user0, sizeof(user0), "/data/user/0/%s", package);
+        snprintf(legacy, sizeof(legacy), "/data/data/%s", package);
+        if (has_prefix_dir(data_root, "/data/user/0") || has_prefix_dir(data_root, "/data/data")
+            || (candidates[1] && (has_prefix_dir(candidates[1], "/data/user/0")
+                                  || has_prefix_dir(candidates[1], "/data/data")))) {
+            candidates[2] = user0;
+            candidates[3] = legacy;
+        }
+        for (int i = 0; i < 4 && alias_count < 3; i++) {
+            if (!candidates[i]) continue;
+            bool seen = false;
+            for (int j = 0; j < alias_count; j++) seen = seen || strcmp(aliases[j], candidates[i]) == 0;
+            if (!seen) snprintf(aliases[alias_count++], PATH_MAX_LEN, "%s", candidates[i]);
+        }
+    }
+
+    /* The working directory is kept when the container can see it at the same path (shared
+     * storage, or the app's own data, which is bound only for a folder inside it, such as a
+     * workspace kept in app storage); anything else starts in root's home. */
+    char cwd[PATH_MAX_LEN];
+    if (!getcwd(cwd, sizeof(cwd))) cwd[0] = '\0';
+    bool have_storage = is_directory("/storage");
+    bool have_sdcard = is_directory("/storage/emulated/0");
+    /* getcwd() is canonical. A ':' would split proot's -b host:guest, and the data directory
+     * itself (app settings, the request folder) is never bound, only a folder inside it. */
+    const char *cwd_rest = cwd[0] && !strchr(cwd, ':') ? app_data_rest(cwd, aliases, alias_count) : NULL;
+    if (cwd_rest && !*cwd_rest) cwd_rest = NULL;
+    bool cwd_in_data = cwd_rest != NULL;
+    /* Tools write temporary files by absolute path (Claude Code's Bash tool records the shell's
+     * working directory in $TMPDIR/claude-*-cwd), so the app's TMPDIR is visible too. It is
+     * canonicalised first: a "..", or a link inside app data, must not bind anything else. */
+    char tmp_real[PATH_MAX];
+    const char *env_tmp = getenv("TMPDIR");
+    const char *app_tmp = env_tmp && *env_tmp && realpath(env_tmp, tmp_real) && is_directory(tmp_real)
+        && !strchr(tmp_real, ':') ? tmp_real : NULL;
+    const char *tmp_rest = app_tmp ? app_data_rest(app_tmp, aliases, alias_count) : NULL;
+    if (tmp_rest && !*tmp_rest) tmp_rest = NULL;
+    if (tmp_rest && cwd_rest && has_prefix_dir(tmp_rest, cwd_rest)) tmp_rest = NULL;
+    bool cwd_visible = (have_storage && has_prefix_dir(cwd, "/storage"))
+        || (have_sdcard && has_prefix_dir(cwd, "/sdcard")) || cwd_in_data;
+    const char *workdir = cwd_visible ? cwd : "/root";
+
+    struct arg_list list = { .items = NULL, .count = 0, .capacity = 0, .overflow = false };
+    add_arg(&list, "%s", proot);
+    add_arg(&list, "-0");                 /* fake root: package managers expect uid 0 */
+    add_arg(&list, "--link2symlink");     /* Android denies hard links in app storage */
+    add_arg(&list, "--kill-on-exit");
+    add_arg(&list, "--sysvipc");
+    add_arg(&list, "-r");
+    add_arg(&list, "%s", rootfs);
+    add_arg(&list, "-b");
+    add_arg(&list, "/dev");
+    add_arg(&list, "-b");
+    add_arg(&list, "/proc");
+    add_arg(&list, "-b");
+    add_arg(&list, "/sys");
+    /* The user's projects: shared storage, under both of its usual names. */
+    if (have_storage) {
+        add_arg(&list, "-b");
+        add_arg(&list, "/storage");
+    }
+    if (have_sdcard) {
+        add_arg(&list, "-b");
+        add_arg(&list, "/storage/emulated/0:/sdcard");
+    }
+    /* A folder in the app's own storage (a workspace kept there, and the app's TMPDIR) is
+     * visible under every name of the app's data directory; the rest of it is not. */
+    const char *app_paths[2][2] = { { cwd, cwd_rest }, { app_tmp, tmp_rest } };
+    for (int p = 0; p < 2; p++) {
+        if (!app_paths[p][1]) continue;
+        for (int a = 0; a < alias_count; a++) {
+            add_arg(&list, "-b");
+            add_arg(&list, "%s:%s%s", app_paths[p][0], aliases[a], app_paths[p][1]);
+        }
+    }
+    /* The app keeps resolver settings for the current network up to date. */
+    char resolv[PATH_MAX_LEN];
+    char hosts[PATH_MAX_LEN];
+    snprintf(resolv, sizeof(resolv), "%s/glib/etc/resolv.conf", data_root);
+    snprintf(hosts, sizeof(hosts), "%s/glib/etc/hosts", data_root);
+    if (file_exists(resolv)) {
+        add_arg(&list, "-b");
+        add_arg(&list, "%s:/etc/resolv.conf", resolv);
+    }
+    if (file_exists(hosts)) {
+        add_arg(&list, "-b");
+        add_arg(&list, "%s:/etc/hosts", hosts);
+    }
+    add_arg(&list, "-w");
+    add_arg(&list, "%s", workdir);
+
+    /* A clean environment, as a login would give: the app's own variables (Android paths, the
+     * Termux bridge, the Node preload) mean nothing inside the container. */
+    add_arg(&list, "/usr/bin/env");
+    add_arg(&list, "-i");
+    add_arg(&list, "HOME=/root");
+    add_arg(&list, "USER=root");
+    add_arg(&list, "LOGNAME=root");
+    add_arg(&list, "LANG=C.UTF-8");
+    add_arg(&list, "TMPDIR=/tmp");
+    add_arg(&list, "PATH=/root/.cargo/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+    const char *term = getenv("TERM");
+    add_arg(&list, "TERM=%s", term && *term ? term : "xterm-256color");
+    add_arg(&list, "RSCODE_CONTAINER=%s", container);
+    /* Project folders in shared storage belong to the app, not to the container's root. */
+    if (!getenv("GIT_CONFIG_COUNT")) {
+        add_arg(&list, "GIT_CONFIG_COUNT=2");
+        add_arg(&list, "GIT_CONFIG_KEY_0=safe.directory");
+        add_arg(&list, "GIT_CONFIG_VALUE_0=*");
+        add_arg(&list, "GIT_CONFIG_KEY_1=core.filemode");
+        add_arg(&list, "GIT_CONFIG_VALUE_1=false");
+    }
+    for (char **entry = environ; entry && *entry; entry++) {
+        if (strncmp(*entry, "RSCODE_", 7) == 0 || strncmp(*entry, "TERM=", 5) == 0) continue;
+        if (env_forwarded(*entry) && strchr(*entry, '=')) add_arg(&list, "%s", *entry);
+    }
+
+    add_arg(&list, "/bin/sh");
+    add_arg(&list, "-c");
+    if (is_terminal) {
+        add_arg(&list, "if command -v bash >/dev/null 2>&1; then exec bash -l; fi; exec sh -l");
+        add_arg(&list, "sh");
+    } else if (strcmp(tool, "bash") == 0) {
+        /* Shell probes (`bash -c ...`) still work where the image has only sh (Alpine). */
+        add_arg(&list, "command -v bash >/dev/null 2>&1 || exec sh \"$@\"; exec bash \"$@\"");
+        add_arg(&list, "bash");
+    } else {
+        const char *hint = container_install_hint(container);
+        add_arg(&list,
+            "command -v \"$0\" >/dev/null 2>&1 || { echo \"RSCode: '$0' is not installed in the %s container.%s%s%s\" >&2; exit 127; }; exec \"$0\" \"$@\"",
+            container, hint ? " Install it there with: " : "", hint ? hint : "", hint ? " $0" : "");
+        add_arg(&list, "%s", tool);
+    }
+    for (int i = 1; i < argc; i++) add_arg(&list, "%s", argv[i]);
+    if (list.overflow) {
+        fail("too many arguments for the Linux container.");
+        return 126;
+    }
+
+    if (is_terminal) make_terminal_cooked(STDIN_FILENO);
+    execv(proot, list.items);
+    fail("cannot start proot for the '%s' container: %s", container, strerror(errno));
+    return 126;
+}
+
 int main(int argc, char **argv) {
     const char *tool = getenv("RSCODE_TERMUX_TOOL");
     char derived[64] = "";
@@ -450,6 +772,26 @@ int main(int argc, char **argv) {
         if (dot) *dot = '\0';
         if (strcmp(derived, "rscode_termux_shell") == 0) tool = "__terminal__";
         else if (derived[0] && strcmp(derived, "rscode_termux_shim") != 0) tool = derived;
+        /* SHELL is files/bin/bash (this shim). Started on a terminal with no command (at most
+         * login/interactive flags), it is the integrated terminal's interactive shell. The
+         * terminal's shell integration adds `--init-file <app script>`: a path in the app's
+         * private storage that neither Termux nor a container can read, so it is dropped. */
+        if (strcmp(tool, "bash") == 0 && isatty(STDIN_FILENO)) {
+            bool interactive = true;
+            for (int i = 1; i < argc && interactive; i++) {
+                const char *a = argv[i];
+                if ((strcmp(a, "--init-file") == 0 || strcmp(a, "--rcfile") == 0) && i + 1 < argc) {
+                    i++;
+                    continue;
+                }
+                interactive = strcmp(a, "-l") == 0 || strcmp(a, "-i") == 0 || strcmp(a, "--login") == 0
+                    || strcmp(a, "-il") == 0 || strcmp(a, "-li") == 0;
+            }
+            if (interactive) {
+                tool = "__terminal__";
+                argc = 1;
+            }
+        }
     }
     if (strcmp(tool, "__terminal__") == 0) {
         /* Shell-environment probes (`shell -lic '...'`) must exit like a plain command,
@@ -481,6 +823,21 @@ int main(int argc, char **argv) {
     if (!request_root || !*request_root) {
         fail("RSCODE_TERMUX_REQ is not set; this build cannot reach Termux.");
         return 127;
+    }
+
+    /* A Linux container chosen instead of Termux: run there, without the Termux bridge. */
+    {
+        char files_dir[PATH_MAX_LEN];
+        snprintf(files_dir, sizeof(files_dir), "%s", request_root);
+        char *slash = strrchr(files_dir, '/');
+        char container[128];
+        if (slash && slash != files_dir) {
+            *slash = '\0';
+            if (read_container_choice(files_dir, container, sizeof(container))) {
+                return run_in_container(
+                    container, files_dir, tool, strcmp(tool, "__terminal__") == 0, argc, argv);
+            }
+        }
     }
 
     char status_path[PATH_MAX_LEN];
@@ -595,6 +952,16 @@ int main(int argc, char **argv) {
     fprintf(script, "rm -f ");
     shell_quote(script, script_path);
     fprintf(script, " 2>/dev/null\n");
+    /* Run at most once, and never after the request gave up: the broker hands Termux a command
+     * again when it did not start in time (a vendor blocker may have dropped the intent), so a
+     * slow first delivery can arrive twice. mkdir is atomic; the first copy claims the request.
+     * The broker (or the shim, which removes the scratch folder) marks a request that failed. */
+    fprintf(script, "mkdir ");
+    shell_quote(script, scratch);
+    fprintf(script, "/claim 2>/dev/null || exit 0\n");
+    fprintf(script, "[ -e ");
+    shell_quote(script, broker_error);
+    fprintf(script, " ] && exit 0\n");
     fprintf(script, "echo 1 > ");
     shell_quote(script, started_path);
     fprintf(script, "\nexport PATH=\"$PREFIX/bin:$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$PATH\"\n");
@@ -635,6 +1002,8 @@ int main(int argc, char **argv) {
     fprintf(script, "    sent=0\n");
     fprintf(script, "    idle=0\n");
     fprintf(script, "    while :; do\n");
+    /* In the subshell $$ is still the invocation script: stop with it. */
+    fprintf(script, "      kill -0 $$ 2>/dev/null || break\n");
     fprintf(script, "      done_seen=0\n");
     fprintf(script, "      if [ -f ");
     shell_quote(script, in_done_path);
@@ -673,6 +1042,9 @@ int main(int argc, char **argv) {
     fprintf(script, "\n  feeder=''\n");
     fprintf(script, "  stdin_source=/dev/null\n");
     fprintf(script, "fi\n");
+    /* The feeder blocks opening the FIFO until a reader opens it. An early exit (a tool that is
+     * not installed) never opens it: without this the feeder waits in Termux forever. */
+    fprintf(script, "trap '[ -n \"$feeder\" ] && kill \"$feeder\" 2>/dev/null; rm -f \"$fifo\"' EXIT\n");
     bool is_terminal = (strcmp(tool, "__terminal__") == 0);
     const char *pty_env = getenv("RSCODE_TERMUX_PTY");
     bool use_pty = is_terminal || (pty_env && strcmp(pty_env, "1") == 0);
@@ -725,7 +1097,9 @@ int main(int argc, char **argv) {
             script,
             "MY_TTY=$(tty 2>/dev/null); [ -c \"$MY_TTY\" ] || MY_TTY=/dev/tty\n"
             "last_s=\"\"\n"
-            "(while :; do\n"
+            /* $$ becomes the program below (exec keeps the pid): the watcher ends with it
+             * instead of polling in Termux for ever. */
+            "(while kill -0 $$ 2>/dev/null; do\n"
             "  if [ -f \"$COIMAN_SIZE_FILE\" ]; then\n"
             "    s=$(cat \"$COIMAN_SIZE_FILE\" 2>/dev/null)\n"
             "    if [ -n \"$s\" ] && [ \"$s\" != \"$last_s\" ]; then\n"

@@ -6,9 +6,6 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.util.Log;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
@@ -42,7 +39,9 @@ public final class RuntimeAssets {
     private static final int S_IFMT = 0170000;
     private static final int S_IFLNK = 0120000;
 
-    public static final String MARKER = ".artcraft-runtime-ready-1";
+    // Bump to make existing installs re-extract the archives (2: the built-in extensions now
+    // carry their webview media bundles, so markdown preview and friends find media/index.js).
+    public static final String MARKER = ".artcraft-runtime-ready-2";
 
     /** Zip asset name -> extraction directory below targetRoot. */
     private static final String[][] ZIPS = {
@@ -65,6 +64,11 @@ public final class RuntimeAssets {
         {"shims/native-keymap/index.js", "node_modules/native-keymap/index.js"},
         {"shims/@vscode/policy-watcher/index.js", "node_modules/@vscode/policy-watcher/index.js"},
         {"shims/@vscode/sqlite3/index.js", "node_modules/@vscode/sqlite3/index.js"},
+        {"shims/android-linux-exec.cjs", "android-linux-exec.cjs"},
+        // Built-in extension: "Android: Select Linux Environment" (Termux or proot-distro).
+        {"shims/extensions/android-environment/package.json", "extensions/android-environment/package.json"},
+        {"shims/extensions/android-environment/extension.js", "extensions/android-environment/extension.js"},
+        {"shims/extensions/android-environment/containers.js", "extensions/android-environment/containers.js"},
     };
 
     /**
@@ -90,9 +94,9 @@ public final class RuntimeAssets {
      */
     public static void extract(Context context) {
         try {
-            // Runs every launch so config/symlinks/extension overrides catch newly installed
-            // Claude Code extensions even when the big runtime archives are already extracted.
-            prepareClaudeRuntime(context);
+            // Runs every launch so symlinks and resolver config track the current network
+            // even when the big runtime archives are already extracted.
+            prepareGlibcRuntime(context);
             File targetRoot = new File(context.getFilesDir(), "resources/app");
             File marker = new File(targetRoot, MARKER);
             File bootstrap = new File(targetRoot, "out-exthost/bootstrap-exthost.js");
@@ -107,12 +111,24 @@ public final class RuntimeAssets {
                 Log.e(TAG, "Cannot create runtime root: " + targetRoot);
                 return;
             }
+            // Unpacking about a gigabyte takes a minute or more; say what the wait is for.
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                try {
+                    android.widget.Toast.makeText(context, "Preparing RSCode… This takes a minute after an install or update.",
+                        android.widget.Toast.LENGTH_LONG).show();
+                } catch (Throwable ignored) {
+                }
+            });
             final String rootCanonical = targetRoot.getCanonicalPath();
             byte[] buffer = new byte[BUFFER_SIZE];
+            // Every archive must extract completely before the marker is written, so a failed or
+            // interrupted one is extracted again on the next launch instead of staying broken.
+            boolean complete = true;
             for (String[] zip : ZIPS) {
                 File dest = new File(targetRoot, zip[1]);
                 if (!dest.mkdirs() && !dest.isDirectory()) {
                     Log.w(TAG, "Cannot create runtime directory: " + dest);
+                    complete = false;
                     continue;
                 }
                 InputStream asset;
@@ -130,25 +146,48 @@ public final class RuntimeAssets {
                     }
                 } catch (IOException e) {
                     Log.w(TAG, "Failed reading " + zip[0] + ": " + e);
+                    complete = false;
                 }
             }
             // After the archives so desktop addon entry points in node_modules.zip (if any)
             // are replaced by the Android shims, and before the marker blesses the tree.
             copyShims(context, targetRoot);
-            // Only bless the extraction when the two things node actually needs exist.
+            // Only bless the extraction when every archive extracted and the two things node
+            // actually needs exist.
             File nodeModules = new File(targetRoot, "node_modules");
-            if (bootstrap.isFile() && nodeModules.isDirectory()) {
+            if (complete && bootstrap.isFile() && nodeModules.isDirectory()) {
                 try (FileOutputStream out = new FileOutputStream(marker)) {
                     out.write(MARKER.getBytes(StandardCharsets.UTF_8));
                 }
             } else {
-                Log.w(TAG, "Runtime incomplete; marker not written (bootstrap="
+                Log.w(TAG, "Runtime incomplete; marker not written (archives=" + complete + ", bootstrap="
                         + bootstrap.isFile() + ", node_modules=" + nodeModules.isDirectory() + ")");
             }
         } catch (Exception e) {
             // Still safe to launch: native extraction can retry on the next run.
             Log.e(TAG, "Runtime asset extraction failed", e);
         }
+    }
+
+    /**
+     * Restarts the app in a new process. Called by android_main when Android created a second
+     * Activity in a process whose workbench already ran: its process-wide state cannot be set
+     * up twice. The launch intent is started while this Activity is in the foreground, then
+     * the process ends; Android starts the Activity in a fresh process.
+     */
+    public static void relaunch(android.app.Activity activity) {
+        try {
+            android.content.Intent launch =
+                activity.getPackageManager().getLaunchIntentForPackage(activity.getPackageName());
+            if (launch != null) {
+                launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                    | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                activity.startActivity(launch);
+            }
+        } catch (Throwable error) {
+            Log.e(TAG, "Cannot relaunch RSCode", error);
+        }
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     private static void copyShims(Context context, File targetRoot) {
@@ -184,14 +223,13 @@ public final class RuntimeAssets {
     }
 
     /**
-     * Wires the bundled Android-compatible Claude Code runtime.
+     * Wires the generic glibc runtime for Linux ARM64 ELF binaries shipped by extensions.
      *
-     * The extension's linux-arm64 binary needs a glibc loader and Android forbids
-     * executing app data files. The APK ships libglibc_*.so and libclaude_cli.so in
-     * its native library directory (executable). This creates the glibc search
-     * directory (exact sonames linked to the APK copies), writes resolver config
-     * (the Termux glibc build reads its prefix's etc/resolv.conf), links the wrapper,
-     * and sets the Claude extension's claudeCode.claudeProcessWrapper default.
+     * The APK carries libglibc_*.so in its native library directory (the executable app-owned
+     * location); the Node preload shim routes any extension spawn of a glibc Linux binary
+     * through that loader. This creates the glibc search directory (exact sonames linked to
+     * the APK copies) and writes resolver config (the Termux glibc build reads its prefix's
+     * etc/resolv.conf).
      */
     private static final String GLIBC_PREFIX_DIR = "glib";
 
@@ -207,7 +245,7 @@ public final class RuntimeAssets {
         {"libnss_files.so.2", "libglibc_nss_files.so"},
     };
 
-    private static void prepareClaudeRuntime(Context context) {
+    private static void prepareGlibcRuntime(Context context) {
         try {
             File filesDir = context.getFilesDir();
             File dataRoot = filesDir.getParentFile();
@@ -245,25 +283,8 @@ public final class RuntimeAssets {
             writeTextFile(new File(etcDir, "hosts"),
                 "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n");
             writeTextFile(new File(etcDir, "resolv.conf"), buildResolvConf(context));
-
-            File userDir = new File(filesDir, ".rscode");
-            userDir.mkdirs();
-            File launcher = new File(nativeDir, "libclaude_launcher.so");
-            File wrapper = new File(userDir, "claude-wrapper");
-            if (launcher.isFile()) {
-                try {
-                    Path wrapperPath = wrapper.toPath();
-                    if (Files.exists(wrapperPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                        Files.delete(wrapperPath);
-                    }
-                    Files.createSymbolicLink(wrapperPath, launcher.toPath());
-                    patchClaudeExtensions(new File(userDir, "extensions"), wrapper.getAbsolutePath());
-                } catch (Exception error) {
-                    Log.w(TAG, "Cannot link Claude Code launcher: " + error);
-                }
-            }
         } catch (Throwable error) {
-            Log.w(TAG, "Cannot prepare Claude Code runtime: " + error);
+            Log.w(TAG, "Cannot prepare glibc runtime: " + error);
         }
     }
 
@@ -311,49 +332,6 @@ public final class RuntimeAssets {
     private static void writeTextFile(File file, String text) throws IOException {
         try (FileOutputStream out = new FileOutputStream(file)) {
             out.write(text.getBytes(StandardCharsets.UTF_8));
-        }
-    }
-
-    private static void patchClaudeExtensions(File extensionsDir, String wrapperPath) {
-        File[] directories = extensionsDir.listFiles();
-        if (directories == null) return;
-        for (File directory : directories) {
-            if (!directory.isDirectory() || !directory.getName().startsWith("anthropic.claude-code")) {
-                continue;
-            }
-            patchClaudePackage(new File(directory, "package.json"), wrapperPath);
-        }
-    }
-
-    private static void patchClaudePackage(File packageJson, String wrapperPath) {
-        try {
-            if (!packageJson.isFile()) return;
-            JSONObject root = new JSONObject(
-                new String(Files.readAllBytes(packageJson.toPath()), StandardCharsets.UTF_8));
-            JSONObject contributes = root.optJSONObject("contributes");
-            if (contributes == null) return;
-            Object configuration = contributes.opt("configuration");
-            JSONObject properties = null;
-            if (configuration instanceof JSONObject) {
-                properties = ((JSONObject) configuration).optJSONObject("properties");
-            } else if (configuration instanceof JSONArray) {
-                JSONArray items = (JSONArray) configuration;
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject item = items.optJSONObject(i);
-                    if (item != null && item.optJSONObject("properties") != null) {
-                        properties = item.optJSONObject("properties");
-                        break;
-                    }
-                }
-            }
-            if (properties == null) return;
-            JSONObject setting = properties.optJSONObject("claudeCode.claudeProcessWrapper");
-            if (setting == null) return;
-            if (wrapperPath.equals(setting.optString("default", ""))) return;
-            setting.put("default", wrapperPath);
-            writeTextFile(packageJson, root.toString(2));
-        } catch (Throwable error) {
-            Log.w(TAG, "Cannot patch Claude extension defaults: " + error);
         }
     }
 

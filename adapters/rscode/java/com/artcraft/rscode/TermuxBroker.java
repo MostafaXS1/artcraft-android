@@ -50,7 +50,7 @@ final class TermuxBroker {
      * logcat for on-device debugging, but no platform logger calls (which would
      * expose diagnostic strings in release builds) are shipped.
      */
-    private static final class ALogger {
+    static final class ALogger {
         private static int emit(char level, String tag, String msg, Throwable tr) {
             System.err.format("%c/%s: %s%n", level, tag == null ? "" : tag, msg);
             if (tr != null) {
@@ -71,17 +71,15 @@ final class TermuxBroker {
     private static final String TERMUX_BASH = "/data/data/com.termux/files/usr/bin/bash";
     private static final String RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND";
 
-    /** Where Termux is downloaded from. */
-    private static final String FDROID_TERMUX = "https://f-droid.org/packages/com.termux/";
-
     /** The settings the "always ignore" choice is remembered in. */
-    private static final String PREFS = "coiman_termux";
+    static final String PREFS = "coiman_termux";
     private static final String PREF_NEVER_ASK = "never_ask_to_install";
     /** Set once Termux has actually run a probe command for RSCode (allow-external-apps works). */
     private static final String PREF_ALLOW_EXTERNAL_OK = "allow_external_ok";
-    /** The one-line Termux setup the guide asks the user to run; copied to the clipboard. */
-    private static final String TERMUX_SETUP_COMMAND =
-        "printf '\\nallow-external-apps=true\\n' >> ~/.termux/termux.properties && termux-reload-settings";
+    /** The one-line Termux setup the checklist asks the user to run (see {@link TermuxSetup}). */
+    private static final String TERMUX_SETUP_COMMAND = TermuxSetup.SETUP_COMMAND;
+    /** The extension drops this file to open the setup checklist: "show" or "if-needed". */
+    private static final String SETUP_TRIGGER_FILE = "rscode-termux-setup";
     /** How long Termux has to create the probe marker file after the intent is sent. */
     private static final long PROBE_WAIT_MS = 6000L;
 
@@ -108,14 +106,40 @@ final class TermuxBroker {
     private volatile boolean allowExternalOk = false;
     private volatile boolean allowExternalFailed = false;
     private volatile boolean checkingAllowExternal = false;
-    private volatile boolean setupDialogShowing = false;
-    private volatile boolean setupDialogShown = false;
+    private final TermuxSetup setup;
     private volatile boolean storageDialogShowing = false;
     private volatile boolean storageDialogShown = false;
+    private final java.util.concurrent.atomic.AtomicBoolean runCommandAsked =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
     private Thread thread;
+
+    /** A command handed to Termux whose run.sh has not written scratch/started yet. */
+    private static final class Pending {
+        final Intent intent;
+        final File scratch;
+        final String label;
+        final long sentAt;
+        boolean noticed;
+        /** Re-sent once already. run.sh claims its request, so a late first copy cannot run twice. */
+        boolean resent;
+
+        Pending(Intent intent, File scratch, String label, long sentAt) {
+            this.intent = intent;
+            this.scratch = scratch;
+            this.label = label;
+            this.sentAt = sentAt;
+        }
+    }
+
+    /** Termux takes well under a second to start a command when it is allowed to run. */
+    private static final long NOT_STARTED_NOTICE_MS = 4_000L;
+    /** The shim gives up after 45 s without a start marker; explain before it does. */
+    private static final long NOT_STARTED_GIVE_UP_MS = 40_000L;
+    private final java.util.List<Pending> pending = new java.util.ArrayList<>();
 
     TermuxBroker(Activity activity) {
         this.activity = activity;
+        this.setup = new TermuxSetup(activity, this);
         // The Rust side publishes its requests in getFilesDir()/coiman-termux (android-activity
         // exposes the app's files directory, not its cache directory), so both sides must name
         // the same folder here.
@@ -149,16 +173,100 @@ final class TermuxBroker {
         if (!started) return;
         if (allowExternalFailed) {
             allowExternalFailed = false;
-            setupDialogShown = false;
+            setup.resetAutoPrompt();
         }
         if (!hasAllFilesAccess()) {
             storageDialogShown = false;
+            setup.resetAutoPrompt();
         }
         refreshStatus();
+        setup.onResume();
+        resendNotStarted();
+    }
+
+    /**
+     * Back in front (often after the user opened Termux): hand Termux again every command it
+     * never started. A command it did start is not repeated: run.sh writes scratch/started first.
+     */
+    private void resendNotStarted() {
+        java.util.List<Pending> again = new java.util.ArrayList<>();
+        synchronized (pending) {
+            for (Pending entry : pending) {
+                if (entry.noticed && !entry.resent && !new File(entry.scratch, "started").exists()) {
+                    entry.resent = true;
+                    again.add(entry);
+                }
+            }
+        }
+        if (again.isEmpty()) return;
+        new Thread(() -> {
+            for (Pending entry : again) {
+                if (new File(entry.scratch, "started").exists()) continue;
+                if (sendServiceIntent(entry.intent, 5_000L)) {
+                    ALogger.i(TAG, "Sent to Termux again: " + entry.label);
+                }
+            }
+        }, "coiman-termux-resend").start();
+    }
+
+    /** Notices commands Termux never started (called from the broker loop). */
+    private void checkNotStarted() {
+        long now = System.currentTimeMillis();
+        boolean notice = false;
+        synchronized (pending) {
+            java.util.Iterator<Pending> it = pending.iterator();
+            while (it.hasNext()) {
+                Pending entry = it.next();
+                if (new File(entry.scratch, "started").exists() || !entry.scratch.isDirectory()) {
+                    it.remove();
+                    continue;
+                }
+                long age = now - entry.sentAt;
+                if (age >= NOT_STARTED_GIVE_UP_MS) {
+                    it.remove();
+                    writeBrokerError(entry.scratch.getPath(), "", "Termux did not start the command. "
+                        + "Android did not let RSCode start Termux while it was closed: open Termux once "
+                        + "(on Xiaomi, Redmi and POCO phones also allow Autostart for Termux), then try again.");
+                } else if (age >= NOT_STARTED_NOTICE_MS && !entry.noticed) {
+                    entry.noticed = true;
+                    notice = true;
+                }
+            }
+        }
+        if (notice) {
+            ALogger.w(TAG, "Termux has not started a command it was sent; asking the user to open Termux");
+            setup.showTermuxNotStarted();
+        }
+    }
+
+    /** Whether the allow-external-apps probe has succeeded (persisted). */
+    boolean isAllowExternalOk() {
+        return allowExternalOk;
+    }
+
+    /** Whether an allow-external-apps probe is running right now. */
+    boolean isCheckingExternalApps() {
+        return checkingAllowExternal;
+    }
+
+    /** Starts an allow-external-apps probe (no-op while one runs, or when it already passed). */
+    void probeExternalApps(boolean force) {
+        maybeProbeExternalApps(force);
+    }
+
+    boolean isNeverAsk() {
+        return activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE)
+            .getBoolean(PREF_NEVER_ASK, false);
+    }
+
+    void setNeverAsk() {
+        activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE).edit()
+            .putBoolean(PREF_NEVER_ASK, true).apply();
+        ALogger.i(TAG, "not asking about Termux again");
     }
 
     /** All files access is required to read Termux's scratch files in shared storage. */
-    private boolean hasAllFilesAccess() {
+    boolean hasAllFilesAccess() {
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             return Environment.isExternalStorageManager();
         }
@@ -187,11 +295,19 @@ final class TermuxBroker {
                 }
             });
         }
-        if (activity.checkSelfPermission(RUN_COMMAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
+        requestRunCommandPermission();
+    }
+
+    /** Asked once per launch, and only while Termux is the chosen environment. */
+    private void requestRunCommandPermission() {
+        if (runCommandAsked.get() || !termuxChosen()
+                || activity.checkSelfPermission(RUN_COMMAND_PERMISSION) == PackageManager.PERMISSION_GRANTED
+                || !runCommandAsked.compareAndSet(false, true)) {
             return;
         }
         activity.runOnUiThread(() -> {
             try {
+                setup.noteRunCommandAsked();
                 activity.requestPermissions(new String[]{RUN_COMMAND_PERMISSION}, REQ_TERMUX_PERMISSION);
             } catch (Throwable error) {
                 ALogger.w(TAG, "Could not ask for Termux's RUN_COMMAND permission", error);
@@ -225,6 +341,7 @@ final class TermuxBroker {
             thread.interrupt();
             thread = null;
         }
+        setup.release();
     }
 
     /** One-line state for the Rust side (read by the shim from the shared status file). */
@@ -234,11 +351,21 @@ final class TermuxBroker {
 
     private void run() {
         long lastStatusCheck = 0;
+        long lastTriggerCheck = 0;
+        long lastPendingCheck = 0;
         while (running) {
             long now = System.currentTimeMillis();
+            if (now - lastTriggerCheck > 400) {
+                lastTriggerCheck = now;
+                checkSetupTrigger();
+            }
             if (now - lastStatusCheck > 2000) {
                 refreshStatus();
                 lastStatusCheck = now;
+            }
+            if (now - lastPendingCheck > 500) {
+                lastPendingCheck = now;
+                checkNotStarted();
             }
             try {
                 File[] entries = requestRoot.listFiles();
@@ -270,28 +397,61 @@ final class TermuxBroker {
         }
     }
 
+    /**
+     * The built-in extension writes files/rscode-termux-setup ("show" or "if-needed") to open the
+     * setup checklist. The file is consumed here.
+     */
+    private void checkSetupTrigger() {
+        try {
+            File trigger = new File(activity.getFilesDir(), SETUP_TRIGGER_FILE);
+            if (!trigger.isFile()) return;
+            String mode = read(trigger).toLowerCase(java.util.Locale.US);
+            //noinspection ResultOfMethodCallIgnored
+            trigger.delete();
+            if ("if-needed".equals(mode)) {
+                setup.showIfNeeded();
+            } else {
+                setup.show();
+            }
+        } catch (Throwable error) {
+            ALogger.w(TAG, "Could not read the Termux setup trigger", error);
+        }
+    }
+
     private void handle(File request) {
         String scriptContent = "";
-        File scriptFile = new File(request, "run.sh");
-        if (scriptFile.exists()) {
-            scriptContent = read(scriptFile);
-        }
-        if (scriptContent.isEmpty()) {
-            String scriptTarget = read(new File(request, "script"));
-            if (!scriptTarget.isEmpty()) {
-                File targetFile = new File(scriptTarget);
-                if (targetFile.exists()) {
-                    scriptContent = read(targetFile);
-                } else {
-                    scriptContent = scriptTarget;
+        boolean tooLarge = false;
+        try {
+            File scriptFile = new File(request, "run.sh");
+            if (scriptFile.exists()) {
+                scriptContent = readScript(scriptFile);
+            }
+            if (scriptContent.isEmpty()) {
+                String scriptTarget = read(new File(request, "script"));
+                if (!scriptTarget.isEmpty()) {
+                    File targetFile = new File(scriptTarget);
+                    scriptContent = targetFile.exists() ? readScript(targetFile) : scriptTarget;
                 }
             }
+        } catch (IOException tooBig) {
+            tooLarge = true;
         }
         String workdir = read(new File(request, "workdir"));
         String label = read(new File(request, "label"));
         String result = read(new File(request, "result"));
         String scratchPath = read(new File(request, "scratch"));
         deleteRecursively(request);
+        if (tooLarge) {
+            // The shim waits for its scratch error file; a half-read script must never run.
+            ALogger.w(TAG, "Ignoring a request with an oversized script: " + request.getName());
+            if (!scratchPath.isEmpty()) {
+                try (FileOutputStream out = new FileOutputStream(new File(scratchPath, "error"))) {
+                    out.write("The command is too long to hand to Termux.".getBytes(StandardCharsets.UTF_8));
+                } catch (IOException ignored) {
+                }
+            }
+            return;
+        }
         if (scriptContent.isEmpty()) {
             ALogger.w(TAG, "Ignoring a request without a script: " + request.getName());
             return;
@@ -324,10 +484,13 @@ final class TermuxBroker {
                 }
                 lastError = null;
                 break;
-            } catch (android.app.BackgroundServiceStartNotAllowedException blocked) {
-                // Android 12+: services cannot start while the app is in the background
-                // (the shell-environment probe fires before the first frame). Retry until
-                // the activity is foreground; the shim waits up to 45s for the start marker.
+            } catch (IllegalStateException blocked) {
+                // Services cannot start while the app is in the background (the shell-environment
+                // probe fires before the first frame): Android 12+ throws
+                // Background/ForegroundServiceStartNotAllowedException, older versions a plain
+                // IllegalStateException; all are IllegalStateException, and naming the API 31
+                // classes would break verification on Android 9-11. Retry until the activity is
+                // foreground; the shim waits up to 45s for the start marker.
                 lastError = blocked;
                 try {
                     Thread.sleep(250);
@@ -342,6 +505,14 @@ final class TermuxBroker {
         }
         if (lastError == null) {
             ALogger.i(TAG, "Sent to Termux: " + (label.isEmpty() ? "command" : label));
+            // A sent intent is not a started command: some systems drop it silently (Xiaomi's
+            // Autostart refuses to wake a closed Termux). Watch for run.sh's start marker.
+            if (!scratchPath.isEmpty()) {
+                synchronized (pending) {
+                    pending.add(new Pending(intent, new File(scratchPath),
+                        label.isEmpty() ? "command" : label, System.currentTimeMillis()));
+                }
+            }
         } else {
             ALogger.e(TAG, "Could not start Termux's RUN_COMMAND service", lastError);
             writeBrokerError(scratchPath, result, lastError);
@@ -349,6 +520,10 @@ final class TermuxBroker {
     }
 
     private void writeBrokerError(String scratchPath, String resultPath, Throwable error) {
+        writeBrokerError(scratchPath, resultPath, "Termux could not be started: " + error);
+    }
+
+    private void writeBrokerError(String scratchPath, String resultPath, String message) {
         File scratch = null;
         if (scratchPath != null && !scratchPath.isEmpty()) {
             scratch = new File(scratchPath);
@@ -357,77 +532,40 @@ final class TermuxBroker {
             scratch = new File(resultPath).getParentFile();
         }
         if (scratch == null) return;
-        String message = "Termux could not be started: " + error;
         try (FileOutputStream out = new FileOutputStream(new File(scratch, "error"))) {
             out.write(message.getBytes(StandardCharsets.UTF_8));
         } catch (IOException ignored) {
         }
     }
 
-    private void refreshStatus() {
+    void refreshStatus() {
         String next = computeStatus();
         if (!next.equals(status)) {
             status = next;
             ALogger.i(TAG, "Termux status: " + next);
             writeStatus();
             if (next.startsWith("error: Termux is not installed")) {
-                maybeAskToInstallTermux();
+                if (termuxChosen()) setup.autoPrompt();
             } else if (next.startsWith("error: RSCode needs 'All files access'")) {
-                maybeShowStorageGuide();
+                // Containers need it too: projects live in shared storage. Termux users get the
+                // same step inside the setup checklist.
+                if (termuxChosen()) setup.autoPrompt(); else maybeShowStorageGuide();
             }
         }
-        if (started && "ready".equals(status)) {
+        if (started) requestRunCommandPermission();
+        if (started && "ready".equals(status) && termuxChosen()) {
             maybeProbeExternalApps(false);
         }
     }
 
     /**
-     * Asks the user to install Termux, which is where Coiman's Git, its toolchain and its terminal
-     * live.
-     *
-     * <p>The dialog offers the three answers the update window offers: download it, ignore it this
-     * once, or never ask again. It is shown on the UI thread, like the update window.</p>
+     * Whether Termux is the Linux environment ("android.linuxEnvironment"; the android-environment
+     * extension mirrors it into files/rscode-environment). Like the shim, anything but a container
+     * choice means Termux. With a container chosen the Termux setup prompts stay quiet: a
+     * container does not need Termux at all.
      */
-    private void maybeAskToInstallTermux() {
-        SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
-        if (prefs.getBoolean(PREF_NEVER_ASK, false)) {
-            return;
-        }
-        activity.runOnUiThread(() -> {
-            try {
-                new android.app.AlertDialog.Builder(activity)
-                        .setTitle("Termux is needed")
-                        .setMessage("RSCode runs Git, your toolchain and the terminal inside "
-                                + "Termux, which is not installed on this device.\n\n"
-                                + "Install Termux from F-Droid to use them.")
-                        .setPositiveButton("Download", new android.content.DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(android.content.DialogInterface dialog, int which) {
-                                openTermuxPage();
-                            }
-                        })
-                        .setNeutralButton("Ignore once", null)
-                        .setNegativeButton("Always ignore", new android.content.DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(android.content.DialogInterface dialog, int which) {
-                                prefs.edit().putBoolean(PREF_NEVER_ASK, true).apply();
-                                ALogger.i(TAG, "not asking about Termux again");
-                            }
-                        })
-                        .show();
-            } catch (Throwable error) {
-                ALogger.w(TAG, "Could not ask about Termux: " + error);
-            }
-        });
-    }
-
-    /** Opens Termux's page on F-Droid. */
-    private void openTermuxPage() {
-        try {
-            activity.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(FDROID_TERMUX)));
-        } catch (Throwable error) {
-            ALogger.w(TAG, "Could not open the F-Droid page: " + error);
-        }
+    boolean termuxChosen() {
+        return !read(new File(activity.getFilesDir(), "rscode-environment")).startsWith("container");
     }
 
     private String computeStatus() {
@@ -551,8 +689,9 @@ final class TermuxBroker {
                 allowExternalFailed = true;
                 ALogger.i(TAG, "Termux allow-external-apps check failed");
                 refreshStatus();
-                maybeShowSetupGuide();
+                setup.autoPrompt();
             }
+            setup.onStateChanged();
         }, "coiman-termux-probe");
         probe.setDaemon(true);
         probe.start();
@@ -572,7 +711,8 @@ final class TermuxBroker {
                     activity.startService(intent);
                 }
                 return true;
-            } catch (android.app.BackgroundServiceStartNotAllowedException blocked) {
+            } catch (IllegalStateException blocked) {
+                // In the background (see handle()): retry until the activity is foreground.
                 if (System.currentTimeMillis() >= deadline) return false;
                 try {
                     Thread.sleep(250);
@@ -585,41 +725,6 @@ final class TermuxBroker {
                 return false;
             }
         }
-    }
-
-    /** Guided setup when Termux blocks external apps: one-tap copy + open Termux, auto re-check. */
-    private void maybeShowSetupGuide() {
-        if (setupDialogShowing || setupDialogShown) return;
-        setupDialogShown = true;
-        setupDialogShowing = true;
-        activity.runOnUiThread(() -> {
-            try {
-                new android.app.AlertDialog.Builder(activity)
-                        .setTitle("Finish Termux setup")
-                        .setMessage("Termux blocks commands from other apps unless external apps are enabled.\n\n"
-                                + "1. Open Termux.\n"
-                                + "2. Paste and run this line:\n\n"
-                                + TERMUX_SETUP_COMMAND + "\n\n"
-                                + "3. Return to RSCode; it will check again automatically.\n\n"
-                                + "If Termux has never accessed storage, also run: termux-setup-storage")
-                        .setPositiveButton("Open Termux", (dialog, which) -> {
-                            copySetupCommand();
-                            openTermuxApp();
-                            toast("Command copied. Paste it in Termux and press Enter.");
-                        })
-                        .setNeutralButton("Copy command", (dialog, which) -> {
-                            copySetupCommand();
-                            toast("Command copied. Paste it in Termux and press Enter.");
-                        })
-                        .setNegativeButton("Later", null)
-                        .setOnDismissListener(dialog -> setupDialogShowing = false)
-                        .show();
-            } catch (Throwable error) {
-                setupDialogShowing = false;
-                setupDialogShown = false;
-                ALogger.w(TAG, "Could not show Termux setup guide", error);
-            }
-        });
     }
 
     /**
@@ -649,7 +754,7 @@ final class TermuxBroker {
         });
     }
 
-    private void openAllFilesSettings() {
+    void openAllFilesSettings() {
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             try {
                 Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
@@ -675,31 +780,6 @@ final class TermuxBroker {
         }
     }
 
-    private void copySetupCommand() {
-        try {
-            android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
-                activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
-            if (clipboard != null) {
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Termux setup", TERMUX_SETUP_COMMAND));
-            }
-        } catch (Throwable error) {
-            ALogger.w(TAG, "Could not copy Termux setup command", error);
-        }
-    }
-
-    private void openTermuxApp() {
-        try {
-            Intent launch = activity.getPackageManager().getLaunchIntentForPackage(TERMUX_PACKAGE);
-            if (launch != null) {
-                activity.startActivity(launch);
-                return;
-            }
-        } catch (Throwable error) {
-            ALogger.w(TAG, "Could not open Termux app", error);
-        }
-        openTermuxPage();
-    }
-
     private void toast(String message) {
         activity.runOnUiThread(() -> {
             try {
@@ -717,6 +797,18 @@ final class TermuxBroker {
             // If shared storage is not writable the status file cannot carry the explanation; the
             // shim's timeout message covers that case.
         }
+    }
+
+    /** Largest generated script handed to Termux. It travels inside the RUN_COMMAND Intent, and
+     *  a Binder transaction is limited to about 1 MB. */
+    private static final int MAX_SCRIPT_BYTES = 512 * 1024;
+
+    /** Reads a whole script; a script cut short would run half a command. */
+    private static String readScript(File file) throws IOException {
+        if (file.length() > MAX_SCRIPT_BYTES) throw new IOException("script too large");
+        byte[] data = java.nio.file.Files.readAllBytes(file.toPath());
+        if (data.length > MAX_SCRIPT_BYTES) throw new IOException("script too large");
+        return new String(data, StandardCharsets.UTF_8);
     }
 
     private static String read(File file) {

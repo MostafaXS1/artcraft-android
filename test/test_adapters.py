@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Unit tests for adapters in adapters/."""
 
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
+import sys
+import tempfile
+import time
 import tomllib
 import unittest
 
@@ -617,7 +621,9 @@ class TestAdapters(unittest.TestCase):
             'cp -f "$ADAPTER/patches/exthost-request-android.rs"',
             'cp -f "$ADAPTER/java/com/artcraft/rscode/RuntimeAssets.java"',
             'cp -f "$ADAPTER/java/com/artcraft/rscode/HttpBridge.java"',
-            'extract_runtime_assets(&app);',
+            # Unpacked on a worker thread while android_main keeps answering the Activity.
+            'extract_runtime_assets(&worker_app);',
+            'app.input_events_iter()',
             'com.artcraft.rscode.RuntimeAssets',
             'com/artcraft/rscode/RuntimeAssets',
             'RSCODE_NODE_BIN',
@@ -665,11 +671,14 @@ class TestAdapters(unittest.TestCase):
         ):
             self.assertIn(shim_target, runtime_java)
         self.assertIn('SHIM_ASSET_DIR="$DEST/assets/exthost-assets/shims"', prep)
+        self.assertIn('cp -f "$ADAPTER/shims/android-linux-exec.cjs" "$SHIM_ASSET_DIR/android-linux-exec.cjs"', prep)
+        self.assertIn('{"shims/android-linux-exec.cjs", "android-linux-exec.cjs"}', runtime_java)
         self.assertIn('copyShims(context, targetRoot)', runtime_java)
-        shims = sorted(p.name for p in (adapter / "shims").glob("*.js"))
+        shims = sorted(p.name for p in (adapter / "shims").glob("*.*js"))
         self.assertEqual(
             shims,
             [
+                "android-linux-exec.cjs",
                 "keytar.js",
                 "native-keymap.js",
                 "native-watchdog.js",
@@ -684,26 +693,51 @@ class TestAdapters(unittest.TestCase):
             self.assertTrue((adapter / "tools" / tool).is_file(), f"adapters/rscode/tools/{tool} missing")
 
     def test_rscode_termux_setup_guide(self):
-        """Termux allow-external-apps is detected by a probe and guided with copy/open/retry."""
+        """Termux setup is one persistent checklist: install from GitHub, permission, one paste."""
         adapter = ADAPTERS_DIR / "rscode"
-        src = (adapter / "java" / "com" / "artcraft" / "rscode" / "TermuxBroker.java").read_text()
+        java = adapter / "java" / "com" / "artcraft" / "rscode"
+        broker = (java / "TermuxBroker.java").read_text()
+        setup = (java / "TermuxSetup.java").read_text()
         for needle in (
-            "allow-external-apps=true",
-            "termux-reload-settings",
             "PREF_ALLOW_EXTERNAL_OK",
             "maybeProbeExternalApps",
-            "Finish Termux setup",
-            "Open Termux",
-            "Copy command",
             "onActivityResumed",
-            "termux-setup-storage",
             "hasAllFilesAccess",
-            "Allow file access for terminal",
             "ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION",
+            "rscode-termux-setup",  # the extension's trigger file
+            "Allow file access for terminal",  # container users still get the storage guide
+            # A sent intent that Termux never starts (Xiaomi Autostart) is noticed and re-sent.
+            "checkNotStarted",
+            "resendNotStarted",
+            "NOT_STARTED_GIVE_UP_MS",
+            "catch (IllegalStateException blocked)",
         ):
-            self.assertIn(needle, src, f"TermuxBroker.java missing {needle!r}")
+            self.assertIn(needle, broker, f"TermuxBroker.java missing {needle!r}")
+        for needle in (
+            "Set Up Termux",
+            # One pasted line: storage access and external apps together.
+            "termux-setup-storage",
+            "allow-external-apps=true",
+            "termux-reload-settings",
+            "Copy and Open Termux",
+            # Termux from its GitHub release, verified before install.
+            "api.github.com/repos/termux/termux-app/releases/latest",
+            "72fdb596045116bf5ba1b5bdf5b26fddb9acc0bd074ad9f2da9eb0ae85e83a4e",
+            "canRequestPackageInstalls",
+            "PackageInstaller.STATUS_PENDING_USER_ACTION",
+            # Version guards for Android 9 to 17.
+            "RECEIVER_NOT_EXPORTED",
+            "POST_NOTIFICATIONS",
+        ):
+            self.assertIn(needle, setup, f"TermuxSetup.java missing {needle!r}")
+        self.assertNotIn("Finish Termux setup", broker)  # the vanishing popup is gone
+        self.assertIn("showTermuxNotStarted", setup)
+        # API 31 exception classes must not be named (verification on Android 9-11).
+        self.assertNotIn("BackgroundServiceStartNotAllowedException blocked", broker)
         prep = (adapter / "prepare.sh").read_text()
         self.assertIn("termuxBroker.onActivityResumed();", prep)
+        self.assertIn("termuxBroker.stop();", prep)
+        self.assertIn('"$ADAPTER/java/com/artcraft/rscode/TermuxSetup.java"', prep)
 
     def test_rscode_monospace_font_loaded(self):
         """Android GPUI loads a real monospace family for editor/terminal rendering."""
@@ -716,37 +750,333 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("ANDROID_MONOSPACE_FAMILIES", prep)
         self.assertIn('"Droid Sans Mono"', prep)
 
-    def test_rscode_claude_code_glibc_runtime(self):
-        """Claude Code's linux-arm64 CLI must run through the bundled glibc loader and wrapper."""
+    def test_rscode_android_pointer_drag_events(self):
+        """Mouse/trackpad/stylus drags dispatch real pointer events (GPUI drag-and-drop)."""
+        events = (ADAPTERS_DIR / "rscode" / "vendor" / "gpui_android" / "src" / "events.rs").read_text()
+        for needle in (
+            "Source::Mouse",
+            "ToolType::Mouse",
+            "ToolType::Stylus",
+            "handle_mouse_motion",
+            "MouseDownEvent",
+            "pressed_button: pressed",
+            "MotionAction::Scroll",
+            "ScrollSource::Pointer",
+            # A real mouse sends DOWN+BUTTON_PRESS and BUTTON_RELEASE+UP for one click: the
+            # button must be pressed and released once, not twice.
+            "contact: true",
+            "MotionAction::ButtonPress",
+            "MotionAction::ButtonRelease",
+        ):
+            self.assertIn(needle, events, f"events.rs missing {needle!r}")
+
+    def test_rscode_linux_environment_choice(self):
+        """Terminals and tools run in Termux or in a Linux container (bundled proot) the user picks."""
+        adapter = ADAPTERS_DIR / "rscode"
+        ext = adapter / "extensions" / "android-environment"
+        manifest = json.loads((ext / "package.json").read_text())
+        commands = {c["command"] for c in manifest["contributes"]["commands"]}
+        for command in ("rscode.android.selectEnvironment", "rscode.android.installContainer",
+                        "rscode.android.removeContainer", "rscode.android.setDefaultContainer",
+                        "rscode.android.setUpTermux"):
+            self.assertIn(command, commands)
+        # The Termux setup checklist is opened through a trigger file the broker watches.
+        self.assertIn("rscode-termux-setup", (ext / "extension.js").read_text())
+        prep_text = (adapter / "prepare.sh").read_text()
+        for permission in ("android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.POST_NOTIFICATIONS"):
+            self.assertIn(permission, prep_text)
+        # The wrapper an earlier build shipped is gone; its leftover setting value is cleared.
+        self.assertIn(r"/files\/\.rscode\/claude-wrapper$/", (ext / "extension.js").read_text())
+        settings = manifest["contributes"]["configuration"]["properties"]
+        self.assertEqual(settings["android.linuxEnvironment"]["enum"], ["termux", "container"])
+        self.assertIn("android.defaultContainer", settings)
+        self.assertIn("onStartupFinished", manifest["activationEvents"])
+        catalog = (ext / "containers.js").read_text()
+        for needle in (
+            "rscode-environment",
+            # Pinned downloads, checked before unpacking.
+            "ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964",  # Alpine 3.25.1
+            "5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd",  # Ubuntu 26.04.1
+            "sha256:48fb00926fe468d83ca04ee6775f36350d17e0f328dfcb03aadb5de0c52ae3f6",  # Debian 13
+            "sha256:ccc3f7378f0e8e37b5eda3f83b32968509a7ac59ae2223657eafba6bcd62b7ff",  # Arch Linux ARM
+            ".wh..wh..opq",
+        ):
+            self.assertIn(needle, catalog, f"containers.js missing {needle!r}")
+        shim = (adapter / "shim" / "termux_shim.c").read_text()
+        for needle in ("rscode-environment", "libproot.so", "libproot_loader.so", "PROOT_LOADER",
+                       "--link2symlink", "Android: Install Linux Container", "make_terminal_cooked",
+                       # An early exit in Termux must not leave the input feeder blocked on its FIFO.
+                       "kill \\\"$feeder\\\" 2>/dev/null; rm -f \\\"$fifo\\\"' EXIT",
+                       "kill -0 $$ 2>/dev/null || break",
+                       # The PTY size watcher ends with the program it resizes.
+                       "(while kill -0 $$ 2>/dev/null; do",
+                       # A re-sent request runs at most once, and never after it gave up.
+                       "/claim 2>/dev/null || exit 0\\n"):
+            self.assertIn(needle, shim, f"termux_shim.c missing {needle!r}")
+        self.assertNotIn("proot-distro", shim)
+        prep = (adapter / "prepare.sh").read_text()
+        for needle in ("libproot.so", "libproot_loader.so", "libtalloc.so", "libandroid-shmem.so",
+                       "da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439",
+                       "elf_relink.py", '"$SHIM_ASSET_DIR/extensions/android-environment/"'):
+            self.assertIn(needle, prep, f"prepare.sh missing {needle!r}")
+        runtime_java = (adapter / "java" / "com" / "artcraft" / "rscode" / "RuntimeAssets.java").read_text()
+        for path in sorted(ext.rglob("*.js")) + [ext / "package.json"]:
+            relative = path.relative_to(ext).as_posix()
+            if relative.startswith("test/"):
+                continue
+            self.assertIn(f'"extensions/android-environment/{relative}"', runtime_java)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_rscode_container_manager_node_tests(self):
+        """The container manager's download, hash, tar/OCI unpacking and removal tests pass."""
+        ext = ADAPTERS_DIR / "rscode" / "extensions" / "android-environment"
+        result = subprocess.run(["node", "--test"], cwd=ext, capture_output=True, text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-2000:])
+
+    def test_rscode_elf_relink(self):
+        """elf_relink.py rewrites DT_NEEDED and DT_RUNPATH in place without moving offsets."""
+        tool = ADAPTERS_DIR / "rscode" / "tools" / "elf_relink.py"
+        sample = shutil.which("cc") and Path("/bin/true")
+        if not sample or not sample.exists() or not sys.platform.startswith("linux"):
+            self.skipTest("needs a Linux ELF to patch")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "elf"
+            shutil.copy(sample, target)
+            size = target.stat().st_size
+            result = subprocess.run([sys.executable, str(tool), str(target), "--needed", "libc.so.6=libc.so"],
+                                    capture_output=True, text=True, check=True)
+            self.assertIn("NEEDED libc.so", result.stdout)
+            self.assertEqual(target.stat().st_size, size)
+
+    @unittest.skipUnless(shutil.which("cc") and sys.platform.startswith("linux"), "needs a host C compiler")
+    def test_rscode_shim_runs_tools_in_chosen_container(self):
+        """In container mode the shim execs the bundled proot with the rootfs, binds and a clean env."""
+        source = ADAPTERS_DIR / "rscode" / "shim" / "termux_shim.c"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            libdir = root / "lib"
+            libdir.mkdir()
+            binary = libdir / "librscode_termux_shim.so"
+            subprocess.run(["cc", "-O1", "-pthread", "-o", str(binary), str(source)], check=True,
+                           capture_output=True)
+            recorded = root / "proot-args"
+            fake_proot = libdir / "libproot.so"
+            fake_proot.write_text("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$RECORD\"\n"
+                                  "printf '%s\\n' \"$PROOT_LOADER\" > \"$RECORD.loader\"\nexit 7\n")
+            fake_proot.chmod(0o755)
+            (libdir / "libproot_loader.so").write_bytes(b"")
+            (libdir / "libproot_loader.so").chmod(0o755)
+            data = root / "data"
+            files = data / "files"
+            request_root = files / "coiman-termux"
+            request_root.mkdir(parents=True)
+            (data / "glib" / "etc").mkdir(parents=True)
+            (data / "glib" / "etc" / "resolv.conf").write_text("nameserver 192.0.2.1\n")
+            rootfs = files / "containers" / "alpine" / "rootfs"
+            rootfs.mkdir(parents=True)
+            work = files / "work dir"
+            work.mkdir()
+            env = dict(os.environ, RSCODE_TERMUX_REQ=str(request_root), RSCODE_TERMUX_TOOL="git",
+                       GIT_TEST="1", RECORD=str(recorded), RSCODE_SECRET="x")
+
+            def run(choice):
+                (files / "rscode-environment").write_text(choice + "\n")
+                recorded.unlink(missing_ok=True)
+                return subprocess.run([str(binary), "status", "a b"], cwd=work, env=env, capture_output=True,
+                                      text=True, timeout=20)
+
+            result = run("container alpine")
+            self.assertEqual(result.returncode, 7, result.stderr)  # proot's own exit status
+            args = recorded.read_text().splitlines()
+            self.assertEqual(args[:2], ["-0", "--link2symlink"])
+            self.assertEqual(args[args.index("-r") + 1], str(rootfs))
+            self.assertIn(f"{data / 'glib' / 'etc' / 'resolv.conf'}:/etc/resolv.conf", args)
+            # Only the working folder of the app's private data is visible, not all of it.
+            self.assertIn(f"{work}:{work}", args)
+            self.assertFalse(any(a.startswith(f"{data}:") or a == str(data) for a in args))
+            self.assertEqual(args[args.index("-w") + 1], str(work))
+
+            # The app names its data directory through a link (/data/user/0 -> /data/data), while
+            # getcwd() reports the real path: the folder is still found and bound under both names,
+            # and so is the app's TMPDIR (Claude Code writes its cwd file there by absolute path).
+            alias = root / "user0"
+            alias.symlink_to(data)
+            app_tmp = alias / "files" / "tmp"
+            (data / "files" / "tmp").mkdir()
+            aliased = dict(env, RSCODE_TERMUX_REQ=str(alias / "files" / "coiman-termux"), TMPDIR=str(app_tmp))
+            (files / "rscode-environment").write_text("container alpine")
+            outside = root / "outside"
+            outside.mkdir()
+            for cwd, expect_work in ((work, True), (outside, False)):
+                recorded.unlink(missing_ok=True)
+                result = subprocess.run([str(binary), "status"], cwd=cwd, env=aliased, capture_output=True,
+                                        text=True, timeout=20)
+                self.assertEqual(result.returncode, 7, result.stderr)
+                binds = recorded.read_text().splitlines()
+                if expect_work:
+                    self.assertIn(f"{work}:{work}", binds)
+                    self.assertIn(f"{work}:{alias / 'files' / 'work dir'}", binds)
+                    self.assertEqual(binds[binds.index("-w") + 1], str(work))
+                else:
+                    self.assertEqual(binds[binds.index("-w") + 1], "/root")
+                # The host side is the canonical path; the guest sees it under both names.
+                real_tmp = data / "files" / "tmp"
+                self.assertIn(f"{real_tmp}:{app_tmp}", binds)
+                self.assertIn(f"{real_tmp}:{real_tmp}", binds)
+                # Never the app's data directory itself.
+                self.assertFalse(any(b.startswith(f"{data}:") or b.startswith(f"{alias}:") for b in binds))
+
+            # A TMPDIR that leaves app data through ".." binds nothing.
+            escaped = dict(aliased, TMPDIR=str(alias / "files" / ".." / ".." / "outside"))
+            recorded.unlink(missing_ok=True)
+            subprocess.run([str(binary), "status"], cwd=outside, env=escaped, capture_output=True, timeout=20)
+            self.assertFalse(any(str(outside) in b for b in recorded.read_text().splitlines()))
+            self.assertEqual(args[args.index("/usr/bin/env") + 1], "-i")
+            self.assertIn("HOME=/root", args)
+            self.assertIn("GIT_TEST=1", args)
+            self.assertIn("GIT_CONFIG_KEY_0=safe.directory", args)
+            self.assertFalse(any(a.startswith("RSCODE_SECRET") or a.startswith("RECORD=") for a in args))
+            self.assertEqual(args[-3:], ["git", "status", "a b"])
+            self.assertIn("apk add $0", args[-4])
+            self.assertEqual(recorded.with_suffix(".loader").read_text().strip(), str(libdir / "libproot_loader.so"))
+
+            # Any number of arguments (no fixed argv cap).
+            many = [f"file{i}" for i in range(500)]
+            (files / "rscode-environment").write_text("container alpine")
+            result = subprocess.run([str(binary), "add", *many], cwd=work, env=env, capture_output=True,
+                                    text=True, timeout=20)
+            self.assertEqual(result.returncode, 7, result.stderr)
+            self.assertEqual(recorded.read_text().splitlines()[-500:], many)
+
+            # SHELL is files/bin/bash (this shim): `bash` on a terminal with no command is the
+            # interactive shell; `bash -c ...` stays a command.
+            bash_link = root / "bin" / "bash"
+            bash_link.parent.mkdir()
+            bash_link.symlink_to(binary)
+            shell_env = {k: v for k, v in env.items() if k != "RSCODE_TERMUX_TOOL"}
+            master, slave = os.openpty()
+            try:
+                (files / "rscode-environment").write_text("container alpine")
+                subprocess.run([str(bash_link), "-l"], cwd=work, env=shell_env, stdin=slave,
+                               capture_output=True, timeout=20)
+                self.assertIn("exec bash -l", recorded.read_text())
+                # Shell integration adds an app-private --init-file: still the interactive shell.
+                recorded.write_text("")
+                subprocess.run([str(bash_link), "--init-file", "/app/shellIntegration-bash.sh"], cwd=work,
+                               env=shell_env, stdin=slave, capture_output=True, timeout=20)
+                self.assertIn("exec bash -l", recorded.read_text())
+                self.assertNotIn("shellIntegration", recorded.read_text())
+                subprocess.run([str(bash_link), "-c", "echo hi"], cwd=work, env=shell_env, stdin=slave,
+                               capture_output=True, timeout=20)
+                self.assertEqual(recorded.read_text().splitlines()[-3:], ["bash", "-c", "echo hi"])
+            finally:
+                os.close(master)
+                os.close(slave)
+
+            result = run("container ubuntu")  # not installed
+            self.assertEqual(result.returncode, 127)
+            self.assertIn("Android: Install Linux Container", result.stderr)
+            self.assertFalse(recorded.exists())
+
+            result = run("container ../etc")  # invalid: falls back to Termux (not set up here)
+            self.assertFalse(recorded.exists())
+            self.assertNotEqual(result.returncode, 7)
+
+    def test_rscode_extension_media_bundles_built(self):
+        """Webview/notebook media bundles are built (else webviews 404 on media/index.js, katex...)."""
+        adapter = ADAPTERS_DIR / "rscode"
+        upstream = (adapter / "tools" / "prepare-upstream.sh").read_text()
+        self.assertIn("compile_extension_media", upstream)
+        for needle in (
+            "extensions/markdown-language-features/esbuild.webview.mts|extensions/markdown-language-features/media/index.js",
+            "extensions/markdown-language-features/esbuild.notebook.mts",
+            "extensions/markdown-language-features/esbuild.markdownEditor.mts",
+            "extensions/markdown-math/esbuild.notebook.mts|extensions/markdown-math/notebook-out/katex.min.css",
+            "extensions/mermaid-markdown-features/esbuild.webview.mts",
+            "extensions/notebook-renderers/esbuild.notebook.mts",
+            "extensions/pdf-preview/esbuild.webview.mts",
+            "extensions/simple-browser/esbuild.webview.mts",
+        ):
+            self.assertIn(needle, upstream)
+        # The upstream tree is prepared again when the media bundle is missing.
+        prep = (adapter / "prepare.sh").read_text()
+        self.assertIn("markdown-language-features/media/index.js", prep)
+        runtime_java = (adapter / "java" / "com" / "artcraft" / "rscode" / "RuntimeAssets.java").read_text()
+        self.assertIn('MARKER = ".artcraft-runtime-ready-2"', runtime_java)
+        webview = (adapter / "java" / "com" / "artcraft" / "rscode" / "GpuiWebView.java").read_text()
+        self.assertGreaterEqual(webview.count("setBackgroundColor(Color.TRANSPARENT)"), 2)
+        self.assertNotIn("setWebContentsDebuggingEnabled(true)", webview)
+
+    def test_rscode_android_main_reentry(self):
+        """A second android_main in one process relaunches instead of panicking on USER_DATA."""
+        adapter = ADAPTERS_DIR / "rscode"
+        prep = (adapter / "prepare.sh").read_text()
+        self.assertIn("ANDROID_MAIN_ENTERED.swap(true", prep)
+        self.assertIn('"relaunch", "(Landroid/app/Activity;)V"', prep)
+        self.assertIn("USER_DATA.set(user_data.clone()).is_err()", prep)
+        # The runtime patch must not insert its lines again on every build.
+        self.assertIn("extra = new[: -len(old)]", prep)
+        runtime_java = (adapter / "java" / "com" / "artcraft" / "rscode" / "RuntimeAssets.java").read_text()
+        self.assertIn("public static void relaunch(android.app.Activity activity)", runtime_java)
+        self.assertIn("FLAG_ACTIVITY_CLEAR_TASK", runtime_java)
+
+    def test_rscode_android_dialogs_use_custom_message_box(self):
+        """Android has no native message box; modal dialogs must use the GPUI custom dialog."""
+        prep = (ADAPTERS_DIR / "rscode" / "prepare.sh").read_text()
+        self.assertIn("patch('workbench/dialogs.rs'", prep)
+        self.assertIn('cfg!(target_os = "android") || self.setting("window.dialogStyle") == "custom"', prep)
+
+    def test_rscode_android_extensions_glibc_runtime(self):
+        """Extensions' Linux ARM64 glibc binaries run through the generic glibc loader preload."""
         adapter = ADAPTERS_DIR / "rscode"
         prep = (adapter / "prepare.sh").read_text()
         for needle in (
-            "libclaude_cli.so",
-            "libclaude_launcher.so",
-            "claude-code-${CLAUDE_VERSION}-linux-arm64.bin",
             "glibc_${GLIBC_VERSION}_aarch64.deb",
-            "Claude Code launcher",
-            "android_patch_extension_package",
+            "libglibc_ld.so",
+            "RSCODE_GLIBC_LOADER",
             "RSCODE_GLIBC_LIBS",
-            "RSCODE_CLAUDE_WRAPPER",
+            "NODE_OPTIONS",
             "ACCESS_NETWORK_STATE",
-            'cfg!(target_os = "android") || self.setting("window.dialogStyle") == "custom"',
+            "android-linux-exec.cjs",
         ):
             self.assertIn(needle, prep, f"prepare.sh missing {needle!r}")
-        self.assertIn("patch('workbench/dialogs.rs'", prep)
-        launcher = (adapter / "shim" / "claude_launcher.c").read_text()
-        for needle in ("--library-path", "libclaude_cli.so", "RSCODE_GLIBC_LIBS", "native-binary"):
-            self.assertIn(needle, launcher)
+        for forbidden in (
+            "libclaude_cli.so",
+            "libclaude_launcher.so",
+            "claude-code-${CLAUDE_VERSION}",
+            "CLAUDE_VERSION",
+            "claude_launcher.c",
+            "claudeCode.claudeProcessWrapper",
+            "android_patch_extension_package",
+            "RSCODE_CLAUDE_WRAPPER",
+        ):
+            self.assertNotIn(forbidden, prep, f"prepare.sh still has Claude-specific {forbidden!r}")
+        self.assertFalse((adapter / "shim" / "claude_launcher.c").exists())
+        # resources/app/package.json is "type": "module": a CommonJS preload must be .cjs.
+        self.assertFalse((adapter / "shims" / "android-linux-exec.js").exists())
+        shim = (adapter / "shims" / "android-linux-exec.cjs").read_text()
+        for needle in (
+            "RSCODE_GLIBC_LOADER",
+            "RSCODE_GLIBC_LIBS",
+            "PT_INTERP",
+            "ld-linux-",
+            "child_process",
+            "--library-path",
+            "execFile",
+            "spawnSync",
+        ):
+            self.assertIn(needle, shim)
+        self.assertNotIn("claude", shim.lower())
         runtime_java = (adapter / "java" / "com" / "artcraft" / "rscode" / "RuntimeAssets.java").read_text()
         for needle in (
-            "prepareClaudeRuntime",
-            "claudeCode.claudeProcessWrapper",
+            "prepareGlibcRuntime",
             "resolv.conf",
             "libglibc_ld.so",
             "ConnectivityManager",
-            "claude-wrapper",
         ):
             self.assertIn(needle, runtime_java)
+        self.assertNotIn("claude", runtime_java.lower())
+        self.assertNotIn("prepareClaudeRuntime", runtime_java)
 
 if __name__ == "__main__":
     unittest.main()

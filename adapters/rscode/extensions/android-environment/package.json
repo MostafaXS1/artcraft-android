@@ -1,0 +1,83 @@
+{
+  "name": "android-environment",
+  "displayName": "Android Linux Environment",
+  "description": "Chooses where RSCode on Android runs terminals and tools: Termux, or a Linux container (Ubuntu, Debian, Alpine, Arch Linux ARM) run by the bundled proot.",
+  "publisher": "artcraft",
+  "version": "2.0.0",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": true
+  },
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:rscode.android.selectEnvironment",
+    "onCommand:rscode.android.installContainer",
+    "onCommand:rscode.android.removeContainer",
+    "onCommand:rscode.android.setDefaultContainer",
+    "onCommand:rscode.android.setUpTermux"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "Android",
+      "properties": {
+        "android.linuxEnvironment": {
+          "type": "string",
+          "enum": [
+            "termux",
+            "container"
+          ],
+          "enumDescriptions": [
+            "Run terminals, extensions' programs, git and language tools in the Termux app.",
+            "Run them in the default Linux container (bundled proot; no Termux needed)."
+          ],
+          "default": "termux",
+          "scope": "application",
+          "description": "Where terminals, git, language tools and extensions' programs run."
+        },
+        "android.defaultContainer": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Name of the installed Linux container used when \"android.linuxEnvironment\" is \"container\"."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "rscode.android.selectEnvironment",
+        "title": "Select Linux Environment",
+        "category": "Android"
+      },
+      {
+        "command": "rscode.android.installContainer",
+        "title": "Install Linux Container",
+        "category": "Android"
+      },
+      {
+        "command": "rscode.android.removeContainer",
+        "title": "Remove Linux Container",
+        "category": "Android"
+      },
+      {
+        "command": "rscode.android.setDefaultContainer",
+        "title": "Set Default Linux Container",
+        "category": "Android"
+      },
+      {
+        "command": "rscode.android.setUpTermux",
+        "title": "Set Up Termux",
+        "category": "Android"
+      }
+    ]
+  }
+}

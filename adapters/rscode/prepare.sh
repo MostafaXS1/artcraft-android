@@ -102,11 +102,23 @@ t = p.read_text()
 old = '#[cfg(any(target_os = "windows", target_os = "linux", target_family = "wasm"))]\npub use queue::{PriorityQueueReceiver, PriorityQueueSender};'
 new = '#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android", target_family = "wasm"))]\npub use queue::{PriorityQueueReceiver, PriorityQueueSender};'
 changed = False
+
+def ungated(text, item):
+    """True when `item` exists and its attribute line (if any) does not leave Android out."""
+    at = text.find(item)
+    if at < 0:
+        return False
+    before = text[:at].rstrip("\n")
+    attribute = before[before.rfind("#[cfg("):] if before.endswith(")]") and "#[cfg(" in before else ""
+    return not attribute or "android" in attribute
+
 if old in t:
     t = t.replace(old, new, 1)
     changed = True
     print("gpui.rs: priority-queue re-export enabled for Android")
 elif new not in t:
+    if not ungated(t, "pub use queue::{PriorityQueueReceiver, PriorityQueueSender};"):
+        raise SystemExit("gpui.rs: priority-queue re-export anchor gone and the re-export is still gated")
     print("gpui.rs: priority-queue re-export already ungated (newer gpui-fast); skipping")
 mod_old = "#[cfg(any(\n    test,\n    target_os = \"windows\",\n    target_os = \"linux\",\n    target_family = \"wasm\",\n    feature = \"test-support\",\n    feature = \"bench-support\"\n))]\npub mod queue;"
 mod_new = "#[cfg(any(\n    test,\n    target_os = \"windows\",\n    target_os = \"linux\",\n    target_os = \"android\",\n    target_family = \"wasm\",\n    feature = \"test-support\",\n    feature = \"bench-support\"\n))]\npub mod queue;"
@@ -115,6 +127,8 @@ if mod_old in t:
     changed = True
     print("gpui.rs: queue module enabled for Android")
 elif mod_new not in t:
+    if not ungated(t, "pub mod queue;"):
+        raise SystemExit("gpui.rs: queue module anchor gone and the module is still gated")
     print("gpui.rs: queue module already ungated (newer gpui-fast); skipping")
 if changed:
     p.write_text(t)
@@ -481,58 +495,41 @@ new = (
     "    #[cfg(not(target_os = \"android\"))]\n"
     "    let runtime = if args.iter().any(|arg| arg == \"--node\") { Runtime::Node } else { Runtime::Bun };"
 )
-if t.count(old) == 1:
+# `old` is also the last line of `new`, so the patched file still contains it once: check for
+# `new` first. Earlier builds re-inserted the Android lines on every run; collapse those copies.
+extra = new[: -len(old)]
+while t.count(extra) > 1:
+    t = t.replace(extra, "", 1)
+if new in t:
+    p.write_text(t)
+    print("main.rs: Android exthost runtime is Node (already patched)")
+elif t.count(old) == 1:
     t = t.replace(old, new, 1)
     p.write_text(t)
     print("main.rs: Android exthost runtime is Node")
-elif new not in t:
+else:
     raise SystemExit("main.rs runtime selection anchor gone")
-PY
 
-# Android: extension package.json defaults can point claudeCode.claudeProcessWrapper at our
-# bundled glibc launcher so Claude Code runs through the packaged linux-arm64 binary.
-python3 - "$SRC_ABS/native/crates/exthost/src/extension_management.rs" <<'PY'
-from pathlib import Path
-import sys
-
-patch_ext = Path(sys.argv[1])
-t = patch_ext.read_text()
-if "android_patch_extension_package" not in t:
-    anchor = "        let file = if application_scoped { &default_file } else { &self.extensions_file };\n        let metadata = Value::Object(metadata);\n"
-    inject = '''        #[cfg(target_os = "android")]
-        if let Some(wrapper) = std::env::var_os("RSCODE_CLAUDE_WRAPPER").filter(|value| !value.is_empty()) {
-            android_patch_extension_package(&location, &wrapper);
-        }
-'''
-    if t.count(anchor) != 1:
-        raise SystemExit(f"extension_management.rs profile file anchor gone ({t.count(anchor)})")
-    t = t.replace(anchor, inject + anchor, 1)
-    helper = '''
-
-/// Android: point Claude Code's claudeProcessWrapper default at the adapter's glibc launcher.
-#[cfg(target_os = "android")]
-fn android_patch_extension_package(extension: &Path, wrapper: &std::ffi::OsStr) {
-    let package = extension.join("package.json");
-    let Ok(bytes) = std::fs::read(&package) else { return };
-    let Ok(mut manifest) = serde_json::from_slice::<Value>(&bytes) else { return };
-    let Some(contributes) = manifest.get_mut("contributes") else { return };
-    let Some(configuration) = contributes.get_mut("configuration") else { return };
-    let properties = match configuration {
-        Value::Object(object) => object.get_mut("properties"),
-        Value::Array(items) => items.iter_mut().find_map(|item| item.get_mut("properties")),
-        _ => None,
-    };
-    let Some(properties) = properties else { return };
-    let Some(property) = properties.get_mut("claudeCode.claudeProcessWrapper").and_then(Value::as_object_mut) else { return };
-    property.insert("default".into(), json!(wrapper.to_string_lossy()));
-    if let Ok(text) = serde_json::to_vec_pretty(&manifest) {
-        let _ = std::fs::write(&package, text);
-    }
-}
-'''
-    t = t.rstrip() + helper
-    patch_ext.write_text(t)
-    print("exthost extension_management.rs: Android Claude process wrapper default")
+# Android can start a second Activity, and so a second android_main, in a process that already
+# ran one (the system destroyed the first Activity without finishing it). android_main relaunches
+# a fresh process then; this keeps a re-entry from aborting on the already-set user data dir.
+t = p.read_text()
+old = '    workbench::command_line::USER_DATA.set(user_data.clone()).expect("set once");'
+new = (
+    '    #[cfg(target_os = "android")]\n'
+    '    if workbench::command_line::USER_DATA.set(user_data.clone()).is_err() {\n'
+    '        stage_log("main entered again in this process; keeping the first user data dir");\n'
+    '    }\n'
+    '    #[cfg(not(target_os = "android"))]\n'
+    + old
+)
+if new in t:
+    print("main.rs: USER_DATA re-entry already tolerated")
+elif t.count(old) == 1:
+    p.write_text(t.replace(old, new, 1))
+    print("main.rs: USER_DATA re-entry tolerated on Android")
+else:
+    raise SystemExit(f"main.rs USER_DATA anchor gone (count={t.count(old)})")
 PY
 
 # --------------------------------------------------------------------------------------------------
@@ -564,8 +561,8 @@ def patch(rel, pairs):
 
 # Dialogs: dialog::show_message_box only implements macOS, Linux and Windows message boxes
 # (dialog.rs). On Android a non-custom call spawns a task that sends nothing and drops the
-# reply, so every modal message box (extension host showWarningMessage/showErrorMessage,
-# "Review trust" in Claude Code, About, ...) resolves as refused/closed without showing.
+# reply, so every modal message box (extension showWarningMessage/showErrorMessage,
+# trust prompts, About, ...) resolves as refused/closed without showing.
 # Route every dialog through the GPUI custom dialog instead; webview_panels already hides
 # native Android WebViews while a custom dialog is open.
 patch('workbench/dialogs.rs', [(
@@ -580,12 +577,22 @@ patch('workbench/dialogs.rs', [(
 )])
 
 # terminal profiles: on Android the default terminal is the Termux shim in $SHELL, not the
-# local bash a settings-default profile resolves to on PATH.
+# local bash a settings-default profile resolves to on PATH. SHELL is files/bin/bash (the same
+# shim under the name tools look for; Android itself has no bash). Earlier builds matched only
+# the .so name: upgrade a tree patched by them first, so the patch below finds its result.
+profiles_rs = src / "terminal/profiles.rs"
+profiles_text = profiles_rs.read_text()
+old_condition = '    if system_shell.contains("librscode_termux_shell") {\n'
+if old_condition in profiles_text:
+    profiles_rs.write_text(profiles_text.replace(
+        old_condition,
+        '    if system_shell.contains("librscode_termux_shell") || system_shell.ends_with("/bin/bash") {\n', 1))
+    print("terminal/profiles.rs: Android shell profile upgraded to match SHELL=.../bin/bash")
 patch('terminal/profiles.rs', [(
     'pub fn default_profile(profiles: &[Profile], default_name: Option<&str>, system_shell: &str) -> Profile {\n    if let Some(profile) = default_name.and_then(|name| profiles.iter().find(|profile| profile.name == name && !profile.auto_detected)) {',
     'pub fn default_profile(profiles: &[Profile], default_name: Option<&str>, system_shell: &str) -> Profile {\n'
     '    #[cfg(target_os = "android")]\n'
-    '    if system_shell.contains("librscode_termux_shell") {\n'
+    '    if system_shell.contains("librscode_termux_shell") || system_shell.ends_with("/bin/bash") {\n'
     '        return Profile { name: "Termux".into(), path: PathBuf::from(system_shell), args: Vec::new(), env: HashMap::new(), icon: None, color: None, override_name: false, auto_detected: false, is_from_path: false };\n'
     '    }\n'
     '    if let Some(profile) = default_name.and_then(|name| profiles.iter().find(|profile| profile.name == name && !profile.auto_detected)) {',
@@ -826,7 +833,7 @@ if t.count(old) == 1:
     t = t.replace(old, new, 1)
 elif t.count(new) != 1:
     raise SystemExit(f"diagnostics.rs load_average anchor gone (count={t.count(old)})")
-anchor = '#[cfg(all(unix, not(target_os = "android")))]'
+anchor = new  # the load_average() just gated above, not the first such cfg in the file
 add = ('#[cfg(target_os = "android")]\n'
        'fn load_average() -> [f64; 3] {\n'
        '    std::fs::read_to_string("/proc/loadavg").map_or([0.; 3], |text| {\n'
@@ -1102,6 +1109,25 @@ from pathlib import Path
 import sys
 p = Path(sys.argv[1])
 t = p.read_text()
+# The checkpoints go to the app's private temp folder (TMPDIR, set by android_main), kept
+# small: shared storage would let other apps read them and nothing would ever trim it.
+STAGE_LOG_BODY = (
+    "    use std::io::Write;\n"
+    "    let Some(dir) = std::env::var_os(\"TMPDIR\") else { return };\n"
+    "    let path = std::path::Path::new(&dir).join(\"rscode-stage.log\");\n"
+    "    let append = std::fs::metadata(&path).is_ok_and(|meta| meta.len() < 256 * 1024);\n"
+    "    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(&path) {\n"
+    "        let _ = writeln!(f, \"{msg}\");\n"
+    "    }\n"
+)
+OLD_STAGE_LOG_BODY = (
+    "    use std::io::Write;\n"
+    "    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(\"/sdcard/rscode-stage.log\") {\n"
+    "        let _ = writeln!(f, \"{msg}\");\n"
+    "    }\n"
+)
+if OLD_STAGE_LOG_BODY in t:
+    t = t.replace(OLD_STAGE_LOG_BODY, STAGE_LOG_BODY, 1)
 if True:
     sig = ("pub fn rscode_main() -> anyhow::Result<()> {" if "pub fn rscode_main() -> anyhow::Result<()> {" in t
            else "fn main() -> anyhow::Result<()> {")
@@ -1111,10 +1137,7 @@ if True:
          sig,
          "#[cfg(target_os = \"android\")]\n"
          "fn stage_log(msg: &str) {\n"
-         "    use std::io::Write;\n"
-         "    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(\"/sdcard/rscode-stage.log\") {\n"
-         "        let _ = writeln!(f, \"{msg}\");\n"
-         "    }\n"
+         + STAGE_LOG_BODY +
          "}\n\n"
          + sig + "\n"
          "    #[cfg(target_os = \"android\")]\n"
@@ -1273,10 +1296,32 @@ fn termux_env(app: &android_activity::AndroidApp) {
     let bindir = app.internal_data_path().map(|dir| {
         let bin = std::path::PathBuf::from(dir).join("bin");
         let _ = std::fs::create_dir_all(&bin);
-        for tool in ["git", "rg", "python3", "node", "cargo", "rust-analyzer"] {
+        // Links from earlier builds for shells that are not routed.
+        for stale in ["zsh", "fish"] {
+            let _ = std::fs::remove_file(bin.join(stale));
+        }
+        // (No `node` here: libnode.so is the real Node library that libnode_bin.so loads, not a
+        // shim copy; `node` goes through the shim below like the other tools.)
+        for tool in ["git", "rg", "python3", "cargo", "rust-analyzer"] {
             let link = bin.join(tool);
             let _ = std::fs::remove_file(&link);
             let _ = std::os::unix::fs::symlink(format!("{libdir}/lib{tool}.so"), &link);
+        }
+        // Other programs extensions, tasks and language tools start by name. They run in the
+        // chosen Linux environment (Termux or a container) through the same shim, which
+        // takes the program from the name it was started as. `bash` is the POSIX shell that
+        // tools look for (agents and task runners run their commands through it; Android
+        // has none of its own), and SHELL names it too (below).
+        for tool in [
+            "bash", "node", "python", "pip", "pip3", "npm", "npx", "yarn", "pnpm", "deno",
+            "bun", "make", "cmake", "ninja", "gcc", "g++", "cc", "c++", "clang", "clang++",
+            "clangd", "gdb", "lldb", "go", "gopls", "java", "javac", "kotlin", "ruby", "gem",
+            "perl", "php", "lua", "rustc", "rustup", "rustfmt", "zig", "dotnet", "ssh", "scp",
+            "fastfetch",
+        ] {
+            let link = bin.join(tool);
+            let _ = std::fs::remove_file(&link);
+            let _ = std::os::unix::fs::symlink(format!("{libdir}/librscode_termux_shim.so"), &link);
         }
         bin
     });
@@ -1286,7 +1331,14 @@ fn termux_env(app: &android_activity::AndroidApp) {
             std::env::set_var("RSCODE_TERMUX_REQ", req);
         }
         std::env::set_var("RSCODE_TERMUX_PUBLIC", "/sdcard/Documents/RSCodeTermux");
-        std::env::set_var("SHELL", &shell);
+        // SHELL names a `bash` (files/bin/bash, the shim): tools that need a POSIX shell look
+        // for one by that name. Started without arguments on a terminal, the shim opens the
+        // interactive shell of the chosen environment, as librscode_termux_shell.so does.
+        let bash = bindir.as_ref().map(|bin| bin.join("bash")).filter(|bash| bash.exists());
+        match bash {
+            Some(bash) => std::env::set_var("SHELL", bash),
+            None => std::env::set_var("SHELL", &shell),
+        }
         if let Some(dir) = app.internal_data_path() {
             let root = std::path::PathBuf::from(&dir).join("resources/app");
             std::env::set_var("NODE_PATH", format!("{}:{}", root.join("node_modules").display(), root.join("out-exthost/node_modules").display()));
@@ -1296,14 +1348,28 @@ fn termux_env(app: &android_activity::AndroidApp) {
             // The app process starts in `/`; run the extension-host child in the app root like
             // the desktop launch does from the workspace/app directory.
             let _ = std::env::set_current_dir(&root);
-            // Claude Code runs the bundled linux-arm64 CLI through the APK's glibc loader and
-            // symlinked glibc runtime directory; the launcher receives the lib search path here.
+            // Extensions can ship Linux ARM64 glibc binaries. Android forbids exec from app
+            // data, but the glibc loader bundled in the APK's lib dir can run them from there.
+            // Hand the Node extension host a preload that routes such spawns through it.
             let data_root = std::path::PathBuf::from(&dir)
                 .parent()
                 .map(std::path::Path::to_path_buf)
                 .unwrap_or_else(|| std::path::PathBuf::from(&dir));
             std::env::set_var("RSCODE_GLIBC_LIBS", data_root.join("glib").join("lib"));
-            std::env::set_var("RSCODE_CLAUDE_WRAPPER", std::path::PathBuf::from(&dir).join(".rscode/claude-wrapper"));
+            std::env::set_var("RSCODE_GLIBC_LOADER", format!("{libdir}/libglibc_ld.so"));
+            // `.cjs`: resources/app/package.json declares ES modules, so a `.js` preload there
+            // would load as ESM, where `require` is undefined, and the extension host would exit.
+            let preload = root.join("android-linux-exec.cjs");
+            let node_options = std::env::var("NODE_OPTIONS").unwrap_or_default();
+            let require_flag = format!("--require {}", preload.display());
+            if !node_options.contains(&require_flag) {
+                let combined = if node_options.trim().is_empty() {
+                    require_flag
+                } else {
+                    format!("{node_options} {require_flag}")
+                };
+                std::env::set_var("NODE_OPTIONS", combined);
+            }
         }
         // The bundled Node launcher is an executable in the APK's native library directory
         // (the only app-owned place exec is allowed), beside libnode.so and libc++_shared.so.
@@ -1340,82 +1406,68 @@ fn native_library_dir(app: &android_activity::AndroidApp) -> Option<String> {
     result.ok()
 }
 
-/// Extract the bundled VS Code app root (assets/app) into files/resources/app on
-/// first launch, before rscode_main reads product.json from it. The Java side used
-/// to do this, but the native thread races it - extraction must finish here first.
+/// Extract the bundled VS Code app root (assets/app) into files/resources/app before
+/// rscode_main reads product.json from it. A stamp naming this install (the native library
+/// directory, which Android renames on every install and update) is written only after a
+/// complete pass, so an interrupted first launch extracts again, and an update replaces the
+/// files (product.json, webview pages, codicons, grammars) instead of keeping the old ones.
 #[cfg(target_os = "android")]
 fn extract_app_root(app: &android_activity::AndroidApp) {
+    use std::io::Read;
     let Some(base) = app.internal_data_path() else { return };
     let root = std::path::PathBuf::from(base).join("resources/app");
-    if root.join("product.json").is_file() {
+    let stamp_path = root.join(".app-root-stamp");
+    let stamp = native_library_dir(app).unwrap_or_default();
+    if !stamp.is_empty() && std::fs::read_to_string(&stamp_path).is_ok_and(|old| old == stamp) {
         return;
     }
-    fn walk(assets: &android_activity::ndk::asset::AssetManager, rel: &str, out: &std::path::Path) {
-        let Ok(rel_c) = std::ffi::CString::new(rel) else { return };
-        let Some(mut dir) = assets.open_dir(&rel_c) else {
-            log::info!("stage: extract open_dir failed for {rel}");
-            return;
-        };
-        let _ = std::fs::create_dir_all(out);
-        while let Some(name) = dir.next() {
-            let name = name.to_string_lossy().into_owned();
-            log::info!("stage: extract entry {rel}/{name}");
-            let child_rel = format!("{rel}/{name}");
-            let child_out = out.join(&name);
-            let Ok(child_c) = std::ffi::CString::new(child_rel.as_str()) else { continue };
-            // open/open_dir both succeed on Android dirs and files, and dir
-            // listings return files only - so: a readable non-empty asset is a
-            // file; anything else is recursed into as a directory.
-            let mut copied = false;
-            if let Some(mut asset) = assets.open(&child_c) {
-                use std::io::Read;
-                let mut data = Vec::new();
-                if asset.read_to_end(&mut data).is_ok() && !data.is_empty() {
-                    let _ = std::fs::write(&child_out, data);
-                    copied = true;
-                }
-            }
-            if !copied {
-                walk(assets, &child_rel, &child_out);
-            } else {
-                walk(assets, &child_rel, &child_out);
-            }
-        }
-    }
-    walk(&app.asset_manager(), "app", &root);
-    // Asset listings omit directory entries, so prepare.sh ships app/dirs.txt listing every
-    // asset directory (not a dotfile: Gradle asset packaging drops those); walk each
-    // explicitly (their files then show up in each dir's listing).
-    let mut subs: Vec<String> = Vec::new();
-    if let Some(mut dirs_asset) = app.asset_manager().open(&std::ffi::CString::new("app/dirs.txt").unwrap()) {
-        use std::io::Read;
+    let assets = app.asset_manager();
+    // Asset listings show files only, so prepare.sh ships app/dirs.txt naming every asset
+    // directory (not a dotfile: Gradle asset packaging drops those). An entry is a directory
+    // exactly when it is listed there; everything else is a file, empty ones included.
+    let mut dirs: Vec<String> = Vec::new();
+    if let Some(mut listing) = assets.open(c"app/dirs.txt") {
         let mut text = String::new();
-        if dirs_asset.read_to_string(&mut text).is_ok() {
-            subs = text.lines().map(str::to_owned).collect();
+        if listing.read_to_string(&mut text).is_ok() {
+            dirs = text.lines().filter(|line| !line.is_empty()).map(str::to_owned).collect();
         }
     }
-    if subs.is_empty() {
-        subs = [
-            "extensions",
-            "extensions/theme-defaults",
-            "extensions/theme-defaults/themes",
-            "extensions/theme-defaults/fileicons",
-            "extensions/theme-seti",
-            "extensions/theme-seti/icons",
-            "node_modules/@vscode/codicons/src/icons",
-            "node_modules/@vscode/codicons/src/template",
-            "node_modules/@vscode/tree-sitter-wasm/wasm",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    if dirs.is_empty() {
+        log::error!("stage: app/dirs.txt is missing; the app root cannot be extracted");
+        return;
     }
-    for sub in &subs {
-        walk(&app.asset_manager(), &format!("app/{sub}"), &root.join(sub));
+    let mut complete = true;
+    for dir in std::iter::once(String::new()).chain(dirs.iter().cloned()) {
+        let rel = if dir.is_empty() { "app".to_owned() } else { format!("app/{dir}") };
+        let out = if dir.is_empty() { root.clone() } else { root.join(&dir) };
+        if std::fs::create_dir_all(&out).is_err() {
+            complete = false;
+            continue;
+        }
+        let Ok(rel_c) = std::ffi::CString::new(rel.as_str()) else { continue };
+        let Some(mut listing) = assets.open_dir(&rel_c) else { continue };
+        while let Some(name) = listing.next() {
+            let name = name.to_string_lossy().into_owned();
+            let child = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+            if dirs.contains(&child) {
+                continue; // a directory: extracted by its own pass
+            }
+            let Ok(child_c) = std::ffi::CString::new(format!("app/{child}")) else { continue };
+            // An empty file is listed but cannot be opened (the asset manager has no data for
+            // it), so a listed file that does not open is written empty.
+            let mut data = Vec::new();
+            let opened = assets.open(&child_c).map(|mut asset| asset.read_to_end(&mut data).is_ok());
+            if opened == Some(false) || std::fs::write(out.join(&name), &data).is_err() {
+                log::warn!("stage: could not extract app/{child}");
+                complete = false;
+            }
+        }
     }
     let _ = std::fs::create_dir_all(root.join("extensions"));
-    log::info!("stage: app root extracted to {}", root.display());
-    log::info!("stage: extracted product={} extensions_dir={}", root.join("product.json").is_file(), root.join("extensions").is_dir());
+    if complete && !stamp.is_empty() {
+        let _ = std::fs::write(&stamp_path, &stamp);
+    }
+    log::info!("stage: app root extracted to {} (complete={complete})", root.display());
 }
 
 /// Extract the extension-host runtime archives (assets/exthost-assets/*.zip) into
@@ -1450,17 +1502,73 @@ fn extract_runtime_assets(app: &android_activity::AndroidApp) {
     }
 }
 
+/// Starts the app again in a new process (RuntimeAssets.relaunch). The workbench keeps
+/// process-wide state (user data dir, GPUI globals, the extension host) that only a fresh
+/// process can set up again.
+#[cfg(target_os = "android")]
+fn relaunch_process(app: &android_activity::AndroidApp) {
+    use jni::objects::{JClass, JObject, JValue};
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else { return };
+    let Ok(mut env) = vm.attach_current_thread() else { return };
+    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+    let result = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+        let loader = env.call_method(&activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("com.artcraft.rscode.RuntimeAssets")?;
+        let loaded = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[(&name).into()])?.l()?;
+        env.call_static_method(&JClass::from(loaded), "relaunch", "(Landroid/app/Activity;)V", &[JValue::Object(&activity)])?;
+        Ok(())
+    });
+    if let Err(error) = result {
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+        }
+        log::error!("stage: relaunch failed: {error}");
+    }
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_MAIN_ENTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
-            .with_max_level(log::LevelFilter::Trace)
+            // Info: Trace logs every JNI thread attach and font lookup, on every frame.
+            .with_max_level(log::LevelFilter::Info)
             .with_tag("rscode-shim"),
     );
     log::info!("stage: android_main enter");
-    extract_app_root(&app);
-    extract_runtime_assets(&app);
+    // GameActivity calls android_main once per Activity. When Android recreates the Activity in
+    // a process that already ran the workbench (the first Activity was destroyed without
+    // finishing), the process-wide state is already set: start over in a fresh process.
+    if ANDROID_MAIN_ENTERED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        log::warn!("stage: android_main entered again in this process; relaunching");
+        relaunch_process(&app);
+        return;
+    }
+    // Unpacking the app files takes a minute after an install or update. The Activity's
+    // lifecycle callbacks wait for this thread to answer each event, so the files are unpacked
+    // on a worker thread while this one keeps answering (and drains input, so a touch during
+    // the wait cannot time out into "app not responding"). The platform launches the
+    // workbench at once when the window already exists (gpui_android run()).
+    {
+        let worker_app = app.clone();
+        let worker = std::thread::spawn(move || {
+            extract_app_root(&worker_app);
+            extract_runtime_assets(&worker_app);
+        });
+        while !worker.is_finished() {
+            app.poll_events(Some(std::time::Duration::from_millis(50)), |_| {});
+            if let Ok(mut input) = app.input_events_iter() {
+                while input.next(|_| android_activity::InputStatus::Unhandled) {}
+            }
+        }
+        if worker.join().is_err() {
+            log::error!("stage: preparing the app files panicked");
+        }
+    }
     termux_env(&app);
     log::info!("stage: termux_env done");
     if let Some(dir) = app.internal_data_path() {
@@ -1639,6 +1747,7 @@ PY
 # The Termux broker (builder's, from the Coiman ports): forwards shim requests to
 # Termux's RUN_COMMAND service. Wired into the activity like the tablet variant does.
 cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxBroker.java" "$DEST/java/com/artcraft/rscode/TermuxBroker.java"
+cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxSetup.java" "$DEST/java/com/artcraft/rscode/TermuxSetup.java"
 python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
 from pathlib import Path
 import sys
@@ -1688,8 +1797,11 @@ if "GpuiWebView.detach(this);" not in t:
     if t.count(destroy_anchor) != 1:
         raise SystemExit(f"RSCodeActivity onDestroy anchor gone (count={t.count(destroy_anchor)})")
     t = t.replace(destroy_anchor, destroy_anchor + "        GpuiWebView.detach(this);\n", 1)
+# The broker's setup checklist and receivers belong to this Activity.
+if "termuxBroker.stop();" not in t:
+    t = t.replace(destroy_anchor, destroy_anchor + "        if (termuxBroker != null) termuxBroker.stop();\n", 1)
 p.write_text(t)
-print("RSCodeActivity.java: GpuiWebView attach/detach wired")
+print("RSCodeActivity.java: GpuiWebView attach/detach + Termux broker stop wired")
 PY
 
 # SAF host for RSCode: all-files-access gate in front of the generated pickers (opened folders
@@ -1850,9 +1962,9 @@ print("RSCodeActivity.java: SAF all-files gate + real-path returns")
 # RUN_COMMAND permission (the broker requests it at start) and a <queries> package entry
 # (without it PackageManager reports com.termux as not installed on Android 11+).
 c = cargo_toml.read_text()
+anchor = "\n[package.metadata.android.application]\n"
+assert anchor in c, "DEST Cargo.toml application section gone"
 if 'com.termux.permission.RUN_COMMAND' not in c:
-    anchor = "\n[package.metadata.android.application]\n"
-    assert anchor in c, "DEST Cargo.toml application section gone"
     addition = '''
 [[package.metadata.android.uses_permission]]
 name = "com.termux.permission.RUN_COMMAND"
@@ -1863,12 +1975,20 @@ package = "com.termux"
     c = c.replace(anchor, addition + anchor, 1)
     cargo_toml.write_text(c)
 print("DEST Cargo.toml: Termux RUN_COMMAND permission + queries package")
-# Claude Code glibc resolver writes/reads Android's active-network DNS servers.
+# The glibc resolver used for Linux extension binaries reads Android's active-network DNS.
 if 'android.permission.ACCESS_NETWORK_STATE' not in c:
     assert anchor in c, "DEST Cargo.toml application section gone"
     c = c.replace(anchor, '\n[[package.metadata.android.uses_permission]]\nname = "android.permission.ACCESS_NETWORK_STATE"\n' + anchor, 1)
     cargo_toml.write_text(c)
-print("DEST Cargo.toml: ACCESS_NETWORK_STATE permission for Claude Code DNS config")
+print("DEST Cargo.toml: ACCESS_NETWORK_STATE permission for glibc resolver DNS config")
+# Termux setup checklist (TermuxSetup.java): installs Termux from its GitHub release with the
+# platform package installer, and reminds the user what to paste while they are in Termux
+# (the notification permission is a runtime one only on Android 13 and later).
+for permission in ("android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.POST_NOTIFICATIONS"):
+    if permission not in c:
+        c = c.replace(anchor, f'\n[[package.metadata.android.uses_permission]]\nname = "{permission}"\n' + anchor, 1)
+cargo_toml.write_text(c)
+print("DEST Cargo.toml: package install + notification permissions for the Termux setup")
 PY
 
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true
@@ -2007,7 +2127,8 @@ SHIM_DIR="$DEST/extra-jniLibs/arm64-v8a"
 mkdir -p "$SHIM_DIR"
 echo "Compiling the Termux shim with $CC"
 "$CC" -O2 -fPIE -pie -pthread -o "$SHIM_DIR/librscode_termux_shim.so" "$ADAPTER/shim/termux_shim.c"
-for tool in rscode_termux_shell git rg python3 node cargo rust-analyzer; do
+# (libnode.so is the real Node library staged below, so `node` gets no shim copy.)
+for tool in rscode_termux_shell git rg python3 cargo rust-analyzer; do
     cp -f "$SHIM_DIR/librscode_termux_shim.so" "$SHIM_DIR/lib${tool}.so"
 done
 
@@ -2054,40 +2175,30 @@ ASSET_CACHE="$SRC_ABS/.runtime-assets"
 mkdir -p "$ASSET_CACHE" "$DEST/assets/exthost-assets"
 
 # --------------------------------------------------------------------------------------------------
-# Claude Code runtime: the Open VSX extension bundles a Linux arm64 glibc CLI which Android
-# cannot execute from app data (W^X) and has no glibc loader for. Ship the CLI and Termux's
-# glibc runtime in extra-jniLibs, with the Termux prefix rewritten to the app's own data dir
-# (37 bytes: /data/user/0/com.artcraft.rscode/glib), and a launcher that runs the CLI through
-# the bundled loader. RuntimeAssets creates the symlinked library dir and resolver config.
+# Glibc runtime for Linux ARM64 binaries inside extensions. Android forbids exec from app
+# data and ships no glibc; ship Termux's glibc in extra-jniLibs with its prefix rewritten to
+# the app's own data dir (37 bytes: /data/user/0/com.artcraft.rscode/glib) so the Node
+# preload shim (shims/android-linux-exec.cjs) can run an extension's installed glibc binary
+# through the bundled loader. RuntimeAssets creates the symlinked library dir and resolver
+# config. No extension binary is bundled.
 # --------------------------------------------------------------------------------------------------
-CLAUDE_VERSION=2.1.348
-CLAUDE_BIN_CACHE="$ASSET_CACHE/claude-code-${CLAUDE_VERSION}-linux-arm64.bin"
-if [[ ! -s "$CLAUDE_BIN_CACHE" ]]; then
-    echo "Fetching Claude Code linux-arm64 binary (Open VSX $CLAUDE_VERSION)..."
-    CLAUDE_VSIX_TMP="$ASSET_CACHE/claude-code-${CLAUDE_VERSION}.vsix"
-    curl -fL --retry 3 -o "$CLAUDE_VSIX_TMP" \
-        "https://open-vsx.org/api/Anthropic/claude-code/linux-arm64/${CLAUDE_VERSION}/file/Anthropic.claude-code-${CLAUDE_VERSION}@linux-arm64.vsix" || {
-        echo "ERROR: could not download Claude Code VSIX" >&2; exit 1; }
-    python3 - "$CLAUDE_VSIX_TMP" "$CLAUDE_BIN_CACHE" <<'PY'
-import shutil, sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as zf, zf.open("extension/resources/native-binary/claude") as src, open(sys.argv[2], "wb") as out:
-    shutil.copyfileobj(src, out, 1024 * 1024)
-PY
-    rm -f "$CLAUDE_VSIX_TMP"
-fi
-ln -f "$CLAUDE_BIN_CACHE" "$SHIM_DIR/libclaude_cli.so" 2>/dev/null || cp -f "$CLAUDE_BIN_CACHE" "$SHIM_DIR/libclaude_cli.so"
-chmod 0755 "$SHIM_DIR/libclaude_cli.so"
-
 GLIBC_VERSION=2.44
+# From the termux-glibc repository index (dists/glibc/stable/binary-aarch64/Packages).
+GLIBC_SHA256=5392d254e84c436e96783bcb6ffffe429d6b24c7ad00490f23f06f66c4769fb6
 GLIBC_DEB_CACHE="$ASSET_CACHE/glibc_${GLIBC_VERSION}_aarch64.deb"
-if [[ ! -s "$GLIBC_DEB_CACHE" ]]; then
+if [[ ! -s "$GLIBC_DEB_CACHE" ]] || ! echo "$GLIBC_SHA256  $GLIBC_DEB_CACHE" | sha256sum -c --status; then
     echo "Fetching Termux glibc $GLIBC_VERSION runtime..."
-    curl -fL --retry 3 -o "$GLIBC_DEB_CACHE" \
+    rm -rf "$ASSET_CACHE/glibc-android"
+    curl -fL --retry 3 -o "$GLIBC_DEB_CACHE.part" \
         "https://packages-cf.termux.dev/apt/termux-glibc/pool/stable/g/glibc/glibc_${GLIBC_VERSION}_aarch64.deb" || {
         echo "ERROR: could not download Termux glibc" >&2; exit 1; }
+    echo "$GLIBC_SHA256  $GLIBC_DEB_CACHE.part" | sha256sum -c --status || {
+        rm -f "$GLIBC_DEB_CACHE.part"
+        echo "ERROR: Termux glibc $GLIBC_VERSION does not match its pinned sha256" >&2; exit 1; }
+    mv -f "$GLIBC_DEB_CACHE.part" "$GLIBC_DEB_CACHE"
 fi
 GLIBC_OUT="$ASSET_CACHE/glibc-android"
-if [[ ! -s "$GLIBC_OUT/libc.so.6" ]]; then
+if [[ ! -s "$GLIBC_OUT/libglibc_c.so" || ! -s "$GLIBC_OUT/libglibc_ld.so" ]]; then
     rm -rf "$GLIBC_OUT"; mkdir -p "$GLIBC_OUT"
     python3 - "$GLIBC_DEB_CACHE" "$GLIBC_OUT" <<'PY'
 import io, sys, tarfile
@@ -2141,29 +2252,129 @@ for lib in "$GLIBC_OUT"/*.so; do
 done
 chmod 0755 "$SHIM_DIR"/libglibc_*.so
 
-echo "Compiling the Claude Code launcher with $CC"
-"$CC" -O2 -fPIE -pie -o "$SHIM_DIR/libclaude_launcher.so" "$ADAPTER/shim/claude_launcher.c"
-chmod 0755 "$SHIM_DIR/libclaude_launcher.so"
+# --------------------------------------------------------------------------------------------------
+# Bundled proot for Linux containers ("android.linuxEnvironment": "container"). The built-in
+# android-environment extension downloads a distribution's root filesystem into app-private
+# storage; the Termux shim runs terminals and tools in it through this proot, without Termux.
+# Android only lets an app execute files from its native library directory, so proot, its
+# loader and its two libraries ship there as lib*.so. Termux builds them for its own prefix:
+# elf_relink.py renames the libtalloc dependency and sets the library search path to $ORIGIN
+# (proot's own directory). The loader is static; proot is told where it is (PROOT_LOADER).
+# --------------------------------------------------------------------------------------------------
+PROOT_OUT="$ASSET_CACHE/proot-android"
+# The stamp names the pinned packages and the patcher, so a change to either restages.
+PROOT_STAMP="proot 5.1.107.105, libtalloc 2.5.0, libandroid-shmem 0.7, relink $(sha256sum "$ADAPTER/tools/elf_relink.py" | cut -c1-16)"
+if [[ "$(cat "$PROOT_OUT/.stamp" 2>/dev/null)" != "$PROOT_STAMP" ]]; then
+    echo "Fetching Termux proot..."
+    rm -rf "$PROOT_OUT"; mkdir -p "$PROOT_OUT"
+    python3 - "$PROOT_OUT" "$ADAPTER/tools/elf_relink.py" <<'PY'
+import hashlib, io, subprocess, sys, tarfile, urllib.request
+from pathlib import Path
+out, relink = Path(sys.argv[1]), sys.argv[2]
+REPO = "https://packages.termux.dev/apt/termux-main/"
+PACKAGES = [  # (pool path, sha256 from the repository's Packages index, {member: staged name})
+    ("pool/main/p/proot/proot_5.1.107.105_aarch64.deb",
+     "da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439",
+     {"bin/proot": "libproot.so", "libexec/proot/loader": "libproot_loader.so"}),
+    ("pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb",
+     "556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7",
+     {"lib/libtalloc.so.2.5.0": "libtalloc.so"}),
+    ("pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb",
+     "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6",
+     {"lib/libandroid-shmem.so": "libandroid-shmem.so"}),
+]
+PREFIX = "./data/data/com.termux/files/usr/"
 
-if [[ ! -f "$ASSET_CACHE/out-exthost.zip" || "$EXTHOST_DIR/bootstrap-exthost.js" -nt "$ASSET_CACHE/out-exthost.zip" ]]; then
-    echo "Staging extension host bundle zip..."
-    rm -f "$ASSET_CACHE/out-exthost.zip"
-    (cd "$EXTHOST_DIR" && zip -qr "$ASSET_CACHE/out-exthost.zip" . -x 'node_modules' 'node_modules/*') || {
-        echo "ERROR: could not zip out-exthost" >&2; exit 1; }
+def data_tar(deb):
+    pos = 8
+    while pos + 60 <= len(deb):
+        name = deb[pos:pos + 16].decode("ascii", "replace").rstrip()
+        size = int(deb[pos + 48:pos + 58].decode("ascii").strip() or "0")
+        if name.startswith("data.tar"):
+            return deb[pos + 60:pos + 60 + size]
+        pos += 60 + size + (size & 1)
+    raise SystemExit("no data.tar in deb")
+
+for pool, sha256, wanted in PACKAGES:
+    with urllib.request.urlopen(REPO + pool, timeout=120) as response:
+        deb = response.read()
+    digest = hashlib.sha256(deb).hexdigest()
+    if digest != sha256:
+        raise SystemExit(f"{pool}: sha256 {digest} does not match the pinned {sha256}")
+    payload = data_tar(deb)
+    mode = "r:xz" if payload[:6] == b"\xfd7zXZ\x00" else "r:gz"
+    with tarfile.open(fileobj=io.BytesIO(payload), mode=mode) as archive:
+        for member, staged in wanted.items():
+            source = archive.extractfile(PREFIX + member)
+            if source is None:
+                raise SystemExit(f"{pool}: {member} missing")
+            (out / staged).write_bytes(source.read())
+def relinked(path, *args):
+    report = subprocess.run([sys.executable, relink, str(path), *args], check=True,
+                            capture_output=True, text=True).stdout
+    print(report, end="")
+    return report
+
+# The bundled names must be what the patched binaries ask for, or proot fails on the device.
+report = relinked(out / "libproot.so", "--needed", "libtalloc.so.2=libtalloc.so", "--runpath", "$ORIGIN")
+for line in ("NEEDED libtalloc.so\n", "NEEDED libandroid-shmem.so\n", "RUNPATH $ORIGIN\n"):
+    if line not in report:
+        raise SystemExit(f"libproot.so relink: expected {line.strip()!r}, got:\n{report}")
+for lib in ("libtalloc.so", "libandroid-shmem.so"):
+    if "RUNPATH $ORIGIN\n" not in relinked(out / lib, "--runpath", "$ORIGIN"):
+        raise SystemExit(f"{lib} relink: RUNPATH not set")
+print("proot staged")
+PY
+    printf '%s' "$PROOT_STAMP" > "$PROOT_OUT/.stamp"
 fi
-if [[ ! -f "$ASSET_CACHE/extensions.zip" ]]; then
+for lib in libproot.so libproot_loader.so libtalloc.so libandroid-shmem.so; do
+    cp -f "$PROOT_OUT/$lib" "$SHIM_DIR/$lib"
+    chmod 0755 "$SHIM_DIR/$lib"
+done
+
+# The zips are cached between builds; each is rebuilt when a stamp of its inputs changes
+# (an interrupted zip is never mistaken for a finished one: it is written beside and moved).
+EXTHOST_STAMP="exthost $(git -C "$SRC_ABS" rev-parse HEAD 2>/dev/null || echo unknown) $(stat -c %Y "$EXTHOST_DIR/bootstrap-exthost.js" 2>/dev/null || echo 0)"
+if [[ ! -f "$ASSET_CACHE/out-exthost.zip" || "$(cat "$ASSET_CACHE/out-exthost.stamp" 2>/dev/null)" != "$EXTHOST_STAMP" ]]; then
+    echo "Staging extension host bundle zip..."
+    rm -f "$ASSET_CACHE/out-exthost.zip" "$ASSET_CACHE/out-exthost.zip.part"
+    (cd "$EXTHOST_DIR" && zip -qr "$ASSET_CACHE/out-exthost.zip.part" . -x 'node_modules' 'node_modules/*') || {
+        echo "ERROR: could not zip out-exthost" >&2; exit 1; }
+    mv -f "$ASSET_CACHE/out-exthost.zip.part" "$ASSET_CACHE/out-exthost.zip"
+    printf '%s' "$EXTHOST_STAMP" > "$ASSET_CACHE/out-exthost.stamp"
+fi
+# The built-in extensions depend on the VS Code checkout and on the extension builds,
+# including the webview media bundles (markdown preview's media/index.js and the like).
+EXTENSIONS_STAMP="extensions $(git -C "$UP" rev-parse HEAD 2>/dev/null || echo unknown) $(sha256sum "$ADAPTER/tools/prepare-upstream.sh" | cut -c1-16) media:$(
+    for marker in markdown-language-features/media/index.js markdown-math/notebook-out/katex.min.css \
+        mermaid-markdown-features/webview-out/markdown-preview.js notebook-renderers/renderer-out/index.js \
+        pdf-preview/preview-out/index.js simple-browser/media/index.js; do
+        [[ -s "$UP/extensions/$marker" ]] && printf 1 || printf 0
+    done)"
+if [[ ! -f "$ASSET_CACHE/extensions.zip" || "$(cat "$ASSET_CACHE/extensions.stamp" 2>/dev/null)" != "$EXTENSIONS_STAMP" ]]; then
     echo "Staging built-in extensions zip..."
-    (cd "$UP/extensions" && zip -qr "$ASSET_CACHE/extensions.zip" .) || {
+    rm -f "$ASSET_CACHE/extensions.zip" "$ASSET_CACHE/extensions.zip.part"
+    (cd "$UP/extensions" && zip -qr "$ASSET_CACHE/extensions.zip.part" .) || {
         echo "ERROR: could not zip extensions" >&2; exit 1; }
+    mv -f "$ASSET_CACHE/extensions.zip.part" "$ASSET_CACHE/extensions.zip"
+    printf '%s' "$EXTENSIONS_STAMP" > "$ASSET_CACHE/extensions.stamp"
 fi
 # Shims replace desktop native addons that have no Android build. They are baked into
 # node_modules.zip at the package entry points so extraction installs a working tree at once.
-shims_json="$(python3 - "$ADAPTER/shims" <<'PY'
+shims_json="$(python3 - "$ADAPTER/shims" "$UP" <<'PY'
 import hashlib, sys
 from pathlib import Path
 h = hashlib.sha256()
 for f in sorted(Path(sys.argv[1]).rglob("*.js")):
+    # Only the addon shims are baked into node_modules.zip; the exec preload is staged
+    # separately, so editing it must not force a full node_modules re-zip.
+    if f.name == "android-linux-exec.cjs":
+        continue
     h.update(f.relative_to(sys.argv[1]).as_posix().encode()); h.update(f.read_bytes())
+# The dependency tree itself: an upstream update that changes it re-zips node_modules.
+for name in ("pnpm-lock.yaml", "package.json"):
+    lock = Path(sys.argv[2]) / name
+    h.update(name.encode()); h.update(lock.read_bytes() if lock.is_file() else b"")
 print(h.hexdigest())
 PY
 )"
@@ -2221,6 +2432,16 @@ cp -f "$ADAPTER/shims/keytar.js" "$SHIM_ASSET_DIR/keytar/index.js"
 cp -f "$ADAPTER/shims/native-keymap.js" "$SHIM_ASSET_DIR/native-keymap/index.js"
 cp -f "$ADAPTER/shims/policy-watcher.js" "$SHIM_ASSET_DIR/@vscode/policy-watcher/index.js"
 cp -f "$ADAPTER/shims/sqlite3.js" "$SHIM_ASSET_DIR/@vscode/sqlite3/index.js"
+cp -f "$ADAPTER/shims/android-linux-exec.cjs" "$SHIM_ASSET_DIR/android-linux-exec.cjs"
+# Built-in android-environment extension: the Termux-or-container setting, the first-run
+# choice and the container manager (download, verify, unpack into files/containers).
+# RuntimeAssets copies it into resources/app/extensions/ on every launch, beside the
+# extensions from extensions.zip, so the zip is not rebuilt when it changes.
+mkdir -p "$SHIM_ASSET_DIR/extensions/android-environment"
+cp -f "$ADAPTER/extensions/android-environment/package.json" \
+    "$ADAPTER/extensions/android-environment/extension.js" \
+    "$ADAPTER/extensions/android-environment/containers.js" \
+    "$SHIM_ASSET_DIR/extensions/android-environment/"
 chmod 0755 "$SHIM_DIR"/*.so
 
 printf 'Generated by artcraft-android-builder; custom adapter sourced from adapters/rscode.\n' \
