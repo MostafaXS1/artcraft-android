@@ -1909,6 +1909,125 @@ else:
     raise SystemExit(f"dialog.rs native_box anchor gone (count={t.count(old)})")
 PY
 
+# Android can kill the Bun extension-host child (background / phantom-process
+# reclamation) or it can crash. Upstream leaves the stopped host in place until an
+# explicit restart, so extension installs afterwards fail with "The extension host
+# is not running." Restart unexpectedly exited hosts automatically with a burst cap,
+# retry when the window regains focus, and treat a failed start after the launch
+# attempt as an exit so the retry path covers it.
+python3 - \
+    "$SRC_ABS/native/crates/app/src/workbench/extension_host_restart.rs" \
+    "$SRC_ABS/native/crates/app/src/workbench/opener.rs" \
+    "$SRC_ABS/native/crates/app/src/extension_host_start.rs" <<'PY'
+from pathlib import Path
+import sys
+
+restart_path, opener_path, start_path = (Path(arg) for arg in sys.argv[1:4])
+
+# 1. Android auto-restart helpers + call on unexpected exit.
+t = restart_path.read_text()
+helper_marker = 'fn schedule_extension_host_restart'
+if helper_marker in t:
+    print("extension_host_restart.rs: Android host restart already applied")
+else:
+    anchor = "    /// abstractExtensionService.ts `_onExtensionHostCrashOrExit` of the current host: `_onExtensionHostCrashed` of a\n"
+    if t.count(anchor) != 1:
+        raise SystemExit(f"extension_host_restart.rs helpers anchor gone (count={t.count(anchor)})")
+    helpers = '''    /// Android can kill the Bun extension-host child with the app backgrounded (or it can crash). Bring the
+    /// stopped host back once the window is foreground so host-backed commands (extension install, language features)
+    /// keep working instead of failing with "The extension host is not running."
+    #[cfg(target_os = "android")]
+    pub(super) fn restart_stopped_extension_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.host_launch.is_some()
+            && !self.extension_development
+            && !self.lifecycle.window_closed
+            && self.extension_host_stopped == Some(self.extension_host_starts)
+            && !self.host.started
+        {
+            self.start_extension_hosts(window, cx);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn schedule_extension_host_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use std::sync::{LazyLock, Mutex};
+        use std::time::{Duration, Instant};
+        static BURST: LazyLock<Mutex<(Instant, u32)>> = LazyLock::new(|| Mutex::new((Instant::now(), 0)));
+        {
+            let mut burst = BURST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let now = Instant::now();
+            if now.duration_since(burst.0) > Duration::from_secs(30) {
+                *burst = (now, 0);
+            }
+            if burst.1 >= 10 {
+                return;
+            }
+            burst.1 += 1;
+        }
+        cx.spawn_in(window, async move |workbench, cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let _ = workbench.update_in(cx, |workbench, window, cx| {
+                workbench.restart_stopped_extension_host(window, cx);
+            });
+        })
+        .detach();
+    }
+
+'''
+    t = t.replace(anchor, helpers + anchor, 1)
+    old_exit = '''        self.stop_extension_host(cx);
+        if !self.extension_development {
+            return;
+        }
+'''
+    new_exit = '''        self.stop_extension_host(cx);
+        if !self.extension_development {
+            #[cfg(target_os = "android")]
+            self.schedule_extension_host_restart(window, cx);
+            return;
+        }
+'''
+    if t.count(old_exit) != 1:
+        raise SystemExit(f"extension_host_restart.rs exit anchor gone (count={t.count(old_exit)})")
+    t = t.replace(old_exit, new_exit, 1)
+    restart_path.write_text(t)
+    print("extension_host_restart.rs: Android host auto-restart added")
+
+# 2. Retry a stopped host whenever the window regains focus.
+t = opener_path.read_text()
+old_focus = '''            if window.is_window_active() {
+                workbench.window_activated(None, cx);
+            } else {
+'''
+new_focus = '''            if window.is_window_active() {
+                workbench.window_activated(None, cx);
+                #[cfg(target_os = "android")]
+                workbench.restart_stopped_extension_host(window, cx);
+            } else {
+'''
+if "#[cfg(target_os = \"android\")]\n                workbench.restart_stopped_extension_host" in t:
+    print("opener.rs: Android focus host restart already applied")
+else:
+    if t.count(old_focus) != 1:
+        raise SystemExit(f"opener.rs focus anchor gone (count={t.count(old_focus)})")
+    opener_path.write_text(t.replace(old_focus, new_focus, 1))
+    print("opener.rs: Android focus host restart added")
+
+# 3. Failed start counts as an exit on Android so the retry path covers it.
+t = start_path.read_text()
+old_condition = '''                if line == EXITED_LINE || (handshake_done && line.starts_with(FAILED_PREFIX)) {
+'''
+new_condition = '''                if line == EXITED_LINE || ((handshake_done || cfg!(target_os = "android")) && line.starts_with(FAILED_PREFIX)) {
+'''
+if 'handshake_done || cfg!(target_os = "android")' in t:
+    print("extension_host_start.rs: Android startup failure handling already applied")
+else:
+    if t.count(old_condition) != 1:
+        raise SystemExit(f"extension_host_start.rs condition anchor gone (count={t.count(old_condition)})")
+    start_path.write_text(t.replace(old_condition, new_condition, 1))
+    print("extension_host_start.rs: Android startup failure handling added")
+PY
+
 # Android WebView host manager for platform/webview (panels, README, welcome media, notebooks).
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeWebView.java" "$DEST/java/com/artcraft/rscode/RSCodeWebView.java"
 python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
