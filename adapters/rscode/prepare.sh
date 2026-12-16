@@ -2274,10 +2274,11 @@ pub(crate) const ANDROID_USER_DATA_DIR: &str = "/storage/emulated/0/Android/medi
 
 /// Copy the previous internal `~/.rscode` contents into the shared media directory once, so
 /// existing settings and extensions survive the move. Best effort: unreadable files are skipped
-/// and the caller still uses the new directory.
+/// and the caller still uses the new directory. Files copy concurrently because shared-storage
+/// FUSE has high per-file latency.
 #[cfg(target_os = "android")]
 fn android_migrate_user_data(legacy: &Path, target: &Path) {
-    fn copy_missing(source: &Path, target: &Path) {
+    fn collect(source: &Path, target: &Path, files: &mut Vec<(PathBuf, PathBuf)>, dirs: &mut Vec<PathBuf>) {
         let Ok(metadata) = std::fs::symlink_metadata(source) else {
             return;
         };
@@ -2285,12 +2286,12 @@ fn android_migrate_user_data(legacy: &Path, target: &Path) {
             if target.exists() && !target.is_dir() {
                 return;
             }
-            let _ = std::fs::create_dir_all(target);
+            dirs.push(target.to_path_buf());
             let Ok(entries) = std::fs::read_dir(source) else {
                 return;
             };
             for entry in entries.flatten() {
-                copy_missing(&entry.path(), &target.join(entry.file_name()));
+                collect(&entry.path(), &target.join(entry.file_name()), files, dirs);
             }
         } else if metadata.file_type().is_symlink() {
             // Emulated storage may not support symlinks, so follow the link and copy its contents.
@@ -2298,35 +2299,54 @@ fn android_migrate_user_data(legacy: &Path, target: &Path) {
                 return;
             };
             if real.is_dir() {
-                copy_missing(&real, target);
+                collect(&real, target, files, dirs);
             } else if !target.exists() {
-                if let Some(parent) = target.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::copy(&real, target);
+                files.push((real, target.to_path_buf()));
             }
         } else if metadata.is_file() && !target.exists() {
-            if let Some(parent) = target.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::copy(source, target);
+            files.push((source.to_path_buf(), target.to_path_buf()));
         }
     }
     let marker = target.join(".migrated-from-internal");
     if marker.exists() || !legacy.is_dir() {
         return;
     }
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
     if let Ok(entries) = std::fs::read_dir(legacy) {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             // Rebuildable caches and logs are skipped; settings and extensions are migrated.
-            if matches!(name.as_ref(), "logs" | "CachedData" | "CachedProfilesData" | "Cache" | "Code Cache" | "GPUCache") {
+            if matches!(name.as_ref(), "logs" | "CachedData" | "CachedProfilesData" | "CachedExtensionVSIXs" | "Cache" | "Code Cache" | "GPUCache") {
                 continue;
             }
-            copy_missing(&entry.path(), &target.join(&*name));
+            collect(&entry.path(), &target.join(&*name), &mut files, &mut dirs);
         }
     }
+    for dir in dirs {
+        let _ = std::fs::create_dir_all(&dir);
+    }
+    let queue = std::sync::Mutex::new(files.into_iter());
+    let workers = std::thread::available_parallelism().map_or(4, |parallelism| parallelism.get().min(8));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let next = {
+                    let mut queue = queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    queue.next()
+                };
+                let Some((source, target)) = next else { break };
+                if target.exists() {
+                    continue;
+                }
+                if let Some(parent) = target.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::copy(&source, &target);
+            });
+        }
+    });
     let _ = std::fs::write(marker, b"");
 }
 
@@ -2382,6 +2402,44 @@ else:
     log_levels_path.write_text(t.replace(old_argv, new_argv, 1))
     print("output/log_levels.rs: Android argv.json path added")
 PY
+
+# Android: user data lives on shared storage (FUSE), which does not allow binding a Unix
+# domain socket. Keep the single-instance IPC socket in the app's internal temp dir.
+python3 - "$SRC_ABS/native/crates/app/src/launch.rs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+t = p.read_text()
+if "// Unix sockets cannot bind on shared storage" in t:
+    print("launch.rs: Android internal socket path already applied")
+else:
+    old = '''pub fn socket_path(user_data: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return windows_pipe_name(user_data, &crate::VERSION);
+    }
+    user_data.join(format!("{}-main.sock", *crate::VERSION))
+}'''
+    new = '''pub fn socket_path(user_data: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return windows_pipe_name(user_data, &crate::VERSION);
+    }
+    #[cfg(target_os = "android")]
+    {
+        // Unix sockets cannot bind on shared storage; TMPDIR is the app's internal files/tmp.
+        let _ = user_data;
+        return std::env::temp_dir().join(format!("{}-main.sock", *crate::VERSION));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        user_data.join(format!("{}-main.sock", *crate::VERSION))
+    }
+}'''
+    if t.count(old) != 1:
+        raise SystemExit(f"launch.rs socket_path anchor gone (count={t.count(old)})")
+    p.write_text(t.replace(old, new, 1))
+    print("launch.rs: Android internal socket path added")
+PY
+
 
 # Android WebView host manager for platform/webview (panels, README, welcome media, notebooks).
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeWebView.java" "$DEST/java/com/artcraft/rscode/RSCodeWebView.java"
