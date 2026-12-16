@@ -3412,7 +3412,7 @@ patch("workbench/keybindings_editor_view.rs", [
 
 patch("workbench/search_editor_view.rs", [
     ('                Some(super::modal_editor_group::APPEARANCE_EDITOR_PATH) => crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalActions#editTerminalTabTitle"), "Edit Terminal Tab").into_owned(),\n',
-     '                Some(super::modal_editor_group::APPEARANCE_EDITOR_PATH) => crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalActions#editTerminalTabTitle"), "Edit Terminal Tab").into_owned(),\n                Some(super::modal_editor_group::LINUX_BACKEND_SETUP_EDITOR_PATH) => "Linux Backend Setup".into_owned(),\n'),
+     '                Some(super::modal_editor_group::APPEARANCE_EDITOR_PATH) => crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalActions#editTerminalTabTitle"), "Edit Terminal Tab").into_owned(),\n                Some(super::modal_editor_group::LINUX_BACKEND_SETUP_EDITOR_PATH) => "Linux Backend Setup".to_owned(),\n'),
 ])
 
 patch("workbench/unattended_restart.rs", [
