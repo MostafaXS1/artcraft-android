@@ -203,7 +203,7 @@ PY
 # (reading /proc, env vars, GPUI clipboard formats) and inert stubs where they are
 # desktop-only (webviews, global hotkeys, screen readers, power assertions).
 # --------------------------------------------------------------------------------------------------
-python3 - "$SRC_ABS/native/crates/app/src" <<'PY'
+python3 - "$SRC_ABS/native/crates/app/src" "$ADAPTER" <<'PY'
 from pathlib import Path
 import sys
 
@@ -330,68 +330,35 @@ patch('workbench/text_input.rs', [
     ),
 ])
 
-# webview: no WebView on Android yet - inert Native/View/ClipView, supported() = false
-# (workbench panels that need a webview stay hidden/disabled).
-patch('webview.rs', [(
-    '#[cfg(target_os = "windows")]\npub use windows::{ClipView, Retained, View, place, supported};',
-    '#[cfg(target_os = "windows")]\npub use windows::{ClipView, Retained, View, place, supported};\n'
-    '#[cfg(target_os = "android")]\n'
-    'mod android {\n'
-    '    use super::{Resources, Webview};\n'
-    '    use gpui::{App, Bounds, Pixels, Window};\n'
-    '    use std::rc::Rc;\n\n'
-    '    pub struct Offscreen;\n\n'
-    '    pub type View = Rc<Offscreen>;\n'
-    '    pub type Retained<T> = Rc<T>;\n\n'
-    '    pub struct Native {\n'
-    '        view: View,\n'
-    '    }\n\n'
-    '    impl Native {\n'
-    '        pub fn new(_window: &Window, _resources: Rc<Resources>, _url: String) -> Self {\n'
-    '            Native { view: Rc::new(Offscreen) }\n'
-    '        }\n\n'
-    '        pub(super) fn view(&self) -> View {\n'
-    '            self.view.clone()\n'
-    '        }\n\n'
-    '        pub(super) fn hide(&self) {}\n\n'
-    '        pub(super) fn take_keyboard(&self) {}\n\n'
-    '        pub(super) fn release_keyboard(&self) {}\n\n'
-    '        pub(super) fn has_keyboard(&self) -> bool {\n'
-    '            false\n'
-    '        }\n\n'
-    '        pub(super) fn evaluate(&self, _script: &str) {}\n\n'
-    '        pub(super) fn edit_command(&self, _command: &str) {}\n\n'
-    '        pub(super) fn open_inspector(&self) {}\n'
-    '    }\n\n'
-    '    pub fn supported() -> bool {\n'
-    '        false\n'
-    '    }\n\n'
-    '    pub fn place(_view: &View, _window: &mut Window, _bounds: Bounds<Pixels>, _cx: &mut App) {}\n\n'
-    '    pub struct ClipView;\n\n'
-    '    impl ClipView {\n'
-    '        pub fn hide(&self) {}\n\n'
-    '        pub fn remove(&self) {}\n\n'
-    '        pub fn new(_window: &Window, _webview: &Webview) -> Retained<Self> {\n'
-    '            Rc::new(ClipView)\n'
-    '        }\n\n'
-    '        pub fn place(\n'
-    '            &self,\n'
-    '            _webview: &View,\n'
-    '            _window: &mut Window,\n'
-    '            _bounds: Bounds<Pixels>,\n'
-    '            _webview_frame: Bounds<Pixels>,\n'
-    '            _hit_rects: Vec<Bounds<Pixels>>,\n'
-    '            _hole: Option<Bounds<Pixels>>,\n'
-    '            _cx: &mut App,\n'
-    '        ) {\n'
-    '        }\n'
-    '    }\n'
-    '}\n'
-    '#[cfg(target_os = "android")]\n'
-    'use android::Native;\n'
-    '#[cfg(target_os = "android")]\n'
-    'pub use android::{ClipView, Retained, View, place, supported};',
-)])
+# webview: Android WebView in a PopupWindow owned by com.artcraft.rscode.GpuiWebView.
+# The Rust backend (adapters/rscode/webview/android.rs) drives the Java host over JNI;
+# the host page (src/vs/workbench/contrib/webview/browser/pre) is staged under assets/app
+# below, where extract_app_root puts it at app_root/src/vs/... for the workbench.
+adapter_dir = Path(sys.argv[2])
+webview_dir = src / "webview"
+webview_dir.mkdir(parents=True, exist_ok=True)
+(webview_dir / "android.rs").write_text((adapter_dir / "webview" / "android.rs").read_text())
+wp = src / "webview.rs"
+wt = wp.read_text()
+# Drop an older inline stub if a checkout was prepared by an earlier adapter revision.
+inline_start = wt.find('#[cfg(target_os = "android")]\nmod android {')
+if inline_start != -1:
+    inline_end_marker = '#[cfg(target_os = "android")]\npub use android::{ClipView, Retained, View, place, supported};'
+    inline_end = wt.find(inline_end_marker, inline_start)
+    if inline_end == -1:
+        raise SystemExit("webview.rs old inline stub end not found")
+    wt = wt[:inline_start] + wt[inline_end + len(inline_end_marker):]
+old = '#[cfg(target_os = "windows")]\npub use windows::{ClipView, Retained, View, place, supported};'
+new = old + '\n#[cfg(target_os = "android")]\nmod android;\n#[cfg(target_os = "android")]\nuse android::Native;\n#[cfg(target_os = "android")]\npub use android::{ClipView, Retained, View, place, supported};'
+if new in wt:
+    print("webview.rs: Android webview backend already selected")
+elif wt.count(old) == 1:
+    wt = wt.replace(old, new, 1)
+    print("webview.rs: Android webview backend selected")
+else:
+    raise SystemExit(f"webview.rs Android anchor gone (count={wt.count(old)})")
+wp.write_text(wt)
+print("webview/android.rs: Android WebView backend staged")
 
 # power: inert assertions, no idle/battery/thermal signals, no watchers
 patch('power.rs', [(
@@ -889,6 +856,12 @@ t = t.replace('gpui_platform = { workspace = true, features = ["font-kit", "wayl
 if "[lib]" not in t:
     t = t.replace('[[bin]]\nname = "rscode"\npath = "src/main.rs"',
                   '[[bin]]\nname = "rscode"\npath = "src/main.rs"\n\n[lib]\nname = "rscode_app"\npath = "src/main.rs"\ncrate-type = ["rlib"]')
+# Android webview backend (webview/android.rs) calls GpuiWebView statics over JNI.
+if "[target.'cfg(target_os = \"android\")'.dependencies]" not in t:
+    anchor = "[target.'cfg(target_os = \"macos\")'.dependencies]"
+    if anchor not in t:
+        raise SystemExit("app Cargo.toml macOS target anchor gone")
+    t = t.replace(anchor, "[target.'cfg(target_os = \"android\")'.dependencies]\njni = \"0.21\"\nndk-context = \"0.1\"\n\n" + anchor, 1)
 cargo.write_text(t)
 
 main = Path(sys.argv[2])
@@ -1271,6 +1244,28 @@ p.write_text(t)
 print("RSCodeActivity.java: TermuxBroker wired in")
 PY
 
+# Android WebView host: the Java class beside RSCodeActivity plus its attach/detach hooks.
+cp -f "$ADAPTER/java/com/artcraft/rscode/GpuiWebView.java" "$DEST/java/com/artcraft/rscode/GpuiWebView.java"
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+t = p.read_text()
+create_anchor = "    protected void onCreate(Bundle savedInstanceState) {\n"
+if "GpuiWebView.attach(this);" not in t:
+    if t.count(create_anchor) != 1:
+        raise SystemExit(f"RSCodeActivity onCreate anchor gone (count={t.count(create_anchor)})")
+    t = t.replace(create_anchor, create_anchor + "        GpuiWebView.attach(this);\n", 1)
+destroy_anchor = "    protected void onDestroy() {\n"
+if "GpuiWebView.detach(this);" not in t:
+    if t.count(destroy_anchor) != 1:
+        raise SystemExit(f"RSCodeActivity onDestroy anchor gone (count={t.count(destroy_anchor)})")
+    t = t.replace(destroy_anchor, destroy_anchor + "        GpuiWebView.detach(this);\n", 1)
+p.write_text(t)
+print("RSCodeActivity.java: GpuiWebView attach/detach wired")
+PY
+
 # SAF host for RSCode: all-files-access gate in front of the generated pickers (opened folders
 # and files resolve to real paths the workbench can read only with MANAGE_EXTERNAL_STORAGE),
 # real-primary-path returns for open/save, folder picker starting at the storage root, and the
@@ -1504,6 +1499,16 @@ done
 # app_root/src/vs/editor/common/languages/highlights/<lang>.scm.
 mkdir -p "$DEST/assets/app/src/vs/editor/common/languages/highlights"
 cp -a "$SRC_ABS/upstream/src/vs/editor/common/languages/highlights/." "$DEST/assets/app/src/vs/editor/common/languages/highlights/"
+
+# Webview host page: index.html, fake.html and service-worker.js, read at runtime
+# from app_root/src/vs/workbench/contrib/webview/browser/pre.
+WEBVIEW_PRE="$SRC_ABS/upstream/src/vs/workbench/contrib/webview/browser/pre"
+if [[ -d "$WEBVIEW_PRE" ]]; then
+  mkdir -p "$DEST/assets/app/src/vs/workbench/contrib/webview/browser/pre"
+  cp -a "$WEBVIEW_PRE/." "$DEST/assets/app/src/vs/workbench/contrib/webview/browser/pre/"
+else
+  echo "WARNING: $WEBVIEW_PRE missing; webviews will show the host-page-not-found page" >&2
+fi
 
 # Directory manifest for the shim extractor (asset dir listings omit directory entries).
 python3 - "$DEST/assets/app" <<'PY'

@@ -583,5 +583,31 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("boolean hasWrite = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)", activity_java)
         self.assertIn("if (hasRead && hasWrite) return;", activity_java)
 
+    def test_rscode_android_webview_host_wiring(self):
+        """RSCode's Android WebView backend, Java host and staged host page must stay wired."""
+        prep = (ADAPTERS_DIR / "rscode" / "prepare.sh").read_text()
+        for needle in (
+            '(webview_dir / "android.rs").write_text',
+            "mod android;",
+            "pub use android::{ClipView, Retained, View, place, supported};",
+            'cp -f "$ADAPTER/java/com/artcraft/rscode/GpuiWebView.java"',
+            "GpuiWebView.attach(this);",
+            "GpuiWebView.detach(this);",
+            'WEBVIEW_PRE="$SRC_ABS/upstream/src/vs/workbench/contrib/webview/browser/pre"',
+            'jni = \\"0.21\\"',
+            'ndk-context = \\"0.1\\"',
+        ):
+            self.assertIn(needle, prep)
+        rs = (ADAPTERS_DIR / "rscode" / "webview" / "android.rs").read_text()
+        self.assertIn("Java_com_artcraft_rscode_GpuiWebView_webviewMessage", rs)
+        self.assertIn("Java_com_artcraft_rscode_GpuiWebView_serveResource", rs)
+        self.assertIn('"com.artcraft.rscode.GpuiWebView"', rs)
+        self.assertNotIn("com.rscode.android", rs)
+        java = (ADAPTERS_DIR / "rscode" / "java" / "com" / "artcraft" / "rscode" / "GpuiWebView.java").read_text()
+        self.assertIn("package com.artcraft.rscode;", java)
+        self.assertIn("public static native void webviewMessage(int id, String message);", java)
+        self.assertIn("public static native String serveResource(int id, String url, String method);", java)
+        self.assertIn('System.loadLibrary("rscode_android");', java)
+
 if __name__ == "__main__":
     unittest.main()
