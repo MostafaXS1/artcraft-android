@@ -2034,6 +2034,15 @@ max_sdk_version = 32
 name = "android.permission.WRITE_EXTERNAL_STORAGE"
 max_sdk_version = 29
 
+[[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE_SPECIAL_USE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.POST_NOTIFICATIONS"
+
 [package.metadata.android.application]
 label = "RSCode"
 theme = "@android:style/Theme.Material.NoActionBar"
@@ -2053,6 +2062,13 @@ intent_filter = [{ actions = ["android.intent.action.MAIN"], categories = ["andr
 [[package.metadata.android.application.activity.meta_data]]
 name = "android.app.lib_name"
 value = "rscode_android"
+
+[[package.metadata.android.application.service]]
+name = ".RSCodeRuntimeService"
+exported = false
+stop_with_task = true
+foreground_service_type = "specialUse"
+property = [{ name = "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE", value = "Keeps local IDE workspace servers, extension host processes, and browser OAuth callbacks connected across app switches." }]
 
 EOF
 
@@ -2146,6 +2162,7 @@ cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeHttp.java" "$DEST/java/com/artcra
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeBackend.java" "$DEST/java/com/artcraft/rscode/RSCodeBackend.java"
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeProotInstaller.java" "$DEST/java/com/artcraft/rscode/RSCodeProotInstaller.java"
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeTarExtractor.java" "$DEST/java/com/artcraft/rscode/RSCodeTarExtractor.java"
+cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeRuntimeService.java" "$DEST/java/com/artcraft/rscode/RSCodeRuntimeService.java"
 # Android has no native message-box implementation in dialog.rs (the cfg branches cover
 # macOS, Linux and Windows only), so window.dialogStyle == native (the default) made every
 # show_message_box silently do nothing: external-link confirmation prompts, confirmations,
@@ -2566,9 +2583,19 @@ if init_anchor not in t:
     raise SystemExit("RSCodeActivity.java template super.onCreate anchor gone")
 if "termuxBroker = new TermuxBroker(this);" not in t:
     t = t.replace(init_anchor,
-        init_anchor + "        termuxBroker = new TermuxBroker(this);\n        termuxBroker.start();\n", 1)
+        init_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n        termuxBroker = new TermuxBroker(this);\n        termuxBroker.start();\n", 1)
+resume_anchor = "    protected void onResume() {\n        super.onResume();\n"
+if resume_anchor not in t:
+    raise SystemExit("RSCodeActivity.java template onResume anchor gone")
+if "RSCodeRuntimeService.ensureStarted(this);" not in t.split("protected void onResume()", 1)[1]:
+    t = t.replace(resume_anchor, resume_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n", 1)
+destroy_anchor = '            ALogger.i(TAG, "finished; ending the process");\n'
+if destroy_anchor not in t:
+    raise SystemExit("RSCodeActivity.java template onDestroy anchor gone")
+if "RSCodeRuntimeService.stop(this);" not in t:
+    t = t.replace(destroy_anchor, "            RSCodeRuntimeService.stop(this);\n" + destroy_anchor, 1)
 p.write_text(t)
-print("RSCodeActivity.java: TermuxBroker wired in")
+print("RSCodeActivity.java: TermuxBroker + RSCodeRuntimeService wired in")
 PY
 
 # In-workbench Linux Backend Setup: GPUI's modal editor talks to the activity through these
@@ -2880,6 +2907,7 @@ if "getImeInsetBottom" not in t:
                 if (scheme == null) return;
                 scheme = scheme.toLowerCase();
                 if (!scheme.equals("http") && !scheme.equals("https") && !scheme.equals("mailto")) return;
+                RSCodeRuntimeService.ensureStarted(RSCodeActivity.this);
                 startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, uri));
             } catch (Throwable t) {
                 android.util.Log.w("RSCodeActivity", "openExternalUrl failed: " + url, t);

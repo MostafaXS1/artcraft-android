@@ -79,6 +79,44 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn('<action android:name="android.intent.action.MAIN" />', xml)
         self.assertIn('<category android:name="android.intent.category.LAUNCHER" />', xml)
 
+    def test_manifest_xml_services(self):
+        meta = {
+            "package": "com.artcraft.testapp",
+            "application": {
+                "label": "Test App",
+                "service": [
+                    {
+                        "name": ".RuntimeService",
+                        "exported": False,
+                        "stop_with_task": True,
+                        "foreground_service_type": "specialUse",
+                        "property": [
+                            {
+                                "name": "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
+                                "value": "Keeps local runtime alive.",
+                            }
+                        ],
+                    },
+                    {
+                        "name": ".SimpleService",
+                        "exported": False,
+                    },
+                ],
+            },
+        }
+        xml = android_project.manifest_xml(meta)
+        self.assertIn(
+            '<service android:name=".RuntimeService" android:foregroundServiceType="specialUse" '
+            'android:exported="false" android:stopWithTask="true">',
+            xml,
+        )
+        self.assertIn(
+            '<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" '
+            'android:value="Keeps local runtime alive." />',
+            xml,
+        )
+        self.assertIn('<service android:name=".SimpleService" android:exported="false" />', xml)
+
     def test_manifest_xml_escaping(self):
         meta = {
             "application": {
