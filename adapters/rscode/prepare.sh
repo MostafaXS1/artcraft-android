@@ -11,7 +11,7 @@
 #   * the app crate becomes a library too (main.rs renamed entry), and a thin Android
 #     shell crate (apps/rscode-android) exports android_main: HOME/XDG/TMPDIR into app
 #     storage, gpui_platform::android_init, then the app's own main;
-#   * the VS Code tree (tag from port/product.json's upstream version, 1.150.0) is cloned
+#   * the VS Code tree (tag from port/product.json's upstream version, 1.151.0) is cloned
 #     shallow into upstream/ if missing - the app's build scripts read its src/vs tree.
 #
 # Extensions do not run on Android yet (the extension host is Bun; not packaged here):
@@ -40,9 +40,9 @@ echo "Preparing $TITLE ($APP) from $SRC_ABS"
 # The VS Code tree the port reads at build time (native/vscode_src.rs): upstream/ beside native/.
 # --------------------------------------------------------------------------------------------------
 if [[ ! -d "$SRC_ABS/upstream/src/vs" ]]; then
-    echo "Cloning VS Code 1.150.0 (shallow) into $SRC_ABS/upstream..."
+    echo "Cloning VS Code 1.151.0 (shallow) into $SRC_ABS/upstream..."
     rm -rf "$SRC_ABS/upstream"
-    git -c filter.lfs.smudge= -c filter.lfs.required=false clone -q --depth 1 --branch 1.150.0 \
+    git -c filter.lfs.smudge= -c filter.lfs.required=false clone -q --depth 1 --branch 1.151.0 \
         https://github.com/microsoft/vscode "$SRC_ABS/upstream"
 fi
 
@@ -2308,7 +2308,7 @@ python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res
 # library); the extension host bundle is rebuilt from this repo's latest main sources via
 # upstream's port/tools/build-exthost. VS Code's compiled built-in extensions and their
 # node_modules are taken from RSCode's release app root for the same pinned VS Code
-# 1.150.0 source tag, overlaid with this checkout's latest port/extensions and product
+# 1.151.0 source tag, overlaid with this checkout's latest port/extensions and product
 # metadata. The app root is staged as regular files + manifests because Android assets
 # keep neither symlinks nor directory entries.
 BUN_VERSION="1.4.5"
@@ -2477,7 +2477,7 @@ else:
     raise SystemExit(f"exthost bundle ESM install anchor gone (count={t.count(call_old)})")
 PY
 
-RSCode_RELEASE_TAG="v1.150.0.1"
+RSCode_RELEASE_TAG="v1.151.0.1"
 RSCode_RELEASE_VERSION="${RSCode_RELEASE_TAG#v}"
 RELEASE_CACHE="$SRC_ABS/.rscode-release-${RSCode_RELEASE_TAG}"
 RELEASE_TAR="$RELEASE_CACHE/release-linux-x64.tar.gz"

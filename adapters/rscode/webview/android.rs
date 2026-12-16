@@ -239,8 +239,35 @@ pub(super) struct Native {
     host: Rc<Host>,
 }
 
+fn ensure_native_methods() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        gpui_platform::android_webview::register_native_methods(
+            "com.artcraft.rscode.RSCodeWebView",
+            &[
+                (
+                    "nativeServe",
+                    "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;)[B",
+                    Java_com_artcraft_rscode_RSCodeWebView_nativeServe as *const () as *mut std::ffi::c_void,
+                ),
+                (
+                    "nativePostMessage",
+                    "(JLjava/lang/String;)V",
+                    Java_com_artcraft_rscode_RSCodeWebView_nativePostMessage as *const () as *mut std::ffi::c_void,
+                ),
+                (
+                    "nativeFocusChanged",
+                    "(JZ)V",
+                    Java_com_artcraft_rscode_RSCodeWebView_nativeFocusChanged as *const () as *mut std::ffi::c_void,
+                ),
+            ],
+        );
+    });
+}
+
 impl Native {
     pub(super) fn new(window: &Window, resources: Rc<Resources>, url: String) -> Self {
+        ensure_native_methods();
         ensure_tick();
         let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
         MAIN_WEBVIEWS.with(|webviews| {

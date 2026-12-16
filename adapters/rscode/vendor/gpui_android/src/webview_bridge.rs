@@ -18,6 +18,73 @@ macro_rules! with_activity {
     }};
 }
 
+/// Registers Java `native` methods explicitly with `RegisterNatives`.
+///
+/// `NativeActivity` loads the app's native library through the framework class loader, so JNI
+/// symbol lookup from classes in the app's own class loader does not find exported
+/// `Java_*` symbols. Registering the functions on the class loaded by the activity's class
+/// loader bypasses that lookup and makes the bridge work on every Android version.
+pub fn register_native_methods(class_name: &str, methods: &[(&str, &str, *mut std::ffi::c_void)]) {
+    with_activity!(|env, activity| {
+        let loader = match env
+            .call_method(&*activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+            .and_then(|value| value.l())
+        {
+            Ok(loader) if !loader.is_null() => loader,
+            Ok(_) => {
+                log::warn!("register_native_methods: null class loader for {class_name}");
+                return;
+            }
+            Err(error) => {
+                log::warn!("register_native_methods: getClassLoader failed: {error}");
+                return;
+            }
+        };
+        let name = match env.new_string(class_name) {
+            Ok(name) => name,
+            Err(error) => {
+                log::warn!("register_native_methods: new_string failed: {error}");
+                return;
+            }
+        };
+        let class_object = match env
+            .call_method(
+                &loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&name)],
+            )
+            .and_then(|value| value.l())
+        {
+            Ok(class) if !class.is_null() => class,
+            Ok(_) => {
+                log::warn!("register_native_methods: {class_name} not found");
+                return;
+            }
+            Err(error) => {
+                log::warn!("register_native_methods: loadClass({class_name}) failed: {error}");
+                return;
+            }
+        };
+        let class = jni::objects::JClass::from(class_object);
+        let native_methods: Vec<jni::NativeMethod> = methods
+            .iter()
+            .map(|(name, sig, fn_ptr)| jni::NativeMethod {
+                name: (*name).into(),
+                sig: (*sig).into(),
+                fn_ptr: *fn_ptr,
+            })
+            .collect();
+        match env.register_native_methods(&class, &native_methods) {
+            Ok(()) => log::info!(
+                "register_native_methods: registered {} methods for {class_name}",
+                native_methods.len()
+            ),
+            Err(error) => log::warn!("register_native_methods: {class_name} failed: {error}"),
+        }
+    });
+}
+
 pub fn create(handle: i64, url: &str, render_scale: f32) {
     with_activity!(|env, activity| {
         let Ok(url) = env.new_string(url) else { return; };
