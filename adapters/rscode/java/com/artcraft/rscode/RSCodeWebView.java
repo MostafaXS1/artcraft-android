@@ -597,7 +597,13 @@ public final class RSCodeWebView {
                 }
                 Map<String, String> requestHeaders = request.getRequestHeaders();
                 String accept = headerIgnoreCase(requestHeaders, "Accept");
-                if (accept == null || !accept.toLowerCase(Locale.US).contains("text/html")) {
+                String destination = headerIgnoreCase(requestHeaders, "Sec-Fetch-Dest");
+                boolean htmlFrame = accept != null && accept.toLowerCase(Locale.US).contains("text/html");
+                if (!htmlFrame && destination != null) {
+                    String dest = destination.toLowerCase(Locale.US);
+                    htmlFrame = dest.equals("iframe") || dest.equals("frame") || dest.equals("embed") || dest.equals("object");
+                }
+                if (!htmlFrame) {
                     return null;
                 }
                 HttpURLConnection connection = (HttpURLConnection) target.openConnection();
