@@ -258,26 +258,39 @@ final class TermuxBroker {
 
     private void handle(File request) {
         String scriptContent = "";
-        File scriptFile = new File(request, "run.sh");
-        if (scriptFile.exists()) {
-            scriptContent = read(scriptFile);
-        }
-        if (scriptContent.isEmpty()) {
-            String scriptTarget = read(new File(request, "script"));
-            if (!scriptTarget.isEmpty()) {
-                File targetFile = new File(scriptTarget);
-                if (targetFile.exists()) {
-                    scriptContent = read(targetFile);
-                } else {
-                    scriptContent = scriptTarget;
+        boolean tooLarge = false;
+        try {
+            File scriptFile = new File(request, "run.sh");
+            if (scriptFile.exists()) {
+                scriptContent = readScript(scriptFile);
+            }
+            if (scriptContent.isEmpty()) {
+                String scriptTarget = read(new File(request, "script"));
+                if (!scriptTarget.isEmpty()) {
+                    File targetFile = new File(scriptTarget);
+                    scriptContent = targetFile.exists() ? readScript(targetFile) : scriptTarget;
                 }
             }
+        } catch (IOException tooBig) {
+            tooLarge = true;
         }
         String workdir = read(new File(request, "workdir"));
         String label = read(new File(request, "label"));
         String result = read(new File(request, "result"));
         String scratchPath = read(new File(request, "scratch"));
         deleteRecursively(request);
+        if (tooLarge) {
+            // The shim waits for its scratch error file; a half-read script must never run.
+            ALogger.w(TAG, "Ignoring a request whose script is unreadable or oversized: " + request.getName());
+            if (!scratchPath.isEmpty()) {
+                try (FileOutputStream out = new FileOutputStream(new File(scratchPath, "error"))) {
+                    out.write("The command could not be read, or is too long to hand to Termux."
+                            .getBytes(StandardCharsets.UTF_8));
+                } catch (IOException ignored) {
+                }
+            }
+            return;
+        }
         if (scriptContent.isEmpty()) {
             ALogger.w(TAG, "Ignoring a request without a script: " + request.getName());
             return;
@@ -457,6 +470,18 @@ final class TermuxBroker {
             // If shared storage is not writable the status file cannot carry the explanation; the
             // shim's timeout message covers that case.
         }
+    }
+
+    /** Largest generated script handed to Termux. It travels inside the RUN_COMMAND Intent, and
+     *  a Binder transaction is limited to about 1 MB. */
+    private static final int MAX_SCRIPT_BYTES = 512 * 1024;
+
+    /** Reads a whole script; a script cut short would run half a command. */
+    private static String readScript(File file) throws IOException {
+        if (file.length() > MAX_SCRIPT_BYTES) throw new IOException("script too large");
+        byte[] data = java.nio.file.Files.readAllBytes(file.toPath());
+        if (data.length > MAX_SCRIPT_BYTES) throw new IOException("script too large");
+        return new String(data, StandardCharsets.UTF_8);
     }
 
     private static String read(File file) {
