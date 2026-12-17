@@ -56,6 +56,25 @@ Yes. The runtime adapts input across form factors:
 
 The recommended way is through the **ArtCraft Launcher** APK, which lets you browse, install, and update all official and community applications in one place. Alternatively, individual standalone APKs can be downloaded directly from [GitHub Releases](https://github.com/MostafaXS1/artcraft-android/releases/).
 
+## How do I download and install a test build?
+
+Pre-release test builds are CI builds, not the versions in the ArtCraft Launcher or [GitHub Releases](https://github.com/MostafaXS1/artcraft-android/releases/). If we've asked you to test a build, please test that build.
+
+You need a **free GitHub account** for this: GitHub only lets you download CI builds (GitHub calls them "artifacts") while signed in. Create one for free at github.com if you don't have one, and sign in before you start.
+
+1. Open the link we send you to the CI build, while signed in to GitHub.
+2. **Scroll down** the page. The artifacts are near the bottom, under the heading **Artifacts** — not at the top. Keep scrolling past the summary and the list of jobs until you reach them.
+
+   <img src="assets/github-scroll-down-to-artifacts.png" alt="GitHub CI build page on a phone, with a big arrow showing to scroll down to the Artifacts section near the bottom of the page" width="320">
+
+3. Find the artifact named for the app you are testing (for example `wordcraft-apk`) and tap the **download icon** (the down arrow) next to its name. The other artifacts are for other apps — ignore those.
+
+   <img src="assets/github-download-app-artifacts.png" alt="GitHub Artifacts list on a phone, with a red box around the list of app artifacts and an arrow pointing to the download icon next to each app" width="320">
+
+4. The download arrives as a zip file. Unzip it (your Files app can usually do this), then open the `.apk` file inside it and install it as normal. You may see a Google Play Protect warning while installing — see the next question.
+
+If the link does not open, or the artifacts are gone or expired, tell us and we will send you a fresh build and link.
+
 ## Why does Google Play Protect stop the install and flag the app as unsafe?
 
 Because the APKs come from our GitHub Releases instead of Google Play, from developers Google has not verified. Play Protect treats unverified developers as suspicious by default, so it warns about or blocks the install — not necessarily because it found malware.
