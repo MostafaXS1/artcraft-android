@@ -826,8 +826,12 @@ impl LauncherUi {
                 _ => 0.0,
             };
             self.notes_zoom = if reset { 1.0 } else { ((self.notes_zoom + step) * delta).clamp(0.5, 3.0) };
-        } else if delta != 1.0 {
-            ctx.set_zoom_factor((ctx.zoom_factor() * delta).clamp(0.2, 5.0));
+        } else {
+            // Android launcher keeps a fixed UI scale: pinching must not resize the whole app.
+            #[cfg(not(target_os = "android"))]
+            if delta != 1.0 {
+                ctx.set_zoom_factor((ctx.zoom_factor() * delta).clamp(0.2, 5.0));
+            }
         }
     }
 

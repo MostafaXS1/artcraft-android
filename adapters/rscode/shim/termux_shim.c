@@ -659,6 +659,7 @@ static int run_proot_exec(int argc, char **argv, const char *tool, const char *d
     ADD_ARG(term_env);
     ADD_ARG("TMPDIR=/tmp");
     ADD_ARG("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+    ADD_ARG("GODEBUG=netdns=go");
     ADD_ARG("GIT_CONFIG_COUNT=2");
     ADD_ARG("GIT_CONFIG_KEY_0=safe.directory");
     ADD_ARG("GIT_CONFIG_VALUE_0=*");

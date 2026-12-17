@@ -165,6 +165,8 @@ def manifest_xml(android_meta):
         app_attrs.append(f'android:hardwareAccelerated="{"true" if application["hardware_accelerated"] else "false"}"')
     else:
         app_attrs.append('android:hardwareAccelerated="true"')
+    if "uses_cleartext_traffic" in application:
+        app_attrs.append(f'android:usesCleartextTraffic="{"true" if application["uses_cleartext_traffic"] else "false"}"')
     lines.append(f'    <application {" ".join(app_attrs)}>')
 
     activities = _as_list(application.get("activity")) or [{}]

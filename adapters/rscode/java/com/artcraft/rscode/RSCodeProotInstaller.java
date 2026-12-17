@@ -118,6 +118,8 @@ final class RSCodeProotInstaller {
 
     static final Object LOCK = new Object();
     static final StringBuilder LOG = new StringBuilder();
+    private static volatile boolean dnsMonitorRegistered;
+    private static volatile ConnectivityManager.NetworkCallback dnsNetworkCallback;
 
     static volatile boolean running;
     static volatile boolean succeeded;
@@ -388,7 +390,7 @@ final class RSCodeProotInstaller {
             copyExecutableLib(nativeDir, "libproot_talloc.so", new File(libDir, "libtalloc.so.2"));
             copyExecutableLib(nativeDir, "libproot_shmem.so", new File(libDir, "libandroid-shmem.so"));
             copyExecutableLib(nativeDir, "libproot_lzma.so", new File(libDir, "liblzma.so.5"));
-            writeResolvConf(context, resolv);
+            refreshDns(context);
             appendLog("Runtime ready (" + libDir.getAbsolutePath() + ")");
 
             if (!baseReady) {
@@ -743,36 +745,124 @@ final class RSCodeProotInstaller {
         return process.waitFor();
     }
 
-    private static void writeResolvConf(Context context, File file) {
-        List<String> servers = new ArrayList<>();
+    /**
+     * Rewrites every proot resolver file from the current Android network. Called on launch,
+     * on resume and whenever the default network changes; the bind-mounted proot/resolv.conf
+     * is what glibc programs in a container read. Without ACCESS_NETWORK_STATE,
+     * getLinkProperties() failed and containers were stuck with the 1.1.1.1/8.8.8.8 fallback.
+     */
+    static synchronized void refreshDns(Context context) {
+        if (context == null) return;
+        Context app = context.getApplicationContext();
+        if (app == null) app = context;
+        File filesDir = app.getFilesDir();
+        if (filesDir == null) return;
+        String text = resolvConfText(app);
+        File prootRoot = new File(filesDir, "proot");
+        if (!prootRoot.isDirectory() && !prootRoot.mkdirs()) return;
+        try {
+            writeTextAtomically(new File(prootRoot, "resolv.conf"), text);
+        } catch (IOException ignored) {
+        }
+        for (Distro distro : DISTROS) {
+            try {
+                if (!isInstalled(app, distro.id)) continue;
+                File etc = new File(rootfsDir(app, distro.id), "etc");
+                if (!etc.isDirectory()) etc.mkdirs();
+                writeTextAtomically(new File(etc, "resolv.conf"), text);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** Keeps proot/resolv.conf in step with Wi-Fi/mobile network switches while RSCode runs. */
+    static void startNetworkMonitor(Context context) {
+        if (context == null || dnsMonitorRegistered) return;
+        Context app = context.getApplicationContext();
+        if (app == null) app = context;
+        try {
+            ConnectivityManager manager = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (manager == null) return;
+            ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    refreshDns(app);
+                }
+
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
+                    refreshDns(app);
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    refreshDns(app);
+                }
+            };
+            manager.registerDefaultNetworkCallback(callback);
+            dnsNetworkCallback = callback;
+            dnsMonitorRegistered = true;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String resolvConfText(Context context) {
+        List<String> ipv4 = new ArrayList<>();
+        List<String> ipv6 = new ArrayList<>();
         try {
             ConnectivityManager manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (manager != null) {
                 Network active = manager.getActiveNetwork();
-                LinkProperties properties = active == null ? null : manager.getLinkProperties(active);
-                if (properties != null) {
-                    for (InetAddress address : properties.getDnsServers()) {
-                        String host = address.getHostAddress();
-                        if (host == null) continue;
-                        int zone = host.indexOf('%');
-                        if (zone > 0) host = host.substring(0, zone);
-                        if (!host.isEmpty() && !servers.contains(host)) servers.add(host);
+                if (active != null) {
+                    collectDnsServers(manager.getLinkProperties(active), ipv4, ipv6);
+                }
+                if (ipv4.isEmpty() && ipv6.isEmpty()) {
+                    for (Network network : manager.getAllNetworks()) {
+                        collectDnsServers(manager.getLinkProperties(network), ipv4, ipv6);
                     }
                 }
             }
         } catch (Throwable ignored) {
         }
-        if (servers.isEmpty()) {
-            servers.add("1.1.1.1");
-            servers.add("8.8.8.8");
+        if (ipv4.isEmpty() && ipv6.isEmpty()) {
+            ipv4.add("1.1.1.1");
+            ipv4.add("8.8.8.8");
         }
         StringBuilder text = new StringBuilder();
-        for (String server : servers) {
-            text.append("nameserver ").append(server).append('\n');
+        for (String server : ipv4) text.append("nameserver ").append(server).append('\n');
+        for (String server : ipv6) text.append("nameserver ").append(server).append('\n');
+        return text.toString();
+    }
+
+    private static void collectDnsServers(LinkProperties properties, List<String> ipv4, List<String> ipv6) {
+        if (properties == null) return;
+        for (InetAddress address : properties.getDnsServers()) {
+            if (address == null) continue;
+            String host = address.getHostAddress();
+            if (host == null) continue;
+            int zone = host.indexOf('%');
+            if (zone >= 0) host = host.substring(0, zone);
+            if (host.isEmpty()) continue;
+            String lower = host.toLowerCase(Locale.US);
+            // Link-local IPv6 DNS entries include a scope that Android's LinkProperties may
+            // already strip; they are unreachable from a container without the interface scope.
+            if (lower.startsWith("fe80:")) continue;
+            if (ipv4.contains(host) || ipv6.contains(host)) continue;
+            (host.indexOf(':') >= 0 ? ipv6 : ipv4).add(host);
         }
-        try {
-            writeText(file, text.toString());
-        } catch (IOException ignored) {
+    }
+
+    private static void writeTextAtomically(File file, String text) throws IOException {
+        File parent = file.getParentFile();
+        if (parent != null && !parent.isDirectory()) parent.mkdirs();
+        File temporary = new File(parent, file.getName() + ".tmp");
+        writeText(temporary, text);
+        if (!temporary.renameTo(file)) {
+            if (file.exists()) file.delete();
+            if (!temporary.renameTo(file)) {
+                writeText(file, text);
+                temporary.delete();
+            }
         }
     }
 

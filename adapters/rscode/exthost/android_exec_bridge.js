@@ -455,6 +455,9 @@ import * as __rscodeExecBridgeModule from "module";
       for (const key of Object.keys(defaults)) {
         if (!env[key]) env[key] = defaults[key];
       }
+      // Go binaries built for Android default to bionic's netd DNS proxy, which does not
+      // resolve from inside proot. Pure-Go DNS reads the bind-mounted /etc/resolv.conf.
+      if (!env.GODEBUG) env.GODEBUG = "netdns=go";
     }
     const allBinds = (Array.isArray(binds) ? binds : [])
       .concat(androidHostDirs.map((directory) => [directory, directory]))

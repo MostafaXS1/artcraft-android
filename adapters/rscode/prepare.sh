@@ -2091,6 +2091,9 @@ target_sdk_version = 35
 name = "android.permission.INTERNET"
 
 [[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_NETWORK_STATE"
+
+[[package.metadata.android.uses_permission]]
 name = "android.permission.MANAGE_EXTERNAL_STORAGE"
 
 [[package.metadata.android.uses_permission]]
@@ -2114,6 +2117,7 @@ name = "android.permission.POST_NOTIFICATIONS"
 label = "RSCode"
 theme = "@android:style/Theme.Material.NoActionBar"
 icon = "@mipmap/ic_launcher"
+uses_cleartext_traffic = true
 
 [[package.metadata.android.application.activity]]
 name = ".RSCodeActivity"
@@ -2408,7 +2412,79 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
 /// RSCode's `~/.rscode` on Android: shared media storage, so settings and extensions can be
 /// edited outside the app, without the media scanner picking up its files.
 #[cfg(target_os = "android")]
-pub(crate) const ANDROID_USER_DATA_DIR: &str = "/storage/emulated/0/Android/media/com.rscode";
+pub(crate) const ANDROID_USER_DATA_DIR: &str = "/storage/emulated/0/Android/media/com.artcraft.rscode";
+
+/// Earlier builds kept user data under the app id `com.rscode`; move it into the app's actual
+/// media directory so all RSCode data lives under `Android/media/com.artcraft.rscode`.
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_LEGACY_SHARED_DIR: &str = "/storage/emulated/0/Android/media/com.rscode";
+
+/// Moves one entry from the legacy shared directory into the target tree, merging
+/// directories and replacing files. A same-volume rename is fast (extensions and
+/// settings move in one step); copy+unlink is the fallback.
+#[cfg(target_os = "android")]
+fn android_move_shared_entry(source: &Path, target: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(source) else {
+        return true;
+    };
+    if metadata.is_dir() {
+        if target.exists() && !target.is_dir() {
+            return false;
+        }
+        if std::fs::create_dir_all(target).is_err() {
+            return false;
+        }
+        let Ok(entries) = std::fs::read_dir(source) else {
+            return false;
+        };
+        let mut moved = true;
+        for entry in entries.flatten() {
+            if !android_move_shared_entry(&entry.path(), &target.join(entry.file_name())) {
+                moved = false;
+            }
+        }
+        if moved {
+            let _ = std::fs::remove_dir(source);
+        }
+        moved
+    } else if metadata.is_file() {
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if target.is_dir() {
+            return false;
+        }
+        if target.exists() {
+            let _ = std::fs::remove_file(target);
+        }
+        if std::fs::rename(source, target).is_ok() {
+            return true;
+        }
+        std::fs::copy(source, target).is_ok() && std::fs::remove_file(source).is_ok()
+    } else {
+        let _ = std::fs::remove_file(source);
+        true
+    }
+}
+
+#[cfg(target_os = "android")]
+fn android_migrate_legacy_shared(legacy: &Path, target: &Path) {
+    if !legacy.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(legacy) else {
+        return;
+    };
+    let mut removed_all = true;
+    for entry in entries.flatten() {
+        if !android_move_shared_entry(&entry.path(), &target.join(entry.file_name())) {
+            removed_all = false;
+        }
+    }
+    if removed_all {
+        let _ = std::fs::remove_dir(legacy);
+    }
+}
 
 /// Copy the previous internal `~/.rscode` contents into the shared media directory once, so
 /// existing settings and extensions survive the move. Best effort: unreadable files are skipped
@@ -2494,6 +2570,7 @@ fn default_user_data() -> anyhow::Result<PathBuf> {
     {
         let dir = PathBuf::from(ANDROID_USER_DATA_DIR);
         if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(dir.join(".nomedia"), b"").is_ok() {
+            android_migrate_legacy_shared(Path::new(ANDROID_LEGACY_SHARED_DIR), &dir);
             android_migrate_user_data(&home.join(".rscode"), &dir);
             eprintln!("[user-data] using {}", dir.display());
             return Ok(dir);
@@ -2650,12 +2727,12 @@ if init_anchor not in t:
     raise SystemExit("RSCodeActivity.java template super.onCreate anchor gone")
 if "termuxBroker = new TermuxBroker(this);" not in t:
     t = t.replace(init_anchor,
-        init_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n        RSCodeProotInstaller.ensurePackageWrappers(this);\n        termuxBroker = new TermuxBroker(this);\n        termuxBroker.start();\n", 1)
+        init_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n        RSCodeProotInstaller.refreshDns(this);\n        RSCodeProotInstaller.startNetworkMonitor(this);\n        RSCodeProotInstaller.ensurePackageWrappers(this);\n        termuxBroker = new TermuxBroker(this);\n        termuxBroker.start();\n", 1)
 resume_anchor = "    protected void onResume() {\n        super.onResume();\n"
 if resume_anchor not in t:
     raise SystemExit("RSCodeActivity.java template onResume anchor gone")
 if "RSCodeRuntimeService.ensureStarted(this);" not in t.split("protected void onResume()", 1)[1]:
-    t = t.replace(resume_anchor, resume_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n", 1)
+    t = t.replace(resume_anchor, resume_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n        RSCodeProotInstaller.refreshDns(this);\n", 1)
 destroy_anchor = '            ALogger.i(TAG, "finished; ending the process");\n'
 if destroy_anchor not in t:
     raise SystemExit("RSCodeActivity.java template onDestroy anchor gone")
