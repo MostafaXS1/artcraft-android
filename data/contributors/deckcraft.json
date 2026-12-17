@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "9e31bf18f971707d0b64b0c6495b9134cb032041",
-  "head_date": "2026-12-15T03:44:42Z",
-  "commits": 3269,
-  "unattributed_commits": 194,
+  "head": "92476e1c4eb05a5f6a1424f7d1fd01b460ee9114",
+  "head_date": "2026-12-16T20:26:20Z",
+  "commits": 3307,
+  "unattributed_commits": 198,
   "contributors": [
     {
       "login": "echelon",
@@ -24,14 +24,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 170,
-      "commits": 544,
-      "lines_added": 78114,
+      "prs": 171,
+      "commits": 545,
+      "lines_added": 78118,
       "lines_deleted": 137529,
       "binary_added": 5,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T10:17:45Z",
-      "last_commit": "2026-12-15T00:58:16Z"
+      "last_commit": "2026-12-16T20:07:55Z"
     },
     {
       "login": "aiongg",
@@ -90,13 +90,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 16,
-      "commits": 98,
+      "commits": 101,
       "lines_added": 4682,
       "lines_deleted": 7956,
       "binary_added": 1,
       "binary_deleted": 0,
       "first_commit": "2026-11-01T20:36:45Z",
-      "last_commit": "2026-12-15T03:44:42Z"
+      "last_commit": "2026-12-16T20:26:20Z"
     },
     {
       "login": "Naseq",
@@ -136,6 +136,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-13T04:34:36Z",
       "last_commit": "2026-11-30T18:12:14Z"
+    },
+    {
+      "login": "filforce95",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 6,
+      "commits": 61,
+      "lines_added": 3881,
+      "lines_deleted": 1795,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-28T11:11:12Z",
+      "last_commit": "2026-12-13T15:19:36Z"
     },
     {
       "login": "MarekSpodBiedry",
@@ -227,19 +240,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-15T07:33:20Z",
       "last_commit": "2026-11-18T14:16:33Z"
-    },
-    {
-      "login": "filforce95",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 3,
-      "commits": 31,
-      "lines_added": 3561,
-      "lines_deleted": 1669,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-28T11:11:12Z",
-      "last_commit": "2026-12-06T11:18:51Z"
     },
     {
       "login": "Faabyy",
@@ -1496,9 +1496,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 623,
-      "lines_added": 183962,
-      "lines_deleted": 24175
+      "commits": 628,
+      "lines_added": 184026,
+      "lines_deleted": 24203
     },
     {
       "id": "anysphere/cursor",
@@ -1514,9 +1514,9 @@
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 125,
-      "lines_added": 5632,
-      "lines_deleted": 764
+      "commits": 131,
+      "lines_added": 5722,
+      "lines_deleted": 809
     },
     {
       "id": "anthropic/claude-haiku/5.5",
