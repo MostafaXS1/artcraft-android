@@ -6,16 +6,16 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -36,15 +36,13 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
-import java.util.HashMap;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The Termux setup checklist behind the Linux Backend Setup modal.
  *
- * <p>Four steps: install Termux (from its GitHub release, verified by SHA-256, through the
+ * <p>Four steps: install Termux (from its pinned GitHub release, verified by SHA-256, through the
  * system {@link PackageInstaller}), allow RSCode to run commands in Termux, run one pasted line
  * inside Termux (storage access + allow-external-apps), and allow RSCode to reach shared
  * storage. This class has no screen of its own: the GPUI modal draws the checklist from
@@ -69,12 +67,23 @@ final class TermuxSetup {
     private static final String TERMUX_PACKAGE = "com.termux";
     private static final String RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND";
     private static final String FDROID_TERMUX = "https://f-droid.org/packages/com.termux/";
-    private static final String RELEASE_URL =
-        "https://api.github.com/repos/termux/termux-app/releases/latest";
     private static final String USER_AGENT = "RSCode-Android";
 
-    /** A release whose APK hashes are pinned in the app; the release's own sums must agree. */
+    /**
+     * Action of the PendingIntent the installer reports its result to. It targets
+     * {@link RSCodeRuntimeService} (not exported), so only the system installer holding our
+     * PendingIntent can deliver it; a broadcast receiver would be reachable by any app below
+     * Android 13.
+     */
+    static final String ACTION_INSTALL_RESULT = "com.artcraft.rscode.TERMUX_INSTALL_RESULT";
+
+    /**
+     * Only this release is ever installed: its APK hashes are pinned below, and nothing the
+     * network says about a newer release is trusted.
+     */
     private static final String PINNED_TAG = "v0.118.3";
+    private static final String RELEASE_URL =
+        "https://api.github.com/repos/termux/termux-app/releases/tags/" + PINNED_TAG;
     private static final String PINNED_ARM64 =
         "72fdb596045116bf5ba1b5bdf5b26fddb9acc0bd074ad9f2da9eb0ae85e83a4e";
     private static final String PINNED_UNIVERSAL =
@@ -129,7 +138,8 @@ final class TermuxSetup {
     private volatile long bytesRead;
     private volatile long bytesTotal;
     private final AtomicBoolean busy = new AtomicBoolean(false);
-    private BroadcastReceiver installReceiver;
+    /** The PackageInstaller session this class created; results for any other id are ignored. */
+    private volatile int sessionId = -1;
 
     /** Whether the Activity is resumed, and the installer screen waiting for it to be. */
     private volatile boolean resumed;
@@ -176,6 +186,23 @@ final class TermuxSetup {
         TermuxSetup setup = current;
         if (setup != null) setup.run(action);
         return true;
+    }
+
+    /**
+     * The installer's result, delivered by {@link RSCodeRuntimeService} (see
+     * {@link #ACTION_INSTALL_RESULT}). Dropped when the Activity that owns the install is gone.
+     */
+    static void onInstallResult(Intent intent) {
+        TermuxSetup setup = current;
+        if (setup == null) {
+            TermuxBroker.ALogger.w(TAG, "Install result with no Activity to receive it");
+            return;
+        }
+        try {
+            setup.handleInstallResult(intent);
+        } catch (Throwable error) {
+            TermuxBroker.ALogger.w(TAG, "Could not handle the install result", error);
+        }
     }
 
     /** The checklist as JSON for the modal, or null before the Activity has created it. */
@@ -274,10 +301,9 @@ final class TermuxSetup {
         }
     }
 
-    /** Drops the install receiver and the lifecycle hook; the checklist stays remembered. */
+    /** Drops the lifecycle hook; the checklist stays remembered. */
     void release() {
         released = true;
-        unregisterInstallReceiver();
         try {
             activity.getApplication().unregisterActivityLifecycleCallbacks(lifecycle);
         } catch (Throwable ignored) {
@@ -439,7 +465,8 @@ final class TermuxSetup {
 
     /**
      * A command was handed to Termux but Termux never started it: Termux was not running and the
-     * system refused to wake it (Xiaomi/HyperOS "Autostart", other vendors' background limits).
+     * system refused to wake it (Xiaomi/HyperOS "Autostart", other vendors' background limits),
+     * or Termux has no storage access yet.
      * Opening Termux once starts it; RSCode re-sends the waiting commands when it is back in front.
      * This is a notice about a command in flight, so it is a plain dialog: the setup modal may be
      * closed when it happens.
@@ -455,11 +482,13 @@ final class TermuxSetup {
             try {
                 new android.app.AlertDialog.Builder(activity)
                     .setTitle("Termux Did Not Start")
-                    .setMessage("RSCode sent a command to Termux, but Android did not let RSCode start "
-                        + "Termux while it was closed.\n\nOpen Termux once, then come back: RSCode sends "
-                        + "the waiting commands again.\n\nOn Xiaomi, Redmi and POCO phones, also allow "
-                        + "Autostart for Termux in its app settings so this does not happen again. "
-                        + "If Termux is already open, check its settings in RSCode: Linux Backend Setup.")
+                    .setMessage("RSCode sent a command to Termux, but Termux did not start it. "
+                        + "Android may not have let RSCode start Termux while it was closed, or Termux "
+                        + "may not have storage access yet.\n\nOpen Termux once, then come back: RSCode "
+                        + "sends the waiting commands again.\n\nIf it keeps happening, run "
+                        + "termux-setup-storage in Termux, and on Xiaomi, Redmi and POCO phones also "
+                        + "allow Autostart for Termux in its app settings. You can check Termux's "
+                        + "settings in RSCode: Linux Backend Setup.")
                     .setPositiveButton("Open Termux", (dialog, which) -> {
                         try {
                             Intent launch = activity.getPackageManager().getLaunchIntentForPackage(TERMUX_PACKAGE);
@@ -584,7 +613,7 @@ final class TermuxSetup {
         if (p == Phase.FETCHING || p == Phase.DOWNLOADING || p == Phase.INSTALLING) return;
         if (!canInstall()) {
             setPhase(Phase.NEEDS_SOURCES, "Android needs your OK before RSCode can install Termux. "
-                + "Allow “Install unknown apps” for RSCode on the next screen, then come back.");
+                + "Allow 'Install unknown apps' for RSCode on the next screen, then come back.");
             try {
                 Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + activity.getPackageName()));
@@ -599,11 +628,11 @@ final class TermuxSetup {
         prefs.edit().putBoolean(KEY_ACTIVE, true).apply();
         bytesRead = 0;
         bytesTotal = 0;
-        setPhase(Phase.FETCHING, "Checking the latest Termux release…");
+        setPhase(Phase.FETCHING, "Checking the Termux release...");
         Thread worker = new Thread(() -> {
             try {
                 File apk = ensureApk();
-                installApk(apk);
+                installApk(apk, expectedHash());
             } catch (Throwable error) {
                 TermuxBroker.ALogger.w(TAG, "Termux install failed", error);
                 String message = error.getMessage();
@@ -635,7 +664,7 @@ final class TermuxSetup {
 
     private void installFailed(String message) {
         pendingConfirm = null;
-        unregisterInstallReceiver();
+        sessionId = -1;
         deleteApk();
         busy.set(false);
         setPhase(Phase.FAILED, message);
@@ -656,51 +685,51 @@ final class TermuxSetup {
         new File(dir, "termux.apk.part").delete();
     }
 
-    /** Returns the verified APK, downloading it first when it is not cached. */
+    private static boolean deviceIsArm64() {
+        for (String abi : Build.SUPPORTED_ABIS) {
+            if ("arm64-v8a".equals(abi)) return true;
+        }
+        return false;
+    }
+
+    /** The pinned SHA-256 of the APK this device installs. */
+    private static String expectedHash() {
+        return deviceIsArm64() ? PINNED_ARM64 : PINNED_UNIVERSAL;
+    }
+
+    /**
+     * Returns the pinned release's APK for this device, downloading it unless a cached copy still
+     * matches the pinned hash. The download is checked against the pin as it arrives, so a
+     * tampered file is never kept.
+     */
     private File ensureApk() throws Exception {
         File dir = cacheDir();
         File apk = new File(dir, "termux.apk");
         File part = new File(dir, "termux.apk.part");
-        if (apk.isFile() && apk.length() > 0) return apk; // written only after verification
+        String expected = expectedHash();
+        if (apk.isFile()) {
+            // A cached file is only trusted after it hashes to the pin again.
+            if (apk.length() > 0 && expected.equals(sha256(apk))) return apk;
+            //noinspection ResultOfMethodCallIgnored
+            apk.delete();
+        }
         //noinspection ResultOfMethodCallIgnored
         part.delete();
 
         JSONObject release = new JSONObject(httpText(RELEASE_URL, "application/vnd.github+json"));
-        String tag = release.optString("tag_name", "");
+        if (!PINNED_TAG.equals(release.optString("tag_name", ""))) {
+            throw new IOException("GitHub returned a different release than the pinned one.");
+        }
         JSONArray assets = release.getJSONArray("assets");
-        boolean arm64 = false;
-        for (String abi : Build.SUPPORTED_ABIS) {
-            if ("arm64-v8a".equals(abi)) arm64 = true;
-        }
-        JSONObject apkAsset = findAsset(assets, arm64 ? "_arm64-v8a.apk" : "_universal.apk");
-        boolean pinnedArm64 = arm64 && apkAsset != null;
-        if (apkAsset == null) apkAsset = findAsset(assets, "_universal.apk");
-        JSONObject sumsAsset = findAsset(assets, "_sha256sums");
+        JSONObject apkAsset = findAsset(assets, deviceIsArm64() ? "_arm64-v8a.apk" : "_universal.apk");
         if (apkAsset == null) throw new IOException("No Termux APK for this device in the release.");
-        String name = apkAsset.getString("name");
         String url = apkAsset.getString("browser_download_url");
+        requireAllowedUrl(url);
         long size = apkAsset.optLong("size", -1L);
-        if (!url.startsWith("https://")) throw new IOException("The download is not served over HTTPS.");
 
-        String expected = null;
-        if (sumsAsset != null) {
-            String sums = httpText(sumsAsset.getString("browser_download_url"), "application/octet-stream");
-            expected = parseSums(sums).get(name);
-        }
-        if (PINNED_TAG.equals(tag)) {
-            String pinned = pinnedArm64 ? PINNED_ARM64 : PINNED_UNIVERSAL;
-            if (expected != null && !expected.equals(pinned)) {
-                throw new IOException("The release checksum does not match the pinned value.");
-            }
-            expected = pinned;
-        }
-        if (expected == null || !expected.matches("[0-9a-f]{64}")) {
-            throw new IOException("The APK's SHA-256 could not be verified, so it was not installed.");
-        }
-
-        setPhase(Phase.DOWNLOADING, "Downloading…");
+        setPhase(Phase.DOWNLOADING, "Downloading...");
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        HttpURLConnection connection = open(url, "application/octet-stream");
+        HttpURLConnection connection = openChecked(url, "application/octet-stream");
         try {
             int code = connection.getResponseCode();
             if (code != 200) throw new IOException("Download failed (HTTP " + code + ").");
@@ -734,6 +763,16 @@ final class TermuxSetup {
         return apk;
     }
 
+    private static String sha256(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buffer = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buffer)) > 0) digest.update(buffer, 0, n);
+        }
+        return hex(digest.digest());
+    }
+
     private static JSONObject findAsset(JSONArray assets, String suffix) {
         for (int i = 0; i < assets.length(); i++) {
             JSONObject asset = assets.optJSONObject(i);
@@ -742,46 +781,53 @@ final class TermuxSetup {
         return null;
     }
 
-    private static Map<String, String> parseSums(String text) {
-        Map<String, String> sums = new HashMap<>();
-        for (String raw : text.split("\n")) {
-            String line = raw.trim();
-            if (line.isEmpty()) continue;
-            int split = -1;
-            for (int i = 0; i < line.length(); i++) {
-                if (Character.isWhitespace(line.charAt(i))) {
-                    split = i;
-                    break;
-                }
-            }
-            if (split <= 0) continue;
-            String hash = line.substring(0, split).toLowerCase(Locale.US);
-            String file = line.substring(split).trim();
-            if (file.startsWith("*")) file = file.substring(1);
-            if (file.startsWith("./")) file = file.substring(2);
-            sums.put(file, hash);
-        }
-        return sums;
-    }
-
     private static String hex(byte[] bytes) {
         StringBuilder out = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) out.append(String.format(Locale.US, "%02x", b));
         return out.toString();
     }
 
-    private static HttpURLConnection open(String url, String accept) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(15_000);
-        connection.setReadTimeout(30_000);
-        connection.setInstanceFollowRedirects(true);
-        connection.setRequestProperty("User-Agent", USER_AGENT);
-        connection.setRequestProperty("Accept", accept);
-        return connection;
+    /** Every URL fetched, including each redirect hop, must be https on a GitHub host. */
+    private static void requireAllowedUrl(String url) throws IOException {
+        URL parsed = new URL(url);
+        String host = parsed.getHost() == null ? "" : parsed.getHost().toLowerCase(Locale.US);
+        boolean hostOk = host.equals("github.com") || host.equals("api.github.com")
+            || host.endsWith(".githubusercontent.com");
+        boolean portOk = parsed.getPort() == -1 || parsed.getPort() == 443;
+        if (!"https".equals(parsed.getProtocol()) || !hostOk || !portOk || parsed.getUserInfo() != null) {
+            throw new IOException("Refusing to download from " + host + ".");
+        }
+    }
+
+    /**
+     * Opens {@code url} and follows redirects by hand so each hop can be checked (the platform
+     * follows them blindly, including to other hosts).
+     */
+    private static HttpURLConnection openChecked(String url, String accept) throws IOException {
+        String current = url;
+        for (int hop = 0; hop < 6; hop++) {
+            requireAllowedUrl(current);
+            HttpURLConnection connection = (HttpURLConnection) new URL(current).openConnection();
+            connection.setConnectTimeout(15_000);
+            connection.setReadTimeout(30_000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("User-Agent", USER_AGENT);
+            connection.setRequestProperty("Accept", accept);
+            int code = connection.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (location == null || location.isEmpty()) throw new IOException("Bad redirect.");
+                current = new URL(new URL(current), location).toString();
+                continue;
+            }
+            return connection;
+        }
+        throw new IOException("Too many redirects.");
     }
 
     private static String httpText(String url, String accept) throws IOException {
-        HttpURLConnection connection = open(url, accept);
+        HttpURLConnection connection = openChecked(url, accept);
         try {
             int code = connection.getResponseCode();
             if (code == 403 || code == 429) {
@@ -804,65 +850,36 @@ final class TermuxSetup {
         }
     }
 
-    private String resultAction() {
-        return activity.getPackageName() + ".TERMUX_INSTALL_RESULT";
-    }
-
-    private void registerInstallReceiver() {
-        unregisterInstallReceiver();
-        final Context app = activity.getApplicationContext();
-        BroadcastReceiver receiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                try {
-                    handleInstallResult(context, intent);
-                } catch (Throwable error) {
-                    TermuxBroker.ALogger.w(TAG, "Could not handle the install result", error);
-                }
-            }
-        };
-        IntentFilter filter = new IntentFilter(resultAction());
-        if (Build.VERSION.SDK_INT >= 33) {
-            app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            app.registerReceiver(receiver, filter);
+    /**
+     * Takes the installer's result (from the PendingIntent we gave the session). Only the
+     * session we created counts, and the screen the installer wants shown must belong to a system
+     * app, so a forged result cannot make RSCode start an arbitrary activity.
+     */
+    private void handleInstallResult(Intent intent) {
+        int session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1);
+        if (session < 0 || session != sessionId) {
+            TermuxBroker.ALogger.w(TAG, "Ignoring an install result for session " + session);
+            return;
         }
-        synchronized (this) {
-            installReceiver = receiver;
-        }
-    }
-
-    private void unregisterInstallReceiver() {
-        BroadcastReceiver receiver;
-        synchronized (this) {
-            receiver = installReceiver;
-            installReceiver = null;
-        }
-        if (receiver != null) {
-            try {
-                activity.getApplicationContext().unregisterReceiver(receiver);
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    private void handleInstallResult(Context context, Intent intent) {
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
         switch (status) {
             case PackageInstaller.STATUS_PENDING_USER_ACTION: {
-                Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                setPhase(Phase.INSTALLING, "Confirm the installation in Android’s installer.");
-                if (confirm != null) {
-                    // API 29+ restricts background activity starts: start it through the Activity
-                    // while it is in the foreground, otherwise keep it for onResume().
-                    pendingConfirm = confirm;
-                    ui.post(this::startPendingConfirm);
+                Intent confirm = safeConfirmIntent(intent.getParcelableExtra(Intent.EXTRA_INTENT));
+                if (confirm == null) {
+                    installFailed("Android's installer screen could not be verified, so the "
+                        + "installation was stopped.");
+                    break;
                 }
+                setPhase(Phase.INSTALLING, "Confirm the installation in Android's installer.");
+                // API 29+ restricts background activity starts: start it through the Activity
+                // while it is in the foreground, otherwise keep it for onResume().
+                pendingConfirm = confirm;
+                ui.post(this::startPendingConfirm);
                 break;
             }
             case PackageInstaller.STATUS_SUCCESS:
-                unregisterInstallReceiver();
+                sessionId = -1;
                 deleteApk();
                 busy.set(false);
                 cachedState = null;
@@ -885,31 +902,68 @@ final class TermuxSetup {
         }
     }
 
-    private void installApk(File apk) throws IOException {
-        setPhase(Phase.INSTALLING, "Installing Termux…");
+    /**
+     * The confirmation screen is started with RSCode's identity, so it must resolve to a system
+     * app, and it must not carry URI grants. Returns null when it cannot be vouched for.
+     */
+    private Intent safeConfirmIntent(Intent confirm) {
+        if (confirm == null) return null;
+        confirm.setFlags(confirm.getFlags() & ~(Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
+        try {
+            ResolveInfo info = activity.getPackageManager().resolveActivity(confirm, 0);
+            if (info == null || info.activityInfo == null || info.activityInfo.applicationInfo == null) {
+                return null;
+            }
+            boolean system = (info.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+            return system ? confirm : null;
+        } catch (Throwable error) {
+            TermuxBroker.ALogger.w(TAG, "Could not resolve the installer screen", error);
+            return null;
+        }
+    }
+
+    /**
+     * Streams the APK into a PackageInstaller session, hashing what is actually written. The
+     * session is abandoned when the hash is not the pinned one, so nothing but the pinned build
+     * is ever committed, even if the cached file changed after it was checked.
+     */
+    private void installApk(File apk, String expected) throws Exception {
+        setPhase(Phase.INSTALLING, "Installing Termux...");
         PackageInstaller installer = activity.getPackageManager().getPackageInstaller();
-        registerInstallReceiver();
         PackageInstaller.SessionParams params =
             new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(TERMUX_PACKAGE);
         int id = installer.createSession(params);
+        sessionId = id;
         PackageInstaller.Session session = installer.openSession(id);
         try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (InputStream in = new FileInputStream(apk);
                  OutputStream out = session.openWrite("termux.apk", 0, apk.length())) {
                 byte[] buffer = new byte[64 * 1024];
                 int n;
-                while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+                while ((n = in.read(buffer)) > 0) {
+                    digest.update(buffer, 0, n);
+                    out.write(buffer, 0, n);
+                }
                 session.fsync(out);
             }
-            Intent result = new Intent(resultAction());
-            result.setPackage(activity.getPackageName());
+            if (!hex(digest.digest()).equals(expected)) {
+                throw new IOException("The APK changed after it was verified, so it was not installed.");
+            }
+            // The result goes to RSCodeRuntimeService through our own PendingIntent: the service is
+            // not exported, so nothing else can deliver one. It must be mutable so the installer
+            // can add its status extras.
+            Context app = activity.getApplicationContext();
+            Intent result = new Intent(app, RSCodeRuntimeService.class).setAction(ACTION_INSTALL_RESULT);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
-            PendingIntent pending = PendingIntent.getBroadcast(
-                activity.getApplicationContext(), id, result, flags);
+            PendingIntent pending = PendingIntent.getService(app, id, result, flags);
             session.commit(pending.getIntentSender());
-        } catch (IOException | RuntimeException error) {
+        } catch (Exception error) {
             try {
                 session.abandon();
             } catch (Throwable ignored) {

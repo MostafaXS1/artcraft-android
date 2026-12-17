@@ -111,7 +111,8 @@ final class TermuxBroker {
     private volatile boolean storageAsked = false;
     private volatile boolean allowExternalOk = false;
     private volatile boolean allowExternalFailed = false;
-    private volatile boolean checkingAllowExternal = false;
+    private final java.util.concurrent.atomic.AtomicBoolean checkingAllowExternal =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
     private volatile boolean storageDialogShowing = false;
     private volatile boolean storageDialogShown = false;
     private Thread thread;
@@ -121,16 +122,17 @@ final class TermuxBroker {
         final Intent intent;
         final File scratch;
         final String label;
-        final long sentAt;
-        boolean noticed;
+        /** When the shim published the request (not when the intent finally went out). */
+        final long startedAt;
+        volatile boolean noticed;
         /** Re-sent once already. run.sh claims its request, so a late first copy cannot run twice. */
-        boolean resent;
+        volatile boolean resent;
 
-        Pending(Intent intent, File scratch, String label, long sentAt) {
+        Pending(Intent intent, File scratch, String label, long startedAt) {
             this.intent = intent;
             this.scratch = scratch;
             this.label = label;
-            this.sentAt = sentAt;
+            this.startedAt = startedAt;
         }
     }
 
@@ -138,6 +140,9 @@ final class TermuxBroker {
     private static final long NOT_STARTED_NOTICE_MS = 4_000L;
     /** The shim gives up after 45 s without a start marker; explain before it does. */
     private static final long NOT_STARTED_GIVE_UP_MS = 40_000L;
+    /** No re-send this long after the request began: too close to the give-up to be of use. */
+    private static final long RESEND_LIMIT_MS = 35_000L;
+    /** Guarded by itself; entries are removed by whoever notices the command began or ended. */
     private final java.util.List<Pending> pending = new java.util.ArrayList<>();
 
     private boolean prootMode() {
@@ -224,19 +229,22 @@ final class TermuxBroker {
      * never started. A command it did start is not repeated: run.sh claims its request first.
      */
     private void resendNotStarted() {
-        java.util.List<Pending> again = new java.util.ArrayList<>();
-        synchronized (pending) {
-            for (Pending entry : pending) {
-                if (entry.noticed && !entry.resent && !commandBegan(entry.scratch)) {
-                    entry.resent = true;
-                    again.add(entry);
-                }
-            }
-        }
-        if (again.isEmpty()) return;
+        // Everything that touches shared storage happens on this thread, never on the caller's
+        // (the UI thread), and never while holding the pending lock.
         Thread resend = new Thread(() -> {
-            for (Pending entry : again) {
-                if (commandBegan(entry.scratch)) continue;
+            java.util.List<Pending> candidates;
+            synchronized (pending) {
+                candidates = new java.util.ArrayList<>(pending);
+            }
+            for (Pending entry : candidates) {
+                if (!entry.noticed || entry.resent) continue;
+                // Gone (the shim ended the request), claimed, or too late to matter: no re-send.
+                if (!entry.scratch.isDirectory() || commandBegan(entry.scratch)
+                        || new File(entry.scratch, "error").exists()
+                        || System.currentTimeMillis() - entry.startedAt > RESEND_LIMIT_MS) {
+                    continue;
+                }
+                entry.resent = true;
                 if (sendServiceIntent(entry.intent, 5_000L) == null) {
                     ALogger.i(TAG, "Sent to Termux again: " + entry.label);
                 }
@@ -251,28 +259,41 @@ final class TermuxBroker {
         return new File(scratch, "claim").exists() || new File(scratch, "started").exists();
     }
 
+    private void dropPending(Pending entry) {
+        synchronized (pending) {
+            pending.remove(entry);
+        }
+    }
+
     /** Notices commands Termux never started (called from the broker loop). */
     private void checkNotStarted() {
+        java.util.List<Pending> snapshot;
+        synchronized (pending) {
+            if (pending.isEmpty()) return;
+            snapshot = new java.util.ArrayList<>(pending);
+        }
         long now = System.currentTimeMillis();
         boolean notice = false;
-        synchronized (pending) {
-            java.util.Iterator<Pending> it = pending.iterator();
-            while (it.hasNext()) {
-                Pending entry = it.next();
-                if (commandBegan(entry.scratch) || !entry.scratch.isDirectory()) {
-                    it.remove();
-                    continue;
-                }
-                long age = now - entry.sentAt;
-                if (age >= NOT_STARTED_GIVE_UP_MS) {
-                    it.remove();
+        for (Pending entry : snapshot) {
+            if (commandBegan(entry.scratch) || !entry.scratch.isDirectory()) {
+                dropPending(entry);
+                continue;
+            }
+            long age = now - entry.startedAt;
+            if (age >= NOT_STARTED_GIVE_UP_MS) {
+                dropPending(entry);
+                // Give up by taking the claim ourselves: run.sh's own mkdir is the same atomic
+                // step, so either we win and a late copy exits, or Termux won and the command
+                // is running, in which case the shim must not be told it failed.
+                if (new File(entry.scratch, "claim").mkdir()) {
                     writeBrokerError(entry.scratch.getPath(), "", "Termux did not start the command. "
-                        + "Android did not let RSCode start Termux while it was closed: open Termux once "
+                        + "Android may not have let RSCode start Termux while it was closed, or Termux "
+                        + "has no storage access yet: open Termux once and run termux-setup-storage "
                         + "(on Xiaomi, Redmi and POCO phones also allow Autostart for Termux), then try again.");
-                } else if (age >= NOT_STARTED_NOTICE_MS && !entry.noticed) {
-                    entry.noticed = true;
-                    notice = true;
                 }
+            } else if (age >= NOT_STARTED_NOTICE_MS && !entry.noticed) {
+                entry.noticed = true;
+                notice = true;
             }
         }
         if (notice) {
@@ -288,12 +309,16 @@ final class TermuxBroker {
 
     /** Whether an allow-external-apps probe is running right now. */
     boolean isCheckingExternalApps() {
-        return checkingAllowExternal;
+        return checkingAllowExternal.get();
     }
 
     /** Starts an allow-external-apps probe (no-op while one runs, or when it already passed). */
     void probeExternalApps(boolean force) {
-        maybeProbeExternalApps(force);
+        // Callers include the UI thread, and the checks before the probe touch shared storage.
+        if (!started || allowExternalOk || checkingAllowExternal.get()) return;
+        Thread starter = new Thread(() -> maybeProbeExternalApps(force), "coiman-termux-probe-start");
+        starter.setDaemon(true);
+        starter.start();
     }
 
     boolean isNeverAsk() {
@@ -324,32 +349,30 @@ final class TermuxBroker {
      * command. Before Android 11 the shared-storage access the exchange needs is a runtime
      * permission too, asked for at the same time.</p>
      */
-    private void requestPermission() {
-        if (android.os.Build.VERSION.SDK_INT < 30 && !storageAsked
-                && activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                    != PackageManager.PERMISSION_GRANTED) {
-            storageAsked = true;
-            activity.runOnUiThread(() -> {
-                try {
-                    activity.requestPermissions(new String[]{
-                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                        android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_TERMUX_PERMISSION + 1);
-                } catch (Throwable error) {
-                    ALogger.w(TAG, "Could not ask for storage permission", error);
-                }
-            });
+    private synchronized void requestPermission() {
+        // One requestPermissions call for everything missing: Android refuses a second request
+        // while the first dialog is up, which would count as a denial of the second permission.
+        java.util.List<String> wanted = new java.util.ArrayList<>();
+        boolean askStorage = android.os.Build.VERSION.SDK_INT < 30 && !storageAsked
+            && activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED;
+        if (askStorage) {
+            wanted.add(android.Manifest.permission.WRITE_EXTERNAL_STORAGE);
+            wanted.add(android.Manifest.permission.READ_EXTERNAL_STORAGE);
         }
-        if (permissionAsked) return;
-        if (activity.checkSelfPermission(RUN_COMMAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
-            return;
-        }
-        permissionAsked = true;
+        boolean askRunCommand = !permissionAsked
+            && activity.checkSelfPermission(RUN_COMMAND_PERMISSION) != PackageManager.PERMISSION_GRANTED;
+        if (askRunCommand) wanted.add(RUN_COMMAND_PERMISSION);
+        if (wanted.isEmpty()) return;
+        if (askStorage) storageAsked = true;
+        if (askRunCommand) permissionAsked = true;
+        String[] permissions = wanted.toArray(new String[0]);
         activity.runOnUiThread(() -> {
             try {
-                setup.noteRunCommandAsked();
-                activity.requestPermissions(new String[]{RUN_COMMAND_PERMISSION}, REQ_TERMUX_PERMISSION);
+                if (askRunCommand) setup.noteRunCommandAsked();
+                activity.requestPermissions(permissions, REQ_TERMUX_PERMISSION);
             } catch (Throwable error) {
-                ALogger.w(TAG, "Could not ask for Termux's RUN_COMMAND permission", error);
+                ALogger.w(TAG, "Could not ask for permissions", error);
             }
         });
     }
@@ -409,6 +432,7 @@ final class TermuxBroker {
                 }
                 File[] entries = requestRoot.listFiles();
                 if (entries != null) {
+                    pruneHandled(entries);
                     Arrays.sort(entries, Comparator.comparingLong(File::lastModified));
                     for (File entry : entries) {
                         if (!running) break;
@@ -441,7 +465,25 @@ final class TermuxBroker {
         }
     }
 
+    /**
+     * Forgets handled requests whose folder is gone: tokens are never reused, so only the folders
+     * still listed can be seen again. Keeps the set from growing for the life of the process.
+     */
+    private void pruneHandled(File[] listed) {
+        java.util.Set<String> present = new HashSet<>();
+        for (File entry : listed) present.add(entry.getName());
+        synchronized (handled) {
+            handled.retainAll(present);
+        }
+    }
+
     private void handle(File request) {
+        // The shim published this request just before the broker saw it, and sending can take up to
+        // 30 s: time the request from its own folder (renamed into place, so its mtime is the
+        // shim's), not from when the intent finally went out. Never later than now.
+        long now = System.currentTimeMillis();
+        long requestStart = request.lastModified();
+        if (requestStart <= 0L || requestStart > now) requestStart = now;
         String scriptContent = "";
         boolean tooLarge = false;
         try {
@@ -504,7 +546,7 @@ final class TermuxBroker {
             if (!scratchPath.isEmpty()) {
                 synchronized (pending) {
                     pending.add(new Pending(intent, new File(scratchPath),
-                        label.isEmpty() ? "command" : label, System.currentTimeMillis()));
+                        label.isEmpty() ? "command" : label, requestStart));
                 }
             }
         } else {
@@ -550,9 +592,18 @@ final class TermuxBroker {
             }
         }
         setup.onStateChanged();
-        if (started && "ready".equals(status) && termuxSelected() && !prootMode()) {
+        if (started && isUsable(status) && termuxSelected() && !prootMode()) {
             maybeProbeExternalApps(false);
         }
+    }
+
+    /**
+     * "ready", or a warning that does not stop commands. Only an "error:" status makes the shim
+     * refuse a command up front, so the allow-external-apps check, which cannot tell a blocked
+     * setting from a Termux that simply was not open yet, must stay a warning.
+     */
+    private static boolean isUsable(String value) {
+        return "ready".equals(value) || value.startsWith("warning:");
     }
 
     private String computeStatus() {
@@ -582,7 +633,7 @@ final class TermuxBroker {
                 + ". Grant 'All files access' in Android Settings > Apps > RSCode.";
         }
         long now = System.currentTimeMillis();
-        if (!"ready".equals(status) || now - lastWriteProbeMs > 60_000L) {
+        if (!isUsable(status) || now - lastWriteProbeMs > 60_000L) {
             File probe = new File(publicRoot, ".write-test");
             try (FileOutputStream out = new FileOutputStream(probe)) {
                 out.write(1);
@@ -595,9 +646,10 @@ final class TermuxBroker {
                 probe.delete();
             }
         }
-        if (allowExternalFailed) {
-            return "error: Termux blocks commands from RSCode (allow-external-apps is off). "
-                + "Open Termux and run: " + TERMUX_SETUP_COMMAND;
+        if (allowExternalFailed && !allowExternalOk) {
+            return "warning: Termux did not answer RSCode's check. It may not be open yet, "
+                + "allow-external-apps may be off, or it may lack storage access; commands are still "
+                + "sent. To set it up, open Termux and run: " + TERMUX_SETUP_COMMAND;
         }
         return "ready";
     }
@@ -606,10 +658,11 @@ final class TermuxBroker {
      * Termux refuses commands from other apps unless allow-external-apps=true is set in its
      * private termux.properties; that file cannot be read or written from RSCode's sandbox.
      * Send a tiny probe command and watch for a marker file it writes instead: a marker means
-     * Termux accepted and ran the command, a timeout means external apps are still blocked.
+     * Termux accepted and ran the command. A timeout only means Termux did not answer (not open
+     * yet, external apps off, no storage access, intent dropped), so it is a warning, not proof.
      */
     private void maybeProbeExternalApps(boolean force) {
-        if (!started || allowExternalOk || checkingAllowExternal) return;
+        if (!started || allowExternalOk || checkingAllowExternal.get()) return;
         if (allowExternalFailed && !force) return;
         if (activity.checkSelfPermission(RUN_COMMAND_PERMISSION) != PackageManager.PERMISSION_GRANTED) return;
         boolean installed;
@@ -627,7 +680,8 @@ final class TermuxBroker {
             allowExternalFailed = false;
             return;
         }
-        checkingAllowExternal = true;
+        // One probe at a time, decided atomically: callers come from several threads.
+        if (!checkingAllowExternal.compareAndSet(false, true)) return;
         Thread probe = new Thread(() -> {
             boolean ok = false;
             File marker = new File(publicRoot,
@@ -662,23 +716,28 @@ final class TermuxBroker {
                 //noinspection ResultOfMethodCallIgnored
                 marker.delete();
             }
-            checkingAllowExternal = false;
-            if (ok) {
-                boolean wasFailed = allowExternalFailed;
-                allowExternalOk = true;
-                allowExternalFailed = false;
-                activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE).edit()
-                    .putBoolean(PREF_ALLOW_EXTERNAL_OK, true).apply();
-                ALogger.i(TAG, "Termux allow-external-apps check passed");
-                refreshStatus(false);
-                if (wasFailed) toast("Termux is ready for RSCode.");
-            } else {
-                allowExternalOk = false;
-                allowExternalFailed = true;
-                ALogger.i(TAG, "Termux allow-external-apps check failed");
-                refreshStatus(false);
+            // The flag stays set until the result is recorded, so the refreshes below cannot start
+            // another probe.
+            try {
+                if (ok) {
+                    boolean wasFailed = allowExternalFailed;
+                    allowExternalOk = true;
+                    allowExternalFailed = false;
+                    activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE).edit()
+                        .putBoolean(PREF_ALLOW_EXTERNAL_OK, true).apply();
+                    ALogger.i(TAG, "Termux allow-external-apps check passed");
+                    refreshStatus(false);
+                    if (wasFailed) toast("Termux is ready for RSCode.");
+                } else {
+                    // A passed check is never undone by a later miss.
+                    if (!allowExternalOk) allowExternalFailed = true;
+                    ALogger.i(TAG, "Termux did not answer the allow-external-apps check");
+                    refreshStatus(false);
+                }
+                setup.onStateChanged();
+            } finally {
+                checkingAllowExternal.set(false);
             }
-            setup.onStateChanged();
         }, "coiman-termux-probe");
         probe.setDaemon(true);
         probe.start();
@@ -696,10 +755,16 @@ final class TermuxBroker {
                 // RunCommandService is a foreground service (it calls startForeground() itself);
                 // startForegroundService() is allowed even when Termux's UID is idle, while plain
                 // startService() is refused with BackgroundServiceStartNotAllowedException.
+                android.content.ComponentName service;
                 if (android.os.Build.VERSION.SDK_INT >= 26) {
-                    activity.startForegroundService(intent);
+                    service = activity.startForegroundService(intent);
                 } else {
-                    activity.startService(intent);
+                    service = activity.startService(intent);
+                }
+                // null means no such service: Termux is not installed (or too old) and nothing
+                // received the command, which is a failure, not a send.
+                if (service == null) {
+                    return new IOException("Termux's RUN_COMMAND service was not found.");
                 }
                 return null;
             } catch (IllegalStateException blocked) {
