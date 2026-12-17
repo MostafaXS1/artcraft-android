@@ -258,6 +258,12 @@ final class TermuxSetup {
             resumed = true;
             startPendingConfirm();
             boolean inProgress = isInProgress();
+            if (inProgress && dialog == null && !broker.termuxChosen()) {
+                // Left open before the user switched to a container or the Android shell:
+                // do not bring it back on every start.
+                prefs.edit().putBoolean(KEY_ACTIVE, false).apply();
+                return;
+            }
             if (!inProgress && dialog == null) return;
             if (phase == Phase.NEEDS_SOURCES && canInstall()) {
                 beginInstall();

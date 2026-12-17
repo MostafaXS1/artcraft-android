@@ -1,7 +1,7 @@
 {
   "name": "android-environment",
   "displayName": "Android Linux Environment",
-  "description": "Chooses where RSCode on Android runs terminals and tools: Termux, or a Linux container (Ubuntu, Debian, Alpine, Arch Linux ARM) run by the bundled proot.",
+  "description": "Chooses where RSCode on Android runs terminals and tools: Termux, a Linux container (Ubuntu, Debian, Alpine, Arch Linux ARM) run by the bundled proot, or Android's own built-in shell.",
   "publisher": "artcraft",
   "version": "2.0.0",
   "license": "MIT",
@@ -34,15 +34,17 @@
           "type": "string",
           "enum": [
             "termux",
-            "container"
+            "container",
+            "android"
           ],
           "enumDescriptions": [
-            "Run terminals, extensions' programs, git and language tools in the Termux app.",
-            "Run them in the default Linux container (bundled proot; no Termux needed)."
+            "Run terminals, extensions' programs and language tools in the Termux app.",
+            "Run them in the default Linux container (bundled proot; no Termux needed).",
+            "Run the terminal in Android's own shell. Git, search and fastfetch are built in; other programs need Termux or a Linux container."
           ],
           "default": "termux",
           "scope": "application",
-          "description": "Where terminals, git, language tools and extensions' programs run."
+          "description": "Where terminals, language tools and extensions' programs run. Git, search and fastfetch are built in and work in every environment."
         },
         "android.defaultContainer": {
           "type": "string",

@@ -34,6 +34,9 @@
  * ARTCRAFT_COIMANIDE_TERMUX_SHIM_V2
  */
 #define _GNU_SOURCE
+#ifdef __ANDROID__
+#include <android/api-level.h>
+#endif
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -474,6 +477,15 @@ static bool read_container_choice(const char *files_dir, char *out, size_t capac
     return true;
 }
 
+/* "android": the built-in Android shell, no Linux environment at all. */
+static bool read_android_choice(const char *files_dir) {
+    char path[PATH_MAX_LEN];
+    snprintf(path, sizeof(path), "%s/rscode-environment", files_dir);
+    char line[256];
+    if (read_file(path, line, sizeof(line)) <= 0) return false;
+    return strncmp(line, "android", 7) == 0 && (line[7] == '\0' || strchr(" \t\r\n", line[7]));
+}
+
 static const char *container_install_hint(const char *container) {
     if (strcmp(container, "ubuntu") == 0 || strcmp(container, "debian") == 0) return "apt install";
     if (strcmp(container, "alpine") == 0) return "apk add";
@@ -650,6 +662,17 @@ static int run_in_container(
     const char *tmp_rest = app_tmp ? app_data_rest(app_tmp, aliases, alias_count) : NULL;
     if (tmp_rest && !*tmp_rest) tmp_rest = NULL;
     if (tmp_rest && cwd_rest && has_prefix_dir(tmp_rest, cwd_rest)) tmp_rest = NULL;
+    /* Installed extensions (files/.rscode: their files and storage). Language tools hand the
+     * interpreter scripts from there by absolute path: the Python extension's helpers and its
+     * debugger (debugpy) run as `python3 <extension dir>/...` inside the container. */
+    char ext_real[PATH_MAX];
+    char ext_dir[PATH_MAX_LEN];
+    snprintf(ext_dir, sizeof(ext_dir), "%s/.rscode", files_dir);
+    const char *app_ext = realpath(ext_dir, ext_real) && is_directory(ext_real) && !strchr(ext_real, ':')
+        ? ext_real : NULL;
+    const char *ext_rest = app_ext ? app_data_rest(app_ext, aliases, alias_count) : NULL;
+    if (ext_rest && !*ext_rest) ext_rest = NULL;
+    if (ext_rest && cwd_rest && has_prefix_dir(ext_rest, cwd_rest)) ext_rest = NULL;
     bool cwd_visible = (have_storage && has_prefix_dir(cwd, "/storage"))
         || (have_sdcard && has_prefix_dir(cwd, "/sdcard")) || cwd_in_data;
     const char *workdir = cwd_visible ? cwd : "/root";
@@ -679,12 +702,28 @@ static int run_in_container(
     }
     /* A folder in the app's own storage (a workspace kept there, and the app's TMPDIR) is
      * visible under every name of the app's data directory; the rest of it is not. */
-    const char *app_paths[2][2] = { { cwd, cwd_rest }, { app_tmp, tmp_rest } };
-    for (int p = 0; p < 2; p++) {
+    const char *app_paths[3][2] = { { cwd, cwd_rest }, { app_tmp, tmp_rest }, { app_ext, ext_rest } };
+    for (int p = 0; p < 3; p++) {
         if (!app_paths[p][1]) continue;
         for (int a = 0; a < alias_count; a++) {
             add_arg(&list, "-b");
             add_arg(&list, "%s:%s%s", app_paths[p][0], aliases[a], app_paths[p][1]);
+        }
+    }
+    /* A project in shared storage gets a working `.venv`: Android's shared storage has no
+     * symlinks, and Python's venv always makes some (lib64 -> lib, bin/python -> python3), so
+     * `python3 -m venv .venv` fails there. The container sees a folder in its own storage at
+     * <project>/.venv instead, one per project folder, kept with the container. */
+    bool shared_cwd = cwd_visible && !cwd_in_data;
+    if (shared_cwd && strlen(cwd) > 1 && !strchr(cwd, ':')) {
+        uint64_t hash = 1469598103934665603ULL; /* FNV-1a of the project path */
+        for (const char *c = cwd; *c; c++) hash = (hash ^ (unsigned char)*c) * 1099511628211ULL;
+        char backing[PATH_MAX_LEN];
+        snprintf(backing, sizeof(backing), "%s/containers/%s/venvs/%016llx", files_dir, container,
+                 (unsigned long long)hash);
+        if (mkdirs(backing) == 0) {
+            add_arg(&list, "-b");
+            add_arg(&list, "%s:%s/.venv", backing, cwd);
         }
     }
     /* The app keeps resolver settings for the current network up to date. */
@@ -731,18 +770,35 @@ static int run_in_container(
 
     add_arg(&list, "/bin/sh");
     add_arg(&list, "-c");
+    /* Programs started from a project use its virtual environment, as an activated shell would:
+     * the Python extension, pip and agents' commands then get the project's packages. */
+    static const char venv_first[] =
+        "if [ -x \"$PWD/.venv/bin/python\" ]; then VIRTUAL_ENV=\"$PWD/.venv\"; "
+        "PATH=\"$VIRTUAL_ENV/bin:$PATH\"; export VIRTUAL_ENV PATH; fi; ";
     if (is_terminal) {
         add_arg(&list, "if command -v bash >/dev/null 2>&1; then exec bash -l; fi; exec sh -l");
         add_arg(&list, "sh");
     } else if (strcmp(tool, "bash") == 0) {
         /* Shell probes (`bash -c ...`) still work where the image has only sh (Alpine). */
-        add_arg(&list, "command -v bash >/dev/null 2>&1 || exec sh \"$@\"; exec bash \"$@\"");
+        add_arg(&list, "%scommand -v bash >/dev/null 2>&1 || exec sh \"$@\"; exec bash \"$@\"", venv_first);
         add_arg(&list, "bash");
     } else {
         const char *hint = container_install_hint(container);
+        char install[256] = "";
+        bool python = strncmp(tool, "python", 6) == 0 || strncmp(tool, "pip", 3) == 0;
+        if (hint && python && strncmp(hint, "apt", 3) == 0) {
+            /* Debian and Ubuntu split venv and pip out of python3. */
+            snprintf(install, sizeof(install), " Install it there with: %s python3 python3-venv python3-pip", hint);
+        } else if (hint && python && strcmp(container, "alpine") == 0) {
+            snprintf(install, sizeof(install), " Install it there with: %s python3 py3-pip", hint);
+        } else if (hint && python && strcmp(container, "archlinux") == 0) {
+            snprintf(install, sizeof(install), " Install it there with: %s python python-pip", hint);
+        } else if (hint) {
+            snprintf(install, sizeof(install), " Install it there with: %s $0", hint);
+        }
         add_arg(&list,
-            "command -v \"$0\" >/dev/null 2>&1 || { echo \"RSCode: '$0' is not installed in the %s container.%s%s%s\" >&2; exit 127; }; exec \"$0\" \"$@\"",
-            container, hint ? " Install it there with: " : "", hint ? hint : "", hint ? " $0" : "");
+            "%scommand -v \"$0\" >/dev/null 2>&1 || { echo \"RSCode: '$0' is not installed in the %s container.%s\" >&2; exit 127; }; exec \"$0\" \"$@\"",
+            venv_first, container, install);
         add_arg(&list, "%s", tool);
     }
     for (int i = 1; i < argc; i++) add_arg(&list, "%s", argv[i]);
@@ -755,6 +811,124 @@ static int run_in_container(
     execv(proot, list.items);
     fail("cannot start proot for the '%s' container: %s", container, strerror(errno));
     return 126;
+}
+
+#define ANDROID_SHELL "/system/bin/sh"
+
+/* The built-in tools ship as real executables beside this shim (libtool_<name>.so); they run
+ * the same in every environment, without Termux or proot. */
+static const char *bundled_tool_library(const char *tool) {
+    if (strcmp(tool, "git") == 0) return "libtool_git.so";
+    if (strcmp(tool, "rg") == 0) return "libtool_rg.so";
+    if (strcmp(tool, "fastfetch") == 0) return "libtool_fastfetch.so";
+    return NULL;
+}
+
+/* Adds one GIT_CONFIG_KEY_n/VALUE_n pair after any the caller already set. */
+static void add_git_config(const char *key, const char *value) {
+    const char *count_text = getenv("GIT_CONFIG_COUNT");
+    long count = count_text ? strtol(count_text, NULL, 10) : 0;
+    if (count < 0 || count > 1000) count = 0;
+    char name[64];
+    snprintf(name, sizeof(name), "GIT_CONFIG_KEY_%ld", count);
+    setenv(name, key, 1);
+    snprintf(name, sizeof(name), "GIT_CONFIG_VALUE_%ld", count);
+    setenv(name, value, 1);
+    char next[32];
+    snprintf(next, sizeof(next), "%ld", count + 1);
+    setenv("GIT_CONFIG_COUNT", next, 1);
+}
+
+/* Replaces this process with a built-in tool. Returns only when it is not in this build (the
+ * caller then routes the name to the chosen environment) or cannot start. */
+static int run_bundled_tool(const char *tool, int argc, char **argv) {
+    (void)argc;
+    const char *library = bundled_tool_library(tool);
+    if (!library) return -1;
+    char self[PATH_MAX];
+    ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (length <= 0) return -1;
+    self[length] = '\0';
+    char *slash = strrchr(self, '/');
+    if (!slash) return -1;
+    *slash = '\0';
+    char binary[PATH_MAX_LEN];
+    snprintf(binary, sizeof(binary), "%s/%s", self, library);
+    if (!file_exists(binary)) return -1;
+#ifdef __ANDROID__
+    /* fastfetch's official Android build decodes images with AImageDecoder (Android 11). */
+    if (strcmp(tool, "fastfetch") == 0 && android_get_device_api_level() < 30) {
+        fail("the built-in fastfetch needs Android 11 or newer.");
+        return 127;
+    }
+#endif
+
+    if (strcmp(tool, "git") == 0) {
+        /* git's helpers, templates and CA bundle: RuntimeAssets extracts them to files/git. */
+        const char *request_root = getenv("RSCODE_TERMUX_REQ");
+        char files_dir[PATH_MAX_LEN] = "";
+        if (request_root && *request_root) {
+            snprintf(files_dir, sizeof(files_dir), "%s", request_root);
+            char *end = strrchr(files_dir, '/');
+            if (end && end != files_dir) *end = '\0';
+            else files_dir[0] = '\0';
+        }
+        if (files_dir[0]) {
+            char path[PATH_MAX_LEN];
+            snprintf(path, sizeof(path), "%s/git/libexec/git-core", files_dir);
+            if (is_directory(path)) setenv("GIT_EXEC_PATH", path, 1);
+            snprintf(path, sizeof(path), "%s/git/share/git-core/templates", files_dir);
+            if (is_directory(path) && !getenv("GIT_TEMPLATE_DIR")) setenv("GIT_TEMPLATE_DIR", path, 1);
+            snprintf(path, sizeof(path), "%s/git/share/git-minimal/curl-ca-bundle.crt", files_dir);
+            if (file_exists(path) && !getenv("GIT_SSL_CAINFO")) setenv("GIT_SSL_CAINFO", path, 1);
+        }
+        setenv("GIT_CONFIG_NOSYSTEM", "1", 0);
+        /* Shared storage reports another owner and synthesises exec bits for every file. */
+        add_git_config("safe.directory", "*");
+        add_git_config("core.filemode", "false");
+        /* Android has no `less`: page through cat rather than fail to start the pager. */
+        if (!getenv("GIT_PAGER") && !getenv("PAGER") && !file_exists("/system/bin/less")) {
+            setenv("GIT_PAGER", "cat", 1);
+        }
+    }
+    argv[0] = (char *)tool;
+    execv(binary, argv);
+    fail("cannot start the built-in %s (%s): %s", tool, binary, strerror(errno));
+    return 126;
+}
+
+/* No Linux environment (the "android" choice, or Termux chosen but not usable): the terminal is
+ * Android's own shell (mksh), `bash -c ...` runs there too, and anything else is refused with a
+ * message. git, rg and fastfetch never reach this shim: they are real binaries in the APK. */
+static int run_in_android_shell(const char *tool, bool is_terminal, int argc, char **argv,
+                                const char *note) {
+    if (is_terminal) {
+        make_terminal_cooked(STDIN_FILENO);
+        if (note && *note) {
+            fprintf(stderr, "RSCode: %s\r\nThis terminal runs Android's shell; git, rg and fastfetch "
+                "work here. Choose an environment with \"Android: Select Linux Environment\".\r\n\r\n",
+                note);
+        }
+        execl(ANDROID_SHELL, "sh", (char *)NULL);
+        fail("cannot start %s: %s", ANDROID_SHELL, strerror(errno));
+        return 126;
+    }
+    if (strcmp(tool, "bash") == 0 || strcmp(tool, "sh") == 0) {
+        struct arg_list list = { .items = NULL, .count = 0, .capacity = 0, .overflow = false };
+        add_arg(&list, "sh");
+        for (int i = 1; i < argc; i++) add_arg(&list, "%s", argv[i]);
+        if (list.overflow) {
+            fail("too many arguments for %s.", ANDROID_SHELL);
+            return 126;
+        }
+        execv(ANDROID_SHELL, list.items);
+        fail("cannot start %s: %s", ANDROID_SHELL, strerror(errno));
+        return 126;
+    }
+    fail("'%s' needs a Linux environment. RSCode's built-in Android shell has only git, rg and "
+         "fastfetch; choose Termux or a Linux container with \"Android: Select Linux Environment\".",
+         tool);
+    return 127;
 }
 
 int main(int argc, char **argv) {
@@ -817,6 +991,12 @@ int main(int argc, char **argv) {
             }
         }
     }
+    /* git, rg and fastfetch are built in: the same binaries in every environment. */
+    {
+        int status = run_bundled_tool(tool, argc, argv);
+        if (status >= 0) return status;
+    }
+
     const char *public_root = getenv("RSCODE_TERMUX_PUBLIC");
     if (!public_root || !*public_root) public_root = DEFAULT_PUBLIC;
     const char *request_root = getenv("RSCODE_TERMUX_REQ");
@@ -837,6 +1017,9 @@ int main(int argc, char **argv) {
                 return run_in_container(
                     container, files_dir, tool, strcmp(tool, "__terminal__") == 0, argc, argv);
             }
+            if (read_android_choice(files_dir)) {
+                return run_in_android_shell(tool, strcmp(tool, "__terminal__") == 0, argc, argv, NULL);
+            }
         }
     }
 
@@ -848,7 +1031,12 @@ int main(int argc, char **argv) {
         while (*message == ' ') message++;
         char *newline = strchr(message, '\n');
         if (newline) *newline = '\0';
-        fail("%s", message[0] ? message : "Termux cannot run commands for RSCode.");
+        if (!message[0]) message = "Termux cannot run commands for RSCode.";
+        /* A terminal is always available: without a usable Termux it opens Android's shell. */
+        if (strcmp(tool, "__terminal__") == 0) {
+            return run_in_android_shell(tool, true, argc, argv, message);
+        }
+        fail("%s", message);
         return 127;
     }
 

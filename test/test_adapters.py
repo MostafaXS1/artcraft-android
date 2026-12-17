@@ -788,7 +788,10 @@ class TestAdapters(unittest.TestCase):
         # The wrapper an earlier build shipped is gone; its leftover setting value is cleared.
         self.assertIn(r"/files\/\.rscode\/claude-wrapper$/", (ext / "extension.js").read_text())
         settings = manifest["contributes"]["configuration"]["properties"]
-        self.assertEqual(settings["android.linuxEnvironment"]["enum"], ["termux", "container"])
+        # "android": the built-in Android shell, with no Linux environment installed.
+        self.assertEqual(settings["android.linuxEnvironment"]["enum"], ["termux", "container", "android"])
+        self.assertEqual(settings["android.linuxEnvironment"]["default"], "termux")
+        self.assertEqual(manifest["capabilities"]["untrustedWorkspaces"]["supported"], True)
         self.assertIn("android.defaultContainer", settings)
         self.assertIn("onStartupFinished", manifest["activationEvents"])
         catalog = (ext / "containers.js").read_text()
@@ -811,7 +814,10 @@ class TestAdapters(unittest.TestCase):
                        # The PTY size watcher ends with the program it resizes.
                        "(while kill -0 $$ 2>/dev/null; do",
                        # A re-sent request runs at most once, and never after it gave up.
-                       "/claim 2>/dev/null || exit 0\\n"):
+                       "/claim 2>/dev/null || exit 0\\n",
+                       # Shared storage has no symlinks: a project's .venv lives in the container.
+                       '"%s/containers/%s/venvs/%016llx"', '"%s:%s/.venv"',
+                       "python3 python3-venv python3-pip", "python python-pip"):
             self.assertIn(needle, shim, f"termux_shim.c missing {needle!r}")
         self.assertNotIn("proot-distro", shim)
         prep = (adapter / "prepare.sh").read_text()
@@ -907,6 +913,9 @@ class TestAdapters(unittest.TestCase):
             (files / "rscode-environment").write_text("container alpine")
             outside = root / "outside"
             outside.mkdir()
+            # Installed extensions: the Python extension runs its helpers and debugpy from there.
+            ext_dir = data / "files" / ".rscode"
+            ext_dir.mkdir()
             for cwd, expect_work in ((work, True), (outside, False)):
                 recorded.unlink(missing_ok=True)
                 result = subprocess.run([str(binary), "status"], cwd=cwd, env=aliased, capture_output=True,
@@ -923,6 +932,8 @@ class TestAdapters(unittest.TestCase):
                 real_tmp = data / "files" / "tmp"
                 self.assertIn(f"{real_tmp}:{app_tmp}", binds)
                 self.assertIn(f"{real_tmp}:{real_tmp}", binds)
+                self.assertIn(f"{ext_dir}:{alias / 'files' / '.rscode'}", binds)
+                self.assertIn(f"{ext_dir}:{ext_dir}", binds)
                 # Never the app's data directory itself.
                 self.assertFalse(any(b.startswith(f"{data}:") or b.startswith(f"{alias}:") for b in binds))
 
@@ -939,6 +950,15 @@ class TestAdapters(unittest.TestCase):
             self.assertEqual(args[-3:], ["git", "status", "a b"])
             self.assertIn("apk add $0", args[-4])
             self.assertEqual(recorded.with_suffix(".loader").read_text().strip(), str(libdir / "libproot_loader.so"))
+
+            # Python: the hint names what a venv and pip need, and a project's .venv comes first.
+            py_env = dict(env, RSCODE_TERMUX_TOOL="python3")
+            (files / "rscode-environment").write_text("container alpine")
+            subprocess.run([str(binary), "-V"], cwd=work, env=py_env, capture_output=True, timeout=20)
+            command = recorded.read_text().splitlines()[-3]
+            self.assertIn("apk add python3 py3-pip", command)
+            self.assertIn('PATH="$VIRTUAL_ENV/bin:$PATH"', command)
+            self.assertTrue(command.startswith('if [ -x "$PWD/.venv/bin/python" ]'))
 
             # Any number of arguments (no fixed argv cap).
             many = [f"file{i}" for i in range(500)]
@@ -981,6 +1001,269 @@ class TestAdapters(unittest.TestCase):
             result = run("container ../etc")  # invalid: falls back to Termux (not set up here)
             self.assertFalse(recorded.exists())
             self.assertNotEqual(result.returncode, 7)
+
+    @unittest.skipUnless(shutil.which("cc") and sys.platform.startswith("linux"), "needs a host C compiler")
+    def test_rscode_shim_builtin_tools_and_android_shell(self):
+        """git/rg/fastfetch run the bundled binaries in every environment; "android" needs nothing."""
+        source = ADAPTERS_DIR / "rscode" / "shim" / "termux_shim.c"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            libdir = root / "lib"
+            libdir.mkdir()
+            binary = libdir / "librscode_termux_shim.so"
+            subprocess.run(["cc", "-O1", "-pthread", "-o", str(binary), str(source)], check=True,
+                           capture_output=True)
+            recorded = root / "tool-run"
+            for tool in ("git", "rg", "fastfetch"):
+                fake = libdir / f"libtool_{tool}.so"
+                fake.write_text("#!/bin/sh\n{ echo \"$0\"; for a in \"$@\"; do echo \"arg:$a\"; done; env; }"
+                                f" > \"$RECORD\"\nexit 5\n")
+                fake.chmod(0o755)
+            files = root / "data" / "files"
+            request_root = files / "coiman-termux"
+            request_root.mkdir(parents=True)
+            (files / "git" / "libexec" / "git-core").mkdir(parents=True)
+            (files / "git" / "share" / "git-minimal").mkdir(parents=True)
+            (files / "git" / "share" / "git-minimal" / "curl-ca-bundle.crt").write_text("ca")
+            bindir = root / "bin"
+            bindir.mkdir()
+            for name in ("git", "rg", "fastfetch", "python3", "bash"):
+                (bindir / name).symlink_to(binary)
+            env = {"PATH": os.environ.get("PATH", ""), "RSCODE_TERMUX_REQ": str(request_root),
+                   "RSCODE_TERMUX_PUBLIC": str(root / "public"), "RECORD": str(recorded),
+                   "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "me"}
+
+            # The bundled git runs whatever the environment is, with its helper paths set and the
+            # shared-storage settings added after the caller's own GIT_CONFIG entries.
+            for choice in ("termux", "container alpine", "android"):
+                (files / "rscode-environment").write_text(choice)
+                recorded.unlink(missing_ok=True)
+                result = subprocess.run([str(bindir / "git"), "status", "a b"], env=env,
+                                        capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 5, choice + ": " + result.stderr)
+                out = recorded.read_text().splitlines()
+                self.assertTrue(out[0].endswith("libtool_git.so"), out[0])
+                self.assertEqual(out[1:3], ["arg:status", "arg:a b"])
+                self.assertIn(f"GIT_EXEC_PATH={files / 'git' / 'libexec' / 'git-core'}", out)
+                self.assertIn(f"GIT_SSL_CAINFO={files / 'git' / 'share' / 'git-minimal' / 'curl-ca-bundle.crt'}", out)
+                self.assertIn("GIT_CONFIG_COUNT=3", out)
+                self.assertIn("GIT_CONFIG_KEY_0=user.name", out)
+                self.assertIn("GIT_CONFIG_KEY_1=safe.directory", out)
+                self.assertIn("GIT_CONFIG_KEY_2=core.filemode", out)
+            for tool in ("rg", "fastfetch"):
+                recorded.unlink(missing_ok=True)
+                result = subprocess.run([str(bindir / tool), "--version"], env=env, capture_output=True,
+                                        text=True, timeout=20)
+                self.assertEqual(result.returncode, 5, result.stderr)
+                self.assertTrue(recorded.read_text().splitlines()[0].endswith(f"libtool_{tool}.so"))
+                self.assertNotIn("GIT_EXEC_PATH=", recorded.read_text())
+
+            # "android": nothing else is available, and the message says how to get it.
+            (files / "rscode-environment").write_text("android\n")
+            result = subprocess.run([str(bindir / "python3"), "-V"], env=env, capture_output=True,
+                                    text=True, timeout=20)
+            self.assertEqual(result.returncode, 127)
+            self.assertIn("needs a Linux environment", result.stderr)
+            self.assertIn("Android: Select Linux Environment", result.stderr)
+            # `bash -c` runs in Android's shell (absent on this host: the error names it).
+            result = subprocess.run([str(bindir / "bash"), "-c", "echo hi"], env=env, capture_output=True,
+                                    text=True, timeout=20)
+            if not Path("/system/bin/sh").exists():
+                self.assertEqual(result.returncode, 126)
+                self.assertIn("/system/bin/sh", result.stderr)
+
+            # A build without the bundled git routes the name to the environment as before.
+            (libdir / "libtool_git.so").unlink()
+            result = subprocess.run([str(bindir / "git"), "status"], env=env, capture_output=True,
+                                    text=True, timeout=20)
+            self.assertEqual(result.returncode, 127)
+            self.assertIn("needs a Linux environment", result.stderr)
+
+    def test_rscode_builtin_tools_staged(self):
+        """prepare.sh stages pinned static git/ripgrep/fastfetch and ptyrun; RuntimeAssets links git."""
+        adapter = ADAPTERS_DIR / "rscode"
+        prep = (adapter / "prepare.sh").read_text()
+        for needle in (
+            "f62332d84b40c15e3d572dff87fe91d9ddead7da3b81d3123a7abe424e4e0a4e",  # git-minimal 2.56.1
+            "374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110",  # ripgrep 16.0.0 musl
+            "0706eb7ea93a816f54faf8063e594a22651341db8c9097be48c0f8e537ce4ceb",  # fastfetch 2.72.0
+            'b"/bin/sh\\x00", b"sh\\x00\\x00\\x00\\x00\\x00\\x00"',  # git's SHELL_PATH -> PATH lookup
+            'b"#!/system/bin/sh"',
+            "links.txt",
+            '"$TOOLS_OUT/git.zip" "$DEST/assets/exthost-assets/git.zip"',
+            '"$ADAPTER/tools/ptyrun/ptyrun.c"',
+            '-o "$SHIM_DIR/libptyrun.so"',
+        ):
+            self.assertIn(needle, prep, f"prepare.sh missing {needle!r}")
+        self.assertTrue((adapter / "tools" / "ptyrun" / "ptyrun.c").is_file())
+        runtime_java = (adapter / "java" / "com" / "artcraft" / "rscode" / "RuntimeAssets.java").read_text()
+        for needle in ("prepareGitRuntime(context);", "exthost-assets/git.zip", "links.txt",
+                       "libexec/git-core", "Files.createSymbolicLink(link, target.toPath())"):
+            self.assertIn(needle, runtime_java)
+        shim = (adapter / "shim" / "termux_shim.c").read_text()
+        for needle in ('"libtool_git.so"', '"libtool_rg.so"', '"libtool_fastfetch.so"',
+                       "run_in_android_shell", '"/system/bin/sh"'):
+            self.assertIn(needle, shim)
+
+    def test_rscode_native_libraries_load_on_android_9(self):
+        """Every native library resolves against the API 28 platform (minSdk), or it cannot load."""
+        apk = ROOT / "output" / "rscode-0.1.0.apk"
+        ndk_root = Path.home() / "Android" / "Sdk" / "ndk"
+        ndks = sorted(ndk_root.glob("27.*")) if ndk_root.is_dir() else []
+        if not apk.is_file() or not ndks or not shutil.which("nm"):
+            self.skipTest("needs a built APK, NDK 27 and nm")
+        stubs = ndks[-1] / "toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/28"
+
+        def exported(paths):
+            names = set()
+            for path in paths:
+                out = subprocess.run(["nm", "-D", "--defined-only", str(path)], capture_output=True, text=True).stdout
+                names.update(line.split()[-1].split("@")[0] for line in out.splitlines() if line.strip())
+            return names
+
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(apk) as archive:
+            libs = []
+            for name in archive.namelist():
+                if name.startswith("lib/arm64-v8a/") and name.endswith(".so"):
+                    target = Path(tmp) / Path(name).name
+                    target.write_bytes(archive.read(name))
+                    libs.append(target)
+            platform = exported(stubs.glob("*.so"))
+            own = exported(libs)
+            for lib in libs:
+                if lib.name == "libtool_fastfetch.so":
+                    continue  # fastfetch's release build needs Android 11 (AImageDecoder)
+                out = subprocess.run(["nm", "-D", "--undefined-only", str(lib)], capture_output=True, text=True).stdout
+                strong = {line.split()[-1].split("@")[0] for line in out.splitlines()
+                          if line.split() and line.split()[0] == "U"}
+                missing = sorted(strong - platform - own)
+                self.assertEqual(missing, [], f"{lib.name} needs symbols newer than Android 9: {missing[:10]}")
+
+    def test_rscode_gpui_soft_keyboard_and_clipboard(self):
+        """GPUI on Android reads the soft keyboard's queue and uses the system clipboard."""
+        platform = (ADAPTERS_DIR / "rscode" / "vendor" / "gpui_android" / "src" / "platform.rs").read_text()
+        # The activity's input view queues IME text; RSCode's loop drains it (stock
+        # android-activity has no wake flag, so it polls, and stops if the queue is missing).
+        self.assertNotIn("take_ime_wake_pending", platform)
+        self.assertIn('"pollIme"', platform)
+        self.assertIn("self.soft_ime_available.set(false);", platform)
+        self.assertIn("self.poll_soft_ime();", platform)
+        self.assertIn('"\\u{8}" => press_key(&window, "backspace")', platform)
+        # Copy and paste go through ClipboardManager instead of being dropped.
+        self.assertIn('"getPrimaryClip"', platform)
+        self.assertIn('"setPrimaryClip"', platform)
+        self.assertNotIn("fn write_to_clipboard(&self, _item: ClipboardItem) {}", platform)
+        # A removed window lets go of GPUI (its input handler holds the workbench), or opening a
+        # folder in the same window waits for ever on the old window's extension host.
+        window = (ADAPTERS_DIR / "rscode" / "vendor" / "gpui_android" / "src" / "window.rs").read_text()
+        self.assertIn("impl Drop for AndroidWindow", window)
+        self.assertIn("state.input_handler.take()", window)
+        self.assertNotIn("rscode-debug", window)
+        # ...and the old window's extension host session ends when the window is removed, not
+        # only when its workbench is released (which never came on Android).
+        prep = (ADAPTERS_DIR / "rscode" / "prepare.sh").read_text()
+        self.assertIn("pub(super) end_session: Option<Box<dyn FnOnce()>>", prep)
+        self.assertEqual(prep.count("if let Some(end_session) = workbench.lifecycle.end_session.take()"), 2)
+        self.assertNotIn("rscode-debug", prep)
+        # The removed window's keyboard does not stay up over the next window.
+        self.assertIn("self.inner.app.hide_soft_input(false);", window)
+
+    def test_rscode_phone_screens(self):
+        """Fixes found on an Android 12 phone: modifiers, menus, scale and the Termux prompt."""
+        gpui = ADAPTERS_DIR / "rscode" / "vendor" / "gpui_android" / "src"
+        events = (gpui / "events.rs").read_text()
+        platform = (gpui / "platform.rs").read_text()
+        # Android 12's `input keycombination` (and some IMEs) send Ctrl as a key event only.
+        self.assertIn("track_held_modifier(keycode, key_event.action());", events)
+        self.assertIn("with_held_modifiers(modifiers_from_meta_state(meta_state))", events)
+        self.assertIn("events::clear_held_modifiers();", platform)
+        # AMotionEvent_getActionButton is API 33: the button comes from the button state instead.
+        self.assertNotIn("motion_event.action_button()", events)
+        # A phone's short side stays at least 480 logical pixels wide; tablets keep the density.
+        window = (gpui / "window.rs").read_text()
+        self.assertIn("const MIN_LOGICAL_WIDTH_DP: f32 = 480.0;", window)
+        self.assertIn(".smallest_screen_width_dp()", window)
+        # Without Metal's blur the 80% frosted surfaces let the page show through menus.
+        prep = (ADAPTERS_DIR / "rscode" / "prepare.sh").read_text()
+        self.assertIn('!cfg!(target_os = "android")\\n            && self.setting("workbench.modernUIFrostedGlass") != false', prep)
+        # Under 600 logical pixels the default menu bar is the one-button compact menu.
+        self.assertIn('"classic" if f32::from(window.viewport_size().width) < 600. => "compact"', prep)
+        # The Termux checklist stays closed once the Android shell or a container is chosen.
+        java = ADAPTERS_DIR / "rscode" / "java" / "com" / "artcraft" / "rscode"
+        broker = (java / "TermuxBroker.java").read_text()
+        setup = (java / "TermuxSetup.java").read_text()
+        self.assertIn('!env.startsWith("container") && !env.equals("android")', broker)
+        self.assertIn("if (inProgress && dialog == null && !broker.termuxChosen())", setup)
+        # The built-in fastfetch needs Android 11 (AImageDecoder); older devices get a message.
+        shim = (ADAPTERS_DIR / "rscode" / "shim" / "termux_shim.c").read_text()
+        self.assertIn("android_get_device_api_level() < 30", shim)
+
+    @unittest.skipUnless(shutil.which("node") and sys.platform.startswith("linux"), "needs node on Linux")
+    def test_rscode_preload_runs_static_binaries_through_proot(self):
+        """A static AArch64 binary in app storage (the Python extension's `pet`) runs via proot."""
+        import struct
+        preload = ADAPTERS_DIR / "rscode" / "shims" / "android-linux-exec.cjs"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / "lib"
+            lib.mkdir()
+            for name in ("libglibc_ld.so", "libproot_loader.so"):
+                (lib / name).write_text("")
+            record = root / "record"
+            fake_proot = lib / "libproot.so"
+            fake_proot.write_text("#!/bin/sh\n{ for a in \"$@\"; do echo \"arg:$a\"; done;"
+                                  " echo \"loader:$PROOT_LOADER\"; echo \"tmp:$PROOT_TMP_DIR\";"
+                                  " echo \"keep:$KEEP\"; } > \"$RECORD\"\nexit 3\n")
+            fake_proot.chmod(0o755)
+            app = root / "app"
+            app.mkdir()
+            # A minimal static AArch64 executable: ELF header and one PT_LOAD, no PT_INTERP.
+            header = struct.pack("<4sBBBBB7sHHIQQQIHHHHHH", b"\x7fELF", 2, 1, 1, 0, 0, b"\0" * 7,
+                                 2, 183, 1, 0x400078, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+            phdr = struct.pack("<IIQQQQQQ", 1, 5, 0, 0x400000, 0x400000, 120, 120, 0x1000)
+            pet = app / "pet"
+            pet.write_bytes(header + phdr)
+            pet.chmod(0o755)
+            plain = app / "plain.txt"
+            plain.write_text("not an executable")
+            script = (
+                f"require({json.dumps(str(preload))});\n"
+                "const cp = require('child_process');\n"
+                f"const r = cp.spawnSync({json.dumps(str(pet))}, ['server', 'a b'], "
+                "{ env: Object.assign({}, process.env, { KEEP: 'yes' }) });\n"
+                "console.log('status:' + r.status);\n"
+                f"const p = cp.spawnSync({json.dumps(str(plain))}, []);\n"
+                "console.log('plain:' + (p.error ? p.error.code : p.status));\n"
+            )
+            env = dict(os.environ, RSCODE_GLIBC_LOADER=str(lib / "libglibc_ld.so"), RSCODE_GLIBC_LIBS="x",
+                       RSCODE_NOEXEC_ROOTS=str(app), RSCODE_TERMUX_REQ=str(root / "files" / "coiman-termux"),
+                       RECORD=str(record))
+            result = subprocess.run(["node", "-e", script], env=env, capture_output=True, text=True, timeout=60)
+            self.assertIn("status:3", result.stdout, result.stdout + result.stderr)
+            lines = record.read_text().splitlines()
+            self.assertEqual(lines[:4], ["arg:--kill-on-exit", f"arg:{pet}", "arg:server", "arg:a b"])
+            self.assertIn(f"loader:{lib / 'libproot_loader.so'}", lines)
+            self.assertIn(f"tmp:{root / 'files' / 'proot-tmp'}", lines)
+            self.assertIn("keep:yes", lines)  # the caller's own environment is kept
+            # A file that is not an AArch64 executable is left to the normal spawn.
+            self.assertNotIn("plain:3", result.stdout)
+
+    @unittest.skipUnless(shutil.which("cc") and sys.platform.startswith("linux"), "needs a host C compiler")
+    def test_rscode_ptyrun_gives_a_tty(self):
+        """ptyrun runs a program on a real pty: isatty, the requested size, and its exit status."""
+        source = ADAPTERS_DIR / "rscode" / "tools" / "ptyrun" / "ptyrun.c"
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "ptyrun"
+            build = subprocess.run(["cc", "-O1", "-o", str(binary), str(source), "-lutil"],
+                                   capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            result = subprocess.run([str(binary), "--cols", "100", "--rows", "30", "/bin/sh", "-c",
+                                     "[ -t 1 ] && echo TTY_YES; stty size; exit 7"],
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            self.assertIn("TTY_YES", result.stdout)
+            self.assertIn("30 100", result.stdout)
+            self.assertEqual(result.returncode, 7)
 
     def test_rscode_extension_media_bundles_built(self):
         """Webview/notebook media bundles are built (else webviews 404 on media/index.js, katex...)."""

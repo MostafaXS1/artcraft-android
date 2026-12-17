@@ -122,11 +122,13 @@ const appDnsFiles = (files) => ({
 const randomId = () => crypto.randomBytes(4).toString('hex');
 
 function formatEnvironment(env) {
+  if (env && env.kind === 'android') return 'android';
   return env && env.kind === 'container' && env.name ? `container ${env.name}` : 'termux';
 }
 
 function parseEnvironment(text) {
   const line = String(text || '').split(/\r?\n/)[0].trim();
+  if (line === 'android') return { kind: 'android' };
   const m = /^container\s+(\S+)$/.exec(line);
   if (m && NAME_RE.test(m[1])) return { kind: 'container', name: m[1] };
   return { kind: 'termux' };

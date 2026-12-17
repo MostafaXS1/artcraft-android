@@ -1,6 +1,6 @@
 'use strict';
 // Android Linux Environment: chooses where RSCode on Android runs terminals and tools
-// (Termux or a bundled-proot Linux container) and manages the containers.
+// (Termux, a bundled-proot Linux container, or Android's built-in shell) and manages the containers.
 // The settings are the source of truth; the native shim reads FILES/rscode-environment.
 
 const fs = require('fs');
@@ -10,6 +10,8 @@ const C = require('./containers');
 
 const CHOSEN_KEY = 'android.environmentChosen';
 const NOT_ANDROID = 'Linux environments are only available in RSCode on Android.';
+const ANDROID_DETAIL =
+  'Needs nothing installed. Git, search and fastfetch work; other tools need Termux or a Linux container.';
 
 let files = null;
 let statusItem = null;
@@ -45,7 +47,9 @@ function updateStatus() {
   if (!statusItem) return;
   const { env, def } = readSettings();
   let text = '$(vm) Termux';
-  if (env === 'container') {
+  if (env === 'android') {
+    text = '$(vm) Android Shell';
+  } else if (env === 'container') {
     const found = C.listInstalled(files).find((c) => c.name === def);
     text = `$(vm) ${found ? found.label : def || 'No container'}`;
   }
@@ -56,7 +60,9 @@ function updateStatus() {
 function syncEnvironment(opts = {}) {
   if (!files) return;
   const { env, def } = readSettings();
-  const target = env === 'container' && def ? { kind: 'container', name: def } : { kind: 'termux' };
+  let target = { kind: 'termux' };
+  if (env === 'android') target = { kind: 'android' };
+  else if (env === 'container' && def) target = { kind: 'container', name: def };
   try {
     C.writeEnvironment(files, target);
   } catch (e) {
@@ -208,6 +214,12 @@ async function selectEnvironment() {
       detail: 'Run terminals and tools in the Termux app',
       id: 'termux',
     },
+    {
+      label: 'Android Shell (Built-In)',
+      description: env === 'android' ? 'Current' : '',
+      detail: ANDROID_DETAIL,
+      id: 'android',
+    },
   ];
   for (const c of installed) {
     items.push({
@@ -228,6 +240,8 @@ async function selectEnvironment() {
   if (!pick) return;
   if (pick.id === 'termux') {
     await applySettings('termux');
+  } else if (pick.id === 'android') {
+    await applySettings('android');
   } else if (pick.id.startsWith('use:')) {
     await applySettings('container', pick.id.slice(4));
   } else {
@@ -348,6 +362,7 @@ async function firstRun(context) {
   };
   const items = [
     { label: 'Termux', detail: 'Needs the Termux app', id: 'termux' },
+    { label: 'Android Shell (Built-In)', detail: ANDROID_DETAIL, id: 'android' },
     containerItem('ubuntu', 'Ubuntu container'),
     containerItem('debian', 'Debian container'),
     containerItem('alpine', 'Alpine container (smallest)'),
@@ -364,6 +379,10 @@ async function firstRun(context) {
   if (pick.id === 'later') return;
   if (pick.id === 'termux') {
     await applySettings('termux');
+    return;
+  }
+  if (pick.id === 'android') {
+    await applySettings('android');
     return;
   }
   const entry = C.findCatalog(pick.id);
@@ -394,6 +413,27 @@ function clearRemovedWrapperSetting() {
   }
 }
 
+/**
+ * Android has no Python of its own, and an interpreter inside a container or Termux has a path
+ * (/usr/bin/python3) that does not exist for RSCode itself. files/bin/python3 is RSCode's
+ * launcher: it runs python3 in the chosen environment, with the project and the extensions'
+ * own scripts (the Python extension's helpers, debugpy) visible there. When the user has not
+ * chosen an interpreter path, point the Python extension at it. A value the user set is kept.
+ */
+function defaultPythonInterpreter() {
+  if (!files) return;
+  const launcher = path.join(files, 'bin', 'python3');
+  if (!fs.existsSync(launcher)) return;
+  const section = vscode.workspace.getConfiguration('python');
+  const info = section.inspect('defaultInterpreterPath');
+  if (!info) return;
+  const chosen = [info.globalValue, info.workspaceValue, info.workspaceFolderValue]
+    .some((value) => typeof value === 'string' && value !== '' && value !== 'python');
+  if (chosen) return;
+  Promise.resolve(section.update('defaultInterpreterPath', launcher, vscode.ConfigurationTarget.Global))
+    .catch(() => {});
+}
+
 function activate(context) {
   try {
     clearRemovedWrapperSetting();
@@ -401,6 +441,11 @@ function activate(context) {
     console.error('[android-environment] could not clear a leftover setting', e);
   }
   files = C.getFilesDir();
+  try {
+    defaultPythonInterpreter();
+  } catch (e) {
+    console.error('[android-environment] could not set the default Python interpreter', e);
+  }
 
   const reg = (id, fn) => context.subscriptions.push(vscode.commands.registerCommand(id, fn));
   reg('rscode.android.selectEnvironment', selectEnvironment);

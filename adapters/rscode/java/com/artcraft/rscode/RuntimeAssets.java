@@ -97,6 +97,7 @@ public final class RuntimeAssets {
             // Runs every launch so symlinks and resolver config track the current network
             // even when the big runtime archives are already extracted.
             prepareGlibcRuntime(context);
+            prepareGitRuntime(context);
             File targetRoot = new File(context.getFilesDir(), "resources/app");
             File marker = new File(targetRoot, MARKER);
             File bootstrap = new File(targetRoot, "out-exthost/bootstrap-exthost.js");
@@ -286,6 +287,108 @@ public final class RuntimeAssets {
         } catch (Throwable error) {
             Log.w(TAG, "Cannot prepare glibc runtime: " + error);
         }
+    }
+
+    /**
+     * The built-in git (libtool_git.so in the APK lib dir): its data (templates, CA bundle, the
+     * shell libraries its scripts source) is extracted from git.zip to files/git when the zip's
+     * VERSION changes, and every helper named in links.txt is linked from
+     * files/git/libexec/git-core to its executable in the lib dir. The links are refreshed on
+     * every launch because the lib dir moves with each install. The shim sets GIT_EXEC_PATH.
+     */
+    static void prepareGitRuntime(Context context) {
+        try {
+            String nativeDir = context.getApplicationInfo().nativeLibraryDir;
+            if (nativeDir == null || !new File(nativeDir, "libtool_git.so").isFile()) return;
+            File gitRoot = new File(context.getFilesDir(), "git");
+            String wanted = readZipEntry(context, "exthost-assets/git.zip", "VERSION");
+            if (wanted == null) return;
+            File versionFile = new File(gitRoot, "VERSION");
+            String have = versionFile.isFile() ? new String(Files.readAllBytes(versionFile.toPath()),
+                StandardCharsets.UTF_8) : "";
+            if (!wanted.equals(have)) {
+                deleteTree(gitRoot);
+                if (!gitRoot.mkdirs() && !gitRoot.isDirectory()) {
+                    Log.w(TAG, "Cannot create " + gitRoot);
+                    return;
+                }
+                String rootCanonical = gitRoot.getCanonicalPath();
+                byte[] buffer = new byte[BUFFER_SIZE];
+                try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(
+                        context.getAssets().open("exthost-assets/git.zip")))) {
+                    ZipEntry entry;
+                    while ((entry = zis.getNextEntry()) != null) {
+                        if (entry.isDirectory() || "VERSION".equals(entry.getName())) continue;
+                        File out = new File(gitRoot, entry.getName());
+                        String canonical = out.getCanonicalPath();
+                        if (!canonical.startsWith(rootCanonical + File.separator)) {
+                            Log.w(TAG, "Skipping git.zip entry outside its root: " + entry.getName());
+                            continue;
+                        }
+                        File parent = out.getParentFile();
+                        if (parent != null) parent.mkdirs();
+                        try (FileOutputStream fos = new FileOutputStream(out)) {
+                            int n;
+                            while ((n = zis.read(buffer)) > 0) fos.write(buffer, 0, n);
+                        }
+                    }
+                }
+                // Last, so an interrupted extraction is repeated on the next launch.
+                writeTextFile(versionFile, wanted);
+            }
+            File linksFile = new File(gitRoot, "links.txt");
+            if (!linksFile.isFile()) return;
+            File execDir = new File(gitRoot, "libexec/git-core");
+            execDir.mkdirs();
+            for (String line : new String(Files.readAllBytes(linksFile.toPath()), StandardCharsets.UTF_8)
+                    .split("\n")) {
+                String[] parts = line.trim().split(" ");
+                if (parts.length != 2 || parts[0].contains("/") || parts[1].contains("/")) continue;
+                File target = new File(nativeDir, parts[1]);
+                if (!target.isFile()) continue;
+                Path link = new File(execDir, parts[0]).toPath();
+                try {
+                    if (Files.isSymbolicLink(link)
+                            && Files.readSymbolicLink(link).equals(target.toPath())) {
+                        continue;
+                    }
+                    Files.deleteIfExists(link);
+                    Files.createSymbolicLink(link, target.toPath());
+                } catch (Exception error) {
+                    Log.w(TAG, "Cannot link git helper " + parts[0] + ": " + error);
+                }
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "Cannot prepare the built-in git: " + error);
+        }
+    }
+
+    /** One small text entry of a zip asset, or null. */
+    private static String readZipEntry(Context context, String asset, String name) {
+        try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(context.getAssets().open(asset)))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                if (!name.equals(entry.getName())) continue;
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                byte[] buffer = new byte[4096];
+                int n;
+                while ((n = zis.read(buffer)) > 0 && bytes.size() < 4096) bytes.write(buffer, 0, n);
+                return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } catch (IOException missing) {
+            // A build without the built-in git.
+        }
+        return null;
+    }
+
+    private static void deleteTree(File file) {
+        if (file == null || !file.exists() && !Files.isSymbolicLink(file.toPath())) return;
+        if (file.isDirectory() && !Files.isSymbolicLink(file.toPath())) {
+            File[] children = file.listFiles();
+            if (children != null) for (File child : children) deleteTree(child);
+        }
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
     }
 
     private static String buildResolvConf(Context context) {

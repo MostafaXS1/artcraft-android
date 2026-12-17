@@ -561,11 +561,12 @@ final class TermuxBroker {
     /**
      * Whether Termux is the Linux environment ("android.linuxEnvironment"; the android-environment
      * extension mirrors it into files/rscode-environment). Like the shim, anything but a container
-     * choice means Termux. With a container chosen the Termux setup prompts stay quiet: a
-     * container does not need Termux at all.
+     * or the built-in Android shell means Termux. With either of those chosen the Termux setup
+     * prompts stay quiet: neither needs Termux at all.
      */
     boolean termuxChosen() {
-        return !read(new File(activity.getFilesDir(), "rscode-environment")).startsWith("container");
+        String env = read(new File(activity.getFilesDir(), "rscode-environment")).trim();
+        return !env.startsWith("container") && !env.equals("android");
     }
 
     private String computeStatus() {

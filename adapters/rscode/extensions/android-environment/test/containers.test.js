@@ -328,6 +328,20 @@ test('environment file round-trip', (t) => {
   assert.deepStrictEqual(C.parseEnvironment('container alpine\n'), { kind: 'container', name: 'alpine' });
 });
 
+test('environment file: android shell', (t) => {
+  const files = tmp(t);
+  assert.strictEqual(C.writeEnvironment(files, { kind: 'android' }), true);
+  assert.strictEqual(fs.readFileSync(C.environmentFile(files), 'utf8'), 'android');
+  assert.deepStrictEqual(C.readEnvironment(files), { kind: 'android' });
+  assert.strictEqual(C.writeEnvironment(files, { kind: 'android' }), false);
+  assert.strictEqual(C.writeEnvironment(files, { kind: 'termux' }), true);
+  assert.deepStrictEqual(C.readEnvironment(files), { kind: 'termux' });
+  assert.deepStrictEqual(C.parseEnvironment('android'), { kind: 'android' });
+  assert.deepStrictEqual(C.parseEnvironment('android\n'), { kind: 'android' });
+  assert.deepStrictEqual(C.parseEnvironment('  android  \r\n'), { kind: 'android' });
+  assert.deepStrictEqual(C.parseEnvironment('androidx'), { kind: 'termux' });
+});
+
 test('getFilesDir', () => {
   const sep = path.sep;
   assert.strictEqual(C.getFilesDir({ RSCODE_TERMUX_REQ: ['', 'app', 'files', 'req'].join(sep) }), ['', 'app', 'files'].join(sep));
