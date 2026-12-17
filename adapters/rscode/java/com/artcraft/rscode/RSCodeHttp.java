@@ -30,6 +30,14 @@ public final class RSCodeHttp {
     private static final String TAG = "RSCodeHttp";
     private static final int MAX_REDIRECTS = 10;
     private static final int MAX_TIMEOUT_SECONDS = 600;
+    /** Largest response request() buffers in the heap; bigger bodies belong in download(). */
+    private static final int MAX_BUFFERED_BYTES = 64 * 1024 * 1024;
+
+    private static final class ResponseTooLargeException extends IOException {
+        ResponseTooLargeException() {
+            super("response too large");
+        }
+    }
 
     private RSCodeHttp() {}
 
@@ -59,6 +67,7 @@ public final class RSCodeHttp {
             URL current = new URL(urlText);
             String currentMethod = requestMethod;
             byte[] currentBody = body;
+            boolean dropCredentials = false;
 
             for (int redirect = 0; ; redirect++) {
                 Proxy.Type proxyType = Proxy.Type.HTTP;
@@ -86,6 +95,9 @@ public final class RSCodeHttp {
                             continue;
                         }
                         if (name.equalsIgnoreCase("Content-Length") || name.equalsIgnoreCase("Host")) {
+                            continue;
+                        }
+                        if (dropCredentials && isCredentialHeader(name)) {
                             continue;
                         }
                         if (name.equalsIgnoreCase("Accept-Encoding")) {
@@ -142,6 +154,11 @@ public final class RSCodeHttp {
                             currentMethod = "GET";
                             currentBody = null;
                         }
+                        // A different origin must not receive the caller's credentials; once
+                        // dropped they stay dropped for the rest of the chain.
+                        if (!sameOrigin(current, next)) {
+                            dropCredentials = true;
+                        }
                         connection.disconnect();
                         current = next;
                         continue;
@@ -151,7 +168,17 @@ public final class RSCodeHttp {
                 if (result != null) {
                     result[0] = status;
                 }
-                byte[] responseBody = readBody(connection, status);
+                byte[] responseBody;
+                try {
+                    responseBody = readBody(connection, status);
+                } catch (ResponseTooLargeException tooLarge) {
+                    connection.disconnect();
+                    if (result != null) {
+                        result[0] = -1;
+                    }
+                    return error("Response larger than " + (MAX_BUFFERED_BYTES / (1024 * 1024))
+                            + " MB; use a download instead of buffering it");
+                }
                 connection.disconnect();
                 return responseBody;
             }
@@ -189,6 +216,7 @@ public final class RSCodeHttp {
             int timeoutMs = Math.max(1, Math.min(timeoutSeconds, MAX_TIMEOUT_SECONDS)) * 1000;
             boolean allowInsecureRedirect = !urlText.regionMatches(true, 0, "https://", 0, 8);
             URL current = new URL(urlText);
+            boolean dropCredentials = false;
             for (int redirect = 0; ; redirect++) {
                 Proxy.Type proxyType = Proxy.Type.HTTP;
                 Proxy proxy = chooseProxy(current, proxyRules, proxyBypass);
@@ -215,6 +243,9 @@ public final class RSCodeHttp {
                         if (name.equalsIgnoreCase("Content-Length")
                                 || name.equalsIgnoreCase("Host")
                                 || name.equalsIgnoreCase("Accept-Encoding")) {
+                            continue;
+                        }
+                        if (dropCredentials && isCredentialHeader(name)) {
                             continue;
                         }
                         connection.setRequestProperty(name, value);
@@ -247,6 +278,9 @@ public final class RSCodeHttp {
                     }
                     if (!allowInsecureRedirect && scheme.equals("http")) {
                         return -2;
+                    }
+                    if (!sameOrigin(current, next)) {
+                        dropCredentials = true;
                     }
                     current = next;
                     continue;
@@ -315,6 +349,22 @@ public final class RSCodeHttp {
         }
     }
 
+    private static boolean isCredentialHeader(String name) {
+        return name.equalsIgnoreCase("Authorization")
+                || name.equalsIgnoreCase("Proxy-Authorization")
+                || name.equalsIgnoreCase("Cookie");
+    }
+
+    private static boolean sameOrigin(URL a, URL b) {
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+                && a.getHost().equalsIgnoreCase(b.getHost())
+                && effectivePort(a) == effectivePort(b);
+    }
+
+    private static int effectivePort(URL url) {
+        return url.getPort() != -1 ? url.getPort() : url.getDefaultPort();
+    }
+
     private static boolean isRedirect(int status) {
         return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
     }
@@ -365,6 +415,9 @@ public final class RSCodeHttp {
             byte[] buffer = new byte[16384];
             int read;
             while ((read = in.read(buffer)) != -1) {
+                if (out.size() + read > MAX_BUFFERED_BYTES) {
+                    throw new ResponseTooLargeException();
+                }
                 out.write(buffer, 0, read);
             }
             return out.toByteArray();

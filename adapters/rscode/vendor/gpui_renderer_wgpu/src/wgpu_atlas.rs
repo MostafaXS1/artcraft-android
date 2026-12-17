@@ -466,6 +466,31 @@ impl WgpuAtlasTextures {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
+        // Android: every new atlas texture is written whole once, at creation. Qualcomm's Vulkan
+        // driver (Adreno 619, driver V@0530; the same signature is reported on Adreno 740)
+        // intermittently crashes in vkCmdCopyBufferToImage (null dereference at 0x80) while a
+        // new window's first frame uploads its tiles; otherwise the first tile upload also makes
+        // wgpu clear the rest of the texture with more buffer copies. Measured on that phone, in
+        // new windows: 5 crashes in 27 without this; 2 in 43 when only shared textures were
+        // written; 1 in 39 with a render-pass clear instead; none in 76 with this.
+        if cfg!(target_os = "android") {
+            let zeros = vec![0u8; byte_size];
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &zeros,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size.width.0 as u32 * bytes_per_pixel as u32),
+                    rows_per_image: None,
+                },
+                texture.size(),
+            );
+        }
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 

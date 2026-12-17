@@ -26,6 +26,61 @@ enum Page {
     Progress,
     Success,
     Error,
+    /// The Termux checklist: install Termux, allow commands, one paste, file access.
+    Termux,
+}
+
+/// The Termux checklist as the Activity reports it (`TermuxSetup.snapshot`). Termux is installed
+/// by the Activity, so this page only draws the state and forwards button presses.
+#[derive(Clone, Default)]
+struct TermuxStatus {
+    installed: bool,
+    version: String,
+    permission: bool,
+    termux_storage: bool,
+    external: bool,
+    checking: bool,
+    all_files: bool,
+    complete: bool,
+    in_progress: bool,
+    /// "idle", "fetching", "downloading", "needs_sources", "installing" or "failed".
+    phase: String,
+    detail: String,
+    bytes_read: i64,
+    bytes_total: i64,
+    setup_command: String,
+}
+
+impl TermuxStatus {
+    fn parse(value: &Value) -> Self {
+        let flag = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let string = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+        TermuxStatus {
+            installed: flag("installed"),
+            version: string("version"),
+            permission: flag("permission"),
+            termux_storage: flag("termuxStorage"),
+            external: flag("external"),
+            checking: flag("checking"),
+            all_files: flag("allFiles"),
+            complete: flag("complete"),
+            in_progress: flag("inProgress"),
+            phase: string("phase"),
+            detail: string("detail"),
+            bytes_read: value.get("bytesRead").and_then(Value::as_i64).unwrap_or(0),
+            bytes_total: value.get("bytesTotal").and_then(Value::as_i64).unwrap_or(0),
+            setup_command: string("setupCommand"),
+        }
+    }
+
+    fn installing(&self) -> bool {
+        matches!(self.phase.as_str(), "fetching" | "downloading" | "installing")
+    }
+
+    /// Termux accepts commands from RSCode and can reach shared storage (the one-paste step).
+    fn paste_done(&self) -> bool {
+        self.external && self.termux_storage
+    }
 }
 
 #[derive(Clone, Default)]
@@ -43,6 +98,7 @@ struct SetupStatus {
     bytes_read: i64,
     bytes_total: i64,
     log: String,
+    termux: TermuxStatus,
 }
 
 impl SetupStatus {
@@ -63,6 +119,7 @@ impl SetupStatus {
             bytes_read: value.get("bytesRead").and_then(Value::as_i64).unwrap_or(0),
             bytes_total: value.get("bytesTotal").and_then(Value::as_i64).unwrap_or(0),
             log: string("log"),
+            termux: value.get("termux").map(TermuxStatus::parse).unwrap_or_default(),
         })
     }
 }
@@ -142,6 +199,13 @@ fn native_select_backend(backend: &str) {
 #[cfg(not(target_os = "android"))]
 fn native_select_backend(_backend: &str) {}
 
+/// Runs one Termux checklist step in the Activity. Termux shares the container installer's JNI
+/// entry (`rscodeStartInstall`): "termux" installs it, "termux:<step>" runs a step
+/// (begin, allow, files, paste, recheck, fdroid, later, never).
+fn native_termux_action(action: &str) {
+    native_start_install(&format!("termux:{action}"));
+}
+
 pub struct LinuxBackendSetupEditor {
     pub open: bool,
     page: Page,
@@ -156,6 +220,10 @@ pub struct LinuxBackendSetupEditor {
     part_focus: Option<FocusHandle>,
     scroll: ScrollHandle,
     polling: bool,
+    /// Bumped each time a polling task starts; a task whose number is stale exits at its next
+    /// tick. `polling` alone cannot tell the old task from the new one when it is reset while a
+    /// task still sleeps (closing and reopening the modal, retrying an install).
+    poll_generation: u64,
 }
 
 impl LinuxBackendSetupEditor {
@@ -174,6 +242,7 @@ impl LinuxBackendSetupEditor {
             part_focus: None,
             scroll: ScrollHandle::new(),
             polling: false,
+            poll_generation: 0,
         }
     }
 
@@ -220,6 +289,9 @@ fn setup_icon_image(key: &str) -> Option<Arc<Image>> {
 fn backend_label(backend: &str, distros: &[DistroInfo]) -> String {
     if backend == "termux" {
         return "Termux".to_owned();
+    }
+    if backend == "android" {
+        return "Built-in Android shell".to_owned();
     }
     if let Some(id) = backend.strip_prefix("proot:") {
         let name = distros.iter().find(|distro| distro.id.as_str() == id).map_or(id, |distro| distro.name.as_str());
@@ -283,6 +355,10 @@ impl Workbench {
         if opening {
             self.linux_backend_setup.page = if status.running {
                 Page::Progress
+            } else if status.backend == "termux" && status.termux.in_progress && !status.termux.complete {
+                // An unfinished checklist (also after Android killed RSCode in Termux) comes back
+                // on its page; this must precede the proot-success branch, whose flag outlives it.
+                Page::Termux
             } else if status.succeeded && !status.ready {
                 let id = if !status.active_distro.is_empty() {
                     status.active_distro.clone()
@@ -303,7 +379,7 @@ impl Workbench {
         }
         let focus = self.linux_backend_setup.focus.clone().expect("the setup editor is open");
         window.focus(&focus, cx);
-        if self.linux_backend_setup.page == Page::Progress {
+        if matches!(self.linux_backend_setup.page, Page::Progress | Page::Termux) {
             self.start_linux_backend_setup_polling(window, cx);
         }
         cx.notify();
@@ -330,6 +406,40 @@ impl Workbench {
         if !self.linux_backend_setup.status.running {
             self.linux_backend_setup.polling = false;
         }
+        // Closing the modal is the user's choice to leave the checklist; only an app kill keeps
+        // it "in progress" so it comes back on the next start.
+        if self.linux_backend_setup.page == Page::Termux {
+            native_termux_action("later");
+        }
+        cx.notify();
+    }
+
+    /// Selects Termux and, unless it is already fully set up, shows its checklist page.
+    fn choose_termux(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Mark the checklist in progress before the backend changes, so nothing reacting to the
+        // new backend (the broker's status refresh) treats the user as outside the checklist.
+        native_termux_action("begin");
+        self.apply_linux_backend_choice("termux", window, cx);
+        // Without the Android bridge (desktop builds) there is nothing to set up.
+        let termux = native_status()
+            .map(|status| status.termux)
+            .unwrap_or_else(|| TermuxStatus { complete: true, ..TermuxStatus::default() });
+        if termux.complete {
+            self.close_modal_editor(window, cx);
+        } else {
+            self.linux_backend_setup.status.termux = termux;
+            self.linux_backend_setup.page = Page::Termux;
+            self.linux_backend_setup.scroll = ScrollHandle::new();
+            self.start_linux_backend_setup_polling(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Selects the built-in Android shell: nothing to download or set up (the shell is Android's
+    /// own, and git, ripgrep and fastfetch ship in the APK), so the modal closes at once.
+    fn choose_android(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_linux_backend_choice("android", window, cx);
+        self.close_modal_editor(window, cx);
         cx.notify();
     }
 
@@ -347,6 +457,8 @@ impl Workbench {
             return;
         }
         self.linux_backend_setup.polling = true;
+        self.linux_backend_setup.poll_generation += 1;
+        let generation = self.linux_backend_setup.poll_generation;
         cx.spawn_in(window, async move |workbench, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(180)).await;
@@ -361,7 +473,13 @@ impl Workbench {
                     }
                 };
                 let keep = workbench
-                    .update_in(cx, |workbench, window, cx| workbench.apply_linux_backend_setup_status(raw, window, cx))
+                    .update_in(cx, |workbench, window, cx| {
+                        // A newer task took over: leave its state alone and stop.
+                        if workbench.linux_backend_setup.poll_generation != generation {
+                            return false;
+                        }
+                        workbench.apply_linux_backend_setup_status(raw, window, cx)
+                    })
                     .unwrap_or(false);
                 if !keep {
                     break;
@@ -379,7 +497,17 @@ impl Workbench {
         if self.linux_backend_setup.selected_distro.is_none() && !status.active_distro.is_empty() {
             self.linux_backend_setup.selected_distro = Some(status.active_distro.clone());
         }
+        if self.linux_backend_setup.page == Page::Termux {
+            // The checklist redraws from the fresh state; keep polling while it is on screen.
+            if !self.linux_backend_setup.open {
+                self.linux_backend_setup.polling = false;
+                return false;
+            }
+            cx.notify();
+            return true;
+        }
         if self.linux_backend_setup.page != Page::Progress {
+            self.linux_backend_setup.polling = false;
             return false;
         }
         if status.failed {
@@ -459,6 +587,7 @@ impl Workbench {
             Page::Progress => self.linux_backend_setup_progress(content),
             Page::Success => self.linux_backend_setup_success(content, cx),
             Page::Error => self.linux_backend_setup_error(content, cx),
+            Page::Termux => self.linux_backend_setup_termux(content, cx),
         };
         let content = div().id("linux-backend-setup-content").child(content);
         self.dom_scrollable("linux-backend-setup-scroll", Some(&self.linux_backend_setup.scroll), content, cx)
@@ -688,7 +817,7 @@ impl Workbench {
             success,
             "Termux",
             Some("EXISTING APP"),
-            "Connect to the Termux app for Git, the terminal, Python, Node.js and language servers. Lightweight when Termux is already installed.",
+            "Connect to the Termux app for Git, the terminal, Python, Node.js and language servers. Lightweight when Termux is already installed; RSCode can install it for you.",
             "›",
             false,
             hover,
@@ -698,11 +827,7 @@ impl Workbench {
             badge_bg,
             badge_fg,
             cx,
-            move |workbench, window, cx| {
-                workbench.apply_linux_backend_choice("termux", window, cx);
-                workbench.close_modal_editor(window, cx);
-                cx.notify();
-            },
+            move |workbench, window, cx| workbench.choose_termux(window, cx),
         );
         let proot_card = self.setup_option_card(
             ("setup-proot-card", 0),
@@ -728,9 +853,28 @@ impl Workbench {
                 cx.notify();
             },
         );
+        let android_card = self.setup_option_card(
+            ("setup-android-card", 0),
+            "android",
+            "SH",
+            muted,
+            "Built-in Android shell",
+            Some("NO DOWNLOAD"),
+            "Use Android's own shell with Git, ripgrep and fastfetch included. Nothing to install; Python, Node.js and language servers need Termux or a container.",
+            "›",
+            false,
+            hover,
+            border,
+            fg,
+            muted,
+            badge_bg,
+            badge_fg,
+            cx,
+            move |workbench, window, cx| workbench.choose_android(window, cx),
+        );
         content
             .child(div().mt(px(20.)).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(muted).child("BACKEND"))
-            .child(div().mt(px(8.)).flex().flex_col().gap(px(8.)).child(termux_card).child(proot_card))
+            .child(div().mt(px(8.)).flex().flex_col().gap(px(8.)).child(termux_card).child(proot_card).child(android_card))
             .child(
                 div()
                     .mt(px(14.))
@@ -897,9 +1041,7 @@ impl Workbench {
             cx.notify();
         });
         let use_termux = self.setup_text_button(("setup-use-termux", 0), "Use Termux instead", cx, move |workbench, window, cx| {
-            workbench.apply_linux_backend_choice("termux", window, cx);
-            workbench.close_modal_editor(window, cx);
-            cx.notify();
+            workbench.choose_termux(window, cx);
         });
         content
             .child(div().mb(px(6.)).child(back))
@@ -1040,9 +1182,7 @@ impl Workbench {
             cx.notify();
         });
         let use_termux = self.setup_text_button(("setup-error-use-termux", 0), "Use Termux instead", cx, move |workbench, window, cx| {
-            workbench.apply_linux_backend_choice("termux", window, cx);
-            workbench.close_modal_editor(window, cx);
-            cx.notify();
+            workbench.choose_termux(window, cx);
         });
         content
             .child(
@@ -1057,6 +1197,220 @@ impl Workbench {
             .child(self.setup_log_box(&status.log, 12))
             .child(div().mt(px(14.)).flex().items_center().gap(px(8.)).child(retry).child(choose_another))
             .child(div().mt(px(2.)).child(use_termux))
+    }
+
+    /// One checklist row: a mark (done / working / todo), a title and a short explanation. The
+    /// caller adds the step's controls with `.child(...)`.
+    fn termux_step(&self, done: bool, working: bool, title: &str, description: &str) -> Div {
+        let fg = self.color("foreground");
+        let muted = self.color("descriptionForeground");
+        let border = self.theme.color("editorWidget.border").or_else(|| self.theme.color("panel.border")).unwrap_or(muted);
+        let panel = self.theme.color("editorWidget.background").unwrap_or(self.color("editor.background"));
+        let link = self.color("textLink.foreground");
+        let success = self.theme.color("testing.iconPassed").or_else(|| self.theme.color("terminal.ansiGreen")).unwrap_or(link);
+        let (mark, mark_color) = if done {
+            ("✓", success)
+        } else if working {
+            ("…", muted)
+        } else {
+            ("•", muted)
+        };
+        div()
+            .w_full()
+            .px(px(13.))
+            .py(px(10.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(border)
+            .bg(panel)
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(div().w(px(20.)).text_size(px(15.)).font_weight(FontWeight::BOLD).text_color(mark_color).child(mark))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(title.to_owned())),
+            )
+            .child(div().mt(px(3.)).ml(px(20.)).text_color(muted).text_size(px(11.5)).line_height(px(16.)).child(description.to_owned()))
+    }
+
+    /// The row a step's buttons sit in, indented under the step's title.
+    fn termux_actions(&self) -> Div {
+        div().mt(px(8.)).ml(px(20.)).flex().items_center().gap(px(8.))
+    }
+
+    /// The Termux checklist. The Activity does the work (download, install, permissions); this
+    /// page draws its state and forwards the buttons, so the modal stays the only setup UI.
+    fn linux_backend_setup_termux(&mut self, content: Div, cx: &mut Context<Self>) -> Div {
+        let t = self.linux_backend_setup.status.termux.clone();
+        let fg = self.color("foreground");
+        let muted = self.color("descriptionForeground");
+        let border = self.theme.color("editorWidget.border").or_else(|| self.theme.color("panel.border")).unwrap_or(muted);
+        let panel = self.theme.color("editorWidget.background").unwrap_or(self.color("editor.background"));
+        let editor_bg = self.theme.color("editor.background").unwrap_or(panel);
+        let error_color = self.theme.color("errorForeground").unwrap_or(fg);
+        let progress_color = self.color("progressBar.background");
+        let track = self.theme.color("editorWidget.border").unwrap_or(border);
+
+        let back = self.setup_text_button(("termux-back", 0), "←  Back", cx, move |workbench, _window, cx| {
+            native_termux_action("later");
+            workbench.linux_backend_setup.page = Page::Chooser;
+            cx.notify();
+        });
+        let (title, subtitle) = if t.complete {
+            ("Termux is ready", "RSCode can run Git, the terminal and your language tools in Termux.")
+        } else {
+            ("Set up Termux", "RSCode runs Git, the terminal and language tools inside Termux. These steps are needed once; they are remembered if you leave RSCode to finish them.")
+        };
+        let content = content.child(div().mb(px(6.)).child(back));
+        let content = self.setup_heading(content, title, subtitle);
+
+        // a. Install Termux (downloaded from its GitHub release, checksum-verified, installed by Android).
+        let installing = t.installing();
+        let installed_text = if t.version.is_empty() {
+            "Termux is installed.".to_owned()
+        } else {
+            format!("Termux {} is installed.", t.version)
+        };
+        let mut step_a = self.termux_step(
+            t.installed,
+            installing,
+            "Install Termux",
+            if t.installed { installed_text.as_str() } else { "RSCode downloads Termux from its GitHub release, checks its checksum and installs it." },
+        );
+        if !t.installed {
+            if !t.detail.is_empty() {
+                let color = if t.phase == "failed" { error_color } else { muted };
+                step_a = step_a.child(div().mt(px(6.)).ml(px(20.)).text_size(px(11.5)).line_height(px(16.)).text_color(color).child(t.detail.clone()));
+            }
+            if t.phase == "downloading" && t.bytes_total > 0 {
+                let fraction = (t.bytes_read as f32 / t.bytes_total as f32).clamp(0.02, 1.);
+                step_a = step_a
+                    .child(
+                        div()
+                            .mt(px(8.))
+                            .ml(px(20.))
+                            .h(px(5.))
+                            .rounded(px(3.))
+                            .overflow_hidden()
+                            .bg(track)
+                            .child(div().h_full().w(gpui::relative(fraction)).bg(progress_color)),
+                    )
+                    .child(div().mt(px(4.)).ml(px(20.)).text_size(px(11.)).text_color(muted).child(format!("{} / {}", format_bytes(t.bytes_read), format_bytes(t.bytes_total))));
+            }
+            let label = if installing {
+                "Working…"
+            } else {
+                match t.phase.as_str() {
+                    "needs_sources" => "Allow installs…",
+                    "failed" => "Try again",
+                    _ => "Install Termux",
+                }
+            };
+            let install = self.setup_button(("termux-install", 0), label, true, !installing, cx, move |_, _, _| native_start_install("termux"));
+            let fdroid = self.setup_text_button(("termux-fdroid", 0), "Other sources (F-Droid)", cx, move |_, _, _| native_termux_action("fdroid"));
+            step_a = step_a.child(self.termux_actions().child(install).child(fdroid));
+        }
+
+        // b. Termux's RUN_COMMAND permission.
+        let mut step_b = self.termux_step(
+            t.permission,
+            false,
+            "Allow RSCode to run commands in Termux",
+            if t.permission {
+                "RSCode may run commands in Termux."
+            } else if t.installed {
+                "Android asks once for permission to run commands in Termux."
+            } else {
+                "Available once Termux is installed."
+            },
+        );
+        if !t.permission {
+            let allow = self.setup_button(("termux-allow", 0), "Allow", true, t.installed, cx, move |_, _, _| native_termux_action("allow"));
+            step_b = step_b.child(self.termux_actions().child(allow));
+        }
+
+        // c. One line pasted inside Termux: storage access and allow-external-apps.
+        let paste_done = t.paste_done();
+        let mut step_c = self.termux_step(
+            paste_done,
+            t.checking,
+            "Set up Termux (one paste)",
+            if paste_done {
+                "Termux accepts commands from RSCode and can reach your storage."
+            } else {
+                "Copy the line below, paste it in Termux, press Enter and allow storage access when Termux asks. Then come back here."
+            },
+        );
+        if !paste_done {
+            let storage = if t.termux_storage { "allowed" } else { "not yet" };
+            let commands = if t.external {
+                "allowed"
+            } else if t.checking {
+                "checking…"
+            } else {
+                "not yet"
+            };
+            step_c = step_c.child(div().mt(px(6.)).ml(px(20.)).text_size(px(11.5)).text_color(muted).child(format!("Storage access: {storage}   Commands from RSCode: {commands}")));
+            if !t.all_files && !t.external {
+                step_c = step_c.child(div().mt(px(2.)).ml(px(20.)).text_size(px(11.5)).text_color(muted).child("RSCode can only verify this after file access (next step) is allowed."));
+            }
+            step_c = step_c.child(
+                div()
+                    .mt(px(6.))
+                    .ml(px(20.))
+                    .px(px(8.))
+                    .py(px(7.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(border)
+                    .bg(editor_bg)
+                    .font_family("Menlo")
+                    .text_size(px(11.))
+                    .line_height(px(15.))
+                    .text_color(fg)
+                    .child(t.setup_command.clone()),
+            );
+            let paste = self.setup_button(("termux-paste", 0), "Copy and open Termux", true, t.installed, cx, move |_, _, _| native_termux_action("paste"));
+            let recheck = self.setup_text_button(("termux-recheck", 0), "Check again", cx, move |_, _, _| native_termux_action("recheck"));
+            step_c = step_c.child(self.termux_actions().child(paste).child(recheck));
+        }
+
+        // d. All files access (Termux's output lives in shared storage).
+        let mut step_d = self.termux_step(
+            t.all_files,
+            false,
+            "Allow RSCode to reach your files",
+            if t.all_files { "RSCode can exchange files with Termux." } else { "RSCode needs “All files access” to read what Termux writes." },
+        );
+        if !t.all_files {
+            let files = self.setup_button(("termux-files", 0), "Allow", true, true, cx, move |_, _, _| native_termux_action("files"));
+            step_d = step_d.child(self.termux_actions().child(files));
+        }
+
+        let footer = if t.complete {
+            let done = self.setup_button(("termux-done", 0), "Start using RSCode", true, true, cx, move |workbench, window, cx| {
+                workbench.close_modal_editor(window, cx);
+                cx.notify();
+            });
+            div().flex().items_center().gap(px(8.)).child(done)
+        } else {
+            let later = self.setup_text_button(("termux-later", 0), "Skip for now", cx, move |workbench, window, cx| {
+                native_termux_action("later");
+                workbench.close_modal_editor(window, cx);
+                cx.notify();
+            });
+            let never = self.setup_text_button(("termux-never", 0), "Don't show again", cx, move |workbench, window, cx| {
+                native_termux_action("never");
+                workbench.close_modal_editor(window, cx);
+                cx.notify();
+            });
+            div().flex().items_center().gap(px(8.)).child(later).child(never)
+        };
+        content
+            .child(div().mt(px(16.)).flex().flex_col().gap(px(8.)).child(step_a).child(step_b).child(step_c).child(step_d))
+            .child(div().mt(px(14.)).child(footer))
     }
 
     fn setup_log_box(&self, log: &str, max_lines: usize) -> Div {

@@ -82,7 +82,7 @@ final class RSCodeProotInstaller {
             0xFFA80030, 35409704L,
             "https://github.com/termux/proot-distro/releases/download/v4.29.0/debian-trixie-aarch64-pd-v4.29.0.tar.xz",
             "3834a11cbc6496935760bdc20cca7e2c25724d0cd8f5e4926da8fd5ca1857918",
-            "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends git curl ca-certificates wget less nano unzip zip xz-utils ripgrep python3 python3-pip nodejs npm sudo passwd"
+            "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends git curl ca-certificates wget less nano unzip zip xz-utils ripgrep python3 python3-pip python3-venv nodejs npm sudo passwd"
         ),
         new Distro(
             "fedora", "Fedora", "F",
@@ -261,7 +261,8 @@ final class RSCodeProotInstaller {
         if ("debian".equals(distro.id)) {
             Collections.addAll(pkgs, "curl", "ca-certificates", "sudo", "passwd");
             if (opts.contains("git")) pkgs.add("git");
-            if (opts.contains("python")) Collections.addAll(pkgs, "python3", "python3-pip");
+            // Debian splits venv out of python3: without python3-venv `python3 -m venv .venv` fails.
+            if (opts.contains("python")) Collections.addAll(pkgs, "python3", "python3-pip", "python3-venv");
             if (opts.contains("node")) Collections.addAll(pkgs, "nodejs", "npm");
             if (opts.contains("tools")) Collections.addAll(pkgs, "ripgrep", "wget", "less", "nano", "unzip", "zip", "xz-utils");
             return "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends "
@@ -778,7 +779,9 @@ final class RSCodeProotInstaller {
     /** Keeps proot/resolv.conf in step with Wi-Fi/mobile network switches while RSCode runs. */
     static void startNetworkMonitor(Context context) {
         if (context == null || dnsMonitorRegistered) return;
-        final Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        // Final: the network callback below captures it.
+        Context application = context.getApplicationContext();
+        final Context app = application != null ? application : context;
         try {
             ConnectivityManager manager = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (manager == null) return;

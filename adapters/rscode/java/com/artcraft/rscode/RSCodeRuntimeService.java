@@ -68,6 +68,12 @@ public final class RSCodeRuntimeService extends Service {
             System.err.println("W/RSCodeRuntimeService: startForeground failed: " + error);
             stopSelf();
         }
+        // The Termux installer reports to this (non-exported) service through a PendingIntent only
+        // we hold, so a forged result cannot reach it. The foreground start above has already run
+        // for this command, so the startForeground contract holds for it like for any other.
+        if (intent != null && TermuxSetup.ACTION_INSTALL_RESULT.equals(intent.getAction())) {
+            TermuxSetup.onInstallResult(intent);
+        }
         return START_NOT_STICKY;
     }
 

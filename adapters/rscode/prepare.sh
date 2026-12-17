@@ -651,6 +651,89 @@ patch('workbench.rs', [
         '            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left_with_width(auxiliary, foreground, global_context.as_ref(), max_menubar_width, window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))',
     ),
 ])
+# Window close and "open a folder in this window" (relaunch): the window's extension host
+# session ends when the workbench entity is released, and the next window opens only after
+# that. On Android something keeps the released window's workbench alive (traced on a device:
+# the platform window is dropped, the relaunch waits, the release never comes), so the session
+# never ends, the next window never opens and the app looks frozen. End the session when the
+# window is removed instead: on desktop the release follows the removal at once, so this is the
+# same order of events. Pairs with `impl Drop for AndroidWindow` (vendor/gpui_android/window.rs).
+patch('workbench/lifecycle.rs', [
+    ('    pub(super) session_ended: Option<oneshot::Receiver<()>>,\n',
+     '    pub(super) session_ended: Option<oneshot::Receiver<()>>,\n'
+     '    /// Android: ends the extension host session when the window is removed (host.rs).\n'
+     '    #[cfg(target_os = "android")]\n'
+     '    pub(super) end_session: Option<Box<dyn FnOnce()>>,\n'),
+    ('            workbench.remove_auxiliary_windows(cx);\n            window.remove_window();\n',
+     '            workbench.remove_auxiliary_windows(cx);\n'
+     '            #[cfg(target_os = "android")]\n'
+     '            if let Some(end_session) = workbench.lifecycle.end_session.take() {\n'
+     '                end_session();\n'
+     '            }\n'
+     '            window.remove_window();\n'),
+])
+patch('workbench/host.rs', [
+    ('    pub fn watch_session_end(&mut self, closed: Arc<AtomicBool>, waker: Waker, ended: oneshot::Receiver<()>, cx: &mut Context<Self>) {\n        cx.on_release(move |_, _| {\n',
+     '    pub fn watch_session_end(&mut self, closed: Arc<AtomicBool>, waker: Waker, ended: oneshot::Receiver<()>, cx: &mut Context<Self>) {\n'
+     '        #[cfg(target_os = "android")]\n'
+     '        {\n'
+     '            let (closed, waker) = (closed.clone(), waker.clone());\n'
+     '            self.lifecycle.end_session = Some(Box::new(move || {\n'
+     '                closed.store(true, Ordering::Relaxed);\n'
+     '                waker.wake();\n'
+     '            }));\n'
+     '        }\n'
+     '        cx.on_release(move |_, _| {\n'),
+    ('            cx.set_quit_mode(gpui::QuitMode::Explicit);\n            window.remove_window();\n',
+     '            cx.set_quit_mode(gpui::QuitMode::Explicit);\n'
+     '            #[cfg(target_os = "android")]\n'
+     '            if let Some(end_session) = workbench.lifecycle.end_session.take() {\n'
+     '                end_session();\n'
+     '            }\n'
+     '            window.remove_window();\n'),
+])
+# Frosted glass (menus, pickers, hovers): the blur behind the 80% surface exists only on Metal
+# (gpui Window::paint_backdrop_blur); elsewhere the surface is painted unblurred, and on a phone
+# the page behind shows through menus clearly enough to make them hard to read. Android paints
+# the solid surface, as with "workbench.reduceTransparency": "on".
+patch('workbench/quick_input_view.rs', [(
+    '    pub(super) fn frosted_glass_enabled(&self) -> bool {\n        self.setting("workbench.modernUIFrostedGlass") != false\n',
+    '    pub(super) fn frosted_glass_enabled(&self) -> bool {\n        !cfg!(target_os = "android")\n            && self.setting("workbench.modernUIFrostedGlass") != false\n',
+)])
+# macOS wording off macOS: these three always used the Mac text, where upstream picks by OS
+# (windowActions.ts `openRecentPlaceholder`, walkThroughPart.ts `UILabelProvider.modifierLabels[OS]`),
+# so Android showed "hold Cmd-key", "\u2318Enter" and \u2318/\u2325 in the walkthrough.
+patch('workbench/workspace_actions.rs', [(
+    '        input.placeholder = Some(crate::nls::localize_key(Some("vs/workbench/browser/actions/windowActions#openRecentPlaceholderMac"), "Select to open (hold Cmd-key to force new window or Option-key for same window)").into_owned());\n',
+    '        input.placeholder = Some(match crate::keybindings::OS {\n'
+    '            crate::keybindings::Os::Macintosh => crate::nls::localize_key(Some("vs/workbench/browser/actions/windowActions#openRecentPlaceholderMac"), "Select to open (hold Cmd-key to force new window or Option-key for same window)").into_owned(),\n'
+    '            _ => crate::nls::localize_key(Some("vs/workbench/browser/actions/windowActions#openRecentPlaceholder"), "Select to open (hold Ctrl-key to force new window or Alt-key for same window)").into_owned(),\n'
+    '        });\n',
+)])
+patch('workbench/workspace_trust_editor.rs', [(
+    '.italic().child("\\u{2318}Enter"));\n',
+    '.italic().child(if matches!(crate::keybindings::OS, crate::keybindings::Os::Macintosh) { "\\u{2318}Enter" } else { "Ctrl+Enter" }));\n',
+)])
+patch('workbench/walkthrough_part.rs', [(
+    '        let modifier = match self.setting(MULTI_CURSOR_MODIFIER.key) == json!("ctrlCmd") {\n'
+    '            true => "\\u{2318}",\n'
+    '            false => "\\u{2325}",\n'
+    '        };\n',
+    '        let mac = matches!(crate::keybindings::OS, crate::keybindings::Os::Macintosh);\n'
+    '        let modifier = match (self.setting(MULTI_CURSOR_MODIFIER.key) == json!("ctrlCmd"), mac) {\n'
+    '            (true, true) => "\\u{2318}",\n'
+    '            (false, true) => "\\u{2325}",\n'
+    '            (true, false) => "Ctrl",\n'
+    '            (false, false) => "Alt",\n'
+    '        };\n',
+)])
+# Fonts: Android ships DroidSansMono (not Menlo/DejaVu), and gpui_android loads the mono faces;
+# name them in the monospace fallback list so editor/terminal family resolution finds a real
+# monospace face instead of falling back to Roboto (proportional; broken terminal cells).
+patch('workbench/editor_view/font_info.rs', [(
+    'const MONOSPACE_FAMILIES: &[&str] = if cfg!(target_os = "linux") {\n    LINUX_MONOSPACE_FAMILIES\n} else if cfg!(target_os = "windows") {\n    &["Consolas", "Courier New"]\n} else {\n    &[EDITOR_FONT]\n};\nconst LINUX_MONOSPACE_FAMILIES: &[&str] = &["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Droid Sans Mono"];',
+    'const MONOSPACE_FAMILIES: &[&str] = if cfg!(target_os = "linux") {\n    LINUX_MONOSPACE_FAMILIES\n} else if cfg!(target_os = "android") {\n    ANDROID_MONOSPACE_FAMILIES\n} else if cfg!(target_os = "windows") {\n    &["Consolas", "Courier New"]\n} else {\n    &[EDITOR_FONT]\n};\nconst LINUX_MONOSPACE_FAMILIES: &[&str] = &["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Droid Sans Mono"];\nconst ANDROID_MONOSPACE_FAMILIES: &[&str] = &["Droid Sans Mono", "Roboto Mono", "Noto Sans Mono", "Cutive Mono", "Menlo"];',
+)])
 patch('workbench/editor_view.rs', [
     (
         '                    ).on_mouse_down(\n'
@@ -1387,6 +1470,7 @@ new_default = '''pub fn default_profile(profiles: &[Profile], default_name: Opti
             .unwrap_or_default();
         let name = match backend.trim().strip_prefix("proot:") {
             Some(distro) if !distro.is_empty() => format!("Linux ({distro})"),
+            _ if backend.trim() == "android" => "Android shell".to_owned(),
             _ => "Termux".to_owned(),
         };
         return Profile { name, path: PathBuf::from(system_shell), args: Vec::new(), env: HashMap::new(), icon: None, color: None, override_name: false, auto_detected: false, is_from_path: false };
@@ -1421,7 +1505,9 @@ new_detect_end = '''    apply_config_profiles(&mut entries, configured);
         }
         if !result.iter().any(|p| p.name == "Termux") {
             let mut env = HashMap::new();
-            if backend.trim().starts_with("proot:") {
+            // Under proot or the built-in Android shell, this extra profile still opens Termux.
+            let not_termux = backend.trim().starts_with("proot:") || backend.trim() == "android";
+            if not_termux {
                 env.insert("RSCODE_TERMINAL_BACKEND".to_owned(), Some("termux".to_owned()));
             }
             result.push(Profile {
@@ -1431,7 +1517,7 @@ new_detect_end = '''    apply_config_profiles(&mut entries, configured);
                 env,
                 icon: Some("terminal-tmux".into()),
                 color: None,
-                override_name: backend.trim().starts_with("proot:"),
+                override_name: not_termux,
                 auto_detected: false,
                 is_from_path: false,
             });
@@ -1813,7 +1899,7 @@ fn termux_env(app: &android_activity::AndroidApp) {
     let bindir = app.internal_data_path().map(|dir| {
         let bin = std::path::PathBuf::from(dir).join("bin");
         let _ = std::fs::create_dir_all(&bin);
-        for tool in ["git", "rg", "python3", "node", "cargo", "rust-analyzer"] {
+        for tool in ["git", "rg", "fastfetch", "python3", "node", "cargo", "rust-analyzer"] {
             let link = bin.join(tool);
             let _ = std::fs::remove_file(&link);
             let _ = std::os::unix::fs::symlink(format!("{libdir}/lib{tool}.so"), &link);
@@ -2020,9 +2106,28 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
     );
 }
 
+/// Starts the app again in a new process (RSCodeActivity.rscodeRelaunch). The workbench keeps
+/// process-wide state (user data dir, GPUI globals, the extension host) that only a fresh
+/// process can set up again.
 #[cfg(target_os = "android")]
-static ANDROID_MAIN_CLAIMED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+fn relaunch_process(app: &android_activity::AndroidApp) {
+    use jni::objects::JObject;
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else { return };
+    let Ok(mut env) = vm.attach_current_thread() else { return };
+    // SAFETY: the activity's global reference, owned by android-activity; ManuallyDrop keeps
+    // this wrapper from deleting it.
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(app.activity_as_ptr().cast()) });
+    if let Err(error) = env.call_method(&*activity, "rscodeRelaunch", "()V", &[]) {
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+        }
+        log::error!("stage: relaunch failed: {error}");
+    }
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_MAIN_ENTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -2032,18 +2137,33 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
             .with_max_level(log::LevelFilter::Info)
             .with_tag("rscode-shim"),
     );
-    // A process must only ever host one Rust workbench. Android can create a second
-    // NativeActivity for a stale/recreated task while the foreground service keeps this
-    // process alive; starting android_main again would panic on process-global OnceLocks
-    // (and abort because this is an extern "C" entry point). Returning lets android-activity
-    // call ANativeActivity_finish() for the duplicate Activity; the Java side then skips
-    // killing the process for that duplicate.
-    if ANDROID_MAIN_CLAIMED.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        log::warn!("stage: android_main already running in this process; finishing duplicate activity");
+    // android-activity calls android_main once per Activity. If Android creates a second
+    // Activity in a process that already ran the workbench, process-global OnceLocks cannot be
+    // initialized twice (and this extern "C" panic would abort); relaunch in a fresh process.
+    if ANDROID_MAIN_ENTERED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        log::warn!("stage: android_main entered again in this process; relaunching");
+        relaunch_process(&app);
         return;
     }
     log::info!("stage: android_main enter");
-    extract_app_root(&app);
+    // Unpacking the app root takes a while after an install or update. The Activity's
+    // lifecycle callbacks wait for this thread to answer each event, so the files are unpacked
+    // on a worker thread while this one keeps answering (and drains input, so a touch during
+    // the wait cannot time out into "app not responding"). gpui_android's run() launches the
+    // workbench at once when the window already exists.
+    {
+        let worker_app = app.clone();
+        let worker = std::thread::spawn(move || extract_app_root(&worker_app));
+        while !worker.is_finished() {
+            app.poll_events(Some(std::time::Duration::from_millis(50)), |_| {});
+            if let Ok(mut input) = app.input_events_iter() {
+                while input.next(|_| android_activity::InputStatus::Unhandled) {}
+            }
+        }
+        if worker.join().is_err() {
+            log::error!("stage: unpacking the app root panicked");
+        }
+    }
     termux_env(&app);
     log::info!("stage: termux_env done");
     if let Some(dir) = app.internal_data_path() {
@@ -2126,6 +2246,10 @@ name = "android.permission.FOREGROUND_SERVICE_SPECIAL_USE"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.POST_NOTIFICATIONS"
+
+# Installing Termux from its GitHub release (TermuxSetup, PackageInstaller).
+[[package.metadata.android.uses_permission]]
+name = "android.permission.REQUEST_INSTALL_PACKAGES"
 
 [package.metadata.android.application]
 label = "RSCode"
@@ -2242,6 +2366,7 @@ PY
 # The Termux broker (builder's, from the Coiman ports): forwards shim requests to
 # Termux's RUN_COMMAND service. Wired into the activity like the tablet variant does.
 cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxBroker.java" "$DEST/java/com/artcraft/rscode/TermuxBroker.java"
+cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxSetup.java" "$DEST/java/com/artcraft/rscode/TermuxSetup.java"
 # In-process HTTP bridge for exthost requests (Open VSX search/download without curl).
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeHttp.java" "$DEST/java/com/artcraft/rscode/RSCodeHttp.java"
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeBackend.java" "$DEST/java/com/artcraft/rscode/RSCodeBackend.java"
@@ -2766,7 +2891,7 @@ create_anchor = (
     "    protected void onCreate(Bundle savedInstanceState) {\n"
     "        super.onCreate(savedInstanceState);\n"
 )
-if "if (duplicateInstance)" not in t:
+if "RSCodeActivity owner = sNativeOwner;" not in t:
     if create_anchor not in t:
         raise SystemExit("RSCodeActivity.java template super.onCreate anchor gone")
     init_calls = (
@@ -2786,12 +2911,7 @@ if "if (duplicateInstance)" not in t:
         "        } else {\n"
         "            duplicateInstance = true;\n"
         "        }\n"
-        "        super.onCreate(savedInstanceState);\n"
-        "        if (duplicateInstance) {\n"
-        "            ALogger.w(TAG, \"second RSCodeActivity in this process; finishing duplicate\");\n"
-        "            finish();\n"
-        "            return;\n"
-        "        }\n" + init_calls
+        "        super.onCreate(savedInstanceState);\n" + init_calls
     )
     t = t.replace(create_anchor, new_create, 1)
 resume_old = '''    @Override
@@ -2803,17 +2923,15 @@ resume_old = '''    @Override
 resume_new = '''    @Override
     protected void onResume() {
         super.onResume();
-        if (duplicateInstance) {
-            return;
-        }
         RSCodeRuntimeService.ensureStarted(this);
         RSCodeProotInstaller.refreshDns(this);
+        if (termuxBroker != null) termuxBroker.onActivityResumed();
         suppressSelectionHandles();
     }
 '''
 if resume_old in t:
     t = t.replace(resume_old, resume_new, 1)
-elif "RSCodeProotInstaller.refreshDns(this);\n        suppressSelectionHandles();" not in t:
+elif "RSCodeProotInstaller.refreshDns(this);\n        if (termuxBroker != null) termuxBroker.onActivityResumed();" not in t:
     raise SystemExit("RSCodeActivity.java template onResume anchor gone")
 old_destroy = '''    @Override
     protected void onDestroy() {
@@ -2864,10 +2982,10 @@ new_destroy = '''    @Override
                 Thread.currentThread().interrupt();
             }
         }
-        // The Rust workbench initializes process-global state once and cannot run a second
-        // android_main in this process. Android may destroy the Activity under low memory
-        // while the runtime service keeps the process alive; end the process on any owner
-        // teardown so a later launch creates a fresh native runtime instead of crashing.
+        // android_main relaunches a second Activity in a fresh process. End the owner process
+        // on any teardown too so a later launch (including after low-memory Activity
+        // destruction) starts with clean native state instead of re-entering the workbench.
+        if (termuxBroker != null) termuxBroker.stop();
         RSCodeRuntimeService.stop(this);
         ALogger.i(TAG, "activity destroyed (finishing=" + isFinishing() + "); ending the process");
         android.os.Process.killProcess(android.os.Process.myPid());
@@ -2917,6 +3035,43 @@ if "rscodeBackendStatus" not in t:
 else:
     print("RSCodeActivity.java: Linux backend setup bridge already present")
 JAVA_PATCH
+
+# rscodeRelaunch: android_main calls it when Android created a second Activity in a process
+# whose workbench already ran (its process-wide state cannot be set up twice).
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+t = p.read_text()
+if "public void rscodeRelaunch()" in t:
+    print("RSCodeActivity.java: relaunch already present")
+    raise SystemExit(0)
+method = '''
+    /**
+     * Restarts RSCode in a new process: the launch intent is started while this Activity is in
+     * the foreground, then the process ends and Android starts the Activity in a fresh one.
+     */
+    public void rscodeRelaunch() {
+        try {
+            android.content.Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (launch != null) {
+                launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                startActivity(launch);
+            }
+        } catch (Throwable error) {
+            android.util.Log.e("RSCodeActivity", "Cannot relaunch RSCode", error);
+        }
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
+'''
+head, brace, tail = t.rpartition("\n}")
+if not brace:
+    raise SystemExit("RSCodeActivity has no closing brace")
+p.write_text(head + "\n" + method + brace + tail)
+print("RSCodeActivity.java: relaunch added")
+PY
 
 # SAF host for RSCode: all-files-access gate in front of the generated pickers (opened folders
 # and files resolve to real paths the workbench can read only with MANAGE_EXTERNAL_STORAGE),
@@ -3089,6 +3244,50 @@ package = "com.termux"
     c = c.replace(anchor, addition + anchor, 1)
     cargo_toml.write_text(c)
 print("DEST Cargo.toml: Termux RUN_COMMAND permission + queries package")
+PY
+
+# A physical keyboard is connected: no on-screen keyboard, as Android's own rule (unless the
+# user turned on "Show on-screen keyboard while physical keyboard is active"). The template
+# re-showed it on every window focus with an explicit request, which ignores the hardware
+# keyboard, so it popped up after each app switch or dialog.
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+t = p.read_text()
+if "public boolean softKeyboardAllowed()" in t:
+    print("RSCodeActivity.java: physical-keyboard rule already present")
+    raise SystemExit(0)
+for show in ("imm.showSoftInput(inputView, implicit ? InputMethodManager.SHOW_IMPLICIT : 0);",
+             "imm.showSoftInput(inputView, imeShowImplicitFlag ? InputMethodManager.SHOW_IMPLICIT : 0);"):
+    if t.count(show) != 1:
+        raise SystemExit(f"RSCodeActivity showSoftInput anchor gone (count={t.count(show)}): {show}")
+    t = t.replace(show, "if (softKeyboardAllowed()) " + show, 1)
+method = '''
+    /**
+     * Whether the on-screen keyboard may open: not while a physical keyboard is connected,
+     * unless the user asked Android to show it anyway (Settings, "Show on-screen keyboard while
+     * physical keyboard is active"). Any thread.
+     */
+    public boolean softKeyboardAllowed() {
+        try {
+            android.content.res.Configuration config = getResources().getConfiguration();
+            boolean hardware = config.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY
+                    && config.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO;
+            if (!hardware) return true;
+            return android.provider.Settings.Secure.getInt(
+                    getContentResolver(), "show_ime_with_hard_keyboard", 0) == 1;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+'''
+head, brace, tail = t.rpartition("\n}")
+if not brace:
+    raise SystemExit("RSCodeActivity has no closing brace")
+p.write_text(head + "\n" + method + brace + tail)
+print("RSCodeActivity.java: no on-screen keyboard while a physical one is connected")
 PY
 
 # Soft keyboard inset + clipboard host for the GPUI Android platform.
@@ -4086,7 +4285,7 @@ SHIM_DIR="$DEST/extra-jniLibs/arm64-v8a"
 mkdir -p "$SHIM_DIR"
 echo "Compiling the Termux shim with $CC"
 "$CC" -O2 -fPIE -pie -pthread -o "$SHIM_DIR/librscode_termux_shim.so" "$ADAPTER/shim/termux_shim.c"
-for tool in rscode_termux_shell git rg python3 node cargo rust-analyzer; do
+for tool in rscode_termux_shell git rg fastfetch python3 node cargo rust-analyzer; do
     cp -f "$SHIM_DIR/librscode_termux_shim.so" "$SHIM_DIR/lib${tool}.so"
 done
 # Bundle the proot runtime (Termux's Android arm64 build) and xz/liblzma from pinned
@@ -4132,6 +4331,142 @@ cp -f "$PROOT_EXTRACT/libandroid-shmem/data/data/com.termux/files/usr/lib/liband
 cp -f "$PROOT_EXTRACT/xz-utils/data/data/com.termux/files/usr/bin/xz" "$SHIM_DIR/libxz.so"
 cp -f "$PROOT_EXTRACT/liblzma/data/data/com.termux/files/usr/lib/liblzma.so.5.8.5" "$SHIM_DIR/libproot_lzma.so"
 cp -f "$BUN_ANDROID" "$SHIM_DIR/librscode_bun.so"
+# --------------------------------------------------------------------------------------------------
+# Built-in tools for the built-in Android shell backend ("android" in Linux Backend Setup): git,
+# ripgrep and fastfetch work with no Linux environment at all, and app paths need no
+# translation. Static builds from pinned release assets, checked against pinned sha256:
+#   git 2.56.1      baulk/git-minimal musl-static aarch64 (GPL-2.0; build tooling MIT)
+#   ripgrep 16.0.0  BurntSushi/ripgrep aarch64-unknown-linux-musl (MIT or Unlicense)
+#   fastfetch 2.72  fastfetch-cli/fastfetch android-aarch64 (MIT; needs only system libraries)
+# Executables go to the APK lib dir as libtool_*.so (the only place an app may exec from);
+# files/bin/<tool> still points at the shim, which launches them with their paths set.
+# git: its compiled-in shell "/bin/sh" (hooks, aliases, editors) does not exist on Android; it is
+# rewritten to "sh", which git looks up on PATH (/system/bin/sh). Helper scripts get the Android
+# shebang. Data (templates, CA bundle, sourced shell libraries) ships as git.zip with links.txt:
+# RSCodeBackend.ensureBuiltinTools extracts it to files/git and links each helper in
+# libexec/git-core to the lib dir.
+# --------------------------------------------------------------------------------------------------
+TOOLS_OUT="$SRC_ABS/.rscode-builtin-tools"
+TOOLS_STAMP="git 2.56.1, ripgrep 16.0.0, fastfetch 2.72.0, layout 1"
+if [[ "$(cat "$TOOLS_OUT/.stamp" 2>/dev/null)" != "$TOOLS_STAMP" ]]; then
+    echo "Fetching built-in git, ripgrep and fastfetch..."
+    rm -rf "$TOOLS_OUT"; mkdir -p "$TOOLS_OUT/lib"
+    python3 - "$TOOLS_OUT" <<'PY'
+import hashlib, io, os, stat, sys, tarfile, urllib.request, zipfile
+from pathlib import Path
+out = Path(sys.argv[1])
+lib = out / "lib"
+
+def fetch(url, sha256):
+    with urllib.request.urlopen(url, timeout=300) as response:
+        data = response.read()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != sha256:
+        raise SystemExit(f"{url}: sha256 {digest} does not match the pinned {sha256}")
+    return data
+
+def members(data, mode):
+    archive = tarfile.open(fileobj=io.BytesIO(data), mode=mode)
+    for member in archive.getmembers():
+        name = member.name.lstrip("./")
+        if name.startswith("/") or ".." in Path(name).parts:
+            raise SystemExit(f"unsafe path in archive: {member.name}")
+        yield archive, member, name
+
+def elf_aarch64(blob, what):
+    if blob[:4] != b"\x7fELF" or blob[4] != 2 or int.from_bytes(blob[18:20], "little") != 183:
+        raise SystemExit(f"{what}: not a 64-bit aarch64 ELF")
+
+def put(name, blob):
+    path = lib / name
+    path.write_bytes(blob)
+    path.chmod(0o755)
+
+# git: the binary, the HTTPS helper and gettext's envsubst are ELF; scripts and data are text.
+git = fetch("https://github.com/baulk/git-minimal/releases/download/v2.56.1/"
+            "git-minimal-musl-v2.56.1-linux-aarch64.tar.xz",
+            "f62332d84b40c15e3d572dff87fe91d9ddead7da3b81d3123a7abe424e4e0a4e")
+ELF_HELPERS = {"git-remote-http": "libtool_git_remote_http.so",
+               "git-sh-i18n--envsubst": "libtool_git_sh_i18n_envsubst.so"}
+HELPER_ALIASES = {"git-remote-https": "git-remote-http", "git-remote-ftp": "git-remote-http",
+                  "git-remote-ftps": "git-remote-http"}
+links = {"git": "libtool_git.so"}
+data = {}
+def shell_path_patched(blob, what):
+    # SHELL_PATH: exactly one "/bin/sh" string in git's binaries that run commands.
+    count = blob.count(b"/bin/sh\x00")
+    if count > 1:
+        raise SystemExit(f"{what}: {count} '/bin/sh' strings, expected at most one")
+    return blob.replace(b"/bin/sh\x00", b"sh\x00\x00\x00\x00\x00\x00")
+for archive, member, name in members(git, "r:xz"):
+    if not member.isfile():
+        continue
+    # Paths sit under one top folder: git-minimal-musl-v2.56.1-linux-aarch64/bin/git.
+    name = name.split("/", 1)[1] if "/" in name else name
+    blob = archive.extractfile(member).read()
+    base = name.rsplit("/", 1)[-1]
+    if name == "bin/git":
+        elf_aarch64(blob, name)
+        if blob.count(b"/bin/sh\x00") != 1:
+            raise SystemExit("bin/git: expected exactly one '/bin/sh' (SHELL_PATH) to rewrite")
+        put("libtool_git.so", shell_path_patched(blob, name))
+    elif name.startswith("libexec/git-core/"):
+        rel = name[len("libexec/git-core/"):]
+        if base in ELF_HELPERS:
+            elf_aarch64(blob, name)
+            put(ELF_HELPERS[base], shell_path_patched(blob, name))
+            links[base] = ELF_HELPERS[base]
+        elif blob.startswith(b"#!/bin/sh") and "/" not in rel:
+            libname = "libtool_" + base.replace("-", "_") + ".so"
+            put(libname, b"#!/system/bin/sh" + blob[len(b"#!/bin/sh"):])
+            links[base] = libname
+        elif not blob.startswith(b"\x7fELF"):
+            data["libexec/git-core/" + rel] = blob  # sourced shell libraries, mergetools
+    elif name.startswith("share/git-core/templates/") or name == "share/git-minimal/curl-ca-bundle.crt":
+        data[name] = blob
+for alias, target in HELPER_ALIASES.items():
+    links[alias] = links[target]
+if "git-remote-http" not in links or "share/git-minimal/curl-ca-bundle.crt" not in data:
+    raise SystemExit("git-minimal layout changed: git-remote-http or the CA bundle is missing")
+with zipfile.ZipFile(out / "git.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    for name in sorted(data):
+        z.writestr(name, data[name])
+    z.writestr("links.txt", "".join(f"{link} {target}\n" for link, target in sorted(links.items())))
+    z.writestr("VERSION", "git-minimal 2.56.1 layout 1\n")
+
+# ripgrep: one static binary.
+rg = fetch("https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/"
+           "ripgrep-16.0.0-aarch64-unknown-linux-musl.tar.gz",
+           "374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110")
+for archive, member, name in members(rg, "r:gz"):
+    if member.isfile() and name.endswith("/rg"):
+        blob = archive.extractfile(member).read()
+        elf_aarch64(blob, name)
+        put("libtool_rg.so", blob)
+# fastfetch: Termux-style tree; the binary links only Android system libraries.
+ff = fetch("https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/"
+           "fastfetch-android-aarch64.tar.gz",
+           "0706eb7ea93a816f54faf8063e594a22651341db8c9097be48c0f8e537ce4ceb")
+for archive, member, name in members(ff, "r:gz"):
+    if member.isfile() and name.endswith("/usr/bin/fastfetch"):
+        blob = archive.extractfile(member).read()
+        elf_aarch64(blob, name)
+        put("libtool_fastfetch.so", blob)
+for needed in ("libtool_git.so", "libtool_rg.so", "libtool_fastfetch.so"):
+    if not (lib / needed).is_file():
+        raise SystemExit(f"{needed} was not staged")
+print(f"built-in tools staged: {len(list(lib.iterdir()))} executables, git.zip with "
+      f"{len(data)} data files and {len(links)} links")
+PY
+    printf '%s' "$TOOLS_STAMP" > "$TOOLS_OUT/.stamp"
+fi
+cp -f "$TOOLS_OUT"/lib/libtool_*.so "$SHIM_DIR/"
+chmod 0755 "$SHIM_DIR"/libtool_*.so
+mkdir -p "$DEST/assets/rscode-tools"
+cp -f "$TOOLS_OUT/git.zip" "$DEST/assets/rscode-tools/git.zip"
+# PTY helper: the built-in Android shell backend runs the shell through it when its caller gave
+# it no terminal (pipes); the integrated terminal has its own pty.
+"$CC" -static -Os -s -Wall -Wextra -o "$SHIM_DIR/libptyrun.so" "$ADAPTER/tools/ptyrun/ptyrun.c"
 chmod 0755 "$SHIM_DIR"/*.so
 
 printf 'Generated by artcraft-android-builder; custom adapter sourced from adapters/rscode.\n' \

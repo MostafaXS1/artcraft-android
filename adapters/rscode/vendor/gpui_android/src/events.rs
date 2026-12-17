@@ -87,6 +87,26 @@ fn mouse_button_from_android(button: Button) -> Option<MouseButton> {
     }
 }
 
+thread_local! {
+    /// The mouse buttons held at the previous pointer event (input arrives on one thread).
+    static LAST_BUTTON_STATE: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The button a BUTTON_PRESS or BUTTON_RELEASE is about. MotionEvent.getActionButton() has been
+/// in Java since API 23, but the NDK's AMotionEvent_getActionButton only since API 33: linking it
+/// stops the native library loading at all on Android 9 to 12 ("cannot locate symbol"). The
+/// button is the one whose bit changed in the button state since the previous event.
+fn action_button(action: MotionAction, state: ButtonState) -> Button {
+    let previous = LAST_BUTTON_STATE.with(|last| last.replace(state.0));
+    let changed = match action {
+        MotionAction::ButtonPress => state.0 & !previous,
+        MotionAction::ButtonRelease => previous & !state.0,
+        _ => 0,
+    };
+    // The lowest changed bit; 0 (nothing changed) maps to no button.
+    Button::from(changed & changed.wrapping_neg())
+}
+
 fn pressed_mouse_button(state: ButtonState) -> Option<MouseButton> {
     if state.primary() || state.stylus_primary() {
         Some(MouseButton::Left)
@@ -170,7 +190,7 @@ fn handle_mouse_motion(
     window: &AndroidWindowInner,
     position: Point<Pixels>,
 ) -> InputStatus {
-    let modifiers = modifiers_from_meta_state(motion_event.meta_state());
+    let modifiers = with_held_modifiers(modifiers_from_meta_state(motion_event.meta_state()));
     {
         let mut state = window.state.borrow_mut();
         state.modifiers = modifiers;
@@ -178,6 +198,8 @@ fn handle_mouse_motion(
             on: motion_event.meta_state().caps_lock_on(),
         };
     }
+    // Once per event, so the remembered button state follows every mouse event.
+    let changed_button = action_button(motion_event.action(), motion_event.button_state());
     match motion_event.action() {
         MotionAction::HoverEnter => {
             window.set_hovered(true);
@@ -203,13 +225,13 @@ fn handle_mouse_motion(
             }));
         }
         MotionAction::Down => {
-            let button = mouse_button_from_android(motion_event.action_button())
+            let button = mouse_button_from_android(changed_button)
                 .or_else(|| pressed_mouse_button(motion_event.button_state()))
                 .unwrap_or(MouseButton::Left);
             press_mouse(window, button, position, modifiers);
         }
         MotionAction::ButtonPress => {
-            let button = mouse_button_from_android(motion_event.action_button())
+            let button = mouse_button_from_android(changed_button)
                 .or_else(|| pressed_mouse_button(motion_event.button_state()))
                 .unwrap_or(MouseButton::Left);
             press_mouse(window, button, position, modifiers);
@@ -225,13 +247,13 @@ fn handle_mouse_motion(
             }));
         }
         MotionAction::Up => {
-            let button = mouse_button_from_android(motion_event.action_button())
+            let button = mouse_button_from_android(changed_button)
                 .or(*window.mouse_pressed.borrow())
                 .unwrap_or(MouseButton::Left);
             release_mouse(window, button, position, modifiers);
         }
         MotionAction::ButtonRelease => {
-            let button = mouse_button_from_android(motion_event.action_button())
+            let button = mouse_button_from_android(changed_button)
                 .or(*window.mouse_pressed.borrow())
                 .unwrap_or(MouseButton::Left);
             release_mouse(window, button, position, modifiers);
@@ -369,7 +391,7 @@ pub(crate) fn handle_input_event(
             if is_mouse_motion(motion_event) {
                 return handle_mouse_motion(motion_event, window, position);
             }
-            let modifiers = modifiers_from_meta_state(motion_event.meta_state());
+            let modifiers = with_held_modifiers(modifiers_from_meta_state(motion_event.meta_state()));
 
             match motion_event.action() {
                 MotionAction::Down => {
@@ -549,7 +571,8 @@ pub(crate) fn handle_input_event(
                 return InputStatus::Unhandled;
             };
             let meta_state = key_event.meta_state();
-            let modifiers = modifiers_from_meta_state(meta_state);
+            track_held_modifier(keycode, key_event.action());
+            let modifiers = with_held_modifiers(modifiers_from_meta_state(meta_state));
 
             {
                 let mut state = window.state.borrow_mut();
@@ -653,6 +676,51 @@ fn key_char_for(
     }
 }
 
+thread_local! {
+    /// Modifier keys whose key-down arrived without a matching key-up, as a bit set
+    /// (1 ctrl, 2 alt, 4 shift, 8 meta).
+    static HELD_MODIFIERS: Cell<u8> = const { Cell::new(0) };
+}
+
+fn modifier_bit(keycode: Keycode) -> u8 {
+    match keycode {
+        Keycode::CtrlLeft | Keycode::CtrlRight => 1,
+        Keycode::AltLeft | Keycode::AltRight => 2,
+        Keycode::ShiftLeft | Keycode::ShiftRight => 4,
+        Keycode::MetaLeft | Keycode::MetaRight => 8,
+        _ => 0,
+    }
+}
+
+/// Some sources send the modifier key events but leave the meta state of the next key empty:
+/// Android 12's `input keycombination`, and some IMEs and keyboard bridges. Remember the held
+/// modifier keys so Ctrl+C still arrives as Ctrl+C there.
+fn track_held_modifier(keycode: Keycode, action: KeyAction) {
+    let bit = modifier_bit(keycode);
+    if bit == 0 {
+        return;
+    }
+    HELD_MODIFIERS.with(|held| match action {
+        KeyAction::Down => held.set(held.get() | bit),
+        KeyAction::Up => held.set(held.get() & !bit),
+        _ => {}
+    });
+}
+
+fn with_held_modifiers(mut modifiers: Modifiers) -> Modifiers {
+    let held = HELD_MODIFIERS.with(|held| held.get());
+    modifiers.control |= held & 1 != 0;
+    modifiers.alt |= held & 2 != 0;
+    modifiers.shift |= held & 4 != 0;
+    modifiers.platform |= held & 8 != 0;
+    modifiers
+}
+
+/// Forgets held modifier keys; their key-up may never arrive once the window loses focus.
+pub(crate) fn clear_held_modifiers() {
+    HELD_MODIFIERS.with(|held| held.set(0));
+}
+
 fn modifiers_from_meta_state(meta_state: MetaState) -> Modifiers {
     Modifiers {
         control: meta_state.ctrl_on(),
@@ -731,6 +799,43 @@ fn keycode_to_key(keycode: Keycode) -> Option<&'static str> {
         Apostrophe => "'",
         Slash => "/",
         Grave => "`",
+        // Function keys: F5 runs and debugs, F2 renames, F12 goes to the definition.
+        F1 => "f1",
+        F2 => "f2",
+        F3 => "f3",
+        F4 => "f4",
+        F5 => "f5",
+        F6 => "f6",
+        F7 => "f7",
+        F8 => "f8",
+        F9 => "f9",
+        F10 => "f10",
+        F11 => "f11",
+        F12 => "f12",
+        Insert => "insert",
+        // The numeric keypad types its characters (NumLock on; the keypad's arrows arrive as
+        // the D-pad keycodes when it is off).
+        Numpad0 => "0",
+        Numpad1 => "1",
+        Numpad2 => "2",
+        Numpad3 => "3",
+        Numpad4 => "4",
+        Numpad5 => "5",
+        Numpad6 => "6",
+        Numpad7 => "7",
+        Numpad8 => "8",
+        Numpad9 => "9",
+        NumpadAdd | Plus => "+",
+        NumpadSubtract => "-",
+        NumpadMultiply | Star => "*",
+        NumpadDivide => "/",
+        NumpadDot => ".",
+        NumpadComma => ",",
+        NumpadEquals => "=",
+        NumpadLeftParen => "(",
+        NumpadRightParen => ")",
+        At => "@",
+        Pound => "#",
         ShiftLeft | ShiftRight | CtrlLeft | CtrlRight | AltLeft | AltRight | MetaLeft
         | MetaRight | CapsLock => "",
         _ => return None,
