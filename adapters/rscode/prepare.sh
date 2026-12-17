@@ -3077,6 +3077,50 @@ package = "com.termux"
 print("DEST Cargo.toml: Termux RUN_COMMAND permission + queries package")
 PY
 
+# A physical keyboard is connected: no on-screen keyboard, as Android's own rule (unless the
+# user turned on "Show on-screen keyboard while physical keyboard is active"). The template
+# re-showed it on every window focus with an explicit request, which ignores the hardware
+# keyboard, so it popped up after each app switch or dialog.
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+t = p.read_text()
+if "public boolean softKeyboardAllowed()" in t:
+    print("RSCodeActivity.java: physical-keyboard rule already present")
+    raise SystemExit(0)
+for show in ("imm.showSoftInput(inputView, implicit ? InputMethodManager.SHOW_IMPLICIT : 0);",
+             "imm.showSoftInput(inputView, imeShowImplicitFlag ? InputMethodManager.SHOW_IMPLICIT : 0);"):
+    if t.count(show) != 1:
+        raise SystemExit(f"RSCodeActivity showSoftInput anchor gone (count={t.count(show)}): {show}")
+    t = t.replace(show, "if (softKeyboardAllowed()) " + show, 1)
+method = '''
+    /**
+     * Whether the on-screen keyboard may open: not while a physical keyboard is connected,
+     * unless the user asked Android to show it anyway (Settings, "Show on-screen keyboard while
+     * physical keyboard is active"). Any thread.
+     */
+    public boolean softKeyboardAllowed() {
+        try {
+            android.content.res.Configuration config = getResources().getConfiguration();
+            boolean hardware = config.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY
+                    && config.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO;
+            if (!hardware) return true;
+            return android.provider.Settings.Secure.getInt(
+                    getContentResolver(), "show_ime_with_hard_keyboard", 0) == 1;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+'''
+head, brace, tail = t.rpartition("\n}")
+if not brace:
+    raise SystemExit("RSCodeActivity has no closing brace")
+p.write_text(head + "\n" + method + brace + tail)
+print("RSCodeActivity.java: no on-screen keyboard while a physical one is connected")
+PY
+
 # Soft keyboard inset + clipboard host for the GPUI Android platform.
 # - getImeInsetBottom() reports the visible IME height (physical px) from the latest
 #   WindowInsets dispatch; gpui_android polls it and shrinks the GPUI layout height so
