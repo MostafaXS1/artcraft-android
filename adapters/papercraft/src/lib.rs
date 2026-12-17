@@ -2,7 +2,8 @@
 
 use android_activity::AndroidApp;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 mod system_fonts;
 mod mobile_text_bar;
@@ -121,15 +122,76 @@ fn apply_immersive_fullscreen(app: &AndroidApp) {
     }));
 }
 
+#[derive(Default)]
+struct SafState {
+    next_id: AtomicU64,
+    mirror: saf::SaveMirror,
+}
+
+impl SafState {
+    fn next_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+    }
+}
+
+/// Route PaperCraft's `rfd::FileDialog` calls (Save, Save As, Open) through the system SAF
+/// pickers via the generated Activity. Without this the vendored rfd stub resolves every dialog
+/// to "cancelled", so saving silently does nothing (issue #288). The chosen destination is staged
+/// in app-private storage and tracked by the mirror, which [`PaperCraftAndroidApp::logic`] pushes
+/// back to the real SAF URI on every frame.
+fn install_saf_launcher(bridge: saf::Bridge, state: Arc<SafState>) {
+    let picker_bridge = bridge.clone_ref();
+    let picker_state = Arc::clone(&state);
+    rfd::artcraft_saf::install_blocking(Arc::new(move |kind| {
+        let id = picker_state.next_id();
+        let answer = match kind {
+            rfd::artcraft_saf::Kind::Open { multiple } => {
+                let answer = picker_bridge.pick_open_blocking(id, multiple, saf::PICK_TIMEOUT);
+                if let Ok(saf::PickAnswer::Paths(ref paths)) = answer {
+                    for path in paths {
+                        picker_state.mirror.track(id, path);
+                    }
+                }
+                answer
+            }
+            rfd::artcraft_saf::Kind::Save(ref name) => {
+                let answer = picker_bridge.pick_blocking(id, Some(name), saf::PICK_TIMEOUT);
+                if let Ok(saf::PickAnswer::Paths(ref paths)) = answer {
+                    if let Some(path) = paths.first() {
+                        picker_state.mirror.track(id, path);
+                    }
+                }
+                answer
+            }
+            rfd::artcraft_saf::Kind::Folder => {
+                picker_bridge.pick_folder_blocking(id, saf::PICK_TIMEOUT)
+            }
+        };
+        match answer {
+            Ok(saf::PickAnswer::Paths(paths)) => Some(paths.into_iter().map(PathBuf::from).collect()),
+            Ok(saf::PickAnswer::Cancelled) => None,
+            Err(error) => {
+                log::error!("PaperCraft Android file picker: {error}");
+                None
+            }
+        }
+    }));
+}
+
 struct PaperCraftAndroidApp {
     inner: papercraft::app::PaperCraftApp,
-    _bridge: saf::Bridge,
+    bridge: saf::Bridge,
+    state: Arc<SafState>,
     _mcp: Option<mcp_http::Endpoint>,
 }
 
 impl eframe::App for PaperCraftAndroidApp {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         system_fonts::install_system_fonts(ctx);
+        // Push any settled changes to a tracked save destination back to its real SAF URI.
+        if self.state.mirror.sync(&self.bridge) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
         self.inner.logic(ctx, frame);
     }
 
@@ -195,6 +257,8 @@ fn android_main(android_app: AndroidApp) {
 
     let bridge = saf::Bridge::new(&android_app);
     bridge.request_storage_permission();
+    let state = Arc::new(SafState::default());
+    install_saf_launcher(bridge.clone_ref(), Arc::clone(&state));
 
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -205,6 +269,7 @@ fn android_main(android_app: AndroidApp) {
     };
 
     let app_bridge = bridge.clone_ref();
+    let app_state = Arc::clone(&state);
     let result = eframe::run_native(
         "PaperCraft",
         native,
@@ -221,7 +286,8 @@ fn android_main(android_app: AndroidApp) {
             );
             Ok(Box::new(PaperCraftAndroidApp {
                 inner,
-                _bridge: app_bridge,
+                bridge: app_bridge,
+                state: app_state,
                 _mcp,
             }))
         }),
