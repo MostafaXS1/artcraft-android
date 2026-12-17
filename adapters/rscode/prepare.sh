@@ -651,6 +651,47 @@ patch('workbench.rs', [
         '            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left_with_width(auxiliary, foreground, global_context.as_ref(), max_menubar_width, window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))',
     ),
 ])
+# Window close and "open a folder in this window" (relaunch): the window's extension host
+# session ends when the workbench entity is released, and the next window opens only after
+# that. On Android something keeps the released window's workbench alive (traced on a device:
+# the platform window is dropped, the relaunch waits, the release never comes), so the session
+# never ends, the next window never opens and the app looks frozen. End the session when the
+# window is removed instead: on desktop the release follows the removal at once, so this is the
+# same order of events. Pairs with `impl Drop for AndroidWindow` (vendor/gpui_android/window.rs).
+patch('workbench/lifecycle.rs', [
+    ('    pub(super) session_ended: Option<oneshot::Receiver<()>>,\n',
+     '    pub(super) session_ended: Option<oneshot::Receiver<()>>,\n'
+     '    /// Android: ends the extension host session when the window is removed (host.rs).\n'
+     '    #[cfg(target_os = "android")]\n'
+     '    pub(super) end_session: Option<Box<dyn FnOnce()>>,\n'),
+    ('            workbench.remove_auxiliary_windows(cx);\n            window.remove_window();\n',
+     '            workbench.remove_auxiliary_windows(cx);\n'
+     '            #[cfg(target_os = "android")]\n'
+     '            if let Some(end_session) = workbench.lifecycle.end_session.take() {\n'
+     '                end_session();\n'
+     '            }\n'
+     '            window.remove_window();\n'),
+])
+patch('workbench/host.rs', [
+    ('    pub fn watch_session_end(&mut self, closed: Arc<AtomicBool>, waker: Waker, ended: oneshot::Receiver<()>, cx: &mut Context<Self>) {\n        cx.on_release(move |_, _| {\n',
+     '    pub fn watch_session_end(&mut self, closed: Arc<AtomicBool>, waker: Waker, ended: oneshot::Receiver<()>, cx: &mut Context<Self>) {\n'
+     '        #[cfg(target_os = "android")]\n'
+     '        {\n'
+     '            let (closed, waker) = (closed.clone(), waker.clone());\n'
+     '            self.lifecycle.end_session = Some(Box::new(move || {\n'
+     '                closed.store(true, Ordering::Relaxed);\n'
+     '                waker.wake();\n'
+     '            }));\n'
+     '        }\n'
+     '        cx.on_release(move |_, _| {\n'),
+    ('            cx.set_quit_mode(gpui::QuitMode::Explicit);\n            window.remove_window();\n',
+     '            cx.set_quit_mode(gpui::QuitMode::Explicit);\n'
+     '            #[cfg(target_os = "android")]\n'
+     '            if let Some(end_session) = workbench.lifecycle.end_session.take() {\n'
+     '                end_session();\n'
+     '            }\n'
+     '            window.remove_window();\n'),
+])
 patch('workbench/editor_view.rs', [
     (
         '                    ).on_mouse_down(\n'

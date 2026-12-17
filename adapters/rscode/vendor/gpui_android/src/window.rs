@@ -109,6 +109,32 @@ pub struct AndroidWindow {
     handle: AnyWindowHandle,
 }
 
+/// GPUI drops its platform window when it removes the window (closing it, or reloading and
+/// opening a folder in the same place, which removes this window before the next one opens).
+/// The platform keeps the inner state for the activity's single surface until then
+/// (`active_window`), so release what refers back into GPUI now: the focused element's input
+/// handler holds its view (and so the workbench) alive, and the workbench's extension-host
+/// session only ends, letting the next window open, once the workbench is released. The
+/// callbacks would also keep asking GPUI to draw a window it no longer has. Pairs with the
+/// `end_session` patch in prepare.sh (workbench/lifecycle.rs, workbench/host.rs).
+impl Drop for AndroidWindow {
+    fn drop(&mut self) {
+        let handler = match self.inner.state.try_borrow_mut() {
+            Ok(mut state) => state.input_handler.take(),
+            Err(_) => None,
+        };
+        drop(handler);
+        // The keyboard belongs to the text input of this window; the next window (a folder
+        // opened in its place) shows it again only when a tap lands on one of its inputs.
+        self.inner.app.hide_soft_input(false);
+        let callbacks = match self.inner.callbacks.try_borrow_mut() {
+            Ok(mut callbacks) => std::mem::take(&mut *callbacks),
+            Err(_) => AndroidWindowCallbacks::default(),
+        };
+        drop(callbacks);
+    }
+}
+
 fn surface_config(size: Size<DevicePixels>) -> WgpuSurfaceConfig {
     WgpuSurfaceConfig {
         size,
