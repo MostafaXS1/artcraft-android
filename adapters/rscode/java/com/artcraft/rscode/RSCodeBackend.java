@@ -46,7 +46,9 @@ final class RSCodeBackend {
 
     static boolean isBackendReady(Context context) {
         String backend = readBackend(context);
-        if ("termux".equals(backend)) return true;
+        // A Termux checklist the user left unfinished (or that Android killed mid-way) brings the
+        // setup modal back on the next start, on the checklist page.
+        if ("termux".equals(backend)) return !TermuxSetup.inProgress();
         if (backend.startsWith("proot:")) {
             String id = backend.substring("proot:".length());
             return RSCodeProotInstaller.distro(id) != null && RSCodeProotInstaller.isInstalled(context, id);
@@ -54,7 +56,13 @@ final class RSCodeBackend {
         return false;
     }
 
+    /**
+     * "termux" installs Termux and "termux:<action>" drives one checklist step (see
+     * {@link TermuxSetup#handleAction}); anything else is a distro spec for the proot installer.
+     * Termux shares this entry point so the modal needs no extra JNI bridge.
+     */
     static void startInstall(Context context, String id) {
+        if (TermuxSetup.handleAction(id)) return;
         RSCodeProotInstaller.start(context, id);
     }
 
@@ -76,6 +84,8 @@ final class RSCodeBackend {
             String log = nonNull(RSCodeProotInstaller.logTail());
             if (log.length() > 6000) log = log.substring(log.length() - 6000);
             json.put("log", log);
+            JSONObject termux = TermuxSetup.snapshot();
+            if (termux != null) json.put("termux", termux);
             return json.toString();
         } catch (Exception error) {
             return "{}";

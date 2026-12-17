@@ -873,6 +873,17 @@ int main(int argc, char **argv) {
     fprintf(script, "rm -f ");
     shell_quote(script, script_path);
     fprintf(script, " 2>/dev/null\n");
+    /* Run at most once, and never after the request gave up: the broker hands Termux a command
+     * again when it did not start in time (a vendor blocker may have dropped the intent), so a
+     * slow first delivery can arrive twice. mkdir is atomic; the first copy claims the request.
+     * It has no -p on purpose: once the shim removed the scratch folder (the request ended) the
+     * claim fails and a late copy exits. The broker marks a request that failed with scratch/error. */
+    fprintf(script, "mkdir ");
+    shell_quote(script, scratch);
+    fprintf(script, "/claim 2>/dev/null || exit 0\n");
+    fprintf(script, "[ -e ");
+    shell_quote(script, broker_error);
+    fprintf(script, " ] && exit 0\n");
     fprintf(script, "echo 1 > ");
     shell_quote(script, started_path);
     fprintf(script, "\nexport PATH=\"$PREFIX/bin:$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$PATH\"\n");

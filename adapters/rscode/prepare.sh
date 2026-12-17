@@ -2244,6 +2244,10 @@ name = "android.permission.FOREGROUND_SERVICE_SPECIAL_USE"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.POST_NOTIFICATIONS"
 
+# Installing Termux from its GitHub release (TermuxSetup, PackageInstaller).
+[[package.metadata.android.uses_permission]]
+name = "android.permission.REQUEST_INSTALL_PACKAGES"
+
 [package.metadata.android.application]
 label = "RSCode"
 theme = "@android:style/Theme.Material.NoActionBar"
@@ -2359,6 +2363,7 @@ PY
 # The Termux broker (builder's, from the Coiman ports): forwards shim requests to
 # Termux's RUN_COMMAND service. Wired into the activity like the tablet variant does.
 cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxBroker.java" "$DEST/java/com/artcraft/rscode/TermuxBroker.java"
+cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxSetup.java" "$DEST/java/com/artcraft/rscode/TermuxSetup.java"
 # In-process HTTP bridge for exthost requests (Open VSX search/download without curl).
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeHttp.java" "$DEST/java/com/artcraft/rscode/RSCodeHttp.java"
 cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeBackend.java" "$DEST/java/com/artcraft/rscode/RSCodeBackend.java"
@@ -2869,6 +2874,11 @@ if destroy_anchor not in t:
     raise SystemExit("RSCodeActivity.java template onDestroy anchor gone")
 if "RSCodeRuntimeService.stop(this);" not in t:
     t = t.replace(destroy_anchor, "            RSCodeRuntimeService.stop(this);\n" + destroy_anchor, 1)
+# Back from Termux or Settings: re-check the setup steps and re-send a command Termux dropped.
+if "termuxBroker.onActivityResumed();" not in t:
+    t = t.replace(resume_anchor, resume_anchor + "        if (termuxBroker != null) termuxBroker.onActivityResumed();\n", 1)
+if "termuxBroker.stop();" not in t:
+    t = t.replace(destroy_anchor, "            if (termuxBroker != null) termuxBroker.stop();\n" + destroy_anchor, 1)
 p.write_text(t)
 print("RSCodeActivity.java: TermuxBroker + RSCodeRuntimeService wired in")
 PY
