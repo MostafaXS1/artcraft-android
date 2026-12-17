@@ -117,6 +117,42 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(result2.stdout.strip(), "")
             self.assertEqual(target_file.read_text(), patched)
 
+    def test_cadcraft_command_line_tap_shows_the_soft_keyboard(self):
+        # #175: the command line owns no focus, so only its own IME request can show the soft
+        # keyboard; a tap on it must request one, not only an active text prompt.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            target_file = tmp_src / "crates" / "ui-egui" / "src" / "cmdline.rs"
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            target_file.write_text(
+                "pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {\n"
+                "    let text_prompt = app.session.current_prompt().is_some();\n"
+                "    if text_prompt {\n"
+                "        enable_ime(app, ctx);\n"
+                "    } else {\n"
+                "        app.cmd.ime_on = false;\n"
+                "    }\n"
+                "}\n"
+                "fn history(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect, bar: Rect) {\n"
+                "    let z = zones(app, canvas, bar);\n"
+                '    let resp = ui.interact(z.all, ui.scope_id().with("cmdline"), Sense::click_and_drag());\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "cadcraft", "CADCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("soft keyboard while typing a command", result.stdout)
+            self.assertIn("tap opens the soft keyboard", result.stdout)
+            patched = target_file.read_text(encoding="utf-8")
+            self.assertIn("if text_prompt || android_typing {", patched)
+            self.assertIn("ui.ctx().data_mut(|d| d.insert_temp(typing, true));", patched)
+
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result2.returncode, 0)
+            self.assertEqual(result2.stdout.strip(), "")
+            self.assertEqual(target_file.read_text(encoding="utf-8"), patched)
+
     def test_wordcraft_autosave_save_in_place_patch(self):
         for rel_path, indent in (
             ("crates/ui-egui/src/chrome/title_bar.rs", "            "),
