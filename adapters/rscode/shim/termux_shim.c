@@ -563,6 +563,42 @@ static void add_arg(struct arg_list *list, const char *format, ...) {
     list->items[list->count] = NULL;
 }
 
+/* Language extensions run their interpreter by the path RSCode gave them: the launcher in
+ * <files>/bin (python.defaultInterpreterPath). "Run Python File" types that path into the
+ * terminal, where a container's shell cannot run the Android launcher ("not found"), and the
+ * debugger starts the same way. The container sees these scripts at that path instead; each
+ * runs the container's own interpreter, the project's .venv first. Returns 0 when `dir` holds
+ * them. */
+static int write_container_launchers(const char *dir) {
+    static const char *names[] = { "python", "python3", "pip", "pip3" };
+    if (mkdirs(dir) != 0) return -1;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        const char *name = names[i];
+        char script[2048];
+        int length = snprintf(script, sizeof(script),
+            "#!/bin/sh\n"
+            "# RSCode: %s, called by the path of RSCode's Android launcher inside the container.\n"
+            "for venv in \"$VIRTUAL_ENV\" \"$PWD/.venv\"; do\n"
+            "  if [ -n \"$venv\" ] && [ -x \"$venv/bin/%s\" ]; then exec \"$venv/bin/%s\" \"$@\"; fi\n"
+            "done\n"
+            "for dir in /usr/local/bin /usr/bin /bin; do\n"
+            "  if [ -x \"$dir/%s\" ]; then exec \"$dir/%s\" \"$@\"; fi\n"
+            "done\n"
+            "echo \"RSCode: %s is not installed in this container.\" >&2\n"
+            "exit 127\n",
+            name, name, name, name, name, name);
+        if (length <= 0 || (size_t)length >= sizeof(script)) return -1;
+        char path[PATH_MAX_LEN];
+        snprintf(path, sizeof(path), "%s/%s", dir, name);
+        char current[2048];
+        if (read_file(path, current, sizeof(current)) != length || memcmp(current, script, (size_t)length) != 0) {
+            if (write_file(path, script, (size_t)length) != 0) return -1;
+        }
+        if (chmod(path, 0700) != 0) return -1;
+    }
+    return 0;
+}
+
 #define MAX_VENV_BINDS 16
 
 /* A project in shared storage gets a working `.venv`: Android's shared storage has no symlinks,
@@ -752,6 +788,19 @@ static int run_in_container(
         for (int a = 0; a < alias_count; a++) {
             add_arg(&list, "-b");
             add_arg(&list, "%s:%s%s", app_paths[p][0], aliases[a], app_paths[p][1]);
+        }
+    }
+    /* <files>/bin under every name of the data directory: the container's own interpreters by
+     * the launcher paths extensions use (write_container_launchers). files_dir is
+     * <data_root>/files, so the part after data_root is "/files". */
+    char launchers[PATH_MAX_LEN];
+    snprintf(launchers, sizeof(launchers), "%s/containers/%s/launchers", files_dir, container);
+    if (strlen(files_dir) > strlen(data_root) && !strchr(files_dir, ':')
+        && write_container_launchers(launchers) == 0) {
+        const char *files_rest = files_dir + strlen(data_root);
+        for (int a = 0; a < alias_count; a++) {
+            add_arg(&list, "-b");
+            add_arg(&list, "%s:%s%s/bin", launchers, aliases[a], files_rest);
         }
     }
     /* Working `.venv` folders for projects in shared storage (bind_project_venv): the working

@@ -901,6 +901,18 @@ class TestAdapters(unittest.TestCase):
             self.assertIn(f"{data / 'glib' / 'etc' / 'resolv.conf'}:/etc/resolv.conf", args)
             # Only the working folder of the app's private data is visible, not all of it.
             self.assertIn(f"{work}:{work}", args)
+            # The launcher paths extensions type into the terminal (<files>/bin/python3) run the
+            # container's own interpreter, the project's .venv first.
+            launchers = files / "containers" / "alpine" / "launchers"
+            self.assertIn(f"{launchers}:{files / 'bin'}", args)
+            venv_bin = work / ".venv" / "bin"
+            venv_bin.mkdir(parents=True)
+            (venv_bin / "python3").write_text("#!/bin/sh\necho \"venv python3 $*\"\n")
+            (venv_bin / "python3").chmod(0o755)
+            ran = subprocess.run(["sh", str(launchers / "python3"), "main.py"], cwd=work,
+                                 env=dict(os.environ, VIRTUAL_ENV=""), capture_output=True, text=True, timeout=20)
+            self.assertEqual(ran.stdout.strip(), "venv python3 main.py", ran.stderr)
+            shutil.rmtree(work / ".venv")
             self.assertFalse(any(a.startswith(f"{data}:") or a == str(data) for a in args))
             self.assertEqual(args[args.index("-w") + 1], str(work))
 
