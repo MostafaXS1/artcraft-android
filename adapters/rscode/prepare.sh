@@ -2441,6 +2441,13 @@ fn android_move_shared_entry(source: &Path, target: &Path) -> bool {
     let Ok(metadata) = std::fs::symlink_metadata(source) else {
         return true;
     };
+    // Fast path: when the destination doesn't exist yet, rename the whole entry in one
+    // operation. Shared-storage FUSE charges per operation, so moving 4k extension files
+    // individually before the UI loop starts can hold up Java lifecycle callbacks long
+    // enough to ANR the runtime service (and does so badly under low memory).
+    if !target.exists() && std::fs::rename(source, target).is_ok() {
+        return true;
+    }
     if metadata.is_dir() {
         if target.exists() && !target.is_dir() {
             return false;
@@ -2481,8 +2488,24 @@ fn android_move_shared_entry(source: &Path, target: &Path) -> bool {
     }
 }
 
+/// Extension metadata stores absolute paths under the legacy `com.rscode` media directory;
+/// repair them on every startup, including devices that migrated before the rename.
+#[cfg(target_os = "android")]
+fn android_rewrite_legacy_media_paths(target: &Path) {
+    for relative in ["extensions/extensions.json", "languagepacks.json", "User/globalStorage/storage.json"] {
+        let path = target.join(relative);
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let updated = text.replace(ANDROID_LEGACY_SHARED_DIR, ANDROID_USER_DATA_DIR);
+            if updated != text {
+                let _ = std::fs::write(&path, updated);
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "android")]
 fn android_migrate_legacy_shared(legacy: &Path, target: &Path) {
+    android_rewrite_legacy_media_paths(target);
     if !legacy.is_dir() {
         return;
     }
@@ -2497,17 +2520,6 @@ fn android_migrate_legacy_shared(legacy: &Path, target: &Path) {
     }
     if removed_all {
         let _ = std::fs::remove_dir(legacy);
-    }
-    // Extension metadata stores absolute paths; point any legacy shared-media paths at the
-    // consolidated `com.artcraft.rscode` directory so installed extensions keep loading.
-    for relative in ["extensions/extensions.json", "languagepacks.json", "User/globalStorage/storage.json"] {
-        let path = target.join(relative);
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let updated = text.replace(ANDROID_LEGACY_SHARED_DIR, ANDROID_USER_DATA_DIR);
-            if updated != text {
-                let _ = std::fs::write(&path, updated);
-            }
-        }
     }
 }
 
@@ -2754,9 +2766,9 @@ create_anchor = (
     "    protected void onCreate(Bundle savedInstanceState) {\n"
     "        super.onCreate(savedInstanceState);\n"
 )
-if create_anchor not in t:
-    raise SystemExit("RSCodeActivity.java template super.onCreate anchor gone")
 if "if (duplicateInstance)" not in t:
+    if create_anchor not in t:
+        raise SystemExit("RSCodeActivity.java template super.onCreate anchor gone")
     init_calls = (
         "        RSCodeRuntimeService.ensureStarted(this);\n"
         "        RSCodeProotInstaller.refreshDns(this);\n"
@@ -2782,11 +2794,27 @@ if "if (duplicateInstance)" not in t:
         "        }\n" + init_calls
     )
     t = t.replace(create_anchor, new_create, 1)
-resume_anchor = "    protected void onResume() {\n        super.onResume();\n"
-if resume_anchor not in t:
+resume_old = '''    @Override
+    protected void onResume() {
+        super.onResume();
+        suppressSelectionHandles();
+    }
+'''
+resume_new = '''    @Override
+    protected void onResume() {
+        super.onResume();
+        if (duplicateInstance) {
+            return;
+        }
+        RSCodeRuntimeService.ensureStarted(this);
+        RSCodeProotInstaller.refreshDns(this);
+        suppressSelectionHandles();
+    }
+'''
+if resume_old in t:
+    t = t.replace(resume_old, resume_new, 1)
+elif "RSCodeProotInstaller.refreshDns(this);\n        suppressSelectionHandles();" not in t:
     raise SystemExit("RSCodeActivity.java template onResume anchor gone")
-if "RSCodeRuntimeService.ensureStarted(this);" not in t.split("protected void onResume()", 1)[1]:
-    t = t.replace(resume_anchor, resume_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n        RSCodeProotInstaller.refreshDns(this);\n", 1)
 old_destroy = '''    @Override
     protected void onDestroy() {
         try {
