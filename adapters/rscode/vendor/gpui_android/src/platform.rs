@@ -207,6 +207,7 @@ impl AndroidPlatform {
                 }
             }
             MainEvent::LostFocus => {
+                events::clear_held_modifiers();
                 if let Some(window) = self.window() {
                     window.set_active(false);
                 }
