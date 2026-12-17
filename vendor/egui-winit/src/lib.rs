@@ -607,7 +607,15 @@ impl State {
                 .egui_input
                 .events
                 .iter()
-                .any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
+                // ...nor in the batch of a hold-to-right-click's deferred release, whose
+                // context click a same-batch Gone would cancel the same way.
+                .any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::PointerButton { pressed: true, .. }
+                            | egui::Event::PointerButton { button: egui::PointerButton::Secondary, .. }
+                    )
+                })
         {
             self.pending_pointer_gone = false;
             self.egui_input.events.push(egui::Event::PointerGone);
@@ -1553,10 +1561,14 @@ impl State {
                         self.pending_pointer_gone = true;
                         self.egui_ctx.request_repaint();
                     } else {
-                        let was_hold_fired = self.hold_to_right_click.as_ref().map_or(false, |h| h.fired);
                         self.hold_to_right_click = None;
                         self.pointer_touch_id = None;
-                        if !was_hold_fired && was_pointer && !self.gesture_was_multi_finger {
+                        // A stylus pressed the primary button at touch-down, so release it even
+                        // when its hold fired: the hold only fires once that press is too old to
+                        // become a click (`hold_may_fire`), and skipping the release left egui's
+                        // primary button down until the next press. A finger is never `was_pointer`
+                        // after a hold (its press stayed pending and was dropped).
+                        if was_pointer && !self.gesture_was_multi_finger {
                             self.on_mouse_button_input(
                                 winit::event::ElementState::Released,
                                 winit::event::MouseButton::Left,

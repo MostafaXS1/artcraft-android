@@ -550,7 +550,15 @@ impl State {
                 .egui_input
                 .events
                 .iter()
-                .any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
+                // ...nor in the batch of a hold-to-right-click's deferred release, whose
+                // context click a same-batch Gone would cancel the same way.
+                .any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::PointerButton { pressed: true, .. }
+                            | egui::Event::PointerButton { button: egui::PointerButton::Secondary, .. }
+                    )
+                })
         {
             self.pending_pointer_gone = false;
             self.egui_input.events.push(egui::Event::PointerGone);
