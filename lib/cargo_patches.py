@@ -955,6 +955,27 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 
+        # 9. Android: skip the framework's hover/press/open animations and their per-frame
+        #    repaint traces. On mobile GPUs rebuilding and compositing frames while dragging a
+        #    dock divider or scrolling a popup reads as lag; the state changes still apply
+        #    instantly, and desktop keeps the full motion.
+        for env_rs in base.glob("craft-libs-*/**/ui-contract/src/runtime/env.rs"):
+            try:
+                env_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = env_rs.read_text()
+                old_motion = "        let motion = MotionPolicy::new(motion_mode(ctx, resolved.motion), tokens.tokens().motion);"
+                new_motion = (
+                    "        let motion = MotionPolicy::new(\n"
+                    "            if cfg!(target_os = \"android\") { MotionMode::Off } else { motion_mode(ctx, resolved.motion) },\n"
+                    "            tokens.tokens().motion,\n"
+                    "        );"
+                )
+                if old_motion in text:
+                    env_rs.write_text(text.replace(old_motion, new_motion, 1))
+                    print(f"  -> patched Android motion-off in {env_rs}")
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
+
 def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) -> None:
     """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support.
 
