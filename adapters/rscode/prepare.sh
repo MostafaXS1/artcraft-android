@@ -1470,6 +1470,7 @@ new_default = '''pub fn default_profile(profiles: &[Profile], default_name: Opti
             .unwrap_or_default();
         let name = match backend.trim().strip_prefix("proot:") {
             Some(distro) if !distro.is_empty() => format!("Linux ({distro})"),
+            _ if backend.trim() == "android" => "Android shell".to_owned(),
             _ => "Termux".to_owned(),
         };
         return Profile { name, path: PathBuf::from(system_shell), args: Vec::new(), env: HashMap::new(), icon: None, color: None, override_name: false, auto_detected: false, is_from_path: false };
@@ -1504,7 +1505,9 @@ new_detect_end = '''    apply_config_profiles(&mut entries, configured);
         }
         if !result.iter().any(|p| p.name == "Termux") {
             let mut env = HashMap::new();
-            if backend.trim().starts_with("proot:") {
+            // Under proot or the built-in Android shell, this extra profile still opens Termux.
+            let not_termux = backend.trim().starts_with("proot:") || backend.trim() == "android";
+            if not_termux {
                 env.insert("RSCODE_TERMINAL_BACKEND".to_owned(), Some("termux".to_owned()));
             }
             result.push(Profile {
@@ -1514,7 +1517,7 @@ new_detect_end = '''    apply_config_profiles(&mut entries, configured);
                 env,
                 icon: Some("terminal-tmux".into()),
                 color: None,
-                override_name: backend.trim().starts_with("proot:"),
+                override_name: not_termux,
                 auto_detected: false,
                 is_from_path: false,
             });
@@ -1896,7 +1899,7 @@ fn termux_env(app: &android_activity::AndroidApp) {
     let bindir = app.internal_data_path().map(|dir| {
         let bin = std::path::PathBuf::from(dir).join("bin");
         let _ = std::fs::create_dir_all(&bin);
-        for tool in ["git", "rg", "python3", "node", "cargo", "rust-analyzer"] {
+        for tool in ["git", "rg", "fastfetch", "python3", "node", "cargo", "rust-analyzer"] {
             let link = bin.join(tool);
             let _ = std::fs::remove_file(&link);
             let _ = std::os::unix::fs::symlink(format!("{libdir}/lib{tool}.so"), &link);
@@ -4168,7 +4171,7 @@ SHIM_DIR="$DEST/extra-jniLibs/arm64-v8a"
 mkdir -p "$SHIM_DIR"
 echo "Compiling the Termux shim with $CC"
 "$CC" -O2 -fPIE -pie -pthread -o "$SHIM_DIR/librscode_termux_shim.so" "$ADAPTER/shim/termux_shim.c"
-for tool in rscode_termux_shell git rg python3 node cargo rust-analyzer; do
+for tool in rscode_termux_shell git rg fastfetch python3 node cargo rust-analyzer; do
     cp -f "$SHIM_DIR/librscode_termux_shim.so" "$SHIM_DIR/lib${tool}.so"
 done
 # Bundle the proot runtime (Termux's Android arm64 build) and xz/liblzma from pinned
@@ -4214,6 +4217,142 @@ cp -f "$PROOT_EXTRACT/libandroid-shmem/data/data/com.termux/files/usr/lib/liband
 cp -f "$PROOT_EXTRACT/xz-utils/data/data/com.termux/files/usr/bin/xz" "$SHIM_DIR/libxz.so"
 cp -f "$PROOT_EXTRACT/liblzma/data/data/com.termux/files/usr/lib/liblzma.so.5.8.5" "$SHIM_DIR/libproot_lzma.so"
 cp -f "$BUN_ANDROID" "$SHIM_DIR/librscode_bun.so"
+# --------------------------------------------------------------------------------------------------
+# Built-in tools for the built-in Android shell backend ("android" in Linux Backend Setup): git,
+# ripgrep and fastfetch work with no Linux environment at all, and app paths need no
+# translation. Static builds from pinned release assets, checked against pinned sha256:
+#   git 2.56.1      baulk/git-minimal musl-static aarch64 (GPL-2.0; build tooling MIT)
+#   ripgrep 16.0.0  BurntSushi/ripgrep aarch64-unknown-linux-musl (MIT or Unlicense)
+#   fastfetch 2.72  fastfetch-cli/fastfetch android-aarch64 (MIT; needs only system libraries)
+# Executables go to the APK lib dir as libtool_*.so (the only place an app may exec from);
+# files/bin/<tool> still points at the shim, which launches them with their paths set.
+# git: its compiled-in shell "/bin/sh" (hooks, aliases, editors) does not exist on Android; it is
+# rewritten to "sh", which git looks up on PATH (/system/bin/sh). Helper scripts get the Android
+# shebang. Data (templates, CA bundle, sourced shell libraries) ships as git.zip with links.txt:
+# RSCodeBackend.ensureBuiltinTools extracts it to files/git and links each helper in
+# libexec/git-core to the lib dir.
+# --------------------------------------------------------------------------------------------------
+TOOLS_OUT="$SRC_ABS/.rscode-builtin-tools"
+TOOLS_STAMP="git 2.56.1, ripgrep 16.0.0, fastfetch 2.72.0, layout 1"
+if [[ "$(cat "$TOOLS_OUT/.stamp" 2>/dev/null)" != "$TOOLS_STAMP" ]]; then
+    echo "Fetching built-in git, ripgrep and fastfetch..."
+    rm -rf "$TOOLS_OUT"; mkdir -p "$TOOLS_OUT/lib"
+    python3 - "$TOOLS_OUT" <<'PY'
+import hashlib, io, os, stat, sys, tarfile, urllib.request, zipfile
+from pathlib import Path
+out = Path(sys.argv[1])
+lib = out / "lib"
+
+def fetch(url, sha256):
+    with urllib.request.urlopen(url, timeout=300) as response:
+        data = response.read()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != sha256:
+        raise SystemExit(f"{url}: sha256 {digest} does not match the pinned {sha256}")
+    return data
+
+def members(data, mode):
+    archive = tarfile.open(fileobj=io.BytesIO(data), mode=mode)
+    for member in archive.getmembers():
+        name = member.name.lstrip("./")
+        if name.startswith("/") or ".." in Path(name).parts:
+            raise SystemExit(f"unsafe path in archive: {member.name}")
+        yield archive, member, name
+
+def elf_aarch64(blob, what):
+    if blob[:4] != b"\x7fELF" or blob[4] != 2 or int.from_bytes(blob[18:20], "little") != 183:
+        raise SystemExit(f"{what}: not a 64-bit aarch64 ELF")
+
+def put(name, blob):
+    path = lib / name
+    path.write_bytes(blob)
+    path.chmod(0o755)
+
+# git: the binary, the HTTPS helper and gettext's envsubst are ELF; scripts and data are text.
+git = fetch("https://github.com/baulk/git-minimal/releases/download/v2.56.1/"
+            "git-minimal-musl-v2.56.1-linux-aarch64.tar.xz",
+            "f62332d84b40c15e3d572dff87fe91d9ddead7da3b81d3123a7abe424e4e0a4e")
+ELF_HELPERS = {"git-remote-http": "libtool_git_remote_http.so",
+               "git-sh-i18n--envsubst": "libtool_git_sh_i18n_envsubst.so"}
+HELPER_ALIASES = {"git-remote-https": "git-remote-http", "git-remote-ftp": "git-remote-http",
+                  "git-remote-ftps": "git-remote-http"}
+links = {"git": "libtool_git.so"}
+data = {}
+def shell_path_patched(blob, what):
+    # SHELL_PATH: exactly one "/bin/sh" string in git's binaries that run commands.
+    count = blob.count(b"/bin/sh\x00")
+    if count > 1:
+        raise SystemExit(f"{what}: {count} '/bin/sh' strings, expected at most one")
+    return blob.replace(b"/bin/sh\x00", b"sh\x00\x00\x00\x00\x00\x00")
+for archive, member, name in members(git, "r:xz"):
+    if not member.isfile():
+        continue
+    # Paths sit under one top folder: git-minimal-musl-v2.56.1-linux-aarch64/bin/git.
+    name = name.split("/", 1)[1] if "/" in name else name
+    blob = archive.extractfile(member).read()
+    base = name.rsplit("/", 1)[-1]
+    if name == "bin/git":
+        elf_aarch64(blob, name)
+        if blob.count(b"/bin/sh\x00") != 1:
+            raise SystemExit("bin/git: expected exactly one '/bin/sh' (SHELL_PATH) to rewrite")
+        put("libtool_git.so", shell_path_patched(blob, name))
+    elif name.startswith("libexec/git-core/"):
+        rel = name[len("libexec/git-core/"):]
+        if base in ELF_HELPERS:
+            elf_aarch64(blob, name)
+            put(ELF_HELPERS[base], shell_path_patched(blob, name))
+            links[base] = ELF_HELPERS[base]
+        elif blob.startswith(b"#!/bin/sh") and "/" not in rel:
+            libname = "libtool_" + base.replace("-", "_") + ".so"
+            put(libname, b"#!/system/bin/sh" + blob[len(b"#!/bin/sh"):])
+            links[base] = libname
+        elif not blob.startswith(b"\x7fELF"):
+            data["libexec/git-core/" + rel] = blob  # sourced shell libraries, mergetools
+    elif name.startswith("share/git-core/templates/") or name == "share/git-minimal/curl-ca-bundle.crt":
+        data[name] = blob
+for alias, target in HELPER_ALIASES.items():
+    links[alias] = links[target]
+if "git-remote-http" not in links or "share/git-minimal/curl-ca-bundle.crt" not in data:
+    raise SystemExit("git-minimal layout changed: git-remote-http or the CA bundle is missing")
+with zipfile.ZipFile(out / "git.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    for name in sorted(data):
+        z.writestr(name, data[name])
+    z.writestr("links.txt", "".join(f"{link} {target}\n" for link, target in sorted(links.items())))
+    z.writestr("VERSION", "git-minimal 2.56.1 layout 1\n")
+
+# ripgrep: one static binary.
+rg = fetch("https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/"
+           "ripgrep-16.0.0-aarch64-unknown-linux-musl.tar.gz",
+           "374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110")
+for archive, member, name in members(rg, "r:gz"):
+    if member.isfile() and name.endswith("/rg"):
+        blob = archive.extractfile(member).read()
+        elf_aarch64(blob, name)
+        put("libtool_rg.so", blob)
+# fastfetch: Termux-style tree; the binary links only Android system libraries.
+ff = fetch("https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/"
+           "fastfetch-android-aarch64.tar.gz",
+           "0706eb7ea93a816f54faf8063e594a22651341db8c9097be48c0f8e537ce4ceb")
+for archive, member, name in members(ff, "r:gz"):
+    if member.isfile() and name.endswith("/usr/bin/fastfetch"):
+        blob = archive.extractfile(member).read()
+        elf_aarch64(blob, name)
+        put("libtool_fastfetch.so", blob)
+for needed in ("libtool_git.so", "libtool_rg.so", "libtool_fastfetch.so"):
+    if not (lib / needed).is_file():
+        raise SystemExit(f"{needed} was not staged")
+print(f"built-in tools staged: {len(list(lib.iterdir()))} executables, git.zip with "
+      f"{len(data)} data files and {len(links)} links")
+PY
+    printf '%s' "$TOOLS_STAMP" > "$TOOLS_OUT/.stamp"
+fi
+cp -f "$TOOLS_OUT"/lib/libtool_*.so "$SHIM_DIR/"
+chmod 0755 "$SHIM_DIR"/libtool_*.so
+mkdir -p "$DEST/assets/rscode-tools"
+cp -f "$TOOLS_OUT/git.zip" "$DEST/assets/rscode-tools/git.zip"
+# PTY helper: the built-in Android shell backend runs the shell through it when its caller gave
+# it no terminal (pipes); the integrated terminal has its own pty.
+"$CC" -static -Os -s -Wall -Wextra -o "$SHIM_DIR/libptyrun.so" "$ADAPTER/tools/ptyrun/ptyrun.c"
 chmod 0755 "$SHIM_DIR"/*.so
 
 printf 'Generated by artcraft-android-builder; custom adapter sourced from adapters/rscode.\n' \

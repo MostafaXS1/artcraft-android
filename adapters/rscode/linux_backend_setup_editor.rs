@@ -285,6 +285,9 @@ fn backend_label(backend: &str, distros: &[DistroInfo]) -> String {
     if backend == "termux" {
         return "Termux".to_owned();
     }
+    if backend == "android" {
+        return "Built-in Android shell".to_owned();
+    }
     if let Some(id) = backend.strip_prefix("proot:") {
         let name = distros.iter().find(|distro| distro.id.as_str() == id).map_or(id, |distro| distro.name.as_str());
         return format!("Proot • {name}");
@@ -422,6 +425,14 @@ impl Workbench {
             self.linux_backend_setup.scroll = ScrollHandle::new();
             self.start_linux_backend_setup_polling(window, cx);
         }
+        cx.notify();
+    }
+
+    /// Selects the built-in Android shell: nothing to download or set up (the shell is Android's
+    /// own, and git, ripgrep and fastfetch ship in the APK), so the modal closes at once.
+    fn choose_android(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_linux_backend_choice("android", window, cx);
+        self.close_modal_editor(window, cx);
         cx.notify();
     }
 
@@ -827,9 +838,28 @@ impl Workbench {
                 cx.notify();
             },
         );
+        let android_card = self.setup_option_card(
+            ("setup-android-card", 0),
+            "android",
+            "SH",
+            muted,
+            "Built-in Android shell",
+            Some("NO DOWNLOAD"),
+            "Use Android's own shell with Git, ripgrep and fastfetch included. Nothing to install; Python, Node.js and language servers need Termux or a container.",
+            "›",
+            false,
+            hover,
+            border,
+            fg,
+            muted,
+            badge_bg,
+            badge_fg,
+            cx,
+            move |workbench, window, cx| workbench.choose_android(window, cx),
+        );
         content
             .child(div().mt(px(20.)).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(muted).child("BACKEND"))
-            .child(div().mt(px(8.)).flex().flex_col().gap(px(8.)).child(termux_card).child(proot_card))
+            .child(div().mt(px(8.)).flex().flex_col().gap(px(8.)).child(termux_card).child(proot_card).child(android_card))
             .child(
                 div()
                     .mt(px(14.))

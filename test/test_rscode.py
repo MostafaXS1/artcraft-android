@@ -195,5 +195,279 @@ class TestRSCodeApk(unittest.TestCase):
                     self.assertEqual(missing, [], f"{lib.name} needs symbols newer than Android 9: {missing[:10]}")
 
 
+HOST_CC = unittest.skipUnless(shutil.which("cc") and sys.platform.startswith("linux"), "needs a host C compiler")
+
+
+class TestRSCodeBuiltinBackend(unittest.TestCase):
+    """The built-in Android backend (no Linux environment) and Python in proot containers."""
+
+    SHIM = ADAPTER / "shim" / "termux_shim.c"
+
+    def build_shim(self, directory, *defines):
+        directory.mkdir(parents=True, exist_ok=True)
+        binary = directory / "librscode_termux_shim.so"
+        build = subprocess.run(["cc", "-O1", "-pthread", *defines, "-o", str(binary), str(self.SHIM)],
+                               capture_output=True, text=True)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        return binary
+
+    @HOST_CC
+    def test_android_backend_runs_bundled_tools_and_the_android_shell(self):
+        """"android": git/rg/fastfetch are the bundled executables, the shell is Android's, the rest is refused."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            libdir = root / "lib"
+            binary = self.build_shim(libdir)
+            recorded = root / "tool-run"
+            for tool in ("git", "rg", "fastfetch"):
+                fake = libdir / f"libtool_{tool}.so"
+                fake.write_text("#!/bin/sh\n{ echo \"$0\"; for a in \"$@\"; do echo \"arg:$a\"; done; env; }"
+                                " > \"$RECORD\"\nexit 5\n")
+                fake.chmod(0o755)
+            files = root / "data" / "files"
+            (files / "git" / "libexec" / "git-core").mkdir(parents=True)
+            (files / "git" / "share" / "git-minimal").mkdir(parents=True)
+            (files / "git" / "share" / "git-minimal" / "curl-ca-bundle.crt").write_text("ca")
+            backend = files / "linux-backend.conf"
+            bindir = root / "bin"
+            bindir.mkdir()
+            for name in ("git", "rg", "fastfetch", "python3", "bash", "rscode_termux_shell"):
+                link = bindir / name
+                link.symlink_to(binary)
+            env = {"PATH": os.environ.get("PATH", ""), "RSCODE_BACKEND_FILE": str(backend),
+                   "RECORD": str(recorded), "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name",
+                   "GIT_CONFIG_VALUE_0": "me"}
+
+            backend.write_text("android\n")
+            recorded.unlink(missing_ok=True)
+            result = subprocess.run([str(bindir / "git"), "status", "a b"], env=env, capture_output=True,
+                                    text=True, timeout=20)
+            self.assertEqual(result.returncode, 5, result.stderr)
+            out = recorded.read_text().splitlines()
+            self.assertTrue(out[0].endswith("libtool_git.so"), out[0])
+            self.assertEqual(out[1:3], ["arg:status", "arg:a b"])
+            self.assertIn(f"GIT_EXEC_PATH={files / 'git' / 'libexec' / 'git-core'}", out)
+            self.assertIn(f"GIT_SSL_CAINFO={files / 'git' / 'share' / 'git-minimal' / 'curl-ca-bundle.crt'}", out)
+            # The caller's own GIT_CONFIG entries stay; shared-storage settings come after them.
+            self.assertIn("GIT_CONFIG_COUNT=3", out)
+            self.assertIn("GIT_CONFIG_KEY_0=user.name", out)
+            self.assertIn("GIT_CONFIG_KEY_1=safe.directory", out)
+            self.assertIn("GIT_CONFIG_KEY_2=core.filemode", out)
+            for tool in ("rg", "fastfetch"):
+                recorded.unlink(missing_ok=True)
+                result = subprocess.run([str(bindir / tool), "--version"], env=env, capture_output=True,
+                                        text=True, timeout=20)
+                self.assertEqual(result.returncode, 5, result.stderr)
+                self.assertTrue(recorded.read_text().splitlines()[0].endswith(f"libtool_{tool}.so"))
+                self.assertNotIn("GIT_EXEC_PATH=", recorded.read_text())
+
+            # Everything else needs a Linux environment, and the message says how to get one.
+            result = subprocess.run([str(bindir / "python3"), "-V"], env=env, capture_output=True, text=True,
+                                    timeout=20)
+            self.assertEqual(result.returncode, 127)
+            self.assertIn("needs a Linux environment", result.stderr)
+            self.assertIn("RSCode: Linux Backend Setup", result.stderr)
+
+            # `bash -c ...` and the terminal run in Android's shell (absent on this host: the error
+            # names it).
+            if not Path("/system/bin/sh").exists():
+                result = subprocess.run([str(bindir / "bash"), "-c", "echo hi"], env=env, capture_output=True,
+                                        text=True, timeout=20)
+                self.assertEqual(result.returncode, 126)
+                self.assertIn("/system/bin/sh", result.stderr)
+
+            # The PTY helper gives the shell a terminal when the caller has none; a caller that has
+            # one runs the shell directly.
+            ptyrun = libdir / "libptyrun.so"
+            ptyrun.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$RECORD\"\nexit 9\n")
+            ptyrun.chmod(0o755)
+            recorded.unlink(missing_ok=True)
+            result = subprocess.run([str(bindir / "rscode_termux_shell")], env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 9, result.stderr)
+            self.assertEqual(recorded.read_text().split(), ["/system/bin/sh"])
+            master, slave = os.openpty()
+            try:
+                recorded.unlink(missing_ok=True)
+                result = subprocess.run([str(bindir / "rscode_termux_shell")], env=env, stdin=slave,
+                                        capture_output=True, text=True, timeout=20)
+                self.assertFalse(recorded.exists())
+                if not Path("/system/bin/sh").exists():
+                    self.assertEqual(result.returncode, 126)
+            finally:
+                os.close(master)
+                os.close(slave)
+
+            # Termux and proot choices never reach the bundled tools, and a terminal profile that
+            # forces Termux skips the built-in shell.
+            for choice, forced, expect in (
+                ("termux", None, "RSCODE_TERMUX_REQ is not set"),
+                ("proot:debian", None, "Proot runtime environment is incomplete"),
+                ("android", "termux", "RSCODE_TERMUX_REQ is not set"),
+            ):
+                backend.write_text(choice)
+                recorded.unlink(missing_ok=True)
+                forced_env = dict(env, RSCODE_TERMINAL_BACKEND=forced) if forced else env
+                result = subprocess.run([str(bindir / "git"), "status"], env=forced_env, capture_output=True,
+                                        text=True, timeout=20)
+                self.assertEqual(result.returncode, 127, choice + ": " + result.stderr)
+                self.assertIn(expect, result.stderr)
+                self.assertFalse(recorded.exists(), choice)
+
+    def proot_setup(self, root, shared):
+        """A shim built for a scratch shared storage, a fake proot that records its arguments, and a debian rootfs."""
+        libdir = root / "lib"
+        binary = self.build_shim(libdir, f'-DSHARED_ROOT="{shared}"')
+        recorded = root / "proot-args"
+        fake_proot = libdir / "libproot.so"
+        fake_proot.write_text("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$RECORD\"\nexit 7\n")
+        fake_proot.chmod(0o755)
+        (libdir / "libproot_loader.so").write_bytes(b"")
+        files = root / "data" / "files"
+        base = files / "proot"
+        for name in ("lib", "tmp", "debian/rootfs", "alpine/rootfs", "fedora/rootfs", "arch/rootfs"):
+            (base / name).mkdir(parents=True)
+        (files / "linux-backend.conf").write_text("proot:debian\n")
+        env = {"PATH": os.environ.get("PATH", ""), "RECORD": str(recorded),
+               "RSCODE_BACKEND_FILE": str(files / "linux-backend.conf"), "RSCODE_PROOT_BASE": str(base),
+               "RSCODE_PROOT_BIN": str(fake_proot), "RSCODE_PROOT_LOADER": str(libdir / "libproot_loader.so"),
+               "RSCODE_PROOT_LIB": str(base / "lib"), "RSCODE_PROOT_TMP": str(base / "tmp")}
+        return binary, recorded, files, base, env
+
+    @HOST_CC
+    def test_proot_runs_python_with_launchers_venvs_and_install_hints(self):
+        """In proot the Android interpreter path runs the distro's Python, a project gets a working .venv."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()  # getcwd() reports the canonical path
+            shared = root / "storage" / "emulated" / "0"
+            project = shared / "proj"
+            (project / "src").mkdir(parents=True)
+            (project / ".git").mkdir()
+            (shared / "other").mkdir()
+            binary, recorded, files, base, env = self.proot_setup(root, shared)
+            python3 = root / "bin" / "python3"
+            python3.parent.mkdir()
+            python3.symlink_to(binary)
+
+            def run(tool, *args, cwd=project / "src", extra=None, distro="debian"):
+                (files / "linux-backend.conf").write_text(f"proot:{distro}\n")
+                recorded.unlink(missing_ok=True)
+                result = subprocess.run([str(root / "bin" / tool), *args], cwd=cwd, env=dict(env, **(extra or {})),
+                                        capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 7, result.stderr)  # the fake proot's own status
+                return recorded.read_text().splitlines()
+
+            (root / "bin" / "git").symlink_to(binary)
+            args = run("python3", "-V", extra={"RSCODE_WORKSPACE_FOLDERS": f"/sdcard/other\n{root / 'missing'}\n"})
+            # The launchers are what the container sees at <files>/bin, the Android launcher path.
+            launchers = base / "debian" / "launchers"
+            self.assertIn(f"--bind={launchers}:{files / 'bin'}", args)
+            # The working folder, the project above it (it has a .git), and a listed workspace folder
+            # each get a .venv kept with the distro, under both names of shared storage.
+            for folder in (project / "src", project, shared / "other"):
+                bind = next(a for a in args if a.startswith("--bind=") and a.endswith(f":{folder}/.venv"))
+                backing = Path(bind[len("--bind="):-len(f":{folder}/.venv")])
+                self.assertEqual(backing.parent, base / "debian" / "venvs")
+                self.assertTrue(backing.is_dir())
+                relative = folder.relative_to(shared)
+                self.assertIn(f"--bind={backing}:/sdcard/{relative}/.venv", args)
+            self.assertFalse(any(a.endswith(f"{root / 'missing'}/.venv") for a in args))
+            self.assertFalse(any(a.endswith(f"{shared}/.venv") for a in args))
+            # They come after the binds they nest in, and before the program.
+            env_at = args.index("/usr/bin/env")
+            self.assertLess(args.index(f"--bind={files}:{files}"), args.index(f"--bind={launchers}:{files / 'bin'}"))
+            self.assertLess(args.index(f"--bind={launchers}:{files / 'bin'}"), env_at)
+            # The mount points exist in the rootfs for proot.
+            self.assertTrue((base / "debian" / "rootfs" / str(project).lstrip("/") / ".venv").is_dir())
+            self.assertTrue((base / "debian" / "rootfs" / "sdcard" / "proj" / ".venv").is_dir())
+            self.assertTrue((base / "debian" / "rootfs" / str(files / "bin").lstrip("/")).is_dir())
+
+            # Python runs through the project's environment, and says what is missing otherwise.
+            self.assertEqual(args[env_at + 1], "-i")
+            self.assertEqual(args[-5:-3], ["/bin/sh", "-c"])
+            script = args[-3]
+            self.assertEqual(args[-2:], ["python3", "-V"])
+            self.assertTrue(script.startswith('if [ -x "$PWD/.venv/bin/python" ]'))
+            self.assertIn('PATH="$VIRTUAL_ENV/bin:$PATH"', script)
+            self.assertIn("apt update && apt install python3 python3-venv python3-pip", script)
+            for distro, hint in (("alpine", "apk update && apk add python3 py3-pip"),
+                                 ("fedora", "dnf install python3 python3-pip"),
+                                 ("arch", "pacman -Sy python python-pip")):
+                self.assertIn(hint, run("python3", "-V", distro=distro)[-3])
+            # pip is Python too.
+            (root / "bin" / "pip").symlink_to(binary)
+            self.assertEqual(run("pip", "list")[-5:-3], ["/bin/sh", "-c"])
+
+            # Other tools are run as before: no wrapper shell.
+            args = run("git", "status")
+            self.assertEqual(args[-2:], ["git", "status"])
+            self.assertNotIn("-c", args[args.index("/usr/bin/env"):])
+
+            # A folder outside shared storage gets no .venv of its own.
+            outside = root / "outside"
+            outside.mkdir()
+            args = run("python3", cwd=outside)
+            self.assertFalse(any(a.endswith(f"{outside}/.venv") for a in args))
+
+            # The launcher scripts the container sees at <files>/bin run its own interpreter, the
+            # project's .venv first.
+            venv_bin = project / ".venv" / "bin"
+            venv_bin.mkdir(parents=True)
+            (venv_bin / "python3").write_text("#!/bin/sh\necho \"venv python3 $*\"\n")
+            (venv_bin / "python3").chmod(0o755)
+            ran = subprocess.run(["sh", str(launchers / "python3"), "main.py"], cwd=project,
+                                 env=dict(os.environ, VIRTUAL_ENV=""), capture_output=True, text=True, timeout=20)
+            self.assertEqual(ran.stdout.strip(), "venv python3 main.py", ran.stderr)
+            self.assertTrue(all((launchers / name).stat().st_mode & 0o100 for name in ("python", "python3", "pip", "pip3")))
+
+    @HOST_CC
+    def test_ptyrun_gives_a_tty(self):
+        """ptyrun runs a program on a real pty: isatty, the requested size, and its exit status."""
+        source = ADAPTER / "tools" / "ptyrun" / "ptyrun.c"
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "ptyrun"
+            build = subprocess.run(["cc", "-O1", "-o", str(binary), str(source), "-lutil"],
+                                   capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            result = subprocess.run([str(binary), "--cols", "100", "--rows", "30", "/bin/sh", "-c",
+                                     "[ -t 1 ] && echo TTY_YES; stty size; exit 7"],
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            self.assertIn("TTY_YES", result.stdout)
+            self.assertIn("30 100", result.stdout)
+            self.assertEqual(result.returncode, 7)
+
+    def test_android_backend_is_offered_stored_and_ready(self):
+        """The setup modal offers the backend, RSCodeBackend persists it and reports it ready."""
+        modal = read(ADAPTER / "linux_backend_setup_editor.rs")
+        for needle in ('"setup-android-card"', "Built-in Android shell", "fn choose_android",
+                       'apply_linux_backend_choice("android"', 'backend == "android"'):
+            self.assertIn(needle, modal)
+        backend = read(JAVA / "RSCodeBackend.java")
+        for needle in ('ANDROID_BACKEND = "android"', "ANDROID_BACKEND.equals(backend)",
+                       "ANDROID_BACKEND.equals(value)", "rscode-tools/git.zip", "libtool_git.so",
+                       "Files.createSymbolicLink(link, target.toPath())"):
+            self.assertIn(needle, backend)
+        shim = read(ADAPTER / "shim" / "termux_shim.c")
+        for needle in ('strcmp(backend, "android") == 0', '"libtool_git.so"', '"libtool_rg.so"',
+                       '"libtool_fastfetch.so"', '"/system/bin/sh"', "libptyrun.so",
+                       "write_container_launchers", "bind_project_venv", "python_install_hint"):
+            self.assertIn(needle, shim)
+        self.assertTrue((ADAPTER / "tools" / "ptyrun" / "ptyrun.c").is_file())
+
+    def test_prepare_stages_builtin_tools(self):
+        """The build fetches the pinned tools, ships them as libtool_*.so and builds libptyrun.so."""
+        prep = read(ADAPTER / "prepare.sh")
+        for pin in ("f62332d84b40c15e3d572dff87fe91d9ddead7da3b81d3123a7abe424e4e0a4e",   # git 2.56.1
+                    "374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110",   # ripgrep 16.0.0
+                    "0706eb7ea93a816f54faf8063e594a22651341db8c9097be48c0f8e537ce4ceb"):  # fastfetch 2.72.0
+            self.assertIn(pin, prep)
+        self.assertIn('cp -f "$TOOLS_OUT/git.zip" "$DEST/assets/rscode-tools/git.zip"', prep)
+        self.assertIn('-o "$SHIM_DIR/libptyrun.so" "$ADAPTER/tools/ptyrun/ptyrun.c"', prep)
+        # Staged before the final chmod of the lib dir, and fastfetch gets a files/bin entry.
+        self.assertLess(prep.index('"$ADAPTER/tools/ptyrun/ptyrun.c"'), prep.index('chmod 0755 "$SHIM_DIR"/*.so'))
+        self.assertIn("for tool in rscode_termux_shell git rg fastfetch ", prep)
+        self.assertIn('_ if backend.trim() == "android" => "Android shell".to_owned(),', prep)
+
+
 if __name__ == "__main__":
     unittest.main()
