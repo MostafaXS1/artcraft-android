@@ -817,6 +817,8 @@ class TestAdapters(unittest.TestCase):
                        "/claim 2>/dev/null || exit 0\\n",
                        # Shared storage has no symlinks: a project's .venv lives in the container.
                        '"%s/containers/%s/venvs/%016llx"', '"%s:%s/.venv"',
+                       # ...for the open workspace folders too, under /sdcard as well.
+                       'getenv("RSCODE_WORKSPACE_FOLDERS")', '"%s:/sdcard%s/.venv"',
                        "python3 python3-venv python3-pip", "python python-pip"):
             self.assertIn(needle, shim, f"termux_shim.c missing {needle!r}")
         self.assertNotIn("proot-distro", shim)
@@ -1180,6 +1182,11 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("events::clear_held_modifiers();", platform)
         # AMotionEvent_getActionButton is API 33: the button comes from the button state instead.
         self.assertNotIn("motion_event.action_button()", events)
+        # Every new atlas texture is written whole once: a new window's first-frame tile uploads
+        # otherwise crash Adreno's Vulkan driver in vkCmdCopyBufferToImage (none in 76 with it).
+        atlas = (ADAPTERS_DIR / "rscode" / "vendor" / "gpui_renderer_wgpu" / "src" / "wgpu_atlas.rs").read_text()
+        self.assertIn('if cfg!(target_os = "android") {\n            let zeros = vec![0u8; byte_size];', atlas)
+        self.assertNotIn("debug.rscode.gpu", atlas)
         # A phone's short side stays at least 480 logical pixels wide; tablets keep the density.
         window = (gpui / "window.rs").read_text()
         self.assertIn("const MIN_LOGICAL_WIDTH_DP: f32 = 480.0;", window)
@@ -1198,6 +1205,10 @@ class TestAdapters(unittest.TestCase):
         # The built-in fastfetch needs Android 11 (AImageDecoder); older devices get a message.
         shim = (ADAPTERS_DIR / "rscode" / "shim" / "termux_shim.c").read_text()
         self.assertIn("android_get_device_api_level() < 30", shim)
+        # The extension lists the workspace folders, so each one in shared storage gets a .venv.
+        ext = (ADAPTERS_DIR / "rscode" / "extensions" / "android-environment" / "extension.js").read_text()
+        self.assertIn("process.env.RSCODE_WORKSPACE_FOLDERS = value;", ext)
+        self.assertIn("vscode.workspace.onDidChangeWorkspaceFolders(() => publishWorkspaceFolders(context))", ext)
 
     @unittest.skipUnless(shutil.which("node") and sys.platform.startswith("linux"), "needs node on Linux")
     def test_rscode_preload_runs_static_binaries_through_proot(self):

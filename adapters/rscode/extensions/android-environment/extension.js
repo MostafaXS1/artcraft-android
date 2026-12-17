@@ -434,7 +434,44 @@ function defaultPythonInterpreter() {
     .catch(() => {});
 }
 
+/**
+ * Lists the open workspace folders, one per line, in RSCODE_WORKSPACE_FOLDERS for terminals and
+ * for the processes extensions start. The container launcher (termux_shim.c) gives each one in
+ * shared storage a working .venv, also when a terminal started elsewhere cds into it.
+ */
+function publishWorkspaceFolders(context) {
+  const folders = (vscode.workspace.workspaceFolders || [])
+    .filter((folder) => folder.uri && folder.uri.scheme === 'file')
+    .map((folder) => folder.uri.fsPath)
+    .filter((folder) => !folder.includes('\n'));
+  const value = folders.join('\n');
+  if (value) {
+    process.env.RSCODE_WORKSPACE_FOLDERS = value;
+  } else {
+    delete process.env.RSCODE_WORKSPACE_FOLDERS;
+  }
+  try {
+    const collection = context.environmentVariableCollection;
+    if (!collection) return;
+    if (value) {
+      collection.replace('RSCODE_WORKSPACE_FOLDERS', value);
+    } else {
+      collection.delete('RSCODE_WORKSPACE_FOLDERS');
+    }
+  } catch (e) {
+    console.error('[android-environment] could not list the workspace folders for terminals', e);
+  }
+}
+
 function activate(context) {
+  try {
+    publishWorkspaceFolders(context);
+    context.subscriptions.push(
+      vscode.workspace.onDidChangeWorkspaceFolders(() => publishWorkspaceFolders(context)),
+    );
+  } catch (e) {
+    console.error('[android-environment] could not watch the workspace folders', e);
+  }
   try {
     clearRemovedWrapperSetting();
   } catch (e) {

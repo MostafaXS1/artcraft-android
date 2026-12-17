@@ -563,6 +563,50 @@ static void add_arg(struct arg_list *list, const char *format, ...) {
     list->items[list->count] = NULL;
 }
 
+#define MAX_VENV_BINDS 16
+
+/* A project in shared storage gets a working `.venv`: Android's shared storage has no symlinks,
+ * and Python's venv always makes some (lib64 -> lib, bin/python -> python3), so
+ * `python3 -m venv .venv` fails there. The container sees a folder in its own storage at
+ * <project>/.venv instead, one per project, kept with the container, under both names of shared
+ * storage (/storage/emulated/0 and /sdcard). `bound` remembers the projects already bound. */
+static void bind_project_venv(struct arg_list *list, const char *files_dir, const char *container,
+                              const char *project, bool have_sdcard,
+                              char bound[][PATH_MAX_LEN], int *bound_count) {
+    if (!project || !project[0] || strchr(project, ':') || strchr(project, '\n')) return;
+    char canonical[PATH_MAX_LEN];
+    if (has_prefix_dir(project, "/sdcard")) {
+        snprintf(canonical, sizeof(canonical), "/storage/emulated/0%s", project + strlen("/sdcard"));
+    } else {
+        snprintf(canonical, sizeof(canonical), "%s", project);
+    }
+    size_t length = strlen(canonical);
+    while (length > 1 && canonical[length - 1] == '/') canonical[--length] = '\0';
+    /* Only a project folder: never shared storage's own top folders. */
+    if (!has_prefix_dir(canonical, "/storage") || strcmp(canonical, "/storage") == 0
+        || strcmp(canonical, "/storage/emulated") == 0 || strcmp(canonical, "/storage/emulated/0") == 0
+        || !is_directory(canonical)) {
+        return;
+    }
+    for (int i = 0; i < *bound_count; i++) {
+        if (strcmp(bound[i], canonical) == 0) return;
+    }
+    if (*bound_count >= MAX_VENV_BINDS) return;
+    snprintf(bound[(*bound_count)++], PATH_MAX_LEN, "%s", canonical);
+    uint64_t hash = 1469598103934665603ULL; /* FNV-1a of the project path */
+    for (const char *c = canonical; *c; c++) hash = (hash ^ (unsigned char)*c) * 1099511628211ULL;
+    char backing[PATH_MAX_LEN];
+    snprintf(backing, sizeof(backing), "%s/containers/%s/venvs/%016llx", files_dir, container,
+             (unsigned long long)hash);
+    if (mkdirs(backing) != 0) return;
+    add_arg(list, "-b");
+    add_arg(list, "%s:%s/.venv", backing, canonical);
+    if (have_sdcard && has_prefix_dir(canonical, "/storage/emulated/0")) {
+        add_arg(list, "-b");
+        add_arg(list, "%s:/sdcard%s/.venv", backing, canonical + strlen("/storage/emulated/0"));
+    }
+}
+
 /* Runs the tool (or the interactive shell) in the container. Only returns on an error, with the
  * exit status to use; the message is already printed. */
 static int run_in_container(
@@ -710,21 +754,24 @@ static int run_in_container(
             add_arg(&list, "%s:%s%s", app_paths[p][0], aliases[a], app_paths[p][1]);
         }
     }
-    /* A project in shared storage gets a working `.venv`: Android's shared storage has no
-     * symlinks, and Python's venv always makes some (lib64 -> lib, bin/python -> python3), so
-     * `python3 -m venv .venv` fails there. The container sees a folder in its own storage at
-     * <project>/.venv instead, one per project folder, kept with the container. */
-    bool shared_cwd = cwd_visible && !cwd_in_data;
-    if (shared_cwd && strlen(cwd) > 1 && !strchr(cwd, ':')) {
-        uint64_t hash = 1469598103934665603ULL; /* FNV-1a of the project path */
-        for (const char *c = cwd; *c; c++) hash = (hash ^ (unsigned char)*c) * 1099511628211ULL;
-        char backing[PATH_MAX_LEN];
-        snprintf(backing, sizeof(backing), "%s/containers/%s/venvs/%016llx", files_dir, container,
-                 (unsigned long long)hash);
-        if (mkdirs(backing) == 0) {
-            add_arg(&list, "-b");
-            add_arg(&list, "%s:%s/.venv", backing, cwd);
+    /* Working `.venv` folders for projects in shared storage (bind_project_venv): the working
+     * directory, and the folders open in the workspace (the android-environment extension
+     * lists them, one per line), so a terminal that starts elsewhere and cds into the project
+     * gets one too. */
+    static char venv_bound[MAX_VENV_BINDS][PATH_MAX_LEN];
+    int venv_bound_count = 0;
+    if (cwd_visible && !cwd_in_data) {
+        bind_project_venv(&list, files_dir, container, cwd, have_sdcard, venv_bound, &venv_bound_count);
+    }
+    const char *workspace = getenv("RSCODE_WORKSPACE_FOLDERS");
+    if (workspace && *workspace) {
+        char *folders = strdup(workspace);
+        char *save = NULL;
+        for (char *folder = folders ? strtok_r(folders, "\n", &save) : NULL; folder;
+             folder = strtok_r(NULL, "\n", &save)) {
+            bind_project_venv(&list, files_dir, container, folder, have_sdcard, venv_bound, &venv_bound_count);
         }
+        free(folders);
     }
     /* The app keeps resolver settings for the current network up to date. */
     char resolv[PATH_MAX_LEN];
