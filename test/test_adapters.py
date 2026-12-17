@@ -263,6 +263,39 @@ class TestAdapters(unittest.TestCase):
         self.assertNotIn('*" vectorcraft "*', build_common)
         self.assertNotIn('*" subcraft "*', build_common)
 
+    def test_every_saf_bridge_adapter_wires_its_picker(self):
+        """Verify every adapter that creates the SAF bridge also wires its pickers.
+
+        A shell that builds a saf::Bridge but never installs an rfd launcher
+        (artcraft_saf::install / install_blocking) or calls the bridge's pickers
+        directly leaves every file dialog resolving to "cancelled": the app
+        launches but its Save / Open silently do nothing (issue #288: PaperCraft;
+        Ferrite had the same gap until its launcher was installed).
+        """
+        checked = 0
+        for adapter in self.adapters:
+            lib_rs = adapter / "src" / "lib.rs"
+            if not lib_rs.is_file():
+                continue
+            text = lib_rs.read_text()
+            if "saf::Bridge::new" not in text:
+                continue
+            checked += 1
+            wired = (
+                "artcraft_saf::install" in text
+                or "pick_blocking(" in text
+                or "pick_open_blocking(" in text
+                or "pick_folder_blocking(" in text
+            )
+            self.assertTrue(
+                wired,
+                f"{adapter.name} creates a saf::Bridge but never wires its pickers: install an "
+                "rfd launcher (artcraft_saf::install_blocking) or call the bridge's "
+                "pick_*_blocking directly, else every file dialog resolves to 'cancelled' "
+                "(issue #288).",
+            )
+        self.assertGreaterEqual(checked, 20, "Expected at least 20 adapters with a SAF bridge")
+
     def test_prowave_loads_saved_recent_projects(self):
         """Verify ProWave's synthesized create_app loads the saved recent list, as desktop main does."""
         prepare_sh = (ADAPTERS_DIR / "prowave" / "prepare.sh").read_text()
