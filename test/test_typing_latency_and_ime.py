@@ -339,6 +339,40 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
                 check=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(res2.stdout.strip(), "")
 
+    def test_soft_keyboard_paste_reaches_editors(self):
+        # A soft keyboard's clipboard paste / long-press Paste and a multi-line IME commit
+        # must reach the editor the same way Ctrl+V does (issue #279).
+        for rel in ("templates/android/SafActivity.java", "templates/android/__CLASS__.java"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            # Paste through the input connection's context menu reads the clipboard and
+            # commits it through the mirror; BaseInputConnection has no TextView target here.
+            self.assertIn("public boolean performContextMenuAction(int id)", text, rel)
+            self.assertIn("if (id == android.R.id.paste)", text, rel)
+            self.assertIn("commitText(text, 1);", text, rel)
+            # The mirror holds longer text before resetting, and a reset clears it whole
+            # instead of deleting its middle (which desynced later IME deltas from the doc).
+            self.assertIn("MIRROR_MAX_CHARS = 64 * 1024", text, rel)
+            self.assertIn("MIRROR_KEEP_CHARS = 4096", text, rel)
+            self.assertNotIn("length() > 2000", text, rel)
+            self.assertIn("BaseInputConnection.getComposingSpanStart(this) >= 0", text, rel)
+            self.assertIn("super.clear();", text, rel)
+            # Only textual clips are pasted; the app's own image copy writes a URI clip,
+            # and URI-list clips must not paste or open their URI string.
+            self.assertIn('mime.startsWith("text/")', text, rel)
+            self.assertIn('!mime.equals("text/uri-list")', text, rel)
+            self.assertIn("getItemAt(0).getUri() == null", text, rel)
+
+        for rel in (
+            "vendor/egui-winit/src/lib.rs",
+            "vendor/egui-winit-0.36/src/lib.rs",
+            "vendor/egui-winit-0.34/src/lib.rs",
+        ):
+            winit = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("else if ev.chars().any(char::is_control)", winit, rel)
+            self.assertIn("self.egui_input.events.push(egui::Event::Paste(text));", winit, rel)
+            self.assertIn('ev.replace("\\r\\n", "\\n")', winit, rel)
+            self.assertIn("replace('\\r', \"\\n\")", winit, rel)
+
 
 if __name__ == "__main__":
     unittest.main()
