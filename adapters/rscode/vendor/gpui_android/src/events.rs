@@ -250,6 +250,9 @@ pub(crate) fn handle_input_event(
         }
         InputEvent::KeyEvent(key_event) => {
             let keycode = key_event.key_code();
+            if keycode == Keycode::Back {
+                return handle_back_key(key_event.action(), window);
+            }
             let Some(key) = keycode_to_key(keycode) else {
                 return InputStatus::Unhandled;
             };
@@ -567,6 +570,45 @@ fn key_char_for(
 }
 
 thread_local! {
+    /// Whether the workbench used the current Back press as Escape (set on its key-down).
+    static BACK_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Android's Back button is Escape: it closes a menu, a quick pick, a dialog, the find widget,
+/// a selection. The workbench takes every Escape key, so in practice Back never finishes the
+/// activity (which ended the session); leaving RSCode is Home or Recents. Only when no window
+/// took the key is it left unhandled, and RSCodeActivity.onBackPressed then moves the app to
+/// the background instead of finishing it.
+fn handle_back_key(action: KeyAction, window: &AndroidWindowInner) -> InputStatus {
+    let keystroke = Keystroke {
+        modifiers: Modifiers::default(),
+        key: "escape".to_owned(),
+        key_char: None,
+    };
+    match action {
+        KeyAction::Down => {
+            let result = window.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
+                keystroke,
+                is_held: false,
+                prefer_character_input: false,
+            }));
+            let used = result.is_some_and(|result| !result.propagate || result.default_prevented);
+            BACK_USED.with(|cell| cell.set(used));
+            if used { InputStatus::Handled } else { InputStatus::Unhandled }
+        }
+        KeyAction::Up => {
+            if BACK_USED.with(|cell| cell.replace(false)) {
+                window.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+                InputStatus::Handled
+            } else {
+                InputStatus::Unhandled
+            }
+        }
+        _ => InputStatus::Unhandled,
+    }
+}
+
+thread_local! {
     /// Modifier keys whose key-down arrived without a matching key-up, as a bit set
     /// (1 ctrl, 2 alt, 4 shift, 8 meta).
     static HELD_MODIFIERS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -689,6 +731,43 @@ fn keycode_to_key(keycode: Keycode) -> Option<&'static str> {
         Apostrophe => "'",
         Slash => "/",
         Grave => "`",
+        // Function keys: F5 runs and debugs, F2 renames, F12 goes to the definition.
+        F1 => "f1",
+        F2 => "f2",
+        F3 => "f3",
+        F4 => "f4",
+        F5 => "f5",
+        F6 => "f6",
+        F7 => "f7",
+        F8 => "f8",
+        F9 => "f9",
+        F10 => "f10",
+        F11 => "f11",
+        F12 => "f12",
+        Insert => "insert",
+        // The numeric keypad types its characters (NumLock on; the keypad's arrows arrive as
+        // the D-pad keycodes when it is off).
+        Numpad0 => "0",
+        Numpad1 => "1",
+        Numpad2 => "2",
+        Numpad3 => "3",
+        Numpad4 => "4",
+        Numpad5 => "5",
+        Numpad6 => "6",
+        Numpad7 => "7",
+        Numpad8 => "8",
+        Numpad9 => "9",
+        NumpadAdd | Plus => "+",
+        NumpadSubtract => "-",
+        NumpadMultiply | Star => "*",
+        NumpadDivide => "/",
+        NumpadDot => ".",
+        NumpadComma => ",",
+        NumpadEquals => "=",
+        NumpadLeftParen => "(",
+        NumpadRightParen => ")",
+        At => "@",
+        Pound => "#",
         ShiftLeft | ShiftRight | CtrlLeft | CtrlRight | AltLeft | AltRight | MetaLeft
         | MetaRight | CapsLock => "",
         _ => return None,

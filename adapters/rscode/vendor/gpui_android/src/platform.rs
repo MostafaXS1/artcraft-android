@@ -51,6 +51,8 @@ pub struct AndroidPlatform {
     last_frame: Cell<Instant>,
     /// False once the activity turned out to have no soft keyboard queue (pollIme).
     soft_ime_available: Cell<bool>,
+    /// False once the activity turned out to have no keyboard inset (imeInsetBottom).
+    keyboard_inset_available: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -104,6 +106,7 @@ impl AndroidPlatform {
             touch_gesture: RefCell::new(TouchGesture::default()),
             last_frame: Cell::new(Instant::now()),
             soft_ime_available: Cell::new(true),
+            keyboard_inset_available: Cell::new(true),
         }
     }
 
@@ -272,6 +275,36 @@ impl AndroidPlatform {
         window.request_frame(true);
     }
 
+    /// The soft keyboard covers the bottom of the window (the surface does not resize under
+    /// it). The activity reports how much (imeInsetBottom, kept current by a layout listener on
+    /// the UI thread); the workbench is laid out above it, so the terminal and the editor's
+    /// caret stay visible while typing.
+    fn poll_keyboard_inset(&self) {
+        if !self.keyboard_inset_available.get() {
+            return;
+        }
+        let Some(window) = self.window() else {
+            return;
+        };
+        let inset = with_activity(&self.app, |env, activity| {
+            Ok(env.call_method(activity, "imeInsetBottom", "()I", &[])?.i()?)
+        });
+        let inset = match inset {
+            Ok(inset) => inset,
+            Err(error) => {
+                log::warn!("keyboard inset unavailable, not polling it again: {error:#}");
+                self.keyboard_inset_available.set(false);
+                return;
+            }
+        };
+        if window.keyboard_inset.replace(inset) == inset {
+            return;
+        }
+        log::info!("soft keyboard covers {inset} px");
+        window.update_size();
+        window.request_frame(true);
+    }
+
     /// A tap was queued by events.rs: force one frame so GPUI has processed the click and
     /// installed the focused input handler, then show the soft keyboard if the tap landed on
     /// that text input (editor, input box, terminal) or hide it for taps on chrome.
@@ -298,14 +331,23 @@ impl AndroidPlatform {
                     && x <= f32::from(bounds.right()) + slack_x
                     && y >= f32::from(bounds.top()) - slack_y
                     && y <= f32::from(bounds.bottom()) + slack_y;
+                // A tap on something drawn over the text (a menu item, a quick pick row, a
+                // dialog button) is inside the input's bounds too, but leaves its caret where it
+                // was; a tap on the text puts the caret (or the selection) at the tapped
+                // character. Inputs that cannot map a point to a character (the terminal) keep
+                // the bounds test.
+                let at_caret = match handler.character_index_for_point(tap) {
+                    Some(index) => selection.range.start <= index && index <= selection.range.end,
+                    None => true,
+                };
                 log::info!(
-                    "soft input tap=({x:.1},{y:.1}) bounds=({:.1},{:.1})-({:.1},{:.1}) hit={inside}",
+                    "soft input tap=({x:.1},{y:.1}) bounds=({:.1},{:.1})-({:.1},{:.1}) inside={inside} caret={at_caret}",
                     f32::from(bounds.left()),
                     f32::from(bounds.top()),
                     f32::from(bounds.right()),
                     f32::from(bounds.bottom())
                 );
-                inside
+                inside && at_caret
             })
             .unwrap_or_else(|| {
                 log::info!("soft input tap=({:.1},{:.1}) no input handler", f32::from(tap.x), f32::from(tap.y));
@@ -593,6 +635,7 @@ impl Platform for AndroidPlatform {
                 }
                 self.drain_main_runnables();
                 self.poll_soft_ime();
+                self.poll_keyboard_inset();
                 self.maybe_request_frame();
                 self.check_pending_soft_input();
             });

@@ -1217,6 +1217,22 @@ class TestAdapters(unittest.TestCase):
         # The built-in fastfetch needs Android 11 (AImageDecoder); older devices get a message.
         shim = (ADAPTERS_DIR / "rscode" / "shim" / "termux_shim.c").read_text()
         self.assertIn("android_get_device_api_level() < 30", shim)
+        # Function keys and the numeric keypad reach the keybindings (F5 debugs, F2 renames).
+        self.assertIn('F5 => "f5",', events)
+        self.assertIn('Numpad7 => "7",', events)
+        # A tap on a menu drawn over the editor leaves the caret alone: no soft keyboard for it.
+        self.assertIn("handler.character_index_for_point(tap)", platform)
+        # The workbench is laid out above the soft keyboard.
+        self.assertIn("self.poll_keyboard_inset();", platform)
+        self.assertIn("fn visible_size(physical: Size<DevicePixels>, keyboard_inset: i32)", window)
+        self.assertIn("public int imeInsetBottom()", prep)
+        self.assertIn("android.view.WindowInsets.Type.ime()", prep)
+        # Back is Escape while something can be closed, then backgrounds the app (no finish).
+        self.assertIn("return handle_back_key(key_event.action(), window);", events)
+        self.assertIn("if (!moveTaskToBack(true)) super.onBackPressed();", prep)
+        # No macOS wording off macOS.
+        self.assertIn('windowActions#openRecentPlaceholder"), "Select to open (hold Ctrl-key', prep)
+        self.assertIn('{ "\\\\u{2318}Enter" } else { "Ctrl+Enter" }', prep)
         # The extension lists the workspace folders, so each one in shared storage gets a .venv.
         ext = (ADAPTERS_DIR / "rscode" / "extensions" / "android-environment" / "extension.js").read_text()
         self.assertIn("process.env.RSCODE_WORKSPACE_FOLDERS = value;", ext)

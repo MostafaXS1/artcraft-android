@@ -89,6 +89,9 @@ pub(crate) struct AndroidWindowInner {
     /// show or hide the soft keyboard.
     pub(crate) pending_soft_input_tap: Cell<Option<Point<Pixels>>>,
     pending_physical_size: Cell<Option<Size<DevicePixels>>>,
+    /// Device pixels the soft keyboard covers at the bottom of the window (RSCodeActivity
+    /// imeInsetBottom). The workbench is laid out above it; the surface keeps its full size.
+    pub(crate) keyboard_inset: Cell<i32>,
 }
 
 pub struct AndroidWindow {
@@ -203,6 +206,7 @@ impl AndroidWindow {
             appearance: Cell::new(appearance),
             pending_soft_input_tap: Cell::new(None),
             pending_physical_size: Cell::new(None),
+            keyboard_inset: Cell::new(0),
         });
 
         Ok(Self {
@@ -217,6 +221,16 @@ fn logical_size(physical: Size<DevicePixels>, scale: f32) -> Size<Pixels> {
     Size {
         width: px(physical.width.0 as f32 / scale),
         height: px(physical.height.0 as f32 / scale),
+    }
+}
+
+/// The part of the surface above the soft keyboard. At least a third of the height stays, so a
+/// bogus inset can never collapse the workbench.
+fn visible_size(physical: Size<DevicePixels>, keyboard_inset: i32) -> Size<DevicePixels> {
+    let floor = physical.height.0 / 3;
+    Size {
+        width: physical.width,
+        height: DevicePixels((physical.height.0 - keyboard_inset.max(0)).max(floor)),
     }
 }
 
@@ -269,7 +283,7 @@ impl AndroidWindowInner {
         let (physical_size, changed) = {
             let mut state = self.state.borrow_mut();
             let physical_size = state.raw_window.physical_size();
-            let logical = logical_size(physical_size, scale);
+            let logical = logical_size(visible_size(physical_size, self.keyboard_inset.get()), scale);
             let changed = state.bounds.size != logical || state.scale_factor != scale;
             state.bounds.size = logical;
             state.scale_factor = scale;
@@ -279,9 +293,10 @@ impl AndroidWindowInner {
         if !changed {
             return;
         }
+        // The surface keeps its full size; only the layout leaves the keyboard's part out.
         self.pending_physical_size.set(Some(physical_size));
 
-        let logical = logical_size(physical_size, scale);
+        let logical = logical_size(visible_size(physical_size, self.keyboard_inset.get()), scale);
         let mut callbacks = self.callbacks.borrow_mut();
         if let Some(ref mut callback) = callbacks.resize {
             callback(logical, scale);

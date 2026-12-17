@@ -647,6 +647,33 @@ patch('workbench/quick_input_view.rs', [(
     '    pub(super) fn frosted_glass_enabled(&self) -> bool {\n        self.setting("workbench.modernUIFrostedGlass") != false\n',
     '    pub(super) fn frosted_glass_enabled(&self) -> bool {\n        !cfg!(target_os = "android")\n            && self.setting("workbench.modernUIFrostedGlass") != false\n',
 )])
+# macOS wording off macOS: these three always used the Mac text, where upstream picks by OS
+# (windowActions.ts `openRecentPlaceholder`, walkThroughPart.ts `UILabelProvider.modifierLabels[OS]`),
+# so Android showed "hold Cmd-key", "\u2318Enter" and \u2318/\u2325 in the walkthrough.
+patch('workbench/workspace_actions.rs', [(
+    '        input.placeholder = Some(crate::nls::localize_key(Some("vs/workbench/browser/actions/windowActions#openRecentPlaceholderMac"), "Select to open (hold Cmd-key to force new window or Option-key for same window)").into_owned());\n',
+    '        input.placeholder = Some(match crate::keybindings::OS {\n'
+    '            crate::keybindings::Os::Macintosh => crate::nls::localize_key(Some("vs/workbench/browser/actions/windowActions#openRecentPlaceholderMac"), "Select to open (hold Cmd-key to force new window or Option-key for same window)").into_owned(),\n'
+    '            _ => crate::nls::localize_key(Some("vs/workbench/browser/actions/windowActions#openRecentPlaceholder"), "Select to open (hold Ctrl-key to force new window or Alt-key for same window)").into_owned(),\n'
+    '        });\n',
+)])
+patch('workbench/workspace_trust_editor.rs', [(
+    '.italic().child("\\u{2318}Enter"));\n',
+    '.italic().child(if matches!(crate::keybindings::OS, crate::keybindings::Os::Macintosh) { "\\u{2318}Enter" } else { "Ctrl+Enter" }));\n',
+)])
+patch('workbench/walkthrough_part.rs', [(
+    '        let modifier = match self.setting(MULTI_CURSOR_MODIFIER.key) == json!("ctrlCmd") {\n'
+    '            true => "\\u{2318}",\n'
+    '            false => "\\u{2325}",\n'
+    '        };\n',
+    '        let mac = matches!(crate::keybindings::OS, crate::keybindings::Os::Macintosh);\n'
+    '        let modifier = match (self.setting(MULTI_CURSOR_MODIFIER.key) == json!("ctrlCmd"), mac) {\n'
+    '            (true, true) => "\\u{2318}",\n'
+    '            (false, true) => "\\u{2325}",\n'
+    '            (true, false) => "Ctrl",\n'
+    '            (false, false) => "Alt",\n'
+    '        };\n',
+)])
 # Phone screens: the menu titles do not fit beside the command center (RSCode has no menubar
 # overflow yet, so the command center is drawn over View and Go). Under 600 logical pixels the
 # default "classic" menu bar becomes the "compact" one-button menu; a value the user set wins.
@@ -1863,6 +1890,97 @@ if "termuxBroker.stop();" not in t:
     t = t.replace(destroy_anchor, destroy_anchor + "        if (termuxBroker != null) termuxBroker.stop();\n", 1)
 p.write_text(t)
 print("RSCodeActivity.java: GpuiWebView attach/detach + Termux broker stop wired")
+PY
+
+# The soft keyboard covers the bottom of the window (the native surface does not resize under
+# it), so the terminal and the editor's caret were hidden while typing. The activity reports the
+# keyboard's height (imeInsetBottom); gpui_android polls it and lays the workbench out above it.
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+t = p.read_text()
+if "public int imeInsetBottom()" not in t:
+    anchor = "        installCaptionBarInsets();\n"
+    if t.count(anchor) != 1:
+        raise SystemExit(f"RSCodeActivity installCaptionBarInsets anchor gone (count={t.count(anchor)})")
+    t = t.replace(anchor, anchor + "        watchKeyboardHeight();\n", 1)
+    methods = '''
+    /**
+     * How much of the window the soft keyboard covers, in pixels (0 when it is hidden). Read by
+     * the native loop every turn; window insets may only be read on the UI thread, so the layout
+     * listener in {@link #watchKeyboardHeight} keeps this current.
+     */
+    public int imeInsetBottom() {
+        return rscodeImeInset;
+    }
+
+    private volatile int rscodeImeInset = 0;
+    private int rscodeLastImeInset = -1;
+
+    /** The keyboard's inset; UI thread only. */
+    private int computeImeInset(android.view.View decor) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                android.view.WindowInsets insets = decor.getRootWindowInsets();
+                return insets == null ? 0 : insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+            }
+            // Android 9 and 10 have no IME inset type: the part of the window below the visible
+            // frame, when it is more than a navigation bar could be, is the keyboard.
+            android.graphics.Rect visible = new android.graphics.Rect();
+            decor.getWindowVisibleDisplayFrame(visible);
+            int covered = decor.getRootView().getHeight() - visible.bottom;
+            return covered > decor.getRootView().getHeight() / 6 ? covered : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /** Reports the keyboard's height whenever the layout changes (it opens or closes). */
+    private void watchKeyboardHeight() {
+        android.view.View decor = getWindow() == null ? null : getWindow().getDecorView();
+        if (decor == null) return;
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            int height = computeImeInset(decor);
+            rscodeImeInset = height;
+            if (height == rscodeLastImeInset) return;
+            rscodeLastImeInset = height;
+            wakeNativeLoop();
+        });
+    }
+'''
+    head, brace, tail = t.rpartition("\n}")
+    if not brace:
+        raise SystemExit("RSCodeActivity has no closing brace")
+    t = head + "\n" + methods + brace + tail
+p.write_text(t)
+print("RSCodeActivity.java: soft keyboard inset reported")
+PY
+
+# Back with nothing to close (gpui_android uses it as Escape first) moves RSCode to the
+# background like other editors, instead of finishing the activity and ending the session.
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+t = p.read_text()
+if "public void onBackPressed()" not in t:
+    method = '''
+    /** Back that nothing in the workbench took: keep RSCode running in the background. */
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (!moveTaskToBack(true)) super.onBackPressed();
+    }
+'''
+    head, brace, tail = t.rpartition("\n}")
+    if not brace:
+        raise SystemExit("RSCodeActivity has no closing brace")
+    t = head + "\n" + method + brace + tail
+p.write_text(t)
+print("RSCodeActivity.java: Back moves the app to the background")
 PY
 
 # SAF host for RSCode: all-files-access gate in front of the generated pickers (opened folders
