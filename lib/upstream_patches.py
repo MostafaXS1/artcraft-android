@@ -1589,6 +1589,30 @@ elif app == "deckcraft":
         fixed.append("crates/ui-egui/src/show/presenter.rs (high-contrast A-/A+ notes buttons)")
 
 elif app == "effectcraft":
+    # The builder points HOME at app-private storage (fonts/config), so the Media Browser's
+    # default Home folder showed only the app's own directory and shared footage was unreachable
+    # (#284). On Android open the browser at shared storage instead; MANAGE_EXTERNAL_STORAGE
+    # (requested by the builder shell) allows listing it once granted.
+    if fix(
+        "crates/engine/src/footage/media_browser.rs",
+        '/// The user\'s home folder (or `/`).\n'
+        'pub fn home() -> String {\n'
+        '    std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| "/".into())\n'
+        '}\n',
+        '/// The user\'s home folder (or `/`).\n'
+        'pub fn home() -> String {\n'
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        let shared = "/storage/emulated/0";\n'
+        '        if std::path::Path::new(shared).is_dir() {\n'
+        '            return shared.into();\n'
+        '        }\n'
+        '    }\n'
+        '    std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| "/".into())\n'
+        '}\n',
+    ):
+        fixed.append("crates/engine/src/footage/media_browser.rs (Android shared-storage home; #284)")
+
     # Allow touch devices to apply effects and animation presets by tapping an already-selected row (#231).
     if fix(
         "crates/ui-egui/src/panels/effects_presets.rs",
@@ -2018,6 +2042,49 @@ elif app == "effectcraft":
             print(f"  Note: could not add ureq to {title}'s {engine_toml} ({err}); the Android model download will not build")
 
 elif app == "filmcraft":
+    # HOME is app-private on Android (fonts/config), so the Media Browser opened in its own
+    # directory and listed only inaccessible desktop volumes (#284). Add Android shared storage
+    # (primary + removable volumes) and use it as the default Home.
+    if fix(
+        "crates/engine/src/media_browser.rs",
+        '    v.push(Volume { name: "/".into(), path: "/".into(), kind: VolumeKind::Local });\n'
+        '    for base in ["/media", "/mnt", "/run/media"] {\n',
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        let shared = "/storage/emulated/0";\n'
+        '        if std::path::Path::new(shared).is_dir() {\n'
+        '            v.push(Volume { name: "Internal storage".into(), path: shared.into(), kind: VolumeKind::Local });\n'
+        '        }\n'
+        '        for n in dir_names("/storage") {\n'
+        '            if n == "emulated" || n == "self" {\n'
+        '                continue;\n'
+        '            }\n'
+        '            let p = format!("/storage/{n}");\n'
+        '            if std::path::Path::new(&p).is_dir() {\n'
+        '                v.push(Volume { name: n, path: p, kind: VolumeKind::Local });\n'
+        '            }\n'
+        '        }\n'
+        '    }\n'
+        '    v.push(Volume { name: "/".into(), path: "/".into(), kind: VolumeKind::Local });\n'
+        '    for base in ["/media", "/mnt", "/run/media"] {\n',
+    ):
+        fixed.append("crates/engine/src/media_browser.rs (Android shared-storage volumes; #284)")
+    if fix(
+        "crates/engine/src/media_browser.rs",
+        'pub fn std_home_dir() -> Option<String> {\n'
+        '    let vars = if cfg!(windows) { ["USERPROFILE", "HOME"] } else { ["HOME", "USERPROFILE"] };\n',
+        'pub fn std_home_dir() -> Option<String> {\n'
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        let shared = "/storage/emulated/0";\n'
+        '        if std::path::Path::new(shared).is_dir() {\n'
+        '            return Some(shared.into());\n'
+        '        }\n'
+        '    }\n'
+        '    let vars = if cfg!(windows) { ["USERPROFILE", "HOME"] } else { ["HOME", "USERPROFILE"] };\n',
+    ):
+        fixed.append("crates/engine/src/media_browser.rs (Android shared-storage home; #284)")
+
     # 0. Allow unsafe code in workspace for hardware surface interop.
     if fix(
         "Cargo.toml",
@@ -3685,6 +3752,29 @@ elif app == "figcraft":
         fixed.append("crates/ui-egui/src/panels/list_drag.rs (touch drop)")
 
 elif app == "solidcraft":
+    # rquickjs-sys 0.15 ships prebuilt bindings only for selected targets; Android is not one of
+    # them (the same gap upstream already handles for FreeBSD and 32-bit Windows). Leave the JS
+    # runtime out on Android and use the existing "unavailable" fallback instead of pulling in
+    # bindgen/libclang; the workspace script runtime then fails cleanly when asked to run TS.
+    if fix(
+        "crates/script/Cargo.toml",
+        '[target.\'cfg(not(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd")))\'.dependencies]',
+        '[target.\'cfg(not(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd", target_os = "android")))\'.dependencies]',
+    ):
+        fixed.append("crates/script/Cargo.toml (skip rquickjs on Android: no prebuilt bindings)")
+    if fix_all(
+        "crates/script/src/ts/mod.rs",
+        '#[cfg(not(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd")))]',
+        '#[cfg(not(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd", target_os = "android")))]',
+    ):
+        fixed.append("crates/script/src/ts/mod.rs (Android uses unavailable TS runtime)")
+    if fix_all(
+        "crates/script/src/ts/mod.rs",
+        '#[cfg(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd"))]',
+        '#[cfg(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd", target_os = "android"))]',
+    ):
+        fixed.append("crates/script/src/ts/mod.rs (include unavailable.rs on Android)")
+
     # Bypass wasmtime JIT runtime on Android (prevents multi-gigabyte memory consumption and OOM crashes)
     if fix(
         "crates/craft-plugin-wasm/Cargo.toml",
@@ -3799,6 +3889,15 @@ elif app == "notecraft":
         "        // An explicit command-line/control request wins over the page saved by the\n",
     ):
         fixed.append("crates/ui-egui/src/app.rs (import .one/.onetoc2/.onepkg in open_path)")
+    # The upstream Java activity (android/java) is not built by the builder's generated shell.
+    # Point the Rust JNI helper at the builder's com.artcraft.notecraft.NoteCraftActivity, which
+    # implements the same static callbacks (notably All-files-access and storage roots; #271).
+    if fix_all(
+        "crates/ui-egui/src/java.android.rs",
+        "com.alientechsoftware.notecraft.NoteCraftActivity",
+        "com.artcraft.notecraft.NoteCraftActivity",
+    ):
+        fixed.append("crates/ui-egui/src/java.android.rs (builder NoteCraftActivity JNI class)")
 
 elif app in ("coiman-tablet", "coiman-mobile"):
     if fix(

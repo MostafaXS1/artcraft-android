@@ -56,6 +56,7 @@ if (custom / "Cargo.toml").is_file() and (custom / "src" / "lib.rs").is_file():
     shutil.copy2(root / "templates" / "android" / text_bar_file, android_dir / "src" / "mobile_text_bar.rs")
     shutil.copy2(root / "templates" / "android" / "touch_gestures.rs", android_dir / "src" / "touch_gestures.rs")
     shutil.copy2(root / "templates" / "android" / "gpu_fallback.rs", android_dir / "src" / "gpu_fallback.rs")
+    shutil.copy2(root / "templates" / "android" / "virtual_trackpad.rs", android_dir / "src" / "virtual_trackpad.rs")
     if app in ("subcraft", "tracedraw", "picassosuite", "bimcraft", "earthcraft", "mapcraft", "transit", "anicraft", "papercraft", "ferrite", "pixelcraft", "clothcraft"):
         tg = android_dir / "src" / "touch_gestures.rs"
         if tg.is_file():
@@ -95,7 +96,7 @@ if android_dir.exists():
             # bridge) has to reach the launcher that is already there. IME is handled natively by
             # Android's input method framework via NativeActivity — egui's TextEdit widgets
             # request the soft keyboard automatically, no bridge needed.
-            for shared in ("system_fonts.rs", "mobile_text_bar.rs", "touch_gestures.rs", "gpu_fallback.rs"):
+            for shared in ("system_fonts.rs", "mobile_text_bar.rs", "touch_gestures.rs", "gpu_fallback.rs", "virtual_trackpad.rs"):
                 real_shared = text_bar_file if shared == "mobile_text_bar.rs" else shared
                 src_shared = root / "templates" / "android" / real_shared
                 dst_shared = android_dir / "src" / shared
@@ -4695,6 +4696,8 @@ icon = "@mipmap/ic_launcher"
     imports.append("mod mobile_text_bar;")
     imports.append("mod touch_gestures;")
     imports.append("mod gpu_fallback;")
+    if app == "wordcraft":
+        imports.append("mod virtual_trackpad;")
     # The custom IME bridge is removed: reference Android apps use egui's native IME via
     # android-activity + eframe, without an EditText bridge. The custom bridge conflicts with
     # egui's IMEOutput handling and breaks input.
@@ -5598,6 +5601,11 @@ fn install_cadcraft_io() {
             f"        );\n"
         )
 
+    virtual_trackpad_hook = (
+        "        virtual_trackpad::process_raw_input(ctx, raw);\n" if app == "wordcraft" else ""
+    )
+    virtual_trackpad_ui = "        virtual_trackpad::show(ui.ctx());\n" if app == "wordcraft" else ""
+
     app_clipboard_init = ""
     if app == "wordcraft" and not wordcraft_islahi_recipe:
         app_clipboard_init = """        let app_clip_text = app.clone();
@@ -5923,6 +5931,7 @@ impl eframe::App for AndroidShell {{
         {font_ui_line}
         {inner_ui}
 {show_file_dialogs_hook}        mobile_text_bar::show_text_bar(ui.ctx());
+{virtual_trackpad_ui}
         if self.back_pending {{
             self.back_pending = false;
             // A back press was mapped onto Escape. If the app consumed that Escape (a dialog
@@ -5941,7 +5950,7 @@ impl eframe::App for AndroidShell {{
     }}
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {{
-        mobile_text_bar::process_raw_input(ctx, raw);
+{virtual_trackpad_hook}        mobile_text_bar::process_raw_input(ctx, raw);
         {touch_hook}
         self.probe.observe(raw);
         self.refresh_fullscreen(raw);
@@ -6318,6 +6327,7 @@ fn android_main(android_app: android_activity::AndroidApp) {{
     shutil.copy2(root / "templates" / "android" / text_bar_file, staging_dir / "src" / "mobile_text_bar.rs")
     shutil.copy2(root / "templates" / "android" / "touch_gestures.rs", staging_dir / "src" / "touch_gestures.rs")
     shutil.copy2(root / "templates" / "android" / "gpu_fallback.rs", staging_dir / "src" / "gpu_fallback.rs")
+    shutil.copy2(root / "templates" / "android" / "virtual_trackpad.rs", staging_dir / "src" / "virtual_trackpad.rs")
     if app in ("subcraft", "tracedraw", "picassosuite", "bimcraft", "earthcraft", "mapcraft", "transit", "anicraft", "papercraft", "ferrite", "pixelcraft", "clothcraft"):
         tg = staging_dir / "src" / "touch_gestures.rs"
         if tg.is_file():

@@ -213,6 +213,50 @@ fn push_key_tap(raw: &mut egui::RawInput, key: Key, modifiers: Modifiers) {
     }
 }
 
+/// Maps a single ASCII letter/digit to its egui key so a latched Ctrl/Alt + soft-keyboard
+/// character reaches the app's shortcut handler (IME commits characters as `Event::Text`).
+fn shortcut_key(ch: char) -> Option<Key> {
+    match ch.to_ascii_lowercase() {
+        'a' => Some(Key::A),
+        'b' => Some(Key::B),
+        'c' => Some(Key::C),
+        'd' => Some(Key::D),
+        'e' => Some(Key::E),
+        'f' => Some(Key::F),
+        'g' => Some(Key::G),
+        'h' => Some(Key::H),
+        'i' => Some(Key::I),
+        'j' => Some(Key::J),
+        'k' => Some(Key::K),
+        'l' => Some(Key::L),
+        'm' => Some(Key::M),
+        'n' => Some(Key::N),
+        'o' => Some(Key::O),
+        'p' => Some(Key::P),
+        'q' => Some(Key::Q),
+        'r' => Some(Key::R),
+        's' => Some(Key::S),
+        't' => Some(Key::T),
+        'u' => Some(Key::U),
+        'v' => Some(Key::V),
+        'w' => Some(Key::W),
+        'x' => Some(Key::X),
+        'y' => Some(Key::Y),
+        'z' => Some(Key::Z),
+        '0' => Some(Key::Num0),
+        '1' => Some(Key::Num1),
+        '2' => Some(Key::Num2),
+        '3' => Some(Key::Num3),
+        '4' => Some(Key::Num4),
+        '5' => Some(Key::Num5),
+        '6' => Some(Key::Num6),
+        '7' => Some(Key::Num7),
+        '8' => Some(Key::Num8),
+        '9' => Some(Key::Num9),
+        _ => None,
+    }
+}
+
 /// Merges active topbar toggles and one-shot action presses into egui `RawInput` events.
 /// Does NOT mutate `physical`, so toggling off a modifier immediately clears it.
 pub fn apply_to_raw_input(physical: &Modifiers, raw: &mut egui::RawInput) {
@@ -242,6 +286,36 @@ pub fn apply_to_raw_input(physical: &Modifiers, raw: &mut egui::RawInput) {
             }
             _ => {}
         }
+    }
+
+    // Android soft keyboards (IME commits) deliver letters as `Event::Text`, not `Event::Key`,
+    // so a latched Ctrl/Alt topbar shortcut never reached the app's keyboard shortcut handler.
+    // Turn a single ASCII letter/digit typed while a latched Ctrl/Alt is active into the matching
+    // key tap with the combined modifiers, and suppress the text insertion (#268).
+    if top.ctrl || top.alt {
+        let events = std::mem::take(&mut raw.events);
+        let mut kept = Vec::with_capacity(events.len() + 4);
+        for event in events {
+            if let egui::Event::Text(ref text) = event {
+                let mut chars = text.chars();
+                if let (Some(ch), None) = (chars.next(), chars.next()) {
+                    if let Some(key) = shortcut_key(ch) {
+                        let mods = Modifiers {
+                            alt: combined.alt,
+                            ctrl: combined.ctrl,
+                            shift: combined.shift,
+                            mac_cmd: combined.mac_cmd,
+                            command: combined.command,
+                        };
+                        push_key_tap(&mut raw.events, key, mods);
+                        continue;
+                    }
+                }
+            }
+            kept.push(event);
+        }
+        kept.append(&mut raw.events);
+        raw.events = kept;
     }
 
     let mut changed = false;

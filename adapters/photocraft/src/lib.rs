@@ -1497,6 +1497,10 @@ fn android_main(android_app: AndroidApp) {
                 photocraft_ui_egui::theme::AppTheme::pro()
             };
             PhotocraftApp::setup_context(&cc.egui_ctx, initial_theme);
+            // The desktop main warms the installed-font scan off the UI thread at start-up.
+            // Without this the Type tool's first font picker paid for the scan and its scrolling
+            // stuttered/hung on Android (#283).
+            photocraft_ui_egui::type_tool::warm_fonts();
             // The app must run on eframe's context: `new` would give it a context of its own, and
             // every `app.ctx()` read (the tool host's gesture, pointer and frame services) would
             // then see an empty context — the Type tool lost its press on release, and with it no

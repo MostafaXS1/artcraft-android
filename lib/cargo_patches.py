@@ -976,6 +976,30 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 
+        # 10. Font picker popup on Android: the default dropdown cap is 50% of the window width
+        #     and 40% of its height, leaving the font panel tiny and cutting family names/samples
+        #     off (#283). Give the font picker nearly the whole window so it is readable and
+        #     scrolls comfortably.
+        for rows_rs in base.glob("craft-libs-*/**/font-manager/src/picker/rows.rs"):
+            try:
+                rows_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = rows_rs.read_text()
+                old_popup = "    let overlay = Overlay::dropdown().dismiss(Dismiss::new().focus_left(true)).list(families);\n"
+                new_popup = (
+                    "    let mut overlay = Overlay::dropdown().dismiss(Dismiss::new().focus_left(true)).list(families);\n"
+                    "    #[cfg(target_os = \"android\")]\n"
+                    "    {\n"
+                    "        overlay = overlay.fit(craft_ui::contract::overlay::OverlayFit::ContentCapped(\n"
+                    "            craft_ui::contract::overlay::ViewportShare::new(0.98, 0.85),\n"
+                    "        ));\n"
+                    "    }\n"
+                )
+                if old_popup in text:
+                    rows_rs.write_text(text.replace(old_popup, new_popup, 1))
+                    print(f"  -> patched Android font-picker popup size in {rows_rs}")
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
+
 def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) -> None:
     """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support.
 
