@@ -724,10 +724,14 @@ int main(int argc, char **argv) {
             }
         }
     }
-    /* proot backend branch: a completed first-run setup stores `proot:<distro>`. */
+    /* proot backend branch: a completed first-run setup stores `proot:<distro>`.
+       Explicit terminal profiles can set `RSCODE_TERMINAL_BACKEND=termux` to force Termux
+       for that session even while the default backend is proot. */
     {
+        const char *forced = getenv("RSCODE_TERMINAL_BACKEND");
         char backend[128];
-        if (read_backend_line(backend, sizeof(backend)) && strncmp(backend, "proot:", 6) == 0) {
+        if ((!forced || strcmp(forced, "termux") != 0) &&
+            read_backend_line(backend, sizeof(backend)) && strncmp(backend, "proot:", 6) == 0) {
             const char *distro = backend + 6;
             if (!valid_distro_id(distro)) {
                 fail("Invalid proot backend configuration: %s", backend);

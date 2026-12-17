@@ -80,3 +80,10 @@ pub fn rscode_set_immersive_fullscreen(enabled: bool) {
     let _ = env.call_method(&*activity, "setImmersiveFullscreen", "(Z)V", &[JValue::Bool(if enabled { 1 } else { 0 })]);
     let _ = env.exception_clear();
 }
+
+/// Adjusts GPUI's logical display scale multiplier on Android and wakes the event loop so the
+/// active window resizes and redraws immediately.
+pub fn rscode_set_ui_scale(scale: f32) {
+    crate::window::set_user_scale(scale);
+    crate::platform::wake_main_loop();
+}

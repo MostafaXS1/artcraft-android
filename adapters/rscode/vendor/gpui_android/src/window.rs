@@ -13,6 +13,7 @@ use gpui_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Wraps the current `ANativeWindow` so `WgpuRenderer` can create a surface
 /// from it via raw-window-handle.
@@ -118,13 +119,30 @@ fn surface_config(size: Size<DevicePixels>) -> WgpuSurfaceConfig {
     }
 }
 
+static USER_SCALE_MULTIPLIER: AtomicU32 = AtomicU32::new(f32::to_bits(1.0));
+static USER_SCALE_DIRTY: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_user_scale(scale: f32) {
+    let clamped = if scale.is_finite() { scale.clamp(0.4, 2.5) } else { 1.0 };
+    let bits = clamped.to_bits();
+    if USER_SCALE_MULTIPLIER.swap(bits, Ordering::Relaxed) != bits {
+        USER_SCALE_DIRTY.store(true, Ordering::Release);
+    }
+}
+
+pub(crate) fn take_scale_dirty() -> bool {
+    USER_SCALE_DIRTY.swap(false, Ordering::AcqRel)
+}
+
 pub(crate) fn scale_factor(app: &AndroidApp) -> f32 {
     let density = app.config().density().map_or(2.0, |dpi| dpi as f32 / 160.0);
     // Scale phone layouts (< 600dp smallestScreenWidthDp) so the shortest logical side is 600dp.
-    match crate::platform::smallest_screen_width_dp(app) {
+    let base = match crate::platform::smallest_screen_width_dp(app) {
         Some(sw) if sw < 600 => density * (sw as f32 / 600.0),
         _ => density,
-    }
+    };
+    let multiplier = f32::from_bits(USER_SCALE_MULTIPLIER.load(Ordering::Relaxed));
+    (base * multiplier).max(0.5)
 }
 
 impl AndroidWindow {

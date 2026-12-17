@@ -55,21 +55,6 @@ pub use android::{ClipView, Retained, View, place, supported};''',
 
 text = replace_once(
     webview,
-    '''        self.native.take_keyboard();
-        #[cfg(target_os = "windows")]
-        self.send("execCommand", json!(command));
-        #[cfg(not(target_os = "windows"))]
-        self.native.edit_command(command);''',
-    '''        self.native.take_keyboard();
-        #[cfg(any(target_os = "windows", target_os = "android"))]
-        self.send("execCommand", json!(command));
-        #[cfg(not(any(target_os = "windows", target_os = "android")))]
-        self.native.edit_command(command);''',
-    'any(target_os = "windows", target_os = "android")',
-)
-
-text = replace_once(
-    webview,
     '#[cfg(any(target_os = "windows", test))]\nfn https_url_parts(',
     '#[cfg(any(target_os = "windows", target_os = "android", test))]\nfn https_url_parts(',
     'target_os = "android", test))]\nfn https_url_parts',

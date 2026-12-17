@@ -342,6 +342,195 @@ if app == "photocraft":
         '}',
     ):
         fixed.append("crates/ui-egui/src/dialogs/export_dialog.rs (SAF write on Quick Export)")
+    # Keep layout versions stable across live colour/slider drags so dragging the colour picker,
+    # sliders, or canvas does not cascade measure_run across docked panels, toolbar footer, or
+    # options bars.
+    if fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        "pub(crate) fn show_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: &str) {\n"
+        "    let version = panel(app, id);\n"
+        "    let body = PanelBody { id, version, app };\n"
+        "    let _ =\n"
+        '        MemoView::new(("photocraft.panel", id), body, |body: &mut PanelBody<\'_>, ui: &mut egui::Ui| super::panel_docking::body(body.app, ui, body.id)).show(ui);\n'
+        "}",
+        "pub(crate) fn show_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: &str) {\n"
+        "    let version = panel(app, id);\n"
+        "    let layout = panel_layout(app, id);\n"
+        "    let body = PanelBody { id, version, app };\n"
+        "    let _ =\n"
+        '        MemoView::new(("photocraft.panel", id), body, |body: &mut PanelBody<\'_>, ui: &mut egui::Ui| super::panel_docking::body(body.app, ui, body.id))\n'
+        "            .layout_version(layout)\n"
+        "            .show(ui);\n"
+        "}",
+    ):
+        fixed.append("crates/ui-egui/src/panels/region_versions.rs (show_panel layout_version)")
+    if fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        "pub(crate) fn options_bar(app: &PhotocraftApp) -> u64 {\n"
+        "    options_bar_of(app, crate::transform_tool::bar_key(app))\n"
+        "}\n"
+        "\n"
+        "/// The layout version of the options bar ([`options_bar`] with the open Free Transform's [`bar_layout_key`] in place of\n"
+        "/// its live box): a Free Transform drag changes the values of the bar's fields in every frame and not what the bar\n"
+        "/// shows, so the bar keeps its layout through the drag instead of measuring itself again in every frame (#21698).\n"
+        "///\n"
+        "/// [`bar_layout_key`]: crate::transform_tool::bar_layout_key\n"
+        "pub(crate) fn options_bar_layout(app: &PhotocraftApp) -> u64 {\n"
+        "    options_bar_of(app, crate::transform_tool::bar_layout_key(app))\n"
+        "}\n"
+        "\n"
+        "/// [`options_bar`] with `transform` as the open Free Transform's key.\n"
+        "fn options_bar_of(app: &PhotocraftApp, transform: Option<u64>) -> u64 {",
+        "pub(crate) fn options_bar(app: &PhotocraftApp) -> u64 {\n"
+        "    options_bar_of(app, crate::transform_tool::bar_key(app), true)\n"
+        "}\n"
+        "\n"
+        "/// The layout version of the options bar ([`options_bar`] with the open Free Transform's [`bar_layout_key`] in place of\n"
+        "/// its live box): a Free Transform drag changes the values of the bar's fields in every frame and not what the bar\n"
+        "/// shows, so the bar keeps its layout through the drag instead of measuring itself again in every frame (#21698).\n"
+        "///\n"
+        "/// [`bar_layout_key`]: crate::transform_tool::bar_layout_key\n"
+        "pub(crate) fn options_bar_layout(app: &PhotocraftApp) -> u64 {\n"
+        "    options_bar_of(app, crate::transform_tool::bar_layout_key(app), false)\n"
+        "}\n"
+        "\n"
+        "/// [`options_bar`] with `transform` as the open Free Transform's key.\n"
+        "fn options_bar_of(app: &PhotocraftApp, transform: Option<u64>, include_colours: bool) -> u64 {",
+    ) and fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        "    version(app, (bar_view(app), sessions, shown, brush(app), colours(app), gesture, paths, right_end, app.session.prefs().workspace.narrow_options_bar()))",
+        "    let c = include_colours.then(|| colours(app));\n"
+        "    version(app, (bar_view(app), sessions, shown, brush(app), c, gesture, paths, right_end, app.session.prefs().workspace.narrow_options_bar()))",
+    ):
+        fixed.append("crates/ui-egui/src/panels/region_versions.rs (options_bar_layout excludes colours)")
+    if fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        "pub(crate) fn toolbar_footer(app: &PhotocraftApp) -> u64 {\n"
+        "    let quick_mask = super::toolbar::QuickMaskState::of(app);\n"
+        "    let place = (app.session.active().is_some(), app.services.files.is_some(), crate::menus::is_enabled(app, super::toolbar::PLACE_IMAGE));\n"
+        "    chrome(app, (colours(app), quick_mask, app.ui.view.screen_mode, place))\n"
+        "}",
+        "pub(crate) fn toolbar_footer(app: &PhotocraftApp) -> u64 {\n"
+        "    toolbar_footer_of(app, true)\n"
+        "}\n"
+        "\n"
+        "pub(crate) fn toolbar_footer_layout(app: &PhotocraftApp) -> u64 {\n"
+        "    toolbar_footer_of(app, false)\n"
+        "}\n"
+        "\n"
+        "fn toolbar_footer_of(app: &PhotocraftApp, include_colours: bool) -> u64 {\n"
+        "    let quick_mask = super::toolbar::QuickMaskState::of(app);\n"
+        "    let place = (app.session.active().is_some(), app.services.files.is_some(), crate::menus::is_enabled(app, super::toolbar::PLACE_IMAGE));\n"
+        "    chrome(app, (include_colours.then(|| colours(app)), quick_mask, app.ui.view.screen_mode, place))\n"
+        "}",
+    ):
+        fixed.append("crates/ui-egui/src/panels/region_versions.rs (toolbar_footer_layout)")
+    if fix(
+        "crates/ui-egui/src/panels/toolbar.rs",
+        '    let version = super::region_versions::toolbar_footer(app);\n'
+        '    let props = FooterProps { version, columns: rail.columns, measuring, app };\n'
+        '    let _ = MemoView::new("photocraft.toolbar_footer", props, |props: &mut FooterProps<\'_>, ui: &mut egui::Ui| {\n'
+        '        footer_now(props.app, ui, props.columns, props.measuring)\n'
+        '    })\n'
+        '    .show(ui);',
+        '    let version = super::region_versions::toolbar_footer(app);\n'
+        '    let layout_key = craft::ui::contract::MemoKey::of(&(super::region_versions::toolbar_footer_layout(app), rail.columns, measuring));\n'
+        '    let layout = (layout_key as u64) ^ ((layout_key >> 64) as u64);\n'
+        '    let props = FooterProps { version, columns: rail.columns, measuring, app };\n'
+        '    let _ = MemoView::new("photocraft.toolbar_footer", props, |props: &mut FooterProps<\'_>, ui: &mut egui::Ui| {\n'
+        '        footer_now(props.app, ui, props.columns, props.measuring)\n'
+        '    })\n'
+        '    .layout_version(layout)\n'
+        '    .show(ui);',
+    ):
+        fixed.append("crates/ui-egui/src/panels/toolbar.rs (toolbar_footer layout_version)")
+    if fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        "pub(crate) fn panel(app: &PhotocraftApp, id: &str) -> u64 {\n"
+        "    match id {",
+        "pub(crate) fn panel(app: &PhotocraftApp, id: &str) -> u64 {\n"
+        "    panel_of(app, id, true)\n"
+        "}\n"
+        "\n"
+        "pub(crate) fn panel_layout(app: &PhotocraftApp, id: &str) -> u64 {\n"
+        "    panel_of(app, id, false)\n"
+        "}\n"
+        "\n"
+        "fn panel_of(app: &PhotocraftApp, id: &str, include_colours: bool) -> u64 {\n"
+        "    let c = || include_colours.then(|| colours(app));\n"
+        "    match id {",
+    ) and fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        '        "properties" => version(\n'
+        '            app,\n'
+        '            (crate::color_picker_ui::window_picker_state(app, PickWindow::Properties), colours(app), text_target(app), crate::type_tool::families_key()),\n'
+        '        ),\n'
+        '        "brushSettings" | "brushes" => version(app, brush(app)),\n'
+        '        "histogram" => version(app, (adjustment_preview(app), histograms(app))),\n'
+        '        "character" => version(app, (colours(app), type_defaults(app), text_target(app), crate::type_tool::families_key())),\n'
+        '        "paragraph" => version(app, (type_defaults(app), text_target(app))),\n'
+        '        "glyphs" => version(app, (text_target(app), crate::type_tool::families_key())),\n'
+        '        "color" | "swatches" | "gradients" | "gradientEditor" => version(app, colours(app)),',
+        '        "properties" => version(\n'
+        '            app,\n'
+        '            (crate::color_picker_ui::window_picker_state(app, PickWindow::Properties), c(), text_target(app), crate::type_tool::families_key()),\n'
+        '        ),\n'
+        '        "brushSettings" | "brushes" => version(app, brush(app)),\n'
+        '        "histogram" => version(app, (adjustment_preview(app), histograms(app))),\n'
+        '        "character" => version(app, (c(), type_defaults(app), text_target(app), crate::type_tool::families_key())),\n'
+        '        "paragraph" => version(app, (type_defaults(app), text_target(app))),\n'
+        '        "glyphs" => version(app, (text_target(app), crate::type_tool::families_key())),\n'
+        '        "color" | "swatches" | "gradients" | "gradientEditor" => version(app, c()),',
+    ):
+        fixed.append("crates/ui-egui/src/panels/region_versions.rs (panel_layout excludes live colours)")
+    if fix(
+        "crates/ui-egui/src/panels/options_bar/paint.rs",
+        '    let _ = MemoView::new("paint-members", props, paint_view).show(ui);',
+        '    let layout_key = craft::ui::contract::MemoKey::of(&(props.tool, &props.eraser, props.threshold));\n'
+        '    let layout = (layout_key as u64) ^ ((layout_key >> 64) as u64);\n'
+        '    let _ = MemoView::new("paint-members", props, paint_view).layout_version(layout).show(ui);',
+    ):
+        fixed.append("crates/ui-egui/src/panels/options_bar/paint.rs (paint-members layout_version)")
+    # On Android GLES, wgpu-hal's single AdapterContext mutex panics ("Could not lock adapter
+    # context") if background Rayon threads compile shaders concurrently with the UI thread.
+    # Initialize the GPU compositor lazily on the UI thread instead so GPU Rendering activates
+    # without background GLES contention.
+    if fix(
+        "crates/ui-egui/src/canvas/gpu_canvas/compositor_build.rs",
+        "pub(super) fn start(device: &eframe::wgpu::Device, format: eframe::wgpu::TextureFormat, ctx: &egui::Context, slot: &Slot, completion: &Completion) {\n"
+        "    let mut state = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);\n"
+        "    if !matches!(*state, BuildState::NotStarted) {\n"
+        "        return;\n"
+        "    }",
+        "pub(super) fn start(device: &eframe::wgpu::Device, format: eframe::wgpu::TextureFormat, ctx: &egui::Context, slot: &Slot, completion: &Completion) {\n"
+        "    let mut state = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);\n"
+        "    if !matches!(*state, BuildState::NotStarted) {\n"
+        "        return;\n"
+        "    }\n"
+        '    #[cfg(target_os = "android")]\n'
+        "    {\n"
+        "        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n"
+        "            photocraft_gpu::Compositor::try_new_with_format(device, format)\n"
+        "        })) {\n"
+        "            Ok(Ok(comp)) => {\n"
+        "                *state = BuildState::Ready(Box::new(comp));\n"
+        "                *completion.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Ok(()));\n"
+        "            }\n"
+        "            Ok(Err(error)) => {\n"
+        "                let msg = error.to_string();\n"
+        "                *state = BuildState::Failed(error);\n"
+        "                *completion.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Err((msg, false)));\n"
+        "            }\n"
+        "            Err(_) => {\n"
+        '                let msg = "building the GPU compositor panicked".to_owned();\n'
+        "                *state = BuildState::Failed(photocraft_gpu::Unsupported(msg.clone()));\n"
+        "                *completion.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Err((msg, false)));\n"
+        "            }\n"
+        "        }\n"
+        "        return;\n"
+        "    }",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/gpu_canvas/compositor_build.rs (single-thread GLES compositor init on Android)")
 elif app == "cadcraft":
     # cadcraft's own crates/fonts/src/complex.rs was written against harfrust 0.14
     # (FontRef::from_index, ShaperData, UnicodeBuffer::push(u32, u32), shape()), but the
@@ -755,13 +944,12 @@ elif app == "wordcraft":
     ):
         fixed.append("crates/ui-egui/src/prefs.rs (snappier non-gliding caret default on Android)")
 
-    # 3. Render high-DPI tablet caret pages synchronously in the keystroke's own frame instead of
-    #    deferring every keystroke to a background worker thread (which added 1-2 frames of typing
-    #    lag on 2560x1600+ displays like Galaxy Tab S9).
+    # 3. Render moderate viewport caret pages synchronously on Android while keeping large zoomed
+    #    pages (>2 Mpx) on the background worker thread so zoom/scroll drags stay interactive.
     if fix(
         "crates/ui-egui/src/canvas/source.rs",
         "const SYNC_PIXELS: f32 = 4.0e6;",
-        'const SYNC_PIXELS: f32 = if cfg!(target_os = "android") { 12.0e6 } else { 4.0e6 };',
+        'const SYNC_PIXELS: f32 = if cfg!(target_os = "android") { 2.0e6 } else { 4.0e6 };',
     ):
         fixed.append("crates/ui-egui/src/canvas/source.rs (synchronous high-DPI caret page render on Android)")
 

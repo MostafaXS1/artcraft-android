@@ -484,17 +484,9 @@ def patch(rel, pairs):
     p.write_text(t)
     print(f"{rel}: Android fallbacks added")
 
-# terminal profiles: on Android the default terminal is the Termux shim in $SHELL, not the
-# local bash a settings-default profile resolves to on PATH.
-patch('terminal/profiles.rs', [(
-    'pub fn default_profile(profiles: &[Profile], default_name: Option<&str>, system_shell: &str) -> Profile {\n    if let Some(profile) = default_name.and_then(|name| profiles.iter().find(|profile| profile.name == name && !profile.auto_detected)) {',
-    'pub fn default_profile(profiles: &[Profile], default_name: Option<&str>, system_shell: &str) -> Profile {\n'
-    '    #[cfg(target_os = "android")]\n'
-    '    if system_shell.contains("librscode_termux_shell") {\n'
-    '        return Profile { name: "Termux".into(), path: PathBuf::from(system_shell), args: Vec::new(), env: HashMap::new(), icon: None, color: None, override_name: false, auto_detected: false, is_from_path: false };\n'
-    '    }\n'
-    '    if let Some(profile) = default_name.and_then(|name| profiles.iter().find(|profile| profile.name == name && !profile.auto_detected)) {',
-)])
+# terminal profiles: on Android the default terminal is the backend/Termux shim in $SHELL, not
+# the local bash a settings-default profile resolves to on PATH (handled below alongside
+# Termux + Proot profile enumeration).
 
 # Touch input: the terminal registers an input handler too, so a tap on it is recognised as a
 # text surface (summons the soft keyboard); the workbench input handler routes text to the
@@ -1369,28 +1361,95 @@ patch('workbench.rs', [(
 )])
 PY
 
-# Terminal profile label follows the selected Linux backend (Termux or proot distro).
+# Terminal profiles on Android: expose the active backend profile (Proot distro or Termux)
+# AND always include a Termux profile (`RSCODE_TERMINAL_BACKEND=termux`) so users can open a
+# Termux shell anytime even when the backend is set to Proot. Also honor explicit user
+# `defaultProfile` choice before falling back to the backend default.
 python3 - "$SRC_ABS/native/crates/app/src/terminal/profiles.rs" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
 t = p.read_text()
-old = '''        return Profile { name: "Termux".into(), path: PathBuf::from(system_shell), args: Vec::new(), env: HashMap::new(), icon: None, color: None, override_name: false, auto_detected: false, is_from_path: false };'''
-new = '''        let backend = std::env::var_os("RSCODE_BACKEND_FILE")
+
+old_default = '''pub fn default_profile(profiles: &[Profile], default_name: Option<&str>, system_shell: &str) -> Profile {
+    if let Some(profile) = default_name.and_then(|name| profiles.iter().find(|profile| profile.name == name && !profile.auto_detected)) {
+        return profile.clone();
+    }'''
+
+new_default = '''pub fn default_profile(profiles: &[Profile], default_name: Option<&str>, system_shell: &str) -> Profile {
+    if let Some(profile) = default_name.and_then(|name| profiles.iter().find(|profile| profile.name == name && !profile.auto_detected)) {
+        return profile.clone();
+    }
+    #[cfg(target_os = "android")]
+    if system_shell.contains("librscode_termux_shell") {
+        let backend = std::env::var_os("RSCODE_BACKEND_FILE")
             .and_then(|path| std::fs::read_to_string(path).ok())
             .unwrap_or_default();
         let name = match backend.trim().strip_prefix("proot:") {
             Some(distro) if !distro.is_empty() => format!("Linux ({distro})"),
             _ => "Termux".to_owned(),
         };
-        return Profile { name, path: PathBuf::from(system_shell), args: Vec::new(), env: HashMap::new(), icon: None, color: None, override_name: false, auto_detected: false, is_from_path: false };'''
-if 'strip_prefix("proot:")' in t:
-    print("terminal/profiles.rs: backend profile label already applied")
-elif t.count(old) == 1:
-    p.write_text(t.replace(old, new, 1))
-    print("terminal/profiles.rs: backend profile label applied")
+        return Profile { name, path: PathBuf::from(system_shell), args: Vec::new(), env: HashMap::new(), icon: None, color: None, override_name: false, auto_detected: false, is_from_path: false };
+    }'''
+
+old_detect_end = '''    apply_config_profiles(&mut entries, configured);
+    entries.into_iter().filter_map(|(name, value)| validate(name, &value, env_path)).collect()
+}'''
+
+new_detect_end = '''    apply_config_profiles(&mut entries, configured);
+    let mut result: Vec<Profile> = entries.into_iter().filter_map(|(name, value)| validate(name, &value, env_path)).collect();
+    #[cfg(target_os = "android")]
+    if let Some(shell) = std::env::var("SHELL").ok().filter(|s| s.contains("librscode_termux_shell")) {
+        let backend = std::env::var_os("RSCODE_BACKEND_FILE")
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_default();
+        if let Some(distro) = backend.trim().strip_prefix("proot:").filter(|d| !d.is_empty()) {
+            let name = format!("Linux ({distro})");
+            if !result.iter().any(|p| p.name == name) {
+                result.push(Profile {
+                    name,
+                    path: PathBuf::from(&shell),
+                    args: Vec::new(),
+                    env: HashMap::new(),
+                    icon: Some("terminal-linux".into()),
+                    color: None,
+                    override_name: false,
+                    auto_detected: false,
+                    is_from_path: false,
+                });
+            }
+        }
+        if !result.iter().any(|p| p.name == "Termux") {
+            let mut env = HashMap::new();
+            if backend.trim().starts_with("proot:") {
+                env.insert("RSCODE_TERMINAL_BACKEND".to_owned(), Some("termux".to_owned()));
+            }
+            result.push(Profile {
+                name: "Termux".to_owned(),
+                path: PathBuf::from(shell),
+                args: Vec::new(),
+                env,
+                icon: Some("terminal-tmux".into()),
+                color: None,
+                override_name: backend.trim().starts_with("proot:"),
+                auto_detected: false,
+                is_from_path: false,
+            });
+        }
+    }
+    result
+}'''
+
+if 'RSCODE_TERMINAL_BACKEND' in t:
+    print("terminal/profiles.rs: Android Termux + backend profiles already applied")
 else:
-    raise SystemExit(f"terminal/profiles.rs profile name anchor gone (count={t.count(old)})")
+    if t.count(old_default) != 1:
+        raise SystemExit(f"terminal/profiles.rs default_profile anchor gone (count={t.count(old_default)})")
+    if t.count(old_detect_end) != 1:
+        raise SystemExit(f"terminal/profiles.rs detect anchor gone (count={t.count(old_detect_end)})")
+    t = t.replace(old_default, new_default, 1).replace(old_detect_end, new_detect_end, 1)
+    p.write_text(t)
+    print("terminal/profiles.rs: Android Termux + backend profiles applied")
 PY
 
 
@@ -1553,6 +1612,14 @@ from pathlib import Path
 import sys
 p = Path(sys.argv[1])
 t = p.read_text()
+old_startup = "    let startup_args = &args[if cli_start { 2 } else { 1 }..];"
+new_startup = "    let startup_args = args.get(if cli_start { 2 } else { 1 }..).unwrap_or(&[]);"
+if t.count(old_startup) == 1:
+    t = t.replace(old_startup, new_startup, 1)
+    p.write_text(t)
+    print("main.rs: startup_args slice guarded for empty Android argv")
+elif t.count(new_startup) != 1:
+    raise SystemExit("main.rs startup_args slice anchor gone")
 old = "    let parsed = match argv::parse_and_validate(&args[1..]) {"
 new = ("    let argv_rest: &[String] = if args.len() > 1 { &args[1..] } else { &[] };\n"
        "    let parsed = match argv::parse_and_validate(argv_rest) {")
@@ -2541,7 +2608,7 @@ else:
     print("webview_panels.rs: extension editor restyle wired")
 
 t = editor_path.read_text()
-if "pub(super) fn restyle_extension_editor_webviews" in t:
+if "fn restyle_extension_editor_webviews" in t:
     print("extension_editor.rs: restyle helper already present")
 else:
     anchor = '''    fn webview_theme_styles(&self) -> Value {
@@ -3032,6 +3099,12 @@ if "webviewCreate" not in t:
         }
     }
 
+    public void webviewEditCommand(final long handle, final String command) {
+        if (webviewHost != null) {
+            webviewHost.editCommand(handle, command);
+        }
+    }
+
 '''
     t = t.replace(method_anchor, methods + method_anchor, 1)
     p.write_text(t)
@@ -3218,7 +3291,7 @@ else:
     raise SystemExit(f"exthost bundle ESM install anchor gone (count={t.count(call_old)})")
 PY
 
-RSCode_RELEASE_TAG="v1.151.0.1"
+RSCode_RELEASE_TAG="$(git -C "$SRC_ABS" describe --tags --exact-match 2>/dev/null || echo 'v1.151.0.3')"
 RSCode_RELEASE_VERSION="${RSCode_RELEASE_TAG#v}"
 # Android: route child_process launches of Linux binaries from shared/app storage through
 # the selected proot container. Shared storage is noexec and targetSdk 35 blocks direct
@@ -3553,6 +3626,191 @@ else:
     main_path.write_text(main.replace(old, new, 1))
     print("main.rs: Android immersive fullscreen applied on window startup")
 IMMERSIVE_WIRE_PATCH
+
+# Android UI scaling: wire `window.zoomLevel`, `workbench.action.zoomIn`/`zoomOut`/`zoomReset`,
+# and compact Scale [- / % / + / Reset] controls in the Settings header so users can scale the
+# entire GPUI workbench smaller or larger anytime.
+python3 - "$SRC_ABS/native/crates/app/src/workbench.rs" "$SRC_ABS/native/crates/app/src/workbench/configuration.rs" "$SRC_ABS/native/crates/app/src/main.rs" "$SRC_ABS/native/crates/app/src/workbench/settings_editor_view.rs" <<'ZOOM_WIRE_PATCH'
+from pathlib import Path
+import sys
+
+workbench_path, configuration_path, main_path, settings_view_path = (Path(arg) for arg in sys.argv[1:5])
+
+workbench = workbench_path.read_text()
+old_wb = '''    /// No color resolves to transparent, as an unset CSS variable does.
+    fn color(&self, key: &str) -> Rgba {'''
+new_wb = '''    /// Android: mirror `window.zoomLevel` into gpui_android's logical scale multiplier.
+    #[cfg(target_os = "android")]
+    pub(crate) fn sync_android_zoom(&self) {
+        let level = self.setting("window.zoomLevel").as_f64().unwrap_or(0.0);
+        self.sync_android_zoom_level(level);
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn sync_android_zoom_level(&self, level: f64) {
+        let clamped = if level.is_finite() { level.clamp(-4.0, 4.0) } else { 0.0 };
+        gpui_platform::rscode_set_ui_scale(1.2f32.powf(clamped as f32));
+    }
+
+    pub(crate) fn zoom_window(&mut self, delta: Option<f64>, cx: &mut Context<Self>) {
+        let current = self.setting("window.zoomLevel").as_f64().unwrap_or(0.0);
+        let current = if current.is_finite() { current } else { 0.0 };
+        let next = match delta {
+            Some(step) => ((current + step) * 2.0).round() / 2.0,
+            None => 0.0,
+        }
+        .clamp(-4.0, 4.0);
+        if (next - current).abs() < 1e-6 && delta.is_some() {
+            return;
+        }
+        self.update_setting("window.zoomLevel", serde_json::json!(next));
+        #[cfg(target_os = "android")]
+        self.sync_android_zoom_level(next);
+        cx.notify();
+    }
+
+''' + old_wb
+if "sync_android_zoom" in workbench:
+    print("workbench.rs: Android zoom helpers already present")
+elif workbench.count(old_wb) != 1:
+    raise SystemExit(f"workbench.rs zoom anchor gone (count={workbench.count(old_wb)})")
+else:
+    workbench_path.write_text(workbench.replace(old_wb, new_wb, 1))
+    print("workbench.rs: Android zoom helpers added")
+
+configuration = configuration_path.read_text()
+old_cfg = '''        #[cfg(target_os = "android")]
+        if affects(change, "window.androidImmersiveFullscreen") {
+            self.sync_android_immersive_fullscreen();
+        }
+'''
+new_cfg = old_cfg + '''        #[cfg(target_os = "android")]
+        if affects(change, "window.zoomLevel") {
+            self.sync_android_zoom();
+        }
+'''
+if 'affects(change, "window.zoomLevel")' in configuration:
+    print("configuration.rs: window.zoomLevel listener already present")
+elif configuration.count(old_cfg) != 1:
+    raise SystemExit(f"configuration.rs android zoom anchor gone (count={configuration.count(old_cfg)})")
+else:
+    configuration_path.write_text(configuration.replace(old_cfg, new_cfg, 1))
+    print("configuration.rs: window.zoomLevel listener added")
+
+main = main_path.read_text()
+old_main = '''                #[cfg(target_os = "android")]
+                workbench.sync_android_immersive_fullscreen();
+'''
+new_main = old_main + '''                #[cfg(target_os = "android")]
+                workbench.sync_android_zoom();
+'''
+if "sync_android_zoom" in main:
+    print("main.rs: Android zoom startup sync already present")
+elif main.count(old_main) != 1:
+    raise SystemExit(f"main.rs zoom startup anchor gone (count={main.count(old_main)})")
+else:
+    main_path.write_text(main.replace(old_main, new_main, 1))
+    print("main.rs: Android zoom applied on window startup")
+
+sv = settings_view_path.read_text()
+old_cmd = '''        commands.register("workbench.action.openAccessibilitySettings", |workbench, _, window, cx| {
+            workbench.open_settings_editor(Some("@tag:accessibility".into()), None, window, cx);
+            Outcome::done()
+        });'''
+new_cmd = old_cmd + '''
+        commands.register("workbench.action.zoomIn", |workbench, _, _, cx| {
+            workbench.zoom_window(Some(0.5), cx);
+            Outcome::done()
+        });
+        commands.register("workbench.action.zoomOut", |workbench, _, _, cx| {
+            workbench.zoom_window(Some(-0.5), cx);
+            Outcome::done()
+        });
+        commands.register("workbench.action.zoomReset", |workbench, _, _, cx| {
+            workbench.zoom_window(None, cx);
+            Outcome::done()
+        });'''
+if "workbench.action.zoomIn" in sv:
+    print("settings_editor_view.rs: zoom commands already present")
+elif sv.count(old_cmd) != 1:
+    raise SystemExit(f"settings_editor_view.rs zoom cmd anchor gone (count={sv.count(old_cmd)})")
+else:
+    sv = sv.replace(old_cmd, new_cmd, 1)
+
+old_tabs = '''        div()
+            .mt(px(10.))
+            .flex()
+            .child(tab("settings-tab-user", label(&crate::nls::localize_key(Some("vs/workbench/contrib/preferences/browser/preferencesWidgets#userSettings"), "User"), Target::UserLocal), editor.target == Target::UserLocal).on_click(cx.listener(|workbench, _, _, cx| {'''
+new_tabs = '''        let zoom_level = self.setting("window.zoomLevel").as_f64().unwrap_or(0.0);
+        let zoom_level = if zoom_level.is_finite() { zoom_level.clamp(-4.0, 4.0) } else { 0.0 };
+        let scale_pct = (1.2f64.powf(zoom_level) * 100.0).round() as i32;
+        let muted = self.color("descriptionForeground");
+        let fg = self.color("foreground");
+        let hover_bg = self.color("toolbar.hoverBackground");
+        let badge_bg = self.color("badge.background");
+        let scale_btn = |id: &'static str, text: &'static str| {
+            div()
+                .id(id)
+                .px(px(7.))
+                .py(px(1.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(self.theme.color("editorWidget.border").unwrap_or(muted))
+                .bg(badge_bg)
+                .text_size(px(11.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(fg)
+                .cursor_pointer()
+                .hover(move |el| el.bg(hover_bg))
+                .child(text)
+        };
+        let scale_bar = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(div().text_size(px(11.)).text_color(muted).mr(px(2.)).child("UI Scale"))
+            .child(scale_btn("settings-scale-smaller", "−").on_click(cx.listener(|workbench, _, _, cx| workbench.zoom_window(Some(-0.5), cx))))
+            .child(div().min_w(px(38.)).text_center().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("{scale_pct}%")))
+            .child(scale_btn("settings-scale-bigger", "+").on_click(cx.listener(|workbench, _, _, cx| workbench.zoom_window(Some(0.5), cx))))
+            .when(zoom_level.abs() >= 0.01, |bar| {
+                bar.child(scale_btn("settings-scale-reset", "Reset").on_click(cx.listener(|workbench, _, _, cx| workbench.zoom_window(None, cx))))
+            });
+        div()
+            .mt(px(10.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_y(px(6.))
+            .child(tab("settings-tab-user", label(&crate::nls::localize_key(Some("vs/workbench/contrib/preferences/browser/preferencesWidgets#userSettings"), "User"), Target::UserLocal), editor.target == Target::UserLocal).on_click(cx.listener(|workbench, _, _, cx| {'''
+if "settings-scale-smaller" in sv:
+    print("settings_editor_view.rs: scale controls already present")
+elif sv.count(old_tabs) != 1:
+    raise SystemExit(f"settings_editor_view.rs tabs anchor gone (count={sv.count(old_tabs)})")
+else:
+    sv = sv.replace(old_tabs, new_tabs, 1)
+
+old_tabs_end = '''                tabs.child(layout)
+            })
+    }
+
+    /// `layoutSettings.resource`:'''
+new_tabs_end = '''                tabs.child(layout)
+            })
+            .child(div().flex_1().min_w(px(8.)))
+            .child(scale_bar)
+    }
+
+    /// `layoutSettings.resource`:'''
+if "child(scale_bar)" in sv:
+    print("settings_editor_view.rs: scale bar already attached")
+elif sv.count(old_tabs_end) != 1:
+    raise SystemExit(f"settings_editor_view.rs tabs end anchor gone (count={sv.count(old_tabs_end)})")
+else:
+    sv = sv.replace(old_tabs_end, new_tabs_end, 1)
+
+settings_view_path.write_text(sv)
+print("settings_editor_view.rs: zoom commands and UI scale controls added")
+ZOOM_WIRE_PATCH
 
 # Manifest: RSCodeActivity is the launcher and owns the workbench; the Linux backend
 # setup is now a modal editor inside it (the same modal window as Settings), not a

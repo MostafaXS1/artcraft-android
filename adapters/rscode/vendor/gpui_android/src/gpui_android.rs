@@ -16,7 +16,7 @@ mod window;
 
 pub use android_activity::AndroidApp;
 pub use platform::{AndroidPlatform, init, safe_inset_top, set_main_loop_tick, wake_main_loop};
-pub use rscode_bridge::{rscode_backend_status, rscode_distros, rscode_select_backend, rscode_set_immersive_fullscreen, rscode_start_install};
+pub use rscode_bridge::{rscode_backend_status, rscode_distros, rscode_select_backend, rscode_set_immersive_fullscreen, rscode_set_ui_scale, rscode_start_install};
 pub use webview_bridge as android_webview;
 
 pub fn init_logging() {

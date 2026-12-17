@@ -1396,19 +1396,50 @@ fn android_main(android_app: AndroidApp) {
             return;
         }
     };
-    let config = files_dir.join("config");
-    let cache = files_dir.join("cache");
+    fn migrate_dir_if_missing(src: &std::path::Path, dst: &std::path::Path) {
+        if src == dst || !src.is_dir() {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(src) else { return };
+        for entry in entries.flatten() {
+            let from = entry.path();
+            let name = entry.file_name();
+            if name.to_string_lossy().ends_with(".lock") {
+                continue;
+            }
+            let to = dst.join(&name);
+            if from.is_dir() {
+                let _ = fs::create_dir_all(&to);
+                migrate_dir_if_missing(&from, &to);
+            } else if !to.exists() {
+                if let Some(parent) = to.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::copy(&from, &to);
+            }
+        }
+    }
+    let internal_dir = android_app.internal_data_path().unwrap_or_else(|| files_dir.clone());
+    let config = internal_dir.join("config");
+    let cache = internal_dir.join("cache");
+    let state = internal_dir.join("state");
+    let prefs_dir = internal_dir.join("PhotoCraft");
     let _ = fs::create_dir_all(&config);
     let _ = fs::create_dir_all(&cache);
+    let _ = fs::create_dir_all(&state);
+    let _ = fs::create_dir_all(&prefs_dir);
+    migrate_dir_if_missing(&files_dir.join("config"), &config);
+    migrate_dir_if_missing(&files_dir.join("PhotoCraft"), &prefs_dir);
     unsafe {
         std::env::set_var("XDG_DATA_HOME", &files_dir);
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        std::env::set_var("XDG_STATE_HOME", &state);
     }
     // Runs after `files_dir` env setup so `HOME` and `XDG_DATA_HOME` stay pointed at internal
     // storage (which supports symlinks into `/system/fonts` and `/storage/emulated/0/Fonts`).
     system_fonts::install_font_env(&android_app);
-    let prefs_path = files_dir.join("PhotoCraft").join("preferences.json");
+    let prefs_path = prefs_dir.join("preferences.json");
     if let Some(parent) = prefs_path.parent() {
         if let Err(error) = fs::create_dir_all(parent) {
             log::error!("Could not create preferences directory: {error}");

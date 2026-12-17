@@ -146,6 +146,10 @@ pub struct LinuxBackendSetupEditor {
     pub open: bool,
     page: Page,
     selected_distro: Option<String>,
+    opt_git: bool,
+    opt_python: bool,
+    opt_node: bool,
+    opt_tools: bool,
     status: SetupStatus,
     distros: Vec<DistroInfo>,
     focus: Option<FocusHandle>,
@@ -160,6 +164,10 @@ impl LinuxBackendSetupEditor {
             open: false,
             page: Page::Chooser,
             selected_distro: None,
+            opt_git: true,
+            opt_python: false,
+            opt_node: false,
+            opt_tools: false,
             status: SetupStatus::default(),
             distros: Vec::new(),
             focus: None,
@@ -169,6 +177,22 @@ impl LinuxBackendSetupEditor {
         }
     }
 
+    fn install_spec(&self, distro_id: &str) -> String {
+        let mut opts = Vec::new();
+        if self.opt_git {
+            opts.push("git");
+        }
+        if self.opt_python {
+            opts.push("python");
+        }
+        if self.opt_node {
+            opts.push("node");
+        }
+        if self.opt_tools {
+            opts.push("tools");
+        }
+        format!("{distro_id}?opt={}", opts.join(","))
+    }
 }
 
 fn cached_png_image(slot: &OnceLock<Arc<Image>>, bytes: &'static [u8]) -> Arc<Image> {
@@ -468,8 +492,17 @@ impl Workbench {
             self.theme.color("editorWidget.background").unwrap_or_else(|| self.color("editor.background"))
         };
         let border_color = if selected { accent } else { border };
-        let icon_bg = Rgba { a: 0.16, ..accent };
-        let icon_border = Rgba { a: 0.55, ..accent };
+        let (icon_bg, icon_border) = match icon_key {
+            "termux" => (
+                Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+                Rgba { r: 0.28, g: 0.28, b: 0.30, a: 1.0 },
+            ),
+            "proot" => (
+                Rgba { r: 0.98, g: 0.80, b: 0.08, a: 1.0 },
+                Rgba { r: 0.85, g: 0.64, b: 0.02, a: 1.0 },
+            ),
+            _ => (Rgba { a: 0.16, ..accent }, Rgba { a: 0.55, ..accent }),
+        };
         let mut icon = div()
             .w(px(36.))
             .h(px(36.))
@@ -759,6 +792,88 @@ impl Workbench {
         };
         let install_id = chosen.as_ref().map(|(id, _)| id.clone());
         let enabled = install_id.is_some();
+        let accent = self.color("focusBorder");
+        let panel = self.theme.color("editorWidget.background").unwrap_or(self.color("editor.background"));
+        let runtime_option = |id: &'static str, title: &'static str, detail: &'static str, checked: bool, on_toggle: Box<dyn Fn(&mut Workbench, &mut Context<Workbench>)>| {
+            let check_bg = if checked { accent } else { panel };
+            let check_border = if checked { accent } else { border };
+            div()
+                .id(id)
+                .w_full()
+                .px(px(12.))
+                .py(px(9.))
+                .rounded(px(5.))
+                .border_1()
+                .border_color(if checked { accent } else { border })
+                .bg(panel)
+                .cursor_pointer()
+                .hover(|el| el.bg(hover))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, _, _, cx| {
+                    on_toggle(workbench, cx);
+                    cx.notify();
+                }))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .w(px(18.))
+                        .h(px(18.))
+                        .flex_none()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(check_border)
+                        .bg(check_bg)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(Rgba { r: 1., g: 1., b: 1., a: 1. })
+                        .child(if checked { "✓" } else { "" }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(title))
+                        .child(div().text_size(px(11.)).text_color(muted).child(detail)),
+                )
+        };
+        let runtimes = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(runtime_option(
+                "setup-opt-git",
+                "Git",
+                "Version control and repository cloning (~15-30 MB)",
+                self.linux_backend_setup.opt_git,
+                Box::new(|w, _| w.linux_backend_setup.opt_git = !w.linux_backend_setup.opt_git),
+            ))
+            .child(runtime_option(
+                "setup-opt-python",
+                "Python & pip",
+                "Optional Python 3 runtime and pip package manager (~120+ MB)",
+                self.linux_backend_setup.opt_python,
+                Box::new(|w, _| w.linux_backend_setup.opt_python = !w.linux_backend_setup.opt_python),
+            ))
+            .child(runtime_option(
+                "setup-opt-node",
+                "Node.js & npm",
+                "Optional Node.js runtime and npm package manager (~150+ MB)",
+                self.linux_backend_setup.opt_node,
+                Box::new(|w, _| w.linux_backend_setup.opt_node = !w.linux_backend_setup.opt_node),
+            ))
+            .child(runtime_option(
+                "setup-opt-tools",
+                "Search & CLI utilities",
+                "ripgrep, wget, nano, unzip and zip archives (~25-40 MB)",
+                self.linux_backend_setup.opt_tools,
+                Box::new(|w, _| w.linux_backend_setup.opt_tools = !w.linux_backend_setup.opt_tools),
+            ));
         let install_button = self.setup_button(
             ("setup-install-button", 0),
             &install_label,
@@ -767,7 +882,8 @@ impl Workbench {
             cx,
             move |workbench, window, cx| {
                 let Some(id) = install_id.as_deref() else { return };
-                native_start_install(id);
+                let spec = workbench.linux_backend_setup.install_spec(id);
+                native_start_install(&spec);
                 workbench.linux_backend_setup.selected_distro = Some(id.to_owned());
                 workbench.linux_backend_setup.page = Page::Progress;
                 workbench.linux_backend_setup.polling = false;
@@ -788,9 +904,11 @@ impl Workbench {
         content
             .child(div().mb(px(6.)).child(back))
             .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).line_height(px(28.)).child("Select a Linux distribution"))
-            .child(div().mt(px(6.)).text_color(muted).line_height(px(19.)).child("RSCode downloads the base image and installs Git, curl, Python, Node.js, ripgrep and essentials for the rscode user."))
+            .child(div().mt(px(6.)).text_color(muted).line_height(px(19.)).child("RSCode downloads the base image, sets up the rscode user with curl/sudo, and installs only the optional tools you select below."))
             .child(div().mt(px(18.)).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(muted).child("DISTRIBUTIONS"))
             .child(div().mt(px(8.)).child(cards))
+            .child(div().mt(px(16.)).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(muted).child("OPTIONAL RUNTIMES & TOOLS"))
+            .child(div().mt(px(8.)).child(runtimes))
             .child(div().mt(px(14.)).flex().items_center().gap(px(8.)).child(install_button).child(use_termux))
     }
 
@@ -882,7 +1000,7 @@ impl Workbench {
                     .child(self.icon("check", 26., 20., success))
                     .child(div().ml(px(8.)).text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).line_height(px(28.)).child(format!("{name} is ready"))),
             )
-            .child(div().mt(px(8.)).text_color(muted).line_height(px(19.)).child("Git, curl, Python, Node.js, ripgrep and essential tools are installed for the rscode user."))
+            .child(div().mt(px(8.)).text_color(muted).line_height(px(19.)).child("The Linux container and your selected tools are installed for the rscode user."))
             .child(
                 div()
                     .mt(px(16.))
@@ -908,7 +1026,8 @@ impl Workbench {
         let selected = self.linux_backend_setup.selected_distro.clone();
         let retry = self.setup_button(("setup-retry-button", 0), "Try again", true, selected.is_some(), cx, move |workbench, window, cx| {
             let Some(id) = workbench.linux_backend_setup.selected_distro.clone() else { return };
-            native_start_install(&id);
+            let spec = workbench.linux_backend_setup.install_spec(&id);
+            native_start_install(&spec);
             workbench.linux_backend_setup.page = Page::Progress;
             workbench.linux_backend_setup.polling = false;
             workbench.linux_backend_setup.scroll = ScrollHandle::new();

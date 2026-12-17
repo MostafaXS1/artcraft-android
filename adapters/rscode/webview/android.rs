@@ -37,11 +37,18 @@ enum ServeOutcome {
 enum MainTask {
     Message { handle: i64, text: String },
     Serve { handle: i64, url: String, range: Option<String>, response: Arc<ResponseSlot> },
+    FocusChanged { handle: i64, focused: bool },
+}
+
+#[derive(Clone, Copy, Default)]
+struct FocusState {
+    focused: bool,
+    touch_grace_until: Option<Instant>,
 }
 
 static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
 static TASKS: LazyLock<Mutex<VecDeque<MainTask>>> = LazyLock::new(|| Mutex::new(VecDeque::new()));
-static FOCUS: LazyLock<Mutex<HashMap<i64, bool>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static FOCUS: LazyLock<Mutex<HashMap<i64, FocusState>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 thread_local! {
     static MAIN_WEBVIEWS: RefCell<HashMap<i64, Rc<Resources>>> = RefCell::new(HashMap::new());
@@ -80,6 +87,14 @@ fn drain_tasks() {
                 }
             }
             MainTask::Serve { handle, url, range, response } => serve_request(handle, &url, range, &response),
+            MainTask::FocusChanged { handle, focused } => {
+                if focused && focus_of(handle) {
+                    let resources = MAIN_WEBVIEWS.with(|webviews| webviews.borrow().get(&handle).cloned());
+                    if let Some(resources) = resources {
+                        resources.receive(r#"{"channel":"did-focus","data":null}"#);
+                    }
+                }
+            }
         }
     }
 }
@@ -156,9 +171,9 @@ fn inject_bridge(html: &[u8], script: &str) -> Vec<u8> {
 
 fn set_focus(handle: i64, focused: bool) {
     let mut focus = FOCUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(slot) = focus.get_mut(&handle) {
-        *slot = focused;
-    }
+    let slot = focus.entry(handle).or_default();
+    slot.focused = focused;
+    slot.touch_grace_until = focused.then(|| Instant::now() + Duration::from_millis(450));
 }
 
 fn focus_of(handle: i64) -> bool {
@@ -166,8 +181,23 @@ fn focus_of(handle: i64) -> bool {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(&handle)
-        .copied()
-        .unwrap_or(false)
+        .is_some_and(|state| state.focused)
+}
+
+fn clear_focus_grace(handle: i64) {
+    if let Some(slot) = FOCUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get_mut(&handle) {
+        slot.touch_grace_until = None;
+    }
+}
+
+fn should_release_focus(handle: i64) -> bool {
+    FOCUS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&handle)
+        .is_some_and(|state| {
+            state.focused && state.touch_grace_until.is_none_or(|until| Instant::now() >= until)
+        })
 }
 
 #[derive(Clone, PartialEq)]
@@ -273,7 +303,7 @@ impl Native {
         MAIN_WEBVIEWS.with(|webviews| {
             webviews.borrow_mut().insert(handle, resources);
         });
-        FOCUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(handle, false);
+        FOCUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(handle, FocusState::default());
         gpui_platform::android_webview::create(handle, &url, window.scale_factor());
         Native { host: Rc::new(Host { handle, state: RefCell::new(None) }) }
     }
@@ -283,16 +313,18 @@ impl Native {
     }
 
     pub(super) fn hide(&self) {
+        clear_focus_grace(self.host.handle);
         self.host.hide();
     }
 
     pub(super) fn take_keyboard(&self) {
         gpui_platform::android_webview::focus(self.host.handle);
         set_focus(self.host.handle, true);
+        clear_focus_grace(self.host.handle);
     }
 
     pub(super) fn release_keyboard(&self) {
-        if !focus_of(self.host.handle) {
+        if !should_release_focus(self.host.handle) {
             return;
         }
         gpui_platform::android_webview::release_focus(self.host.handle);
@@ -307,7 +339,9 @@ impl Native {
         gpui_platform::android_webview::evaluate(self.host.handle, script);
     }
 
-    pub(super) fn edit_command(&self, _command: &str) {}
+    pub(super) fn edit_command(&self, command: &str) {
+        gpui_platform::android_webview::edit_command(self.host.handle, command);
+    }
 
     pub(super) fn open_inspector(&self) {
         gpui_platform::android_webview::open_inspector(self.host.handle);
@@ -464,5 +498,9 @@ pub extern "system" fn Java_com_artcraft_rscode_RSCodeWebView_nativeFocusChanged
     handle: jni::sys::jlong,
     focused: jni::sys::jboolean,
 ) {
-    set_focus(handle, focused != 0);
+    let focused = focused != 0;
+    set_focus(handle, focused);
+    if focused {
+        schedule(MainTask::FocusChanged { handle, focused: true });
+    }
 }

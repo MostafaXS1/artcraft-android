@@ -70,8 +70,8 @@ pub fn android_init(app: gpui_android::AndroidApp) {
 #[cfg(target_os = "android")]
 pub use gpui_android::{
     android_webview, rscode_backend_status, rscode_distros, rscode_select_backend,
-    rscode_set_immersive_fullscreen, rscode_start_install, safe_inset_top, set_main_loop_tick,
-    wake_main_loop,
+    rscode_set_immersive_fullscreen, rscode_set_ui_scale, rscode_start_install, safe_inset_top,
+    set_main_loop_tick, wake_main_loop,
 };
 
 /// Returns the default [`Platform`] for the current OS.

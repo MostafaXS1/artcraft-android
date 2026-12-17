@@ -866,25 +866,92 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 
-        # 6. Keep Tab and Shift+Tab inside document canvas editors (`Canvas::editor(...)`, e.g.
-        #    WordCraft v0.20+ PageView). Without `KeepKeys::Tab`, pressing Tab on a hardware
-        #    keyboard triggers focus traversal (jumping focus from the page to the ruler) instead
-        #    of delivering `EditorInput::Tab` / `EditorInput::BackTab` (`text.tab` / `text.backTab`).
-        for canvas_mod_rs in base.glob("craft-libs-*/**/ui-canvas/src/canvas/mod.rs"):
+        # 7. Enable AccessKit lazily when automation/MCP requests arrive instead of forcing it on
+        #    for every normal touch/pointer frame at idle (~10-15% CPU + allocator churn).
+        for server_rs in base.glob("craft-libs-*/**/automation/src/server.rs"):
             try:
-                canvas_mod_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
-                text = canvas_mod_rs.read_text()
-                old_keys = (
-                    "            Some(_) => {\n"
-                    "                let keys = KeyUse::of(Input::Editor).with_chrome_key(true).with_moves().with_inactive(self.inactive_edits);"
+                server_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = server_rs.read_text()
+                old_boot = (
+                    "    // Inspection must work for the first request, before any connection has arrived.\n"
+                    "    host.keep_access_tree();\n"
                 )
-                new_keys = (
-                    "            Some(_) => {\n"
-                    "                let keys = KeyUse::of(Input::Editor).with_chrome_key(true).with_keep(crate::runtime::focus::KeepKeys::Tab).with_moves().with_inactive(self.inactive_edits);"
+                new_boot = (
+                    "    // Enable AccessKit lazily once an automation connection arrives.\n"
                 )
-                if old_keys in text:
-                    canvas_mod_rs.write_text(text.replace(old_keys, new_keys, 1))
-                    print(f"  -> patched craft-ui-canvas document editor KeepKeys::Tab in {canvas_mod_rs}")
+                old_accept = "            let Some(permit) = limiter.try_acquire() else {\n"
+                new_accept = (
+                    "            host.keep_access_tree();\n"
+                    "            let Some(permit) = limiter.try_acquire() else {\n"
+                )
+                if old_boot in text and old_accept in text:
+                    text = text.replace(old_boot, new_boot, 1).replace(old_accept, new_accept, 1)
+                    server_rs.write_text(text)
+                    print(f"  -> patched lazy AccessKit activation in {server_rs}")
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
+
+        for control_rs in base.glob("craft-libs-*/**/automation/src/control.rs"):
+            try:
+                control_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = control_rs.read_text()
+                old_poll = (
+                    "    pub fn poll_input(&mut self, host: &WindowHost) {\n"
+                    "        host.keep_access_trees();\n"
+                    "        if self.held.is_none() {\n"
+                    "            self.held = self.rx.try_recv().ok();\n"
+                    "        }\n"
+                    "        if self.held.is_some() {\n"
+                    "            host.repaint_in(egui::ViewportId::ROOT, -1.0);\n"
+                    "        }"
+                )
+                new_poll = (
+                    "    pub fn poll_input(&mut self, host: &WindowHost) {\n"
+                    "        if self.held.is_none() {\n"
+                    "            self.held = self.rx.try_recv().ok();\n"
+                    "        }\n"
+                    "        if self.held.is_some() || !self.tree_waiters.is_empty() || !self.input_waiters.is_empty() {\n"
+                    "            host.keep_access_trees();\n"
+                    "        }\n"
+                    "        if self.held.is_some() {\n"
+                    "            host.repaint_in(egui::ViewportId::ROOT, -1.0);\n"
+                    "        }"
+                )
+                if old_poll in text:
+                    control_rs.write_text(text.replace(old_poll, new_poll, 1))
+                    print(f"  -> patched lazy AccessKit poll_input in {control_rs}")
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
+
+        # 8. Move pass_state::hold(&ctx) to the start of begin_pass so FrameState and PerViewport
+        #    reads run against HELD TLS without three extra IdTypeMap remove/insert + Mutex trips
+        #    on every pass.
+        for frame_rs in base.glob("craft-libs-*/**/ui-contract/src/runtime/frame.rs"):
+            try:
+                frame_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = frame_rs.read_text()
+                old_top = (
+                    "pub(crate) fn begin_pass(ui: &mut Ui) {\n"
+                    "    let ctx = ui.ctx().clone();\n"
+                    "    // The pass this hook begins is not on the running stack yet."
+                )
+                new_top = (
+                    "pub(crate) fn begin_pass(ui: &mut Ui) {\n"
+                    "    let ctx = ui.ctx().clone();\n"
+                    "    pass_state::hold(&ctx);\n"
+                    "    // The pass this hook begins is not on the running stack yet."
+                )
+                old_later = (
+                    "    pass_state::hold(&ctx);\n"
+                    "    pass_state::begin_running(&ctx, PassFacts { viewport, pass_nr, frame_nr, now, elapsed });"
+                )
+                new_later = (
+                    "    pass_state::begin_running(&ctx, PassFacts { viewport, pass_nr, frame_nr, now, elapsed });"
+                )
+                if old_top in text and old_later in text:
+                    text = text.replace(old_top, new_top, 1).replace(old_later, new_later, 1)
+                    frame_rs.write_text(text)
+                    print(f"  -> patched pass_state::hold hoist in {frame_rs}")
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 

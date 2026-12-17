@@ -215,3 +215,15 @@ pub fn touch_down() {
         let _ = env.call_method(&*activity, "webviewTouchDown", "()V", &[]);
     });
 }
+
+pub fn edit_command(handle: i64, command: &str) {
+    with_activity!(|env, activity| {
+        let Ok(command) = env.new_string(command) else { return; };
+        let _ = env.call_method(
+            &*activity,
+            "webviewEditCommand",
+            "(JLjava/lang/String;)V",
+            &[JValue::Long(handle), JValue::Object(&command)],
+        );
+    });
+}

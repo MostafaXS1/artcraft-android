@@ -656,6 +656,12 @@ impl Platform for AndroidPlatform {
                     _ => {}
                 }
                 self.drain_main_runnables();
+                if crate::window::take_scale_dirty() {
+                    if let Some(window) = self.window() {
+                        window.update_size();
+                        window.request_frame(true);
+                    }
+                }
                 self.check_pending_long_press();
                 self.maybe_request_frame();
                 self.check_pending_soft_input();

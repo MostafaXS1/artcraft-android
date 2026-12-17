@@ -3868,46 +3868,71 @@ fn app_data_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
     app.internal_data_path()
 }
 
-/// The app's private files directory plus a `config` subfolder, where the settings, preferences and
-/// recent-files list are kept. The folder survives restarts and app updates, which is what the
-/// desktop versions get from their per-user config folder.
-fn persist_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
-    app_data_dir(app).map(|base| base.join("config"))
+/// Internal app-private directory for lockable config, state, cache, and temp files so `flock`
+/// and atomic rename do not hit external FUSE `MediaProvider` stalls or I/O errors.
+fn internal_persist_base(app: &AndroidApp) -> Option<std::path::PathBuf> {
+    app.internal_data_path().or_else(|| app_data_dir(app))
 }
 
-/// Point the platform path helpers at app-private storage before the app reads them, so anything
-/// the app writes itself (autosave, recovery copies, caches) also lands there.
-///
-/// Only the settings and caches are set here, and only to the external app directory, so they stay
-/// reachable over USB. `HOME` and `XDG_DATA_HOME` are left to
-/// [`super::system_fonts::install_font_env`], which keeps them on internal storage: they are the
-/// roots the apps' font scanners read, and the symlinks to `/system/fonts` they need can only be
-/// created there (`/storage/emulated/0` refuses `symlink`).
+fn migrate_persist_tree(src: &std::path::Path, dst: &std::path::Path) {
+    if src == dst || !src.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(src) else { return };
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let name = entry.file_name();
+        if name.to_string_lossy().ends_with(".lock") {
+            continue;
+        }
+        let to = dst.join(&name);
+        if from.is_dir() {
+            let _ = std::fs::create_dir_all(&to);
+            migrate_persist_tree(&from, &to);
+        } else if !to.exists() {
+            if let Some(parent) = to.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+}
+
+/// The app's internal files directory plus a `config` subfolder, where settings, preferences and
+/// recent-files lists are kept. The folder survives restarts and app updates without hitting FUSE
+/// `flock` errors.
+fn persist_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
+    internal_persist_base(app).map(|base| base.join("config"))
+}
+
+/// Point the platform path helpers at internal app-private storage before the app reads them, so
+/// settings locks, autosave, recovery copies, caches, and temp files avoid external FUSE stalls.
 #[allow(unused_unsafe)]
 fn install_persist_env(app: &AndroidApp) {
-    let Some(base) = app_data_dir(app) else { return };
-    let config = base.join("config");
-    let cache = base.join("cache");
-    let tmp = base.join("tmp");
+    let Some(persist_base) = internal_persist_base(app) else { return };
+    let data_base = app_data_dir(app).unwrap_or_else(|| persist_base.clone());
+    let config = persist_base.join("config");
+    let cache = persist_base.join("cache");
+    let tmp = persist_base.join("tmp");
+    let state_dir = persist_base.join("state");
     let _ = std::fs::create_dir_all(config.join(".config"));
     let _ = std::fs::create_dir_all(&cache);
     let _ = std::fs::create_dir_all(&tmp);
+    let _ = std::fs::create_dir_all(&state_dir);
+    let legacy_config = data_base.join("config");
+    if legacy_config != config && legacy_config.is_dir() {
+        migrate_persist_tree(&legacy_config, &config);
+    }
     // SAFETY: `android_main` runs before the app starts any worker thread, so no other thread is
     // reading the environment here.
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
-        std::env::set_var("XDG_DATA_HOME", &base);
-        // Keep XDG_STATE_HOME on internal ext4/f2fs storage so craft-platform's RecoveryStore
-        // (used by PdfCraft and other craft-libs apps) can flock its `instance-*.lock` files
-        // without hitting FUSE/sdcardfs I/O errors.
-        if let Some(state_dir) = app.internal_data_path().map(|p| p.join("state")) {
-            let _ = std::fs::create_dir_all(&state_dir);
-            std::env::set_var("XDG_STATE_HOME", &state_dir);
-        }
+        std::env::set_var("XDG_DATA_HOME", &data_base);
+        std::env::set_var("XDG_STATE_HOME", &state_dir);
         std::env::set_var("TMPDIR", &tmp);
-        let internal = app.internal_data_path().map(|p| p.join("models")).unwrap_or_else(|| base.join("models"));
-        let external = base.join("models");
+        let internal = app.internal_data_path().map(|p| p.join("models")).unwrap_or_else(|| data_base.join("models"));
+        let external = data_base.join("models");
         if !internal.join("text-detection.onnx").is_file() || !internal.join("text-recognition.onnx").is_file() {
             let _ = std::fs::create_dir_all(&internal);
             for name in ["text-detection.onnx", "text-recognition.onnx"] {

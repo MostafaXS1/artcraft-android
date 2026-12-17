@@ -23,10 +23,14 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Downloads and installs a self-contained proot Linux container inside the app's private
@@ -212,7 +216,9 @@ final class RSCodeProotInstaller {
         lastLine = "";
     }
 
-    static void start(Context context, String id) {
+    static void start(Context context, String spec) {
+        final String id = parseDistroId(spec);
+        final Set<String> options = parseInstallOptions(spec);
         final Distro distro = distro(id);
         if (distro == null) return;
         synchronized (LOCK) {
@@ -221,9 +227,100 @@ final class RSCodeProotInstaller {
             running = true;
         }
         final Context app = context.getApplicationContext();
-        Thread thread = new Thread(() -> install(app, distro), "rscode-proot-setup");
+        Thread thread = new Thread(() -> install(app, distro, options), "rscode-proot-setup");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    private static String parseDistroId(String spec) {
+        if (spec == null) return "";
+        int q = spec.indexOf('?');
+        return (q >= 0 ? spec.substring(0, q) : spec).trim();
+    }
+
+    private static Set<String> parseInstallOptions(String spec) {
+        Set<String> opts = new LinkedHashSet<>();
+        if (spec == null) return opts;
+        int q = spec.indexOf("?opt=");
+        if (q < 0) {
+            opts.add("git");
+            return opts;
+        }
+        String raw = spec.substring(q + 5);
+        for (String item : raw.split(",")) {
+            String trimmed = item.trim().toLowerCase(Locale.US);
+            if (!trimmed.isEmpty()) opts.add(trimmed);
+        }
+        return opts;
+    }
+
+    private static String buildInstallCommand(Distro distro, Set<String> opts) {
+        List<String> pkgs = new ArrayList<>();
+        if ("debian".equals(distro.id)) {
+            Collections.addAll(pkgs, "curl", "ca-certificates", "sudo", "passwd");
+            if (opts.contains("git")) pkgs.add("git");
+            if (opts.contains("python")) Collections.addAll(pkgs, "python3", "python3-pip");
+            if (opts.contains("node")) Collections.addAll(pkgs, "nodejs", "npm");
+            if (opts.contains("tools")) Collections.addAll(pkgs, "ripgrep", "wget", "less", "nano", "unzip", "zip", "xz-utils");
+            return "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends "
+                + String.join(" ", pkgs) + "; apt-get clean; rm -rf /var/lib/apt/lists/*";
+        }
+        if ("fedora".equals(distro.id)) {
+            Collections.addAll(pkgs, "curl", "ca-certificates", "sudo", "shadow-utils");
+            if (opts.contains("git")) pkgs.add("git");
+            if (opts.contains("python")) Collections.addAll(pkgs, "python3", "python3-pip");
+            if (opts.contains("node")) Collections.addAll(pkgs, "nodejs", "npm");
+            if (opts.contains("tools")) Collections.addAll(pkgs, "ripgrep", "wget", "less", "nano", "unzip", "zip", "xz");
+            return "set -e; dnf -y --setopt=install_weak_deps=False install "
+                + String.join(" ", pkgs) + "; dnf clean all";
+        }
+        if ("alpine".equals(distro.id)) {
+            Collections.addAll(pkgs, "curl", "ca-certificates", "bash", "sudo", "shadow", "gcompat");
+            if (opts.contains("git")) pkgs.add("git");
+            if (opts.contains("python")) Collections.addAll(pkgs, "python3", "py3-pip");
+            if (opts.contains("node")) Collections.addAll(pkgs, "nodejs", "npm");
+            if (opts.contains("tools")) Collections.addAll(pkgs, "ripgrep", "wget", "less", "nano", "unzip", "zip", "xz");
+            return "set -e; apk update; apk add --no-cache " + String.join(" ", pkgs);
+        }
+        if ("arch".equals(distro.id)) {
+            Collections.addAll(pkgs, "curl", "ca-certificates", "sudo", "shadow");
+            if (opts.contains("git")) pkgs.add("git");
+            if (opts.contains("python")) Collections.addAll(pkgs, "python", "python-pip");
+            if (opts.contains("node")) Collections.addAll(pkgs, "nodejs", "npm");
+            if (opts.contains("tools")) Collections.addAll(pkgs, "ripgrep", "wget", "less", "nano", "unzip", "zip", "xz");
+            return "set -e; pacman-key --init; pacman-key --populate archlinuxarm || true; pacman -Sy --noconfirm --needed "
+                + String.join(" ", pkgs) + "; rm -rf /var/cache/pacman/pkg/*";
+        }
+        return distro.installScript;
+    }
+
+    private static String buildVerifyCommand(Set<String> opts) {
+        StringBuilder sb = new StringBuilder(
+            "set -e; test \"$(id -un)\" = rscode; test \"$(sudo -n id -un)\" = root; curl --version | head -1"
+        );
+        if (opts.contains("git")) sb.append("; git --version");
+        if (opts.contains("python")) sb.append("; python3 --version");
+        if (opts.contains("node")) sb.append("; node --version");
+        if (opts.contains("tools")) sb.append("; rg --version | head -1");
+        return sb.toString();
+    }
+
+    private static Set<String> readInstalledOptions(File marker) {
+        Set<String> existing = new LinkedHashSet<>();
+        if (!marker.isFile()) return existing;
+        try {
+            String[] lines = new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8).split("\n");
+            for (String line : lines) {
+                if (line.startsWith("opts=")) {
+                    for (String item : line.substring(5).split(",")) {
+                        String trimmed = item.trim();
+                        if (!trimmed.isEmpty()) existing.add(trimmed);
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return existing;
     }
 
     static void appendLog(String line) {
@@ -249,7 +346,7 @@ final class RSCodeProotInstaller {
         return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
     }
 
-    private static void install(Context context, Distro distro) {
+    private static void install(Context context, Distro distro, Set<String> options) {
         try {
             File filesDir = context.getFilesDir();
             File nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
@@ -260,15 +357,23 @@ final class RSCodeProotInstaller {
             File rootfs = new File(distroDir, "rootfs");
             File archive = new File(distroDir, "rootfs.tar.xz");
             File resolv = new File(prootRoot, "resolv.conf");
+            File readyMarker = new File(distroDir, READY_MARKER);
 
-            if (isInstalled(context, distro.id)) {
-                ensurePackageWrappers(distroDir, rootfs);
-                appendLog("Existing " + distro.name + " container found.");
-                progress = 100;
-                phase = "Ready";
-                succeeded = true;
-                running = false;
-                return;
+            boolean baseReady = isInstalled(context, distro.id);
+            Set<String> effectiveOpts = new LinkedHashSet<>(options);
+            if (baseReady) {
+                Set<String> prevOpts = readInstalledOptions(readyMarker);
+                if (prevOpts.containsAll(options)) {
+                    ensurePackageWrappers(distroDir, rootfs);
+                    appendLog("Existing " + distro.name + " container found.");
+                    progress = 100;
+                    phase = "Ready";
+                    succeeded = true;
+                    running = false;
+                    return;
+                }
+                effectiveOpts.addAll(prevOpts);
+                appendLog("Updating existing " + distro.name + " container with selected runtimes…");
             }
 
             indeterminate = false;
@@ -286,28 +391,30 @@ final class RSCodeProotInstaller {
             writeResolvConf(context, resolv);
             appendLog("Runtime ready (" + libDir.getAbsolutePath() + ")");
 
-            progress = 5;
-            phase = "Downloading " + distro.name + " base image…";
-            boolean haveArchive = archive.isFile() && archive.length() == distro.downloadSize && distro.sha256.equalsIgnoreCase(sha256File(archive));
-            if (!haveArchive) {
-                deleteTree(archive);
-                download(distro, archive);
-            } else {
-                appendLog("Using verified cached base image.");
-            }
-            bytesTotal = archive.length();
-            bytesRead = bytesTotal;
-            appendLog("Downloaded " + formatBytes(bytesTotal) + " (SHA-256 verified)");
+            if (!baseReady) {
+                progress = 5;
+                phase = "Downloading " + distro.name + " base image…";
+                boolean haveArchive = archive.isFile() && archive.length() == distro.downloadSize && distro.sha256.equalsIgnoreCase(sha256File(archive));
+                if (!haveArchive) {
+                    deleteTree(archive);
+                    download(distro, archive);
+                } else {
+                    appendLog("Using verified cached base image.");
+                }
+                bytesTotal = archive.length();
+                bytesRead = bytesTotal;
+                appendLog("Downloaded " + formatBytes(bytesTotal) + " (SHA-256 verified)");
 
-            progress = 54;
-            indeterminate = true;
-            phase = "Extracting " + distro.name + " files…";
-            appendLog("Extracting base image…");
-            deleteTree(rootfs);
-            ensureDir(rootfs);
-            extractXz(context, distro, archive, rootfs, libDir, nativeDir, tmpDir);
-            appendLog("Extracted base image (" + rootfs.getAbsolutePath() + ")");
-            deleteTree(archive);
+                progress = 54;
+                indeterminate = true;
+                phase = "Extracting " + distro.name + " files…";
+                appendLog("Extracting base image…");
+                deleteTree(rootfs);
+                ensureDir(rootfs);
+                extractXz(context, distro, archive, rootfs, libDir, nativeDir, tmpDir);
+                appendLog("Extracted base image (" + rootfs.getAbsolutePath() + ")");
+                deleteTree(archive);
+            }
             ensureDir(new File(rootfs, "proc"));
             ensureDir(new File(rootfs, "sys"));
             ensureDir(new File(rootfs, "tmp"));
@@ -320,10 +427,11 @@ final class RSCodeProotInstaller {
             indeterminate = false;
             progress = 58;
 
-            phase = "Installing git, curl, Python, Node.js…";
-            appendLog("Installing essentials in " + distro.name + "…");
+            String installCommand = buildInstallCommand(distro, effectiveOpts);
+            phase = effectiveOpts.isEmpty() ? "Installing minimal container base…" : "Installing selected tools (" + String.join(", ", effectiveOpts) + ")…";
+            appendLog("Installing packages in " + distro.name + "…");
             final int[] lineCounter = {0};
-            int rc = runProot(context, rootfs, libDir, tmpDir, nativeDir, "/bin/sh", new String[]{"-c", distro.installScript}, line -> {
+            int rc = runProot(context, rootfs, libDir, tmpDir, nativeDir, "/bin/sh", new String[]{"-c", installCommand}, line -> {
                 appendLog(line);
                 int count = ++lineCounter[0];
                 if (count % 4 == 0) {
@@ -335,7 +443,7 @@ final class RSCodeProotInstaller {
             if (rc != 0) {
                 throw new IOException("Package installation failed (exit " + rc + "). " + lastMeaningfulLog());
             }
-            appendLog("Essential packages installed.");
+            appendLog("Selected packages installed.");
             ensurePackageWrappers(distroDir, rootfs);
 
             progress = 93;
@@ -354,7 +462,7 @@ final class RSCodeProotInstaller {
             List<String> versions = new ArrayList<>();
             int check = runProot(context, rootfs, libDir, tmpDir, nativeDir, true, "/bin/sh", new String[]{
                 "-c",
-                "set -e; test \"$(id -un)\" = rscode; test \"$(sudo -n id -un)\" = root; git --version; curl --version | head -1; python3 --version; node --version; rg --version | head -1"
+                buildVerifyCommand(effectiveOpts)
             }, line -> {
                 appendLog(line);
                 if (!line.trim().isEmpty()) versions.add(line.trim());
@@ -365,8 +473,8 @@ final class RSCodeProotInstaller {
             ensureDir(new File(rootfs, "proc"));
             ensureDir(new File(rootfs, "sys"));
             ensureDir(new File(rootfs, "root"));
-            writeText(new File(distroDir, READY_MARKER), READY_MARKER_VERSION + "\n" + distro.id + "\n" + System.currentTimeMillis() + "\n");
-            appendLog("Installed: " + (versions.isEmpty() ? "git, curl, python3, node, rg" : String.join(" | ", versions)));
+            writeText(readyMarker, READY_MARKER_VERSION + "\n" + distro.id + "\n" + System.currentTimeMillis() + "\nopts=" + String.join(",", effectiveOpts) + "\n");
+            appendLog("Installed: " + (versions.isEmpty() ? "curl, sudo" : String.join(" | ", versions)));
             indeterminate = false;
             progress = 100;
             phase = "Ready";

@@ -25,8 +25,9 @@ view_path = root / "native/crates/app/src/workbench/settings_editor_view.rs"
 
 def patch(path, old, new, marker):
     text = path.read_text()
-    if marker in text:
-        print(f"{path.name}: already patched ({marker})")
+    markers = marker if isinstance(marker, (tuple, list)) else (marker,)
+    if any(item in text for item in markers):
+        print(f"{path.name}: already patched ({markers[0]})")
         return
     count = text.count(old)
     if count != 1:
@@ -310,7 +311,7 @@ patch(
     '''pub fn fix_setting_links(text: &str, linkify: bool) -> String {
     static LINK_PATTERN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"`#([^#\\s`]+)#`|'#([^#\\s']+)#'").expect("the setting link pattern compiles"));
     let pattern = &*LINK_PATTERN;''',
-    "static LINK_PATTERN",
+    ("static LINK_PATTERN", "static PATTERN: LazyLock<regex::Regex>"),
 )
 
 patch(

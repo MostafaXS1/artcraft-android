@@ -126,7 +126,10 @@ final class TermuxBroker {
         sweep();
         if (termuxSelected() && !prootMode()) {
             requestPermission();
-            refreshStatus();
+            refreshStatus(true);
+            writeStatus();
+        } else if (prootMode()) {
+            status = computeStatus();
             writeStatus();
         }
         thread = new Thread(this::run, "coiman-termux-broker");
@@ -136,12 +139,16 @@ final class TermuxBroker {
 
     /** Called when the in-workbench setup selects a backend. */
     void onBackendChanged() {
-        if (prootMode()) return;
+        if (prootMode()) {
+            status = computeStatus();
+            writeStatus();
+            return;
+        }
         if (termuxSelected()) {
             requestRoot.mkdirs();
             publicRoot.mkdirs();
             requestPermission();
-            refreshStatus();
+            refreshStatus(true);
             writeStatus();
         }
     }
@@ -154,7 +161,7 @@ final class TermuxBroker {
      * command.</p>
      */
     private void requestPermission() {
-        if (prootMode() || permissionAsked) return;
+        if (permissionAsked) return;
         if (activity.checkSelfPermission(RUN_COMMAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
             return;
         }
@@ -205,16 +212,13 @@ final class TermuxBroker {
         long lastStatusCheck = 0;
         while (running) {
             try {
-                if (prootMode()) {
-                    Thread.sleep(160);
-                    continue;
-                }
+                boolean proot = prootMode();
                 boolean selected = termuxSelected();
-                if (selected) {
+                if (!proot && selected) {
                     requestPermission();
                     long now = System.currentTimeMillis();
                     if (now - lastStatusCheck > 2000) {
-                        refreshStatus();
+                        refreshStatus(true);
                         lastStatusCheck = now;
                     }
                 }
@@ -228,19 +232,15 @@ final class TermuxBroker {
                             if (handled.contains(entry.getName())) continue;
                             handled.add(entry.getName());
                         }
-                        if (prootMode()) {
-                            deleteRecursively(entry);
-                            continue;
-                        }
-                        if (!selected) {
-                            // A tool ran before a backend was chosen: fall back to Termux lazily.
+                        if (proot || !selected) {
+                            // Explicit Termux profile (or fallback before setup): verify/request on demand.
                             requestPermission();
-                            refreshStatus();
+                            refreshStatus(true);
                         }
                         handle(entry);
                     }
                 }
-                Thread.sleep(80);
+                Thread.sleep(proot ? 120 : 80);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 break;
@@ -257,10 +257,6 @@ final class TermuxBroker {
     }
 
     private void handle(File request) {
-        if (prootMode()) {
-            deleteRecursively(request);
-            return;
-        }
         String scriptContent = "";
         File scriptFile = new File(request, "run.sh");
         if (scriptFile.exists()) {
@@ -354,14 +350,13 @@ final class TermuxBroker {
         }
     }
 
-    private void refreshStatus() {
-        if (prootMode()) return;
+    private void refreshStatus(boolean allowPrompt) {
         String next = computeStatus();
         if (!next.equals(status)) {
             status = next;
             ALogger.i(TAG, "Termux status: " + next);
             writeStatus();
-            if (next.startsWith("error: Termux is not installed")) {
+            if (allowPrompt && next.startsWith("error: Termux is not installed")) {
                 maybeAskToInstallTermux();
             }
         }
@@ -375,7 +370,6 @@ final class TermuxBroker {
      * once, or never ask again. It is shown on the UI thread, like the update window.</p>
      */
     private void maybeAskToInstallTermux() {
-        if (prootMode()) return;
         SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
         if (prefs.getBoolean(PREF_NEVER_ASK, false)) {
             return;

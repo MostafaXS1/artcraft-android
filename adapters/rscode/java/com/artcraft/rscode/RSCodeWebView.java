@@ -9,11 +9,15 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
@@ -118,6 +122,13 @@ public final class RSCodeWebView {
                     | WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED;
             this.params.windowAnimations = 0;
             this.params.setTitle("RSCodeWebView-" + handle);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                this.params.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                this.params.setFitInsetsTypes(0);
+            }
             this.params.token = activity.getWindow() == null || activity.getWindow().getDecorView() == null
                     ? null : activity.getWindow().getDecorView().getWindowToken();
         }
@@ -149,10 +160,16 @@ public final class RSCodeWebView {
      */
     private final class FocusGuardedWebView extends WebView {
         private final long handle;
+        private boolean pendingImeShow = false;
+        private long lastTouchUptimeMs = 0L;
 
         FocusGuardedWebView(Activity activity, long handle) {
             super(activity);
             this.handle = handle;
+        }
+
+        void noteTouch() {
+            lastTouchUptimeMs = SystemClock.uptimeMillis();
         }
 
         @Override
@@ -162,6 +179,49 @@ public final class RSCodeWebView {
                 return false;
             }
             return super.requestFocus(direction, previouslyFocusedRect);
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            InputConnection connection = super.onCreateInputConnection(outAttrs);
+            boolean touchedRecently = (SystemClock.uptimeMillis() - lastTouchUptimeMs) < 1000L;
+            if (connection != null && outAttrs != null && outAttrs.inputType != InputType.TYPE_NULL && touchedRecently) {
+                pendingImeShow = true;
+                if (hasWindowFocus()) {
+                    // Android may invoke showSoftInput before InputMethodManager finishes binding mServedView
+                    // (PHASE_CLIENT_VIEW_SERVED); retry shortly after focus settles.
+                    postDelayed(this::flushPendingImeShow, 60L);
+                }
+            } else {
+                pendingImeShow = false;
+            }
+            return connection;
+        }
+
+        @Override
+        public void onWindowFocusChanged(boolean hasWindowFocus) {
+            super.onWindowFocusChanged(hasWindowFocus);
+            if (hasWindowFocus && pendingImeShow) {
+                postDelayed(this::flushPendingImeShow, 30L);
+            }
+        }
+
+        private void flushPendingImeShow() {
+            if (!pendingImeShow) {
+                return;
+            }
+            Entry entry = entries.get(handle);
+            if (entry == null || !entry.focusable || !hasWindowFocus()) {
+                return;
+            }
+            pendingImeShow = false;
+            InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                if (!imm.isActive(this)) {
+                    imm.restartInput(this);
+                }
+                imm.showSoftInput(this, 0);
+            }
         }
     }
 
@@ -356,6 +416,51 @@ public final class RSCodeWebView {
         });
     }
 
+    public void editCommand(final long handle, final String command) {
+        if (command == null || command.isEmpty()) {
+            return;
+        }
+        mainHandler.post(() -> {
+            Entry entry = entries.get(handle);
+            if (entry == null) {
+                return;
+            }
+            setEntryFocusable(entry, true);
+            entry.webView.requestFocus();
+            int keyCode;
+            int metaState = 0;
+            switch (command) {
+                case "cut":
+                    keyCode = KeyEvent.KEYCODE_CUT;
+                    break;
+                case "copy":
+                    keyCode = KeyEvent.KEYCODE_COPY;
+                    break;
+                case "paste":
+                    keyCode = KeyEvent.KEYCODE_PASTE;
+                    break;
+                case "selectAll":
+                    keyCode = KeyEvent.KEYCODE_A;
+                    metaState = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+                    break;
+                case "undo":
+                    keyCode = KeyEvent.KEYCODE_Z;
+                    metaState = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+                    break;
+                case "redo":
+                    keyCode = KeyEvent.KEYCODE_Z;
+                    metaState = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON
+                            | KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+                    break;
+                default:
+                    return;
+            }
+            long now = SystemClock.uptimeMillis();
+            entry.webView.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState));
+            entry.webView.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState));
+        });
+    }
+
     public void openInspector(final long handle) {
         mainHandler.post(() -> {
             if (enableDebuggingIfDebuggable()) {
@@ -455,6 +560,23 @@ public final class RSCodeWebView {
 
         Client(long handle) {
             this.handle = handle;
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            if (request == null || !request.isForMainFrame() || request.getUrl() == null) {
+                return false;
+            }
+            String url = request.getUrl().toString();
+            String host = request.getUrl().getHost();
+            if (host != null && host.toLowerCase(Locale.US).endsWith(".vscode-webview.vscode-cdn.net")) {
+                return false;
+            }
+            if (activity instanceof RSCodeActivity) {
+                ((RSCodeActivity) activity).openExternalUrl(url);
+                return true;
+            }
+            return false;
         }
 
         @Override
@@ -860,6 +982,9 @@ public final class RSCodeWebView {
 
     private void onOverlayTouch(Entry entry) {
         try {
+            if (entry.webView instanceof FocusGuardedWebView) {
+                ((FocusGuardedWebView) entry.webView).noteTouch();
+            }
             setEntryFocusable(entry, true);
             entry.webView.requestFocus();
         } catch (Throwable error) {
