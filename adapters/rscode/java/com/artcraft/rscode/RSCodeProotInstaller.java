@@ -778,8 +778,7 @@ final class RSCodeProotInstaller {
     /** Keeps proot/resolv.conf in step with Wi-Fi/mobile network switches while RSCode runs. */
     static void startNetworkMonitor(Context context) {
         if (context == null || dnsMonitorRegistered) return;
-        Context app = context.getApplicationContext();
-        if (app == null) app = context;
+        final Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         try {
             ConnectivityManager manager = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (manager == null) return;
