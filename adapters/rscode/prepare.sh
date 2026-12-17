@@ -692,6 +692,48 @@ patch('workbench/host.rs', [
      '            }\n'
      '            window.remove_window();\n'),
 ])
+# Frosted glass (menus, pickers, hovers): the blur behind the 80% surface exists only on Metal
+# (gpui Window::paint_backdrop_blur); elsewhere the surface is painted unblurred, and on a phone
+# the page behind shows through menus clearly enough to make them hard to read. Android paints
+# the solid surface, as with "workbench.reduceTransparency": "on".
+patch('workbench/quick_input_view.rs', [(
+    '    pub(super) fn frosted_glass_enabled(&self) -> bool {\n        self.setting("workbench.modernUIFrostedGlass") != false\n',
+    '    pub(super) fn frosted_glass_enabled(&self) -> bool {\n        !cfg!(target_os = "android")\n            && self.setting("workbench.modernUIFrostedGlass") != false\n',
+)])
+# macOS wording off macOS: these three always used the Mac text, where upstream picks by OS
+# (windowActions.ts `openRecentPlaceholder`, walkThroughPart.ts `UILabelProvider.modifierLabels[OS]`),
+# so Android showed "hold Cmd-key", "\u2318Enter" and \u2318/\u2325 in the walkthrough.
+patch('workbench/workspace_actions.rs', [(
+    '        input.placeholder = Some(crate::nls::localize_key(Some("vs/workbench/browser/actions/windowActions#openRecentPlaceholderMac"), "Select to open (hold Cmd-key to force new window or Option-key for same window)").into_owned());\n',
+    '        input.placeholder = Some(match crate::keybindings::OS {\n'
+    '            crate::keybindings::Os::Macintosh => crate::nls::localize_key(Some("vs/workbench/browser/actions/windowActions#openRecentPlaceholderMac"), "Select to open (hold Cmd-key to force new window or Option-key for same window)").into_owned(),\n'
+    '            _ => crate::nls::localize_key(Some("vs/workbench/browser/actions/windowActions#openRecentPlaceholder"), "Select to open (hold Ctrl-key to force new window or Alt-key for same window)").into_owned(),\n'
+    '        });\n',
+)])
+patch('workbench/workspace_trust_editor.rs', [(
+    '.italic().child("\\u{2318}Enter"));\n',
+    '.italic().child(if matches!(crate::keybindings::OS, crate::keybindings::Os::Macintosh) { "\\u{2318}Enter" } else { "Ctrl+Enter" }));\n',
+)])
+patch('workbench/walkthrough_part.rs', [(
+    '        let modifier = match self.setting(MULTI_CURSOR_MODIFIER.key) == json!("ctrlCmd") {\n'
+    '            true => "\\u{2318}",\n'
+    '            false => "\\u{2325}",\n'
+    '        };\n',
+    '        let mac = matches!(crate::keybindings::OS, crate::keybindings::Os::Macintosh);\n'
+    '        let modifier = match (self.setting(MULTI_CURSOR_MODIFIER.key) == json!("ctrlCmd"), mac) {\n'
+    '            (true, true) => "\\u{2318}",\n'
+    '            (false, true) => "\\u{2325}",\n'
+    '            (true, false) => "Ctrl",\n'
+    '            (false, false) => "Alt",\n'
+    '        };\n',
+)])
+# Fonts: Android ships DroidSansMono (not Menlo/DejaVu), and gpui_android loads the mono faces;
+# name them in the monospace fallback list so editor/terminal family resolution finds a real
+# monospace face instead of falling back to Roboto (proportional; broken terminal cells).
+patch('workbench/editor_view/font_info.rs', [(
+    'const MONOSPACE_FAMILIES: &[&str] = if cfg!(target_os = "linux") {\n    LINUX_MONOSPACE_FAMILIES\n} else if cfg!(target_os = "windows") {\n    &["Consolas", "Courier New"]\n} else {\n    &[EDITOR_FONT]\n};\nconst LINUX_MONOSPACE_FAMILIES: &[&str] = &["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Droid Sans Mono"];',
+    'const MONOSPACE_FAMILIES: &[&str] = if cfg!(target_os = "linux") {\n    LINUX_MONOSPACE_FAMILIES\n} else if cfg!(target_os = "android") {\n    ANDROID_MONOSPACE_FAMILIES\n} else if cfg!(target_os = "windows") {\n    &["Consolas", "Courier New"]\n} else {\n    &[EDITOR_FONT]\n};\nconst LINUX_MONOSPACE_FAMILIES: &[&str] = &["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Droid Sans Mono"];\nconst ANDROID_MONOSPACE_FAMILIES: &[&str] = &["Droid Sans Mono", "Roboto Mono", "Noto Sans Mono", "Cutive Mono", "Menlo"];',
+)])
 patch('workbench/editor_view.rs', [
     (
         '                    ).on_mouse_down(\n'
