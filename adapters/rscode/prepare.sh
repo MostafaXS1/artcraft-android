@@ -2021,6 +2021,10 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
 }
 
 #[cfg(target_os = "android")]
+static ANDROID_MAIN_CLAIMED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     android_logger::init_once(
@@ -2028,6 +2032,16 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
             .with_max_level(log::LevelFilter::Info)
             .with_tag("rscode-shim"),
     );
+    // A process must only ever host one Rust workbench. Android can create a second
+    // NativeActivity for a stale/recreated task while the foreground service keeps this
+    // process alive; starting android_main again would panic on process-global OnceLocks
+    // (and abort because this is an extern "C" entry point). Returning lets android-activity
+    // call ANativeActivity_finish() for the duplicate Activity; the Java side then skips
+    // killing the process for that duplicate.
+    if ANDROID_MAIN_CLAIMED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        log::warn!("stage: android_main already running in this process; finishing duplicate activity");
+        return;
+    }
     log::info!("stage: android_main enter");
     extract_app_root(&app);
     termux_env(&app);
@@ -2730,27 +2744,114 @@ t = p.read_text()
 field_anchor = "    @Override\n    protected void onCreate(Bundle savedInstanceState) {"
 if field_anchor not in t:
     raise SystemExit("RSCodeActivity.java template onCreate anchor gone")
-if "private TermuxBroker termuxBroker;" not in t:
+if "sNativeOwner" not in t:
     t = t.replace(field_anchor,
+        "    private static volatile RSCodeActivity sNativeOwner;\n"
+        "    private boolean duplicateInstance = false;\n"
         "    private TermuxBroker termuxBroker;\n\n" + field_anchor, 1)
-init_anchor = "        super.onCreate(savedInstanceState);\n"
-if init_anchor not in t:
+create_anchor = (
+    "    @Override\n"
+    "    protected void onCreate(Bundle savedInstanceState) {\n"
+    "        super.onCreate(savedInstanceState);\n"
+)
+if create_anchor not in t:
     raise SystemExit("RSCodeActivity.java template super.onCreate anchor gone")
-if "termuxBroker = new TermuxBroker(this);" not in t:
-    t = t.replace(init_anchor,
-        init_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n        RSCodeProotInstaller.refreshDns(this);\n        RSCodeProotInstaller.startNetworkMonitor(this);\n        RSCodeProotInstaller.ensurePackageWrappers(this);\n        termuxBroker = new TermuxBroker(this);\n        termuxBroker.start();\n", 1)
+if "if (duplicateInstance)" not in t:
+    init_calls = (
+        "        RSCodeRuntimeService.ensureStarted(this);\n"
+        "        RSCodeProotInstaller.refreshDns(this);\n"
+        "        RSCodeProotInstaller.startNetworkMonitor(this);\n"
+        "        RSCodeProotInstaller.ensurePackageWrappers(this);\n"
+        "        termuxBroker = new TermuxBroker(this);\n"
+        "        termuxBroker.start();\n"
+    )
+    new_create = (
+        "    @Override\n"
+        "    protected void onCreate(Bundle savedInstanceState) {\n"
+        "        RSCodeActivity owner = sNativeOwner;\n"
+        "        if (owner == null || owner == this || owner.isDestroyed()) {\n"
+        "            sNativeOwner = this;\n"
+        "        } else {\n"
+        "            duplicateInstance = true;\n"
+        "        }\n"
+        "        super.onCreate(savedInstanceState);\n"
+        "        if (duplicateInstance) {\n"
+        "            ALogger.w(TAG, \"second RSCodeActivity in this process; finishing duplicate\");\n"
+        "            finish();\n"
+        "            return;\n"
+        "        }\n" + init_calls
+    )
+    t = t.replace(create_anchor, new_create, 1)
 resume_anchor = "    protected void onResume() {\n        super.onResume();\n"
 if resume_anchor not in t:
     raise SystemExit("RSCodeActivity.java template onResume anchor gone")
 if "RSCodeRuntimeService.ensureStarted(this);" not in t.split("protected void onResume()", 1)[1]:
     t = t.replace(resume_anchor, resume_anchor + "        RSCodeRuntimeService.ensureStarted(this);\n        RSCodeProotInstaller.refreshDns(this);\n", 1)
-destroy_anchor = '            ALogger.i(TAG, "finished; ending the process");\n'
-if destroy_anchor not in t:
-    raise SystemExit("RSCodeActivity.java template onDestroy anchor gone")
-if "RSCodeRuntimeService.stop(this);" not in t:
-    t = t.replace(destroy_anchor, "            RSCodeRuntimeService.stop(this);\n" + destroy_anchor, 1)
+old_destroy = '''    @Override
+    protected void onDestroy() {
+        try {
+            if (audioManager != null) {
+                audioManager.setSpeakerphoneOn(originalSpeakerphoneOn);
+                audioManager.setMode(originalAudioMode);
+            }
+        } catch (Throwable error) {
+            ALogger.e(TAG, "Could not restore audio routing", error);
+        }
+        if (isFinishing()) {
+            io.shutdown();
+            try {
+                if (!io.awaitTermination(20, TimeUnit.SECONDS)) {
+                    ALogger.w(TAG, "staged copies still copying after 20 s; ending anyway");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            ALogger.i(TAG, "finished; ending the process");
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
+        super.onDestroy();
+    }
+'''
+new_destroy = '''    @Override
+    protected void onDestroy() {
+        if (duplicateInstance) {
+            super.onDestroy();
+            return;
+        }
+        try {
+            if (audioManager != null) {
+                audioManager.setSpeakerphoneOn(originalSpeakerphoneOn);
+                audioManager.setMode(originalAudioMode);
+            }
+        } catch (Throwable error) {
+            ALogger.e(TAG, "Could not restore audio routing", error);
+        }
+        if (isFinishing()) {
+            io.shutdown();
+            try {
+                if (!io.awaitTermination(20, TimeUnit.SECONDS)) {
+                    ALogger.w(TAG, "staged copies still copying after 20 s; ending anyway");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        // The Rust workbench initializes process-global state once and cannot run a second
+        // android_main in this process. Android may destroy the Activity under low memory
+        // while the runtime service keeps the process alive; end the process on any owner
+        // teardown so a later launch creates a fresh native runtime instead of crashing.
+        RSCodeRuntimeService.stop(this);
+        ALogger.i(TAG, "activity destroyed (finishing=" + isFinishing() + "); ending the process");
+        android.os.Process.killProcess(android.os.Process.myPid());
+        super.onDestroy();
+    }
+'''
+if old_destroy in t:
+    t = t.replace(old_destroy, new_destroy, 1)
+elif "activity destroyed (finishing=" not in t:
+    raise SystemExit("RSCodeActivity.java template onDestroy block anchor gone")
 p.write_text(t)
-print("RSCodeActivity.java: TermuxBroker + RSCodeRuntimeService wired in")
+print("RSCodeActivity.java: TermuxBroker + RSCodeRuntimeService + single-instance lifecycle wired in")
 PY
 
 # In-workbench Linux Backend Setup: GPUI's modal editor talks to the activity through these
