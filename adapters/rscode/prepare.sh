@@ -2061,6 +2061,29 @@ fn extract_app_root(app: &android_activity::AndroidApp) {
     );
 }
 
+/// Starts the app again in a new process (RSCodeActivity.rscodeRelaunch). The workbench keeps
+/// process-wide state (user data dir, GPUI globals, the extension host) that only a fresh
+/// process can set up again.
+#[cfg(target_os = "android")]
+fn relaunch_process(app: &android_activity::AndroidApp) {
+    use jni::objects::JObject;
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else { return };
+    let Ok(mut env) = vm.attach_current_thread() else { return };
+    // SAFETY: the activity's global reference, owned by android-activity; ManuallyDrop keeps
+    // this wrapper from deleting it.
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(app.activity_as_ptr().cast()) });
+    if let Err(error) = env.call_method(&*activity, "rscodeRelaunch", "()V", &[]) {
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+        }
+        log::error!("stage: relaunch failed: {error}");
+    }
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_MAIN_ENTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
@@ -2070,7 +2093,32 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
             .with_tag("rscode-shim"),
     );
     log::info!("stage: android_main enter");
-    extract_app_root(&app);
+    // android-activity calls android_main once per Activity. When Android recreates the
+    // Activity in a process that already ran the workbench (the first Activity was destroyed
+    // without finishing), the process-wide state is already set: start over in a fresh process.
+    if ANDROID_MAIN_ENTERED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        log::warn!("stage: android_main entered again in this process; relaunching");
+        relaunch_process(&app);
+        return;
+    }
+    // Unpacking the app root takes a while after an install or update. The Activity's
+    // lifecycle callbacks wait for this thread to answer each event, so the files are unpacked
+    // on a worker thread while this one keeps answering (and drains input, so a touch during
+    // the wait cannot time out into "app not responding"). gpui_android's run() launches the
+    // workbench at once when the window already exists.
+    {
+        let worker_app = app.clone();
+        let worker = std::thread::spawn(move || extract_app_root(&worker_app));
+        while !worker.is_finished() {
+            app.poll_events(Some(std::time::Duration::from_millis(50)), |_| {});
+            if let Ok(mut input) = app.input_events_iter() {
+                while input.next(|_| android_activity::InputStatus::Unhandled) {}
+            }
+        }
+        if worker.join().is_err() {
+            log::error!("stage: unpacking the app root panicked");
+        }
+    }
     termux_env(&app);
     log::info!("stage: termux_env done");
     if let Some(dir) = app.internal_data_path() {
@@ -2818,6 +2866,43 @@ if "rscodeBackendStatus" not in t:
 else:
     print("RSCodeActivity.java: Linux backend setup bridge already present")
 JAVA_PATCH
+
+# rscodeRelaunch: android_main calls it when Android created a second Activity in a process
+# whose workbench already ran (its process-wide state cannot be set up twice).
+python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+t = p.read_text()
+if "public void rscodeRelaunch()" in t:
+    print("RSCodeActivity.java: relaunch already present")
+    raise SystemExit(0)
+method = '''
+    /**
+     * Restarts RSCode in a new process: the launch intent is started while this Activity is in
+     * the foreground, then the process ends and Android starts the Activity in a fresh one.
+     */
+    public void rscodeRelaunch() {
+        try {
+            android.content.Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (launch != null) {
+                launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                startActivity(launch);
+            }
+        } catch (Throwable error) {
+            android.util.Log.e("RSCodeActivity", "Cannot relaunch RSCode", error);
+        }
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
+'''
+head, brace, tail = t.rpartition("\n}")
+if not brace:
+    raise SystemExit("RSCodeActivity has no closing brace")
+p.write_text(head + "\n" + method + brace + tail)
+print("RSCodeActivity.java: relaunch added")
+PY
 
 # SAF host for RSCode: all-files-access gate in front of the generated pickers (opened folders
 # and files resolve to real paths the workbench can read only with MANAGE_EXTERNAL_STORAGE),

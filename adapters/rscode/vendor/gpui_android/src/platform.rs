@@ -647,8 +647,15 @@ impl Platform for AndroidPlatform {
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
-        *self.pending_launch.borrow_mut() = Some(on_finish_launching);
         let app = self.app.clone();
+        if app.native_window().is_some() {
+            // The window already exists: android_main kept polling events while it unpacked the
+            // app's files (so the Activity's lifecycle callbacks never waited on it), and that
+            // consumed the first InitWindow. Launch now instead of waiting for one.
+            on_finish_launching();
+        } else {
+            *self.pending_launch.borrow_mut() = Some(on_finish_launching);
+        }
         while !self.quit_requested.get() {
             app.poll_events(Some(POLL_TIMEOUT), |event| {
                 match event {
