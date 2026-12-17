@@ -2484,6 +2484,17 @@ fn android_migrate_legacy_shared(legacy: &Path, target: &Path) {
     if removed_all {
         let _ = std::fs::remove_dir(legacy);
     }
+    // Extension metadata stores absolute paths; point any legacy shared-media paths at the
+    // consolidated `com.artcraft.rscode` directory so installed extensions keep loading.
+    for relative in ["extensions/extensions.json", "languagepacks.json", "User/globalStorage/storage.json"] {
+        let path = target.join(relative);
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let updated = text.replace(ANDROID_LEGACY_SHARED_DIR, ANDROID_USER_DATA_DIR);
+            if updated != text {
+                let _ = std::fs::write(&path, updated);
+            }
+        }
+    }
 }
 
 /// Copy the previous internal `~/.rscode` contents into the shared media directory once, so
