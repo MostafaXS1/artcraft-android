@@ -49,6 +49,8 @@ pub struct AndroidPlatform {
     key_maps: RefCell<HashMap<i32, KeyCharacterMap>>,
     touch_gesture: RefCell<TouchGesture>,
     last_frame: Cell<Instant>,
+    /// False once the activity turned out to have no soft keyboard queue (pollIme).
+    soft_ime_available: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -101,6 +103,7 @@ impl AndroidPlatform {
             key_maps: RefCell::new(HashMap::new()),
             touch_gesture: RefCell::new(TouchGesture::default()),
             last_frame: Cell::new(Instant::now()),
+            soft_ime_available: Cell::new(true),
         }
     }
 
@@ -161,6 +164,7 @@ impl AndroidPlatform {
                 }
             }
             MainEvent::LostFocus => {
+                events::clear_held_modifiers();
                 if let Some(window) = self.window() {
                     window.set_active(false);
                 }
@@ -213,6 +217,59 @@ impl AndroidPlatform {
             self.last_frame.set(Instant::now());
             window.request_frame(false);
         }
+    }
+
+    /// Text from the soft keyboard. The activity's input view receives the IME's commits,
+    /// Backspace and Enter on its InputConnection, queues them, and wakes this loop
+    /// (ArtCraftIme.wake); key events from hardware keyboards never come this way. Backspace and
+    /// Enter become key presses so the editor and terminal bindings run; text is inserted where
+    /// typed text goes (events.rs does the same for a character key nothing bound).
+    fn poll_soft_ime(&self) {
+        // RSCode links the stock android-activity, which has no IME wake flag; the queue is a
+        // Java ConcurrentLinkedQueue, so one poll per loop turn is cheap. An activity without
+        // pollIme turns this off after the first failure.
+        if !self.soft_ime_available.get() {
+            return;
+        }
+        let Some(window) = self.window() else {
+            return;
+        };
+        let queued = with_activity(&self.app, |env, activity| {
+            let mut list = Vec::new();
+            for _ in 0..4096 {
+                let value = env.call_method(activity, "pollIme", "()Ljava/lang/String;", &[])?.l()?;
+                if value.is_null() {
+                    break;
+                }
+                let value = jni::objects::JString::from(value);
+                let text: String = env.get_string(&value)?.into();
+                env.delete_local_ref(value)?;
+                list.push(text);
+            }
+            Ok(list)
+        });
+        let queued = match queued {
+            Ok(queued) => queued,
+            Err(error) => {
+                log::warn!("soft keyboard queue unavailable, not polling it again: {error:#}");
+                self.soft_ime_available.set(false);
+                return;
+            }
+        };
+        if queued.is_empty() {
+            return;
+        }
+        for text in queued {
+            match text.as_str() {
+                "\u{8}" => press_key(&window, "backspace"),
+                "\n" => press_key(&window, "enter"),
+                "" => {}
+                text => {
+                    window.with_input_handler(|handler| handler.replace_text_in_range(None, text));
+                }
+            }
+        }
+        window.request_frame(true);
     }
 
     /// A tap was queued by events.rs: force one frame so GPUI has processed the click and
@@ -297,6 +354,111 @@ fn system_fonts() -> Vec<Cow<'static, [u8]>> {
         log::warn!("no Roboto fonts found in /system/fonts; text rendering will fail unless the app bundles fonts");
     }
     fonts
+}
+
+/// One press and release of a named key (no character), as a hardware key would send it.
+fn press_key(window: &AndroidWindowInner, key: &str) {
+    let keystroke = gpui::Keystroke {
+        modifiers: gpui::Modifiers::default(),
+        key: key.to_owned(),
+        key_char: None,
+    };
+    window.dispatch_input(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    }));
+    window.dispatch_input(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
+}
+
+/// Runs `f` with a JNI env attached to this thread and the activity, inside a local frame so
+/// every local reference it makes is released; a Java exception left pending is cleared.
+fn with_activity<R>(
+    app: &AndroidApp,
+    f: impl FnOnce(&mut jni::JNIEnv, &jni::objects::JObject) -> Result<R>,
+) -> Result<R> {
+    use jni::{objects::JObject, JavaVM};
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        anyhow::bail!("Android activity unavailable");
+    }
+    // SAFETY: android-activity owns the VM pointer for the life of the process.
+    let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }?;
+    let mut env = vm.attach_current_thread()?;
+    // SAFETY: activity_as_ptr() is the activity's global reference (android-activity keeps it
+    // alive); ManuallyDrop keeps this wrapper from deleting a reference it does not own.
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    let result = env.with_local_frame(32, |env| f(env, &activity));
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+    result
+}
+
+/// Android's ClipboardManager, or null.
+fn clipboard_manager<'local>(
+    env: &mut jni::JNIEnv<'local>,
+    activity: &jni::objects::JObject,
+) -> Result<jni::objects::JObject<'local>> {
+    use jni::objects::JValue;
+    let name = env.new_string("clipboard")?;
+    Ok(env
+        .call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[
+            JValue::Object(&name),
+        ])?
+        .l()?)
+}
+
+/// The primary clip as text (any clip type Android can coerce to text), or None.
+fn android_clipboard_text(app: &AndroidApp) -> Result<Option<String>> {
+    use jni::objects::{JString, JValue};
+    with_activity(app, |env, activity| {
+        let manager = clipboard_manager(env, activity)?;
+        if manager.is_null() {
+            return Ok(None);
+        }
+        let clip = env.call_method(&manager, "getPrimaryClip", "()Landroid/content/ClipData;", &[])?.l()?;
+        if clip.is_null() || env.call_method(&clip, "getItemCount", "()I", &[])?.i()? < 1 {
+            return Ok(None);
+        }
+        let item = env
+            .call_method(&clip, "getItemAt", "(I)Landroid/content/ClipData$Item;", &[JValue::Int(0)])?
+            .l()?;
+        let text = env
+            .call_method(&item, "coerceToText", "(Landroid/content/Context;)Ljava/lang/CharSequence;", &[
+                JValue::Object(activity),
+            ])?
+            .l()?;
+        if text.is_null() {
+            return Ok(None);
+        }
+        let string = env.call_method(&text, "toString", "()Ljava/lang/String;", &[])?.l()?;
+        let value: String = env.get_string(&JString::from(string))?.into();
+        Ok(Some(value))
+    })
+}
+
+fn set_android_clipboard_text(app: &AndroidApp, text: &str) -> Result<()> {
+    use jni::objects::JValue;
+    with_activity(app, |env, activity| {
+        let manager = clipboard_manager(env, activity)?;
+        if manager.is_null() {
+            anyhow::bail!("no clipboard service");
+        }
+        let label = env.new_string("RSCode")?;
+        let value = env.new_string(text)?;
+        let clip = env
+            .call_static_method(
+                "android/content/ClipData",
+                "newPlainText",
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                &[JValue::Object(&label), JValue::Object(&value)],
+            )?
+            .l()?;
+        env.call_method(&manager, "setPrimaryClip", "(Landroid/content/ClipData;)V", &[JValue::Object(&clip)])?;
+        Ok(())
+    })
 }
 
 /// Blocks the calling (background) thread on the activity's SAF picker host
@@ -430,6 +592,7 @@ impl Platform for AndroidPlatform {
                     _ => {}
                 }
                 self.drain_main_runnables();
+                self.poll_soft_ime();
                 self.maybe_request_frame();
                 self.check_pending_soft_input();
             });
@@ -645,10 +808,23 @@ impl Platform for AndroidPlatform {
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        None
+        match android_clipboard_text(&self.app) {
+            Ok(text) => text.map(ClipboardItem::new_string),
+            Err(error) => {
+                log::warn!("clipboard read failed: {error:#}");
+                None
+            }
+        }
     }
 
-    fn write_to_clipboard(&self, _item: ClipboardItem) {}
+    fn write_to_clipboard(&self, item: ClipboardItem) {
+        let Some(text) = item.text() else {
+            return;
+        };
+        if let Err(error) = set_android_clipboard_text(&self.app, &text) {
+            log::warn!("clipboard write failed: {error:#}");
+        }
+    }
 
     fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
         Task::ready(Err(anyhow::anyhow!(

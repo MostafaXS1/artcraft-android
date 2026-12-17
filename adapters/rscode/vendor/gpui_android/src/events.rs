@@ -254,7 +254,8 @@ pub(crate) fn handle_input_event(
                 return InputStatus::Unhandled;
             };
             let meta_state = key_event.meta_state();
-            let modifiers = modifiers_from_meta_state(meta_state);
+            track_held_modifier(keycode, key_event.action());
+            let modifiers = with_held_modifiers(modifiers_from_meta_state(meta_state));
 
             {
                 let mut state = window.state.borrow_mut();
@@ -322,9 +323,9 @@ fn handle_mouse_motion(
     gesture: &mut TouchGesture,
     window: &AndroidWindowInner,
 ) {
-    let modifiers = modifiers_from_meta_state(motion_event.meta_state());
+    let modifiers = with_held_modifiers(modifiers_from_meta_state(motion_event.meta_state()));
     let button_state = motion_event.button_state();
-    let action_button = motion_event.action_button();
+    let action_button = action_button(motion_event.action(), button_state);
     let held = held_mouse_button(button_state, action_button, stylus);
 
     match motion_event.action() {
@@ -475,6 +476,26 @@ fn handle_mouse_motion(
     }
 }
 
+thread_local! {
+    /// The mouse buttons held at the previous pointer event (input arrives on one thread).
+    static LAST_BUTTON_STATE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The button a BUTTON_PRESS or BUTTON_RELEASE is about. MotionEvent.getActionButton() has been
+/// in Java since API 23, but the NDK's AMotionEvent_getActionButton only since API 33: linking it
+/// stops the native library loading at all on Android 9 to 12 ("cannot locate symbol"). The
+/// button is the one whose bit changed in the button state since the previous event.
+fn action_button(action: MotionAction, state: ButtonState) -> Button {
+    let previous = LAST_BUTTON_STATE.with(|last| last.replace(state.0));
+    let changed = match action {
+        MotionAction::ButtonPress => state.0 & !previous,
+        MotionAction::ButtonRelease => previous & !state.0,
+        _ => 0,
+    };
+    // The lowest changed bit; 0 (nothing changed) maps to no button.
+    Button::from(changed & changed.wrapping_neg())
+}
+
 fn mouse_button_from_button(button: Button) -> Option<MouseButton> {
     match button {
         Button::Primary => Some(MouseButton::Left),
@@ -543,6 +564,51 @@ fn key_char_for(
             None
         }
     }
+}
+
+thread_local! {
+    /// Modifier keys whose key-down arrived without a matching key-up, as a bit set
+    /// (1 ctrl, 2 alt, 4 shift, 8 meta).
+    static HELD_MODIFIERS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+fn modifier_bit(keycode: Keycode) -> u8 {
+    match keycode {
+        Keycode::CtrlLeft | Keycode::CtrlRight => 1,
+        Keycode::AltLeft | Keycode::AltRight => 2,
+        Keycode::ShiftLeft | Keycode::ShiftRight => 4,
+        Keycode::MetaLeft | Keycode::MetaRight => 8,
+        _ => 0,
+    }
+}
+
+/// Some sources send the modifier key events but leave the meta state of the next key empty:
+/// Android 12's `input keycombination`, and some IMEs and keyboard bridges. Remember the held
+/// modifier keys so Ctrl+C still arrives as Ctrl+C there.
+fn track_held_modifier(keycode: Keycode, action: KeyAction) {
+    let bit = modifier_bit(keycode);
+    if bit == 0 {
+        return;
+    }
+    HELD_MODIFIERS.with(|held| match action {
+        KeyAction::Down => held.set(held.get() | bit),
+        KeyAction::Up => held.set(held.get() & !bit),
+        _ => {}
+    });
+}
+
+fn with_held_modifiers(mut modifiers: Modifiers) -> Modifiers {
+    let held = HELD_MODIFIERS.with(|held| held.get());
+    modifiers.control |= held & 1 != 0;
+    modifiers.alt |= held & 2 != 0;
+    modifiers.shift |= held & 4 != 0;
+    modifiers.platform |= held & 8 != 0;
+    modifiers
+}
+
+/// Forgets held modifier keys; their key-up may never arrive once the window loses focus.
+pub(crate) fn clear_held_modifiers() {
+    HELD_MODIFIERS.with(|held| held.set(0));
 }
 
 fn modifiers_from_meta_state(meta_state: MetaState) -> Modifiers {

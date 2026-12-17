@@ -98,6 +98,31 @@ pub struct AndroidWindow {
     handle: AnyWindowHandle,
 }
 
+/// GPUI drops its platform window when it removes the window (closing it, or reloading and
+/// opening a folder in the same place, which removes this window before the next one opens).
+/// The platform keeps the inner state for the activity's single surface until then, so release
+/// what refers back into GPUI now: the focused element's input handler holds its view (and so
+/// the workbench) alive, and the workbench's extension-host session only ends, letting the next
+/// window open, once the workbench is released. The callbacks would also keep asking GPUI to
+/// draw a window it no longer has.
+impl Drop for AndroidWindow {
+    fn drop(&mut self) {
+        let handler = match self.inner.state.try_borrow_mut() {
+            Ok(mut state) => state.input_handler.take(),
+            Err(_) => None,
+        };
+        drop(handler);
+        // The keyboard belongs to the text input of this window; the next window (a folder
+        // opened in its place) shows it again only when a tap lands on one of its inputs.
+        self.inner.app.hide_soft_input(false);
+        let callbacks = match self.inner.callbacks.try_borrow_mut() {
+            Ok(mut callbacks) => std::mem::take(&mut *callbacks),
+            Err(_) => AndroidWindowCallbacks::default(),
+        };
+        drop(callbacks);
+    }
+}
+
 fn surface_config(size: Size<DevicePixels>) -> WgpuSurfaceConfig {
     WgpuSurfaceConfig {
         size,
@@ -108,8 +133,22 @@ fn surface_config(size: Size<DevicePixels>) -> WgpuSurfaceConfig {
     }
 }
 
+/// The narrowest layout the workbench is given, in logical pixels: VS Code's minimum window
+/// width is 400, and its sidebar and editor minimum widths do not fit side by side below that.
+const MIN_LOGICAL_WIDTH_DP: f32 = 480.0;
+
+/// Android's density (dpi / 160), lowered on phones so the short side of the screen is at least
+/// `MIN_LOGICAL_WIDTH_DP` logical pixels: at 360 dp a phone would show the editor cut off at the
+/// right edge. Tablets (600 dp and wider) keep Android's density. Uses the smallest width, so
+/// rotating the device does not change the scale.
 pub(crate) fn scale_factor(app: &AndroidApp) -> f32 {
-    app.config().density().map_or(2.0, |dpi| dpi as f32 / 160.0)
+    let config = app.config();
+    let density = config.density().map_or(2.0, |dpi| dpi as f32 / 160.0);
+    let fit = config
+        .smallest_screen_width_dp()
+        .filter(|&dp| dp > 0)
+        .map_or(1.0, |dp| (dp as f32 / MIN_LOGICAL_WIDTH_DP).min(1.0));
+    density * fit
 }
 
 impl AndroidWindow {
