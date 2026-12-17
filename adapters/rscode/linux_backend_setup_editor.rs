@@ -220,6 +220,10 @@ pub struct LinuxBackendSetupEditor {
     part_focus: Option<FocusHandle>,
     scroll: ScrollHandle,
     polling: bool,
+    /// Bumped each time a polling task starts; a task whose number is stale exits at its next
+    /// tick. `polling` alone cannot tell the old task from the new one when it is reset while a
+    /// task still sleeps (closing and reopening the modal, retrying an install).
+    poll_generation: u64,
 }
 
 impl LinuxBackendSetupEditor {
@@ -238,6 +242,7 @@ impl LinuxBackendSetupEditor {
             part_focus: None,
             scroll: ScrollHandle::new(),
             polling: false,
+            poll_generation: 0,
         }
     }
 
@@ -411,8 +416,10 @@ impl Workbench {
 
     /// Selects Termux and, unless it is already fully set up, shows its checklist page.
     fn choose_termux(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.apply_linux_backend_choice("termux", window, cx);
+        // Mark the checklist in progress before the backend changes, so nothing reacting to the
+        // new backend (the broker's status refresh) treats the user as outside the checklist.
         native_termux_action("begin");
+        self.apply_linux_backend_choice("termux", window, cx);
         // Without the Android bridge (desktop builds) there is nothing to set up.
         let termux = native_status()
             .map(|status| status.termux)
@@ -450,6 +457,8 @@ impl Workbench {
             return;
         }
         self.linux_backend_setup.polling = true;
+        self.linux_backend_setup.poll_generation += 1;
+        let generation = self.linux_backend_setup.poll_generation;
         cx.spawn_in(window, async move |workbench, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(180)).await;
@@ -464,7 +473,13 @@ impl Workbench {
                     }
                 };
                 let keep = workbench
-                    .update_in(cx, |workbench, window, cx| workbench.apply_linux_backend_setup_status(raw, window, cx))
+                    .update_in(cx, |workbench, window, cx| {
+                        // A newer task took over: leave its state alone and stop.
+                        if workbench.linux_backend_setup.poll_generation != generation {
+                            return false;
+                        }
+                        workbench.apply_linux_backend_setup_status(raw, window, cx)
+                    })
                     .unwrap_or(false);
                 if !keep {
                     break;

@@ -188,6 +188,23 @@ static void remove_tree(const char *path) {
     rmdir(path);
 }
 
+/* Ends a Termux request's scratch folder. run.sh claims its request with a plain `mkdir
+ * <scratch>/claim` (no -p), so the claim must stay unavailable from the moment the request ends:
+ * remove_tree() deletes `claim` first and the folder last, and in that gap a late or re-sent copy
+ * could claim again and run the command a second time. Renaming the folder away first is atomic;
+ * from then on a late `mkdir <scratch>/claim` always fails, and the tombstone can be removed at
+ * leisure (the broker's sweep removes one a killed shim left behind). */
+static void retire_scratch(const char *scratch) {
+    char dead[PATH_MAX_LEN];
+    int written = snprintf(dead, sizeof(dead), "%s.dead.%d", scratch, (int)getpid());
+    if (written > 0 && (size_t)written < sizeof(dead) && rename(scratch, dead) == 0) {
+        sleep_ms(200); /* lets the service finish closing its own files */
+        remove_tree(dead);
+    } else {
+        remove_tree(scratch);
+    }
+}
+
 static void shell_quote(FILE *file, const char *text) {
     fputc('\'', file);
     for (const char *p = text; *p; p++) {
@@ -1574,6 +1591,9 @@ int main(int argc, char **argv) {
     if (timeout_env) timeout_ms = strtoll(timeout_env, NULL, 10);
     if (timeout_ms < 5000) timeout_ms = 5000;
     long long deadline = now_ms() + timeout_ms;
+    char claim_path[PATH_MAX_LEN];
+    snprintf(claim_path, sizeof(claim_path), "%s/claim", scratch);
+    bool claim_seen = false;
 
     int last_cols = columns, last_rows = lines;
     unsigned int winch_ticks = 0;
@@ -1608,12 +1628,28 @@ int main(int argc, char **argv) {
             break;
         }
         if (!file_exists(started_path) && now_ms() > deadline) {
-            fail(
-                "Termux did not start the command. Check that Termux is installed, that its "
-                "allow-external-apps setting is enabled, and that it has storage access "
-                "(run 'termux-setup-storage' in Termux).");
-            exit_code = 124;
-            break;
+            /* Give up by taking the claim ourselves, the same atomic step run.sh uses: if we win,
+             * a copy that turns up later finds the claim taken and exits without running; if
+             * Termux already holds it the command is starting and must not be reported failed. */
+            if (!claim_seen) {
+                if (mkdir(claim_path, 0700) == 0 || errno != EEXIST) {
+                    fail(
+                        "Termux did not start the command. Check that Termux is installed, that its "
+                        "allow-external-apps setting is enabled, and that it has storage access "
+                        "(run 'termux-setup-storage' in Termux).");
+                    exit_code = 124;
+                    break;
+                }
+                claim_seen = true;
+                deadline = now_ms() + 30000;
+            } else {
+                /* Claimed, yet no start marker: run.sh writes it a moment after the claim, so
+                 * something killed it in between. Stop any straggler and say so. */
+                touch_file(kill_path);
+                fail("Termux claimed the command but did not start it. Open Termux and try again.");
+                exit_code = 124;
+                break;
+            }
         }
         sleep_ms(10);
     }
@@ -1630,9 +1666,9 @@ int main(int argc, char **argv) {
     /* The request directory belongs to this process: the broker read and deleted it before
      * starting Termux, and a copy left behind (Termux never started) must not run later. */
     remove_tree(request);
-    /* The scratch tree is dead weight in shared storage once the command has ended. A short pause
-     * lets the service finish closing its own files. */
-    sleep_ms(200);
-    remove_tree(scratch);
+    /* The scratch tree is dead weight in shared storage once the command has ended. It is
+     * renamed away before it is removed so its claim can never be taken again (every way out of
+     * the loop above, including a signal or the give-up, ends here). */
+    retire_scratch(scratch);
     return exit_code;
 }

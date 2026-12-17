@@ -471,6 +471,19 @@ import * as __rscodeExecBridgeModule from "module";
     ensureGuestBindTarget("/storage/emulated/0", true);
     ensureGuestBindTarget("/sdcard", true);
     ensureGuestBindTarget("/etc/resolv.conf", false);
+    // The python/pip launchers the shim writes for this distro (write_container_launchers) are
+    // shown at <files>/bin, where the Python extension's tools (pet, ...) look for them. Same
+    // folder and mount points as the shim; the per-project .venv binds are not needed here.
+    const launchers = path.join(prootBase, distro, "launchers");
+    let launchersFound = false;
+    try {
+      launchersFound = fs.statSync(launchers).isDirectory();
+    } catch {
+    }
+    if (launchersFound) {
+      ensureGuestBindTarget(filesDir + "/bin", true);
+      if (altFiles) ensureGuestBindTarget(altFiles + "/bin", true);
+    }
     for (const pair of allBinds) {
       if (!pair || !pair[0] || !pair[1]) continue;
       let sourceIsDir = false;
@@ -506,6 +519,11 @@ import * as __rscodeExecBridgeModule from "module";
     }
     args.push("--bind=" + filesDir + ":" + filesDir);
     if (altFiles) args.push("--bind=" + altFiles + ":" + altFiles);
+    // Nested in the files binds above, so it comes after them.
+    if (launchersFound) {
+      args.push("--bind=" + launchers + ":" + filesDir + "/bin");
+      if (altFiles) args.push("--bind=" + launchers + ":" + altFiles + "/bin");
+    }
     for (const pair of allBinds) {
       if (pair && pair[0] && pair[1]) args.push("--bind=" + pair[0] + ":" + pair[1]);
     }

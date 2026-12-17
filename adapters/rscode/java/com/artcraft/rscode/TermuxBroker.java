@@ -197,7 +197,10 @@ final class TermuxBroker {
             requestRoot.mkdirs();
             publicRoot.mkdirs();
             requestPermission();
-            refreshStatus(true);
+            // No dialogs from here: this runs from the setup modal's own choice, whose checklist
+            // already has every step a dialog would offer (the "in progress" mark that tells the
+            // storage guide to stay away is posted to the UI thread and may not be set yet).
+            refreshStatus(false);
             writeStatus();
         }
     }
@@ -392,7 +395,11 @@ final class TermuxBroker {
         long cutoff = System.currentTimeMillis() - 60L * 60 * 1000;
         if (scratch != null) {
             for (File entry : scratch) {
-                if (entry.lastModified() < cutoff) deleteRecursively(entry);
+                // "<token>.dead.<pid>" is a finished request's folder the shim renamed away (so
+                // its claim cannot be taken again) and was killed before it could remove it.
+                if (entry.getName().contains(".dead.") || entry.lastModified() < cutoff) {
+                    deleteRecursively(entry);
+                }
             }
         }
     }

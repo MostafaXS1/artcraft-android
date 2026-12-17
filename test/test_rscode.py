@@ -13,6 +13,8 @@ import shutil
 import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
 
@@ -157,6 +159,21 @@ class TestRSCodeJava(unittest.TestCase):
         broker = read(JAVA / "TermuxBroker.java")
         self.assertIn("MAX_SCRIPT_BYTES = 512 * 1024", broker)
         self.assertIn("scriptContent = readScript(scriptFile);", broker)
+
+    def test_termux_broker_gives_up_by_claiming_and_sweeps_tombstones(self):
+        broker = read(JAVA / "TermuxBroker.java")
+        # The give-up takes run.sh's own claim; the error is written only when that succeeded.
+        self.assertIn('if (new File(entry.scratch, "claim").mkdir()) {', broker)
+        self.assertIn('entry.getName().contains(".dead.")', broker)
+        # A request folder the shim renamed away reads as "the request ended".
+        self.assertIn("!entry.scratch.isDirectory()", broker)
+        # Choosing Termux in the modal must not pop the storage dialog on top of the checklist.
+        self.assertRegex(broker, r"No dialogs from here[\s\S]{0,400}refreshStatus\(false\);")
+
+    def test_exec_bridge_binds_the_python_launchers(self):
+        bridge = read(ADAPTER / "exthost" / "android_exec_bridge.js")
+        self.assertIn('path.join(prootBase, distro, "launchers")', bridge)
+        self.assertIn('"--bind=" + launchers + ":" + filesDir + "/bin"', bridge)
 
 
 class TestRSCodeApk(unittest.TestCase):
@@ -419,6 +436,109 @@ class TestRSCodeBuiltinBackend(unittest.TestCase):
                                  env=dict(os.environ, VIRTUAL_ENV=""), capture_output=True, text=True, timeout=20)
             self.assertEqual(ran.stdout.strip(), "venv python3 main.py", ran.stderr)
             self.assertTrue(all((launchers / name).stat().st_mode & 0o100 for name in ("python", "python3", "pip", "pip3")))
+
+    def termux_request_setup(self, root):
+        """A shim built for a scratch public folder, and the environment of a Termux-path request.
+
+        No broker runs: the test plays Termux (and the broker) by touching the request's scratch
+        folder the way run.sh does.
+        """
+        binary = self.build_shim(root / "lib")
+        public = root / "public"
+        env = {"PATH": os.environ.get("PATH", ""), "RSCODE_TERMUX_PUBLIC": str(public),
+               "RSCODE_TERMUX_REQ": str(root / "req"), "RSCODE_TERMUX_TOOL": "git",
+               "RSCODE_TERMUX_SHARED_ROOTS": str(root), "RSCODE_BACKEND_FILE": str(root / "no-backend"),
+               "RSCODE_TERMUX_START_TIMEOUT_MS": "5000"}  # the shim's lowest accepted timeout
+        return binary, public / "scratch", env
+
+    @HOST_CC
+    def test_termux_timeout_takes_the_claim_and_retires_the_scratch_folder(self):
+        """The give-up claims the request itself, and the folder is renamed away before removal."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary, scratch_root, env = self.termux_request_setup(root)
+            seen = {"tombstone": False, "claim": False}
+            finished = threading.Event()
+
+            def watch():
+                while not finished.is_set():
+                    try:
+                        names = os.listdir(scratch_root)
+                    except OSError:
+                        names = []
+                    for name in names:
+                        if ".dead." in name:
+                            seen["tombstone"] = True
+                            if (scratch_root / name / "claim").is_dir():
+                                seen["claim"] = True
+                    time.sleep(0.005)
+
+            watcher = threading.Thread(target=watch)
+            watcher.start()
+            try:
+                result = subprocess.run([str(binary)], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                        capture_output=True, text=True, timeout=60)
+            finally:
+                finished.set()
+                watcher.join()
+            self.assertEqual(result.returncode, 124, result.stderr)
+            self.assertIn("Termux did not start the command", result.stderr)
+            # The claim was the shim's own (nothing else claimed), kept in the renamed folder, and
+            # everything is gone afterwards: scratch folder, tombstone and published request.
+            self.assertTrue(seen["tombstone"], "the scratch folder was not renamed before removal")
+            self.assertTrue(seen["claim"], "the give-up did not take the claim")
+            self.assertEqual(os.listdir(scratch_root), [])
+            self.assertEqual(os.listdir(root / "req"), [])
+
+    @HOST_CC
+    def test_termux_claimed_request_keeps_waiting_and_cannot_be_claimed_twice(self):
+        """Termux claimed in time: the shim waits past its timeout, and no second copy can claim."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary, scratch_root, env = self.termux_request_setup(root)
+            successes = []
+            finished = threading.Event()
+
+            def late_copies():
+                """Plays Termux: claims the request once, then keeps trying like re-sent copies."""
+                folder = None
+                began = 0.0
+                marked = False
+                while not finished.is_set():
+                    if folder is None:
+                        try:
+                            names = [n for n in os.listdir(scratch_root) if ".dead." not in n]
+                        except OSError:
+                            names = []
+                        if names:
+                            folder = scratch_root / names[0]
+                    if folder is not None:
+                        try:
+                            os.mkdir(folder / "claim")
+                            successes.append(time.monotonic())
+                            began = began or time.monotonic()
+                        except OSError:
+                            pass
+                    # Past the shim's 5 s timeout, report the command started, then finished.
+                    if began and not marked and time.monotonic() - began > 6.0:
+                        marked = True
+                        (folder / "started").write_text("1\n")
+                        time.sleep(0.3)
+                        (folder / "exit").write_text("0\n")
+
+            thread = threading.Thread(target=late_copies)
+            thread.start()
+            try:
+                result = subprocess.run([str(binary)], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                        capture_output=True, text=True, timeout=60)
+            finally:
+                finished.set()
+                thread.join()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("did not start", result.stderr)
+            # Exactly one claim ever succeeded, including while the shim cleaned up.
+            self.assertEqual(len(successes), 1, successes)
+            self.assertEqual(os.listdir(scratch_root), [])
 
     @HOST_CC
     def test_ptyrun_gives_a_tty(self):
