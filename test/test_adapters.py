@@ -1230,6 +1230,10 @@ class TestAdapters(unittest.TestCase):
         # Back is Escape while something can be closed, then backgrounds the app (no finish).
         self.assertIn("return handle_back_key(key_event.action(), window);", events)
         self.assertIn("if (!moveTaskToBack(true)) super.onBackPressed();", prep)
+        # No on-screen keyboard while a physical one is connected (unless Android is set to).
+        self.assertIn("public boolean softKeyboardAllowed()", prep)
+        self.assertIn('"show_ime_with_hard_keyboard", 0) == 1;', prep)
+        self.assertIn('t = t.replace(show, "if (softKeyboardAllowed()) " + show, 1)', prep)
         # No macOS wording off macOS.
         self.assertIn('windowActions#openRecentPlaceholder"), "Select to open (hold Ctrl-key', prep)
         self.assertIn('{ "\\\\u{2318}Enter" } else { "Ctrl+Enter" }', prep)
