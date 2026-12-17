@@ -247,14 +247,25 @@ public final class RSCodeWebView {
                 settings.setDatabaseEnabled(true);
                 settings.setAllowFileAccess(false);
                 settings.setAllowContentAccess(false);
+                // Explicit even though the defaults are false on API 30+: minSdk 28 still defaults
+                // these to allowed on older releases.
+                settings.setAllowFileAccessFromFileURLs(false);
+                settings.setAllowUniversalAccessFromFileURLs(false);
                 settings.setMediaPlaybackRequiresUserGesture(false);
                 settings.setSupportMultipleWindows(false);
                 settings.setJavaScriptCanOpenWindowsAutomatically(false);
                 settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+                // WebSettings only offers global mixed-content/cookie switches, not per-host ones, so
+                // they stay on for the loopback extension frames. The exposure is bounded by
+                // shouldOverrideUrlLoading, which keeps the main frame on the page's own origin.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                     settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
                     CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
                 }
+                // Chromium's own JavaScript bridges are not needed and are a known attack surface.
+                webView.removeJavascriptInterface("searchBoxJavaBridge_");
+                webView.removeJavascriptInterface("accessibility");
+                webView.removeJavascriptInterface("accessibilityTraversal");
                 webView.addJavascriptInterface(new JsBridge(handle), "RSCodeWebViewHost");
                 webView.setWebViewClient(new Client(handle));
                 webView.setWebChromeClient(new WebChromeClient() {
@@ -564,19 +575,63 @@ public final class RSCodeWebView {
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            if (request == null || !request.isForMainFrame() || request.getUrl() == null) {
+            if (request == null || request.getUrl() == null) {
                 return false;
+            }
+            String scheme = request.getUrl().getScheme();
+            scheme = scheme == null ? "" : scheme.toLowerCase(Locale.US);
+            if (!request.isForMainFrame()) {
+                // Extension iframes (loopback servers) keep working; local files never load in a frame.
+                return scheme.equals("file") || scheme.equals("content");
             }
             String url = request.getUrl().toString();
-            String host = request.getUrl().getHost();
-            if (host != null && host.toLowerCase(Locale.US).endsWith(".vscode-webview.vscode-cdn.net")) {
+            if (isOwnOrigin(handle, request.getUrl())) {
                 return false;
             }
-            if (activity instanceof RSCodeActivity) {
+            // The main frame never leaves the page's own origin; a user-tapped web link goes to the
+            // system browser instead of replacing the host page.
+            if ((scheme.equals("http") || scheme.equals("https")) && request.hasGesture()
+                    && activity instanceof RSCodeActivity) {
                 ((RSCodeActivity) activity).openExternalUrl(url);
+            }
+            return true;
+        }
+
+        /** True when {@code target} has the origin of the page this webview was created with. */
+        private boolean isOwnOrigin(long handle, android.net.Uri target) {
+            String host = target.getHost();
+            String scheme = target.getScheme();
+            if (host == null || scheme == null) {
+                return false;
+            }
+            host = host.toLowerCase(Locale.US);
+            scheme = scheme.toLowerCase(Locale.US);
+            // The hosted page family (https://<hash>.vscode-webview.vscode-cdn.net) is served by Rust.
+            if (scheme.equals("https") && host.endsWith(".vscode-webview.vscode-cdn.net")) {
                 return true;
             }
-            return false;
+            Entry entry = entries.get(handle);
+            if (entry == null || entry.url == null) {
+                return false;
+            }
+            android.net.Uri own = android.net.Uri.parse(entry.url);
+            String ownHost = own.getHost();
+            String ownScheme = own.getScheme();
+            if (ownHost == null || ownScheme == null) {
+                return false;
+            }
+            return ownScheme.equalsIgnoreCase(scheme)
+                    && ownHost.equalsIgnoreCase(host)
+                    && effectivePort(own) == effectivePort(target);
+        }
+
+        private int effectivePort(android.net.Uri uri) {
+            int port = uri.getPort();
+            if (port != -1) {
+                return port;
+            }
+            String scheme = uri.getScheme();
+            return "https".equalsIgnoreCase(scheme) ? 443 : "http".equalsIgnoreCase(scheme) ? 80 : -1;
         }
 
         @Override
