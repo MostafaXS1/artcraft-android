@@ -4,11 +4,12 @@
 //! with live progress and log output, then persists the choice through the
 //! RSCodeActivity JNI bridge.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FocusHandle, FontWeight, MouseButton, Rgba, ScrollHandle, Stateful,
-    Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, FocusHandle, FontWeight, Image, ImageFormat, MouseButton,
+    ObjectFit, Rgba, ScrollHandle, Stateful, Window, div, img, prelude::*, px,
 };
 use serde_json::Value;
 
@@ -168,6 +169,28 @@ impl LinuxBackendSetupEditor {
         }
     }
 
+}
+
+fn cached_png_image(slot: &OnceLock<Arc<Image>>, bytes: &'static [u8]) -> Arc<Image> {
+    slot.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))).clone()
+}
+
+fn setup_icon_image(key: &str) -> Option<Arc<Image>> {
+    static TERMUX: OnceLock<Arc<Image>> = OnceLock::new();
+    static PROOT: OnceLock<Arc<Image>> = OnceLock::new();
+    static DEBIAN: OnceLock<Arc<Image>> = OnceLock::new();
+    static FEDORA: OnceLock<Arc<Image>> = OnceLock::new();
+    static ALPINE: OnceLock<Arc<Image>> = OnceLock::new();
+    static ARCH: OnceLock<Arc<Image>> = OnceLock::new();
+    match key {
+        "termux" => Some(cached_png_image(&TERMUX, include_bytes!("linux_backend_setup_icons/termux.png"))),
+        "proot" => Some(cached_png_image(&PROOT, include_bytes!("linux_backend_setup_icons/tux.png"))),
+        "debian" => Some(cached_png_image(&DEBIAN, include_bytes!("linux_backend_setup_icons/debian.png"))),
+        "fedora" => Some(cached_png_image(&FEDORA, include_bytes!("linux_backend_setup_icons/fedora.png"))),
+        "alpine" => Some(cached_png_image(&ALPINE, include_bytes!("linux_backend_setup_icons/alpine.png"))),
+        "arch" => Some(cached_png_image(&ARCH, include_bytes!("linux_backend_setup_icons/arch.png"))),
+        _ => None,
+    }
 }
 
 fn backend_label(backend: &str, distros: &[DistroInfo]) -> String {
@@ -422,6 +445,7 @@ impl Workbench {
     fn setup_option_card(
         &self,
         id: (&'static str, usize),
+        icon_key: &str,
         badge: &str,
         accent: Rgba,
         title: &str,
@@ -446,7 +470,7 @@ impl Workbench {
         let border_color = if selected { accent } else { border };
         let icon_bg = Rgba { a: 0.16, ..accent };
         let icon_border = Rgba { a: 0.55, ..accent };
-        let icon = div()
+        let mut icon = div()
             .w(px(36.))
             .h(px(36.))
             .flex_none()
@@ -459,8 +483,13 @@ impl Workbench {
             .bg(icon_bg)
             .text_color(accent)
             .text_size(px(13.))
-            .font_weight(FontWeight::BOLD)
-            .child(badge.to_owned());
+            .font_weight(FontWeight::BOLD);
+        if let Some(image) = setup_icon_image(icon_key) {
+            let image_el = img(image).size(px(26.)).object_fit(ObjectFit::Contain);
+            icon = icon.child(if icon_key == "termux" { image_el.rounded(px(5.)) } else { image_el });
+        } else {
+            icon = icon.child(badge.to_owned());
+        }
         let body = div()
             .flex()
             .flex_col()
@@ -621,6 +650,7 @@ impl Workbench {
         }
         let termux_card = self.setup_option_card(
             ("setup-termux-card", 0),
+            "termux",
             ">_",
             success,
             "Termux",
@@ -643,6 +673,7 @@ impl Workbench {
         );
         let proot_card = self.setup_option_card(
             ("setup-proot-card", 0),
+            "proot",
             "PR",
             link,
             "Built-in Proot",
@@ -699,6 +730,7 @@ impl Workbench {
             let description = format!("{} {}", distro.description, distro.tagline);
             let card = self.setup_option_card(
                 ("setup-distro-card", index),
+                &distro.id,
                 &distro.badge,
                 distro.accent,
                 &distro.name,

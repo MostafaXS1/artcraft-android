@@ -77,7 +77,7 @@ bootstrap_gradle_jdk() {
         fi
     fi
     if [[ -n "$expected_sha256" ]]; then
-        echo "$expected_sha256  $tmp/jdk.tar.gz" | sha256sum -c - \
+        echo "$expected_sha256  $tmp/jdk.tar.gz" | sha256sum -c - >&2 \
             || { rm -rf "$tmp"; fail "Cryptographic SHA-256 checksum verification failed for downloaded JDK."; }
     fi
     tar -xzf "$tmp/jdk.tar.gz" -C "$tmp" || { rm -rf "$tmp"; fail "The downloaded JDK archive could not be extracted."; }

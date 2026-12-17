@@ -3384,6 +3384,8 @@ PY
 # In-workbench Linux Backend Setup modal editor (Android): the setup chooser,
 # distro picker, installer progress and result live in the same GPUI modal editor
 # part as Settings, so it is part of RSCode rather than a separate activity.
+mkdir -p "$SRC_ABS/native/crates/app/src/workbench/linux_backend_setup_icons"
+cp -f "$ADAPTER/assets/setup-icons/"*.png "$SRC_ABS/native/crates/app/src/workbench/linux_backend_setup_icons/"
 cp -f "$ADAPTER/linux_backend_setup_editor.rs" "$SRC_ABS/native/crates/app/src/workbench/linux_backend_setup_editor.rs"
 python3 - "$SRC_ABS/native/crates/app/src" <<'LINUX_SETUP_PATCH'
 from pathlib import Path
