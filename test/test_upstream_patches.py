@@ -225,6 +225,27 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(result2.stdout.strip(), "")
             self.assertEqual(target_file.read_text(), patched_content)
 
+    def test_solidcraft_hlr_thread_stack_patch(self):
+        """HLR scoped workers must use par::kernel_thread (8 MiB KERNEL_STACK)
+        like every other solidcore thread, not the default stack."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            hlr_rs = tmp_src / "crates" / "kernel-solidcore" / "src" / "hlr.rs"
+            hlr_rs.parent.mkdir(parents=True, exist_ok=True)
+            hlr_rs.write_text(
+                "                (0..count).filter_map(|_| std::thread::Builder::new().name(\"solidcraft-hlr\".into()).spawn_scoped(scope, work).ok()).collect();\n"
+            )
+
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "solidcraft", "SolidCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
+            self.assertIn("crates/kernel-solidcore/src/hlr.rs (8 MiB stack for HLR scoped workers)", result.stdout)
+            self.assertIn('crate::par::kernel_thread("solidcraft-hlr").spawn_scoped(scope, work)', hlr_rs.read_text())
+
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result2.returncode, 0)
+            self.assertNotIn("8 MiB stack for HLR scoped workers", result2.stdout)
+
     def test_filmcraft_plane_pool_patch(self):
         """Re-landed plane_pool: every Uploaded initializer must gain the
         textures field and plane_texture must delegate to the pooled owned

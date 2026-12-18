@@ -4079,17 +4079,30 @@ elif app == "solidcraft":
         fixed.append("crates/ui-egui/src/file_load.rs (8 MiB stack for file-load)")
     if fix(
         "crates/ui-egui/src/open_meshing.rs",
-        '        let spawned = threads()\n'
+        '        let spawned = !browser\n'
+        '            && threads()\n'
         '            && std::thread::Builder::new()\n'
         '                .name("open-meshing".into())\n'
         '                .spawn(move || {',
-        '        let spawned = threads()\n'
+        '        let spawned = !browser\n'
+        '            && threads()\n'
         '            && std::thread::Builder::new()\n'
         '                .name("open-meshing".into())\n'
         '                .stack_size(8 << 20)\n'
         '                .spawn(move || {',
     ):
         fixed.append("crates/ui-egui/src/open_meshing.rs (8 MiB stack for open-meshing)")
+
+    # HLR scoped workers spawn with the default stack, unlike every other kernel
+    # thread (par::kernel_thread and the rayon pools all use KERNEL_STACK 8 MiB).
+    # HLR recurses over B-Rep faces like the rest of solidcore; give it the same.
+    # (Upstream's step_in parallel code already uses this exact pattern.)
+    if fix(
+        "crates/kernel-solidcore/src/hlr.rs",
+        'std::thread::Builder::new().name("solidcraft-hlr".into()).spawn_scoped(scope, work)',
+        'crate::par::kernel_thread("solidcraft-hlr").spawn_scoped(scope, work)',
+    ):
+        fixed.append("crates/kernel-solidcore/src/hlr.rs (8 MiB stack for HLR scoped workers)")
 
 elif app == "notecraft":
     if fix(

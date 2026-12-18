@@ -192,6 +192,8 @@ pending files (`lib/launcher_generator.py`, `watch_incoming`), wake-based IME
 
 ### P2 — SolidCraft: wasmtime bypass and kernel thread stacks need verification
 
+- **Status 2026-12-18 (later):** verified against a fresh upstream SolidCraft checkout. Upstream now sets stacks itself: `kernel-solidcore/src/par.rs` defines `KERNEL_STACK` (8 MiB) used by `kernel_thread()` and its Rayon pools, and `ui-egui/src/worker.rs` has `spawn_with_main_stack`. Our three forced-stack patches still apply (the open-meshing anchor had drifted with a `!browser` guard — caught by miss-reporting and updated). One gap found and patched: `kernel-solidcore/src/hlr.rs` scoped workers used the default stack; they now use `crate::par::kernel_thread`. Wasmtime stubs verified clean: `plugin_screens.rs` propagates the stub error once at screen start (`screen_thread_stack_bytes` → `?`), so `tick` never runs — feature unavailable on Android, but no per-frame error churn.
+
 - **Evidence:** `lib/upstream_patches.py:3500` onward replaces the wasmtime JIT
   screen runtime with stubs that return a `Trap` error — plugins' screens
   simply error on Android (correctness/feature item, but check the UI doesn't
