@@ -246,6 +246,52 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(result2.returncode, 0)
             self.assertNotIn("8 MiB stack for HLR scoped workers", result2.stdout)
 
+    def test_filmcraft_export_renderer_surface_anchors(self):
+        """ExportRenderer surface patches must anchor on the current upstream
+        shape (shared_with_encoder field, 5-tuple SHARED with offered flag)."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            er_rs = tmp_src / "crates" / "gpu" / "src" / "export_renderer.rs"
+            er_rs.parent.mkdir(parents=True, exist_ok=True)
+            er_rs.write_text(
+                "pub struct ExportRenderer {\n"
+                "    _instance: wgpu::Instance,\n"
+                "    device: wgpu::Device,\n"
+                "    queue: wgpu::Queue,\n"
+                "    shared_with_encoder: bool,\n"
+                "    compositor: GpuCompositor,\n"
+                "}\n"
+                "        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Device, wgpu::Queue, bool, bool)>> = std::sync::OnceLock::new();\n"
+                "        let (instance, device, queue, shared_with_encoder, offered) = SHARED\n"
+                "                Some((instance, device, queue, shared_with_encoder, open.is_some()))\n"
+                "            })\n"
+                "        Some(Self { _instance: instance, device, queue, shared_with_encoder, compositor })\n"
+                "    }\n"
+            )
+
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "filmcraft", "FilmCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
+            for label in (
+                "ExportRenderer surface field",
+                "ExportRenderer shared adapter",
+                "ExportRenderer shared return adapter",
+                "ExportRenderer new with adapter",
+            ):
+                self.assertIn(label, result.stdout)
+
+            patched = er_rs.read_text()
+            self.assertIn("    adapter: wgpu::Adapter,\n", patched)
+            self.assertIn("    surface: Option<wgpu::Surface<'static>>,\n", patched)
+            self.assertIn("shared_with_encoder: bool,", patched)
+            self.assertIn("(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue, bool, bool)", patched)
+            self.assertIn("Some((instance, adapter, device, queue, shared_with_encoder, open.is_some()))", patched)
+            self.assertIn("Some(Self { instance, adapter, device, queue, shared_with_encoder, compositor, surface: None, surface_format: None })", patched)
+
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result2.returncode, 0)
+            self.assertNotIn("ExportRenderer surface field", result2.stdout)
+
     def test_filmcraft_plane_pool_patch(self):
         """Re-landed plane_pool: every Uploaded initializer must gain the
         textures field and plane_texture must delegate to the pooled owned
@@ -353,6 +399,7 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertIn("self.plane_pool.push((w, h, fmt, tex, view));", patched)
             # every Uploaded initializer carries a textures field
             self.assertEqual(patched.count("textures: ["), 6)
+            self.assertIn("a.as_ref().and_then(|(t, _)| t.clone())", patched)
 
             # Idempotent on re-run
             result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell

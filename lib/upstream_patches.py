@@ -33,14 +33,16 @@ def read(rel: str) -> str:
 MISSED_PATCHES = []
 
 
-def fix(rel: str, old: str, new: str) -> bool:
+def fix(rel: str, old: str, new: str, record_miss: bool = True) -> bool:
     """Replace the single `old` in `rel` with `new`, unless it is already gone or already fixed.
 
     A missing file is silent (partial checkouts, dual-path tries such as
     engine/engine-core). A file that exists but whose anchor is absent or
     ambiguous is recorded in MISSED_PATCHES and reported at the end, so an
     upstream drift that silently drops a repair (or a perf patch) is visible
-    in the build log instead of vanishing.
+    in the build log instead of vanishing. Anchor-variant chains pass
+    record_miss=False per variant and record one miss themselves if no
+    variant applies.
     """
     path = src / rel
     try:
@@ -50,8 +52,9 @@ def fix(rel: str, old: str, new: str) -> bool:
     if new in text:
         return False
     if old not in text or text.count(old) != 1:
-        reason = "anchor absent" if old not in text else "anchor ambiguous"
-        MISSED_PATCHES.append(f"{rel}: {reason}: {old[:70]!r}")
+        if record_miss:
+            reason = "anchor absent" if old not in text else "anchor ambiguous"
+            MISSED_PATCHES.append(f"{rel}: {reason}: {old[:70]!r}")
         return False
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
     return True
@@ -2385,7 +2388,10 @@ elif app == "filmcraft":
     # 5. Show hardware encoding status in export completion message and write export report log.
     if fix(
         "crates/export/src/job.rs",
-        '            progress.set_status(format!("Done in {secs:.1}s"));\n',
+        '            progress.set_status(match self.warnings.first() {\n'
+        '                Some(why) => format!("Done in {secs:.1}s ({encoder} - {why})"),\n'
+        '                None => format!("Done in {secs:.1}s ({encoder})"),\n'
+        '            });\n',
         '            let enc = crate::hw_encode_stats();\n'
         '            let dec = filmcraft_codecs::hw::hw_stats();\n'
         '            let gop = filmcraft_codecs::gop_stats();\n'
@@ -2395,7 +2401,10 @@ elif app == "filmcraft":
         '            } else {\n'
         '                format!(" (Dec: {}/{} HW, GPU: {}, Enc: {} HW)", dec.frames, gop.frames, gpu.frames, enc.frames)\n'
         '            };\n'
-        '            let st = format!("Done in {secs:.1}s{hw_info}");\n'
+        '            let st = match self.warnings.first() {\n'
+        '                Some(why) => format!("Done in {secs:.1}s ({encoder} - {why}){hw_info}"),\n'
+        '                None => format!("Done in {secs:.1}s ({encoder}){hw_info}"),\n'
+        '            };\n'
         '            progress.set_status(st.clone());\n'
         '            let log_path = format!("{}.log", self.settings.path);\n'
         '            let mut diag = String::new();\n'
@@ -2633,7 +2642,7 @@ elif app == "filmcraft":
         '                let a = alpha.as_ref().map(|a| self.plane_texture_owned(w, h, wgpu::TextureFormat::R8Unorm, a, 1));\n'
         '                let alpha_scale = if a.is_some() { 1.0 } else { 0.0 };\n'
         '                Uploaded {\n'
-        '                    textures: [yt, ut, vt, a.as_ref().map(|(t, _)| t.clone())],\n'
+        '                    textures: [yt, ut, vt, a.as_ref().and_then(|(t, _)| t.clone())],\n'
         '                    views: [y, u, v, a.map(|(_, view)| view).unwrap_or_else(dummy)],\n',
     ):
         fixed.append("crates/gpu/src/lib.rs (Uploaded textures for Yuv8)")
@@ -2728,7 +2737,7 @@ elif app == "filmcraft":
         '        let (mut u, mut v) = (pool::take_u8(cw * ch), pool::take_u8(cw * ch));\n'
         '        for y in 0..ch {\n'
         '            // two passes over the row: each is a simple strided copy the compiler vectorises\n'
-        '            let pairs = row(src.chroma, src.stride, coy + y, cox * 2, cw * 2)?.as_chunks::<2>().0;\n'
+        '            let pairs = row(src.chroma, src.chroma_stride, coy + y, cox * 2, cw * 2)?.as_chunks::<2>().0;\n'
         '            u.extend(pairs.iter().map(|p| p[0]));\n'
         '            v.extend(pairs.iter().map(|p| p[1]));\n'
         '        }\n'
@@ -2752,7 +2761,7 @@ elif app == "filmcraft":
         '        v.resize(cw * ch, 0);\n'
         '        let total_chroma_needed = cw.saturating_mul(ch).saturating_mul(2);\n'
         '        let mut done = false;\n'
-        '        if cox == 0 && coy == 0 && src.stride == w && src.rows >= h {\n'
+        '        if cox == 0 && coy == 0 && src.stride == w && src.chroma_stride == cw * 2 && src.rows >= h {\n'
         '            if let Some(chroma_slice) = src.chroma.get(..total_chroma_needed) {\n'
         '                deinterleave_uv(chroma_slice, &mut u, &mut v);\n'
         '                done = true;\n'
@@ -2760,7 +2769,7 @@ elif app == "filmcraft":
         '        }\n'
         '        if !done {\n'
         '            for y in 0..ch {\n'
-        '                let row_bytes = row(src.chroma, src.stride, coy + y, cox * 2, cw * 2)?;\n'
+        '                let row_bytes = row(src.chroma, src.chroma_stride, coy + y, cox * 2, cw * 2)?;\n'
         '                let row_start = y * cw;\n'
         '                let row_end = row_start + cw;\n'
         '                if let (Some(row_u), Some(row_v)) = (u.get_mut(row_start..row_end), v.get_mut(row_start..row_end)) {\n'
@@ -2785,7 +2794,7 @@ elif app == "filmcraft":
         '    }\n'
         '}\n'
     )
-    if fix(
+    _applied = fix(
         "crates/export/src/registry.rs",
         '    fn prepare_ahead(&self) -> Option<PrepareAhead> {\n'
         '        None\n'
@@ -2794,6 +2803,7 @@ elif app == "filmcraft":
         '    fn prepare_ahead(&self) -> Option<PrepareAhead> {\n'
         '        None\n'
         '    }\n' + _venc_methods,
+        record_miss=False,
     ) or fix(
         "crates/export/src/registry.rs",
         '    fn hardware(&self) -> Option<&\'static str> {\n'
@@ -2803,6 +2813,7 @@ elif app == "filmcraft":
         '    fn hardware(&self) -> Option<&\'static str> {\n'
         '        None\n'
         '    }\n' + _venc_methods,
+        record_miss=False,
     ) or fix(
         "crates/export/src/registry.rs",
         '    fn id(&self) -> &\'static str {\n'
@@ -2812,7 +2823,11 @@ elif app == "filmcraft":
         '    fn id(&self) -> &\'static str {\n'
         '        "software"\n'
         '    }\n' + _venc_methods,
-    ):
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/export/src/registry.rs: no VideoEncoder trait anchor variant matched")
+    if _applied:
         fixed.append("crates/export/src/registry.rs (VideoEncoder input_surface)")
 
     _frame_renderer_surface = (
@@ -2833,7 +2848,7 @@ elif app == "filmcraft":
         '        None\n'
         '    }\n'
     )
-    if fix(
+    _applied = fix(
         "crates/export/src/registry.rs",
         '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
         '}\n',
@@ -2850,6 +2865,7 @@ elif app == "filmcraft":
         '        None\n'
         '    }\n'
         '}\n',
+        record_miss=False,
     ) or fix(
         "crates/export/src/registry.rs",
         '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
@@ -2859,7 +2875,11 @@ elif app == "filmcraft":
         + _frame_renderer_surface
         + '\n'
         '    /// The frame as [`render`](Self::render)',
-    ):
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/export/src/registry.rs: no FrameRenderer trait anchor variant matched")
+    if _applied:
         fixed.append("crates/export/src/registry.rs (FrameRenderer surface and rgba8 methods)")
 
     # 13.5 Add fs_linear to composite.wgsl for direct hardware sRGB surface rendering.
@@ -2989,19 +3009,17 @@ elif app == "filmcraft":
         "crates/gpu/src/export_renderer.rs",
         'pub struct ExportRenderer {\n'
         '    _instance: wgpu::Instance,\n'
-        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
         '    device: wgpu::Device,\n'
-        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
         '    queue: wgpu::Queue,\n'
+        '    shared_with_encoder: bool,\n'
         '    compositor: GpuCompositor,\n'
         '}\n',
         'pub struct ExportRenderer {\n'
         '    instance: wgpu::Instance,\n'
         '    adapter: wgpu::Adapter,\n'
-        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
         '    device: wgpu::Device,\n'
-        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
         '    queue: wgpu::Queue,\n'
+        '    shared_with_encoder: bool,\n'
         '    compositor: GpuCompositor,\n'
         '    surface: Option<wgpu::Surface<\'static>>,\n'
         '    surface_format: Option<wgpu::TextureFormat>,\n'
@@ -3011,27 +3029,27 @@ elif app == "filmcraft":
 
     if fix(
         "crates/gpu/src/export_renderer.rs",
-        '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Device, wgpu::Queue)>> = std::sync::OnceLock::new();\n'
-        '        let (instance, device, queue) = SHARED\n',
-        '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue)>> = std::sync::OnceLock::new();\n'
-        '        let (instance, adapter, device, queue) = SHARED\n',
+        '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Device, wgpu::Queue, bool, bool)>> = std::sync::OnceLock::new();\n'
+        '        let (instance, device, queue, shared_with_encoder, offered) = SHARED\n',
+        '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue, bool, bool)>> = std::sync::OnceLock::new();\n'
+        '        let (instance, adapter, device, queue, shared_with_encoder, offered) = SHARED\n',
     ):
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer shared adapter)")
 
     if fix(
         "crates/gpu/src/export_renderer.rs",
-        '                Some((instance, device, queue))\n'
+        '                Some((instance, device, queue, shared_with_encoder, open.is_some()))\n'
         '            })\n',
-        '                Some((instance, adapter, device, queue))\n'
+        '                Some((instance, adapter, device, queue, shared_with_encoder, open.is_some()))\n'
         '            })\n',
     ):
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer shared return adapter)")
 
     if fix(
         "crates/gpu/src/export_renderer.rs",
-        '        Some(Self { _instance: instance, device, queue, compositor })\n'
+        '        Some(Self { _instance: instance, device, queue, shared_with_encoder, compositor })\n'
         '    }\n',
-        '        Some(Self { instance, adapter, device, queue, compositor, surface: None, surface_format: None })\n'
+        '        Some(Self { instance, adapter, device, queue, shared_with_encoder, compositor, surface: None, surface_format: None })\n'
         '    }\n',
     ):
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer new with adapter)")
@@ -3150,40 +3168,10 @@ elif app == "filmcraft":
     ):
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer bind_surface, render_to_surface and render_rgba8)")
 
-    # 16. Support surface rendering and fast GPU RGBA8 dispatch in Pipeline.
-    if fix(
-        "crates/export/src/pipeline.rs",
-        '        let pool = self.renderer.as_ref().filter(|pool| !filmcraft_render::plan::is_cpu_frame(&self.project, self.seq, t, self.opts, pool.caps));\n'
-        '        let gpu = match pool {\n',
-        '        let pool = self.renderer.as_ref().filter(|pool| !filmcraft_render::plan::is_cpu_frame(&self.project, self.seq, t, self.opts, pool.caps));\n'
-        '        let is_fullscreen = match self.geom.content {\n'
-        '            None => true,\n'
-        '            Some((cw, ch)) => cw == self.w as usize && ch == self.h as usize,\n'
-        '        };\n'
-        '        let can_fast_rgba8 = !self.hdr_out\n'
-        '            && !self.alpha\n'
-        '            && is_fullscreen\n'
-        '            && self.geom.offset == (0, 0)\n'
-        '            && !self.effects.image_overlay.enabled\n'
-        '            && !self.effects.name_overlay.enabled\n'
-        '            && !self.effects.timecode_overlay.enabled\n'
-        '            && !self.effects.video_limiter.enabled;\n'
-        '        if can_fast_rgba8 {\n'
-        '            if let Some(pool) = pool {\n'
-        '                let asked = web_time::Instant::now();\n'
-        '                let rgba = pool.with(|r| {\n'
-        '                    crate::note_lock_wait(asked.elapsed());\n'
-        '                    r.render_rgba8(&self.project, self.seq, t, self.opts, sources)\n'
-        '                }).flatten();\n'
-        '                if let Some(rgba) = rgba {\n'
-        '                    note_gpu_frame();\n'
-        '                    return (rgba, Vec::new());\n'
-        '                }\n'
-        '            }\n'
-        '        }\n'
-        '        let gpu = match pool {\n',
-    ):
-        fixed.append("crates/export/src/pipeline.rs (Pipeline fast rgba8 dispatch)")
+    # Removed: Pipeline fast-rgba8 dispatch injection. Upstream now has
+    # frame_for_encoder/direct_rgba8 doing this natively (render_gpu_rgba8
+    # resident/host dispatch); the old anchor (pool filter + gpu match)
+    # no longer exists and the injection would duplicate upstream.
 
     # 16. Support surface rendering in Pipeline.
     _pipeline_fields = (
@@ -3192,17 +3180,10 @@ elif app == "filmcraft":
         '    surface_renderer: std::sync::Mutex<Option<Box<dyn FrameRenderer>>>,\n'
         '    surface_bound: std::sync::atomic::AtomicBool,\n'
         '    surface_caps: std::sync::atomic::AtomicU32,\n'
-        '}\n'
     )
     if fix(
         "crates/export/src/pipeline.rs",
-        '    trim_pool: bool,\n'
-        '}\n',
-        '    trim_pool: bool,\n' + _pipeline_fields,
-    ) or fix(
-        "crates/export/src/pipeline.rs",
-        '    rgba8_direct: bool,\n'
-        '}\n',
+        '    rgba8_direct: bool,\n',
         '    rgba8_direct: bool,\n' + _pipeline_fields,
     ):
         fixed.append("crates/export/src/pipeline.rs (Pipeline surface_bound field)")
@@ -3308,15 +3289,20 @@ elif app == "filmcraft":
         fixed.append("crates/export/src/pipeline.rs (Pipeline bind_surface and render_to_surface)")
 
     # 17. Bind surface in Exporter::set_up and use step_surface_batch for zero-copy hardware encoding.
-    if fix(
+    _applied = fix(
         "crates/export/src/job.rs",
         '        let venc = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
         '        let mut venc = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
+        record_miss=False,
     ) or fix(
         "crates/export/src/job.rs",
         '        let (venc, declined) = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
         '        let (mut venc, declined) = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
-    ):
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/export/src/job.rs: no make_venc anchor variant matched")
+    if _applied:
         fixed.append("crates/export/src/job.rs (Exporter let mut venc in set_up)")
 
     if fix(
