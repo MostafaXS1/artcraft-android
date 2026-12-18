@@ -131,6 +131,8 @@ pending files (`lib/launcher_generator.py`, `watch_incoming`), wake-based IME
 
 ### P1 — FilmCraft: export-path perf unverified; texture pool dropped
 
+- **Status 2026-12-18 (later, working tree):** `plane_pool` re-landed against current upstream main (verified by applying `lib/upstream_patches.py` to a fresh upstream checkout: all pool anchors apply; `rustfmt --edition 2024` parses clean). The re-land keeps `plane_texture`'s signature (delegates to a tracked `plane_texture_owned`), tracks owned textures at all five `Uploaded` construction sites (Yuv16 planes stay untracked), and recycles on eviction in patch 9. Pinned by `test_filmcraft_plane_pool_patch`. Still open: on-device export baseline (1:1 and downscaled) and a cargo type-check in CI — the fixture/rustfmt checks here are textual, not a compile.
+
 - **Evidence:** the builder's FilmCraft section (`lib/upstream_patches.py:1832`
   onward) installs the MediaCodec/surface export path (numbered patches 0–17:
   decoder/encoder registration, surface rendering, NEON de-interleave) and the

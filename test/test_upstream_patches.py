@@ -225,6 +225,119 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(result2.stdout.strip(), "")
             self.assertEqual(target_file.read_text(), patched_content)
 
+    def test_filmcraft_plane_pool_patch(self):
+        """Re-landed plane_pool: every Uploaded initializer must gain the
+        textures field and plane_texture must delegate to the pooled owned
+        variant. (The first attempt half-applied against v0.21.0: missing
+        initializers and tuple returns at un-updated sites.) Anchor texts
+        mirror crates/gpu/src/lib.rs as verified against upstream main."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            gpu_rs = tmp_src / "crates" / "gpu" / "src" / "lib.rs"
+            gpu_rs.parent.mkdir(parents=True, exist_ok=True)
+            gpu_rs.write_text(
+                "struct Uploaded {\n"
+                "    /// Y, Cb, Cr (or the RGBA texture) and the alpha plane (the dummy texture when there is none).\n"
+                "    views: [wgpu::TextureView; 4],\n"
+                "}\n"
+                "pub struct GpuCompositor {\n"
+                "    uploads: HashMap<(usize, u32, u32), Uploaded>,\n"
+                "}\n"
+                "impl GpuCompositor {\n"
+                "    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n"
+                '        let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
+                '            label: Some("filmcraft-plane"),\n'
+                '            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+                "            mip_level_count: 1,\n"
+                "            sample_count: 1,\n"
+                "            dimension: wgpu::TextureDimension::D2,\n"
+                "            format,\n"
+                "            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n"
+                "            view_formats: &[],\n"
+                "        });\n"
+                "        self.queue.write_texture(\n"
+                "            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n"
+                "            bytes,\n"
+                "            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n"
+                "            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n"
+                "        );\n"
+                "        self.plane_uploads += 1;\n"
+                "        self.uploaded_bytes += bytes.len() as u64;\n"
+                "        t.create_view(&Default::default())\n"
+                "    }\n"
+                "    fn upload(&mut self) {\n"
+                "                    Uploaded {\n"
+                "                        views: [v.y.clone(), v.uv.clone(), dummy(), dummy()],\n"
+                "                let v = self.plane_texture(w, h, wgpu::TextureFormat::Rgba8UnormSrgb, d, 4);\n"
+                "                Uploaded {\n"
+                "                    views: [v, dummy(), dummy(), dummy()],\n"
+                "                let v = self.plane_texture(w, h, wgpu::TextureFormat::Rgba16Float, half, 8);\n"
+                "                Uploaded {\n"
+                "                    views: [v, dummy(), dummy(), dummy()],\n"
+                "                let y = self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, &planes[0], 1);\n"
+                "                let u = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[1], 1);\n"
+                "                let v = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[2], 1);\n"
+                "                let a = alpha.as_ref().map(|a| self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, a, 1));\n"
+                "                let alpha_scale = if a.is_some() { 1.0 } else { 0.0 };\n"
+                "                Uploaded {\n"
+                "                    views: [y, u, v, a.unwrap_or_else(dummy)],\n"
+                "                Uploaded {\n"
+                "                    views: [y, u, v, a.unwrap_or_else(dummy)],\n"
+                "                    kind: 2,\n"
+                "                    code_scale,\n"
+                "    }\n"
+                "    fn evict_uploads(&mut self) {\n"
+                "        if self.uploads.len() > 24 {\n"
+                "            let mut v: Vec<(u64, (usize, u32, u32))> = self.uploads.iter().map(|(k, u)| (u.last_used, *k)).collect();\n"
+                "            v.sort_unstable();\n"
+                "            for (_, k) in v.into_iter().take(self.uploads.len() - 24) {\n"
+                "                self.uploads.remove(&k);\n"
+                "            }\n"
+                "        }\n"
+                "    }\n"
+                "}\n"
+                "fn init() {\n"
+                "        let c = GpuCompositor {\n"
+                "            uploads: HashMap::new(),\n"
+                "        };\n"
+                "}\n"
+            )
+
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "filmcraft", "FilmCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
+            for label in (
+                "struct Uploaded textures field",
+                "GpuCompositor plane_pool field",
+                "GpuCompositor plane_pool init",
+                "GpuCompositor plane_texture pool reuse",
+                "Uploaded textures for resident NV12",
+                "Uploaded textures for Rgba8",
+                "Uploaded textures for RgbaF32",
+                "Uploaded textures for Yuv8",
+                "Uploaded textures for Yuv16",
+                "bound texture upload cache and recycle textures into plane_pool",
+            ):
+                self.assertIn(label, result.stdout)
+            # No pool anchor may be reported missed (other patches' anchors are
+            # absent from this stub by design and may warn).
+            self.assertNotIn("plane_pool", result.stderr)
+            self.assertNotIn("Uploaded textures", result.stderr)
+            self.assertNotIn("struct Uploaded", result.stderr)
+
+            patched = gpu_rs.read_text()
+            self.assertIn("textures: [Option<(u32, u32, wgpu::TextureFormat, wgpu::Texture)>; 4],", patched)
+            self.assertIn("plane_pool: Vec::new(),", patched)
+            self.assertIn("fn plane_texture_owned(", patched)
+            self.assertIn("self.plane_pool.push((w, h, fmt, tex, view));", patched)
+            # every Uploaded initializer carries a textures field
+            self.assertEqual(patched.count("textures: ["), 6)
+
+            # Idempotent on re-run
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result2.returncode, 0)
+            self.assertNotIn("plane_pool", result2.stdout)
+
     def test_filmcraft_platform_rayon_ndk_patch(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_src = Path(tmp_dir)

@@ -2466,7 +2466,9 @@ elif app == "filmcraft":
     ):
         fixed.append("crates/export/src/pipeline.rs (bound GPU renderers on Android)")
 
-    # 9. Bound GPU texture upload cache on Android.
+    # 9. Bound GPU texture upload cache on Android; recycle evicted plane textures
+    #    into plane_pool (patch 9b) for reuse instead of returning them to the
+    #    allocator — every reuse skips a Vulkan image allocation + view creation.
     if fix(
         "crates/gpu/src/lib.rs",
         '        if self.uploads.len() > 24 {\n'
@@ -2481,11 +2483,173 @@ elif app == "filmcraft":
         '            let mut v: Vec<(u64, (usize, u32, u32))> = self.uploads.iter().map(|(k, u)| (u.last_used, *k)).collect();\n'
         '            v.sort_unstable();\n'
         '            for (_, k) in v.into_iter().take(self.uploads.len() - max_uploads) {\n'
-        '                self.uploads.remove(&k);\n'
+        '                if let Some(removed) = self.uploads.remove(&k) {\n'
+        '                    for opt in removed.textures {\n'
+        '                        if let Some((w, h, fmt, tex)) = opt {\n'
+        '                            if self.plane_pool.len() < 32 {\n'
+        '                                let view = tex.create_view(&Default::default());\n'
+        '                                self.plane_pool.push((w, h, fmt, tex, view));\n'
+        '                            }\n'
+        '                        }\n'
+        '                    }\n'
+        '                }\n'
         '            }\n'
         '        }\n',
     ):
-        fixed.append("crates/gpu/src/lib.rs (bound texture upload cache on Android)")
+        fixed.append("crates/gpu/src/lib.rs (bound texture upload cache and recycle textures into plane_pool on Android)")
+
+    # 9b. Persistent plane-texture pool on GpuCompositor. Re-landed after an earlier
+    #     attempt was dropped when it half-applied against v0.21.0 (initializers
+    #     missing the new field, tuple returns at un-updated call sites). This
+    #     version keeps plane_texture's signature (it delegates to the tracked
+    #     variant), tracks owned textures on Uploaded at every construction site,
+    #     and anchors are verified against current upstream; fix() miss-reporting
+    #     now surfaces any future drift instead of failing half-applied.
+    if fix(
+        "crates/gpu/src/lib.rs",
+        'struct Uploaded {\n'
+        '    /// Y, Cb, Cr (or the RGBA texture) and the alpha plane (the dummy texture when there is none).\n'
+        '    views: [wgpu::TextureView; 4],\n',
+        'struct Uploaded {\n'
+        '    textures: [Option<(u32, u32, wgpu::TextureFormat, wgpu::Texture)>; 4],\n'
+        '    /// Y, Cb, Cr (or the RGBA texture) and the alpha plane (the dummy texture when there is none).\n'
+        '    views: [wgpu::TextureView; 4],\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (struct Uploaded textures field)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '    uploads: HashMap<(usize, u32, u32), Uploaded>,\n',
+        '    uploads: HashMap<(usize, u32, u32), Uploaded>,\n'
+        '    plane_pool: Vec<(u32, u32, wgpu::TextureFormat, wgpu::Texture, wgpu::TextureView)>,\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor plane_pool field)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '            uploads: HashMap::new(),\n',
+        '            uploads: HashMap::new(),\n'
+        '            plane_pool: Vec::new(),\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor plane_pool init)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
+        '        let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
+        '            label: Some("filmcraft-plane"),\n'
+        '            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '            mip_level_count: 1,\n'
+        '            sample_count: 1,\n'
+        '            dimension: wgpu::TextureDimension::D2,\n'
+        '            format,\n'
+        '            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n'
+        '            view_formats: &[],\n'
+        '        });\n'
+        '        self.queue.write_texture(\n'
+        '            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
+        '            bytes,\n'
+        '            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n'
+        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '        );\n'
+        '        self.plane_uploads += 1;\n'
+        '        self.uploaded_bytes += bytes.len() as u64;\n'
+        '        t.create_view(&Default::default())\n'
+        '    }\n',
+        '    fn plane_texture_owned(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> (Option<(u32, u32, wgpu::TextureFormat, wgpu::Texture)>, wgpu::TextureView) {\n'
+        '        let (t, v) = if let Some(idx) = self.plane_pool.iter().position(|(pw, ph, pfmt, _, _)| *pw == w && *ph == h && *pfmt == format) {\n'
+        '            let (_, _, _, t, v) = self.plane_pool.swap_remove(idx);\n'
+        '            (t, v)\n'
+        '        } else {\n'
+        '            let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
+        '                label: Some("filmcraft-plane"),\n'
+        '                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '                mip_level_count: 1,\n'
+        '                sample_count: 1,\n'
+        '                dimension: wgpu::TextureDimension::D2,\n'
+        '                format,\n'
+        '                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n'
+        '                view_formats: &[],\n'
+        '            });\n'
+        '            let v = t.create_view(&Default::default());\n'
+        '            (t, v)\n'
+        '        };\n'
+        '        self.queue.write_texture(\n'
+        '            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
+        '            bytes,\n'
+        '            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n'
+        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '        );\n'
+        '        self.plane_uploads += 1;\n'
+        '        self.uploaded_bytes += bytes.len() as u64;\n'
+        '        (Some((w, h, format, t)), v)\n'
+        '    }\n'
+        '\n'
+        '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
+        '        self.plane_texture_owned(w, h, format, bytes, bpp).1\n'
+        '    }\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor plane_texture pool reuse)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '                    Uploaded {\n'
+        '                        views: [v.y.clone(), v.uv.clone(), dummy(), dummy()],\n',
+        '                    Uploaded {\n'
+        '                        textures: [None, None, None, None],\n'
+        '                        views: [v.y.clone(), v.uv.clone(), dummy(), dummy()],\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (Uploaded textures for resident NV12)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '                let v = self.plane_texture(w, h, wgpu::TextureFormat::Rgba8UnormSrgb, d, 4);\n'
+        '                Uploaded {\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n',
+        '                let (t, v) = self.plane_texture_owned(w, h, wgpu::TextureFormat::Rgba8UnormSrgb, d, 4);\n'
+        '                Uploaded {\n'
+        '                    textures: [t, None, None, None],\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (Uploaded textures for Rgba8)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '                let v = self.plane_texture(w, h, wgpu::TextureFormat::Rgba16Float, half, 8);\n'
+        '                Uploaded {\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n',
+        '                let (t, v) = self.plane_texture_owned(w, h, wgpu::TextureFormat::Rgba16Float, half, 8);\n'
+        '                Uploaded {\n'
+        '                    textures: [t, None, None, None],\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (Uploaded textures for RgbaF32)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '                let y = self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, &planes[0], 1);\n'
+        '                let u = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[1], 1);\n'
+        '                let v = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[2], 1);\n'
+        '                let a = alpha.as_ref().map(|a| self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, a, 1));\n'
+        '                let alpha_scale = if a.is_some() { 1.0 } else { 0.0 };\n'
+        '                Uploaded {\n'
+        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n',
+        '                let (yt, y) = self.plane_texture_owned(w, h, wgpu::TextureFormat::R8Unorm, &planes[0], 1);\n'
+        '                let (ut, u) = self.plane_texture_owned(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[1], 1);\n'
+        '                let (vt, v) = self.plane_texture_owned(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[2], 1);\n'
+        '                let a = alpha.as_ref().map(|a| self.plane_texture_owned(w, h, wgpu::TextureFormat::R8Unorm, a, 1));\n'
+        '                let alpha_scale = if a.is_some() { 1.0 } else { 0.0 };\n'
+        '                Uploaded {\n'
+        '                    textures: [yt, ut, vt, a.as_ref().map(|(t, _)| t.clone())],\n'
+        '                    views: [y, u, v, a.map(|(_, view)| view).unwrap_or_else(dummy)],\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (Uploaded textures for Yuv8)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '                Uploaded {\n'
+        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
+        '                    kind: 2,\n'
+        '                    code_scale,\n',
+        '                Uploaded {\n'
+        '                    textures: [None, None, None, None],\n'
+        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
+        '                    kind: 2,\n'
+        '                    code_scale,\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (Uploaded textures for Yuv16)")
 
     # 10. Bound in-flight export memory budget and batch size on Android to prevent OOM/LMK during 4K exports.
     if fix(
