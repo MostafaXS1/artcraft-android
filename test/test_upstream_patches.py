@@ -947,6 +947,56 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
 
+    def test_lightcraft_android_meminfo_patch_applies(self):
+        """Regression: the LightCraft meminfo fix sat in a second, unreachable
+        `elif app == "lightcraft"` branch, so `gpu_canvas` kept assuming
+        16 GB RAM on Android. It must apply from the live LightCraft branch."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            mem_rs = tmp_src / "crates" / "engine" / "src" / "memory.rs"
+            mem_rs.parent.mkdir(parents=True, exist_ok=True)
+            mem_rs.write_text(
+                '#[cfg(target_os = "linux")]\n'
+                '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]\n'
+            )
+
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "lightcraft", "LightCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
+            self.assertIn("crates/engine/src/memory.rs (Android meminfo)", result.stdout)
+
+            patched = mem_rs.read_text()
+            self.assertIn('#[cfg(any(target_os = "linux", target_os = "android"))]', patched)
+            self.assertIn('#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]', patched)
+
+            # Idempotent on re-run: already-applied is not reported as a miss.
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result2.returncode, 0)
+            self.assertEqual(result2.stdout.strip(), "")
+            self.assertNotIn("WARNING", result2.stderr)
+
+    def test_patch_anchor_drift_is_reported_and_strict_mode_fails(self):
+        """A patch whose anchor drifted upstream must be reported on stderr
+        (previously fix() failed silently), and ARTCRAFT_PATCH_STRICT=1 must
+        turn that report into a build failure."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            mem_rs = tmp_src / "crates" / "engine" / "src" / "memory.rs"
+            mem_rs.parent.mkdir(parents=True, exist_ok=True)
+            mem_rs.write_text("// upstream refactored memory detection; no cfg anchors here\n")
+
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "lightcraft", "LightCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
+            self.assertIn("did not apply", result.stderr)
+            self.assertIn("crates/engine/src/memory.rs", result.stderr)
+            self.assertNotIn("Android meminfo)", result.stdout)
+
+            strict_env = {**os.environ, "ARTCRAFT_PATCH_STRICT": "1"}
+            strict_result = subprocess.run(cmd, capture_output=True, text=True, shell=False, env=strict_env)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(strict_result.returncode, 1, f"STDOUT: {strict_result.stdout}\nSTDERR: {strict_result.stderr}")
+            self.assertIn("did not apply", strict_result.stderr)
+
     def test_effectcraft_model_download_without_curl_patch(self):
         """EffectCraft downloads Roto Brush / Face Tracking models in-process on Android (#30)."""
         import tomllib

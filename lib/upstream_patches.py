@@ -10,6 +10,7 @@ Extracted from lib/build-common.sh as part of modularization (issue #73).
 """
 
 from pathlib import Path
+import os
 import re
 import sys
 
@@ -29,14 +30,28 @@ def read(rel: str) -> str:
         return ""
 
 
+MISSED_PATCHES = []
+
+
 def fix(rel: str, old: str, new: str) -> bool:
-    """Replace the single `old` in `rel` with `new`, unless it is already gone or already fixed."""
+    """Replace the single `old` in `rel` with `new`, unless it is already gone or already fixed.
+
+    A missing file is silent (partial checkouts, dual-path tries such as
+    engine/engine-core). A file that exists but whose anchor is absent or
+    ambiguous is recorded in MISSED_PATCHES and reported at the end, so an
+    upstream drift that silently drops a repair (or a perf patch) is visible
+    in the build log instead of vanishing.
+    """
     path = src / rel
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return False
-    if old not in text or new in text or text.count(old) != 1:
+    if new in text:
+        return False
+    if old not in text or text.count(old) != 1:
+        reason = "anchor absent" if old not in text else "anchor ambiguous"
+        MISSED_PATCHES.append(f"{rel}: {reason}: {old[:70]!r}")
         return False
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
     return True
@@ -1393,6 +1408,23 @@ elif app == "lightcraft":
     # already open ...", which is the file-usage error on startup. The OS lock is
     # only there to keep two *programs* apart, so treat a busy lock as unprotected on
     # Android (the same path a file system without locks already takes).
+    # `detect_physical_memory` gates /proc/meminfo on target_os = "linux", so on
+    # Android it returns None and the GPU canvas assumes 16 GB RAM (4 GB GPU
+    # budgets) — the same OOM-on-import failure PhotoCraft patches. (This fix
+    # previously sat in a second, unreachable `elif app == "lightcraft"` branch
+    # near the pdfcraft section and never ran; it lives here now.)
+    if fix(
+        "crates/engine/src/memory.rs",
+        '#[cfg(target_os = "linux")]',
+        '#[cfg(any(target_os = "linux", target_os = "android"))]',
+    ):
+        fixed.append("crates/engine/src/memory.rs (Android meminfo)")
+    if fix(
+        "crates/engine/src/memory.rs",
+        '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]',
+        '#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]',
+    ):
+        fixed.append("crates/engine/src/memory.rs (Android meminfo fallback cfg)")
     if fix(
         "crates/catalog/src/lock.rs",
         '            Err(TryLockError::WouldBlock) => {\n'
@@ -3601,10 +3633,6 @@ elif app == "vectorcraft":
         "    shown.inner",
     ):
         fixed.append("crates/ui-egui/src/dialogs/modal.rs (keep modal popups above modal dialog)")
-elif app == "lightcraft":
-    if fix("crates/engine/src/memory.rs", '#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]'):
-        fixed.append("crates/engine/src/memory.rs (Android meminfo)")
-    fix("crates/engine/src/memory.rs", '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]', '#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]')
 elif app == "pdfcraft":
     if fix(
         "crates/ui-egui/src/chrome.rs",
@@ -4321,3 +4349,14 @@ elif app == "prowave":
 
 if fixed:
     print(f"  Repaired upstream compile errors still present in {title}: {', '.join(fixed)}")
+
+if MISSED_PATCHES:
+    print(
+        f"  WARNING {title}: {len(MISSED_PATCHES)} patch anchor(s) did not apply "
+        "(upstream drift? the repair/perf fix is NOT in this build):",
+        file=sys.stderr,
+    )
+    for missed in MISSED_PATCHES:
+        print(f"    - {missed}", file=sys.stderr)
+    if os.environ.get("ARTCRAFT_PATCH_STRICT"):
+        sys.exit(1)
