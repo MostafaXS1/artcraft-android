@@ -891,6 +891,14 @@ public final class NoteCraftActivity extends NativeActivity {
     }
 
     public static boolean waitForKeyboardInput(long timeoutMs) {
+        // The builder shell uses egui's native IME path; upstream's keyboard waker still polls
+        // this method from a background thread. Sleep instead of returning immediately so that
+        // thread does not spin at 100% CPU.
+        try {
+            Thread.sleep(Math.min(Math.max(timeoutMs, 50L), 1000L));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         return false;
     }
 

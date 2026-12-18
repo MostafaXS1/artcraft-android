@@ -5,7 +5,9 @@
 //! Only Shift / Ctrl / Alt are enabled by default.
 //! Real part of the UI (not an overlay), responsive full-label vs compact icon-only mode.
 
-use egui::{vec2, Color32, CornerRadius, Key, Modifiers, Pos2, Rect, Response, Stroke, Ui, WidgetText};
+use egui::{
+    vec2, Color32, CornerRadius, Key, Modifiers, Pos2, Rect, Response, Stroke, Ui, WidgetText,
+};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
@@ -166,17 +168,83 @@ struct TopbarButtonSpec {
 }
 
 const BUTTONS: [TopbarButtonSpec; 11] = [
-    TopbarButtonSpec { bit: BIT_UNDO, icon: "↺", full_label: "↺ Undo", settings_label: "↺ Undo (Ctrl+Z)", est_full_w: 62.0 },
-    TopbarButtonSpec { bit: BIT_REDO, icon: "↻", full_label: "↻ Redo", settings_label: "↻ Redo", est_full_w: 62.0 },
-    TopbarButtonSpec { bit: BIT_CUT, icon: "✂", full_label: "✂ Cut", settings_label: "✂ Cut (Ctrl+X)", est_full_w: 54.0 },
-    TopbarButtonSpec { bit: BIT_COPY, icon: "⎘", full_label: "⎘ Copy", settings_label: "⎘ Copy (Ctrl+C)", est_full_w: 62.0 },
-    TopbarButtonSpec { bit: BIT_PASTE, icon: "📋", full_label: "📋 Paste", settings_label: "📋 Paste (Ctrl+V)", est_full_w: 66.0 },
-    TopbarButtonSpec { bit: BIT_FIND, icon: "🔍", full_label: "🔍 Find", settings_label: "🔍 Find (Ctrl+F)", est_full_w: 58.0 },
-    TopbarButtonSpec { bit: BIT_DELETE, icon: "⌦", full_label: "⌦ Del", settings_label: "⌦ Delete", est_full_w: 56.0 },
-    TopbarButtonSpec { bit: BIT_SPACE, icon: "␣", full_label: "␣ Space", settings_label: "␣ Space (Hold)", est_full_w: 68.0 },
-    TopbarButtonSpec { bit: BIT_SHIFT, icon: "⇧", full_label: "⇧ Shift", settings_label: "⇧ Shift", est_full_w: 64.0 },
-    TopbarButtonSpec { bit: BIT_CTRL, icon: "⌃", full_label: "⌃ Ctrl", settings_label: "⌃ Ctrl", est_full_w: 60.0 },
-    TopbarButtonSpec { bit: BIT_ALT, icon: "⌥", full_label: "⌥ Alt", settings_label: "⌥ Alt", est_full_w: 54.0 },
+    TopbarButtonSpec {
+        bit: BIT_UNDO,
+        icon: "↺",
+        full_label: "↺ Undo",
+        settings_label: "↺ Undo (Ctrl+Z)",
+        est_full_w: 62.0,
+    },
+    TopbarButtonSpec {
+        bit: BIT_REDO,
+        icon: "↻",
+        full_label: "↻ Redo",
+        settings_label: "↻ Redo",
+        est_full_w: 62.0,
+    },
+    TopbarButtonSpec {
+        bit: BIT_CUT,
+        icon: "✂",
+        full_label: "✂ Cut",
+        settings_label: "✂ Cut (Ctrl+X)",
+        est_full_w: 54.0,
+    },
+    TopbarButtonSpec {
+        bit: BIT_COPY,
+        icon: "⎘",
+        full_label: "⎘ Copy",
+        settings_label: "⎘ Copy (Ctrl+C)",
+        est_full_w: 62.0,
+    },
+    TopbarButtonSpec {
+        bit: BIT_PASTE,
+        icon: "📋",
+        full_label: "📋 Paste",
+        settings_label: "📋 Paste (Ctrl+V)",
+        est_full_w: 66.0,
+    },
+    TopbarButtonSpec {
+        bit: BIT_FIND,
+        icon: "🔍",
+        full_label: "🔍 Find",
+        settings_label: "🔍 Find (Ctrl+F)",
+        est_full_w: 58.0,
+    },
+    TopbarButtonSpec {
+        bit: BIT_DELETE,
+        icon: "⌦",
+        full_label: "⌦ Del",
+        settings_label: "⌦ Delete",
+        est_full_w: 56.0,
+    },
+    TopbarButtonSpec {
+        bit: BIT_SPACE,
+        icon: "␣",
+        full_label: "␣ Space",
+        settings_label: "␣ Space (Hold)",
+        est_full_w: 68.0,
+    },
+    TopbarButtonSpec {
+        bit: BIT_SHIFT,
+        icon: "⇧",
+        full_label: "⇧ Shift",
+        settings_label: "⇧ Shift",
+        est_full_w: 64.0,
+    },
+    TopbarButtonSpec {
+        bit: BIT_CTRL,
+        icon: "⌃",
+        full_label: "⌃ Ctrl",
+        settings_label: "⌃ Ctrl",
+        est_full_w: 60.0,
+    },
+    TopbarButtonSpec {
+        bit: BIT_ALT,
+        icon: "⌥",
+        full_label: "⌥ Alt",
+        settings_label: "⌥ Alt",
+        est_full_w: 54.0,
+    },
 ];
 
 /// Returns whether any sticky topbar toggle is currently active.
@@ -260,7 +328,11 @@ fn shortcut_key(ch: char) -> Option<Key> {
 /// Merges active topbar toggles and one-shot action presses into egui `RawInput` events.
 /// Does NOT mutate `physical`, so toggling off a modifier immediately clears it.
 pub fn apply_to_raw_input(physical: &Modifiers, raw: &mut egui::RawInput) {
-    if raw.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false))) {
+    if raw
+        .events
+        .iter()
+        .any(|e| matches!(e, egui::Event::WindowFocused(false)))
+    {
         SPACE_ACTIVE.store(false, Ordering::Relaxed);
     }
 
@@ -694,7 +766,8 @@ pub fn render_topbar_modifiers_pinned(ui: &mut Ui, compact: bool) {
     // This one paints and interacts on the same layer without being part of the bar's layout.
     let mut buttons = Ui::new(
         ui.ctx().clone(),
-        ui.id().with(("artcraft_pinned_modifiers", compact, w.to_bits())),
+        ui.id()
+            .with(("artcraft_pinned_modifiers", compact, w.to_bits())),
         egui::UiBuilder::new()
             .max_rect(rect)
             .layout(egui::Layout::right_to_left(egui::Align::Center))
@@ -741,7 +814,9 @@ pub fn settings_ui(ui: &mut Ui) {
 }
 
 fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
-    (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
+    (a as f32 + (b as f32 - a as f32) * t)
+        .round()
+        .clamp(0.0, 255.0) as u8
 }
 
 fn lerp_color_premul(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -792,7 +867,11 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
     let highlight_t = if clicked || flash { 1.0 } else { 0.0 };
 
     let (base_bg, base_fg, base_stroke) = if compact {
-        (Color32::TRANSPARENT, visuals.strong_text_color(), Stroke::NONE)
+        (
+            Color32::TRANSPARENT,
+            visuals.strong_text_color(),
+            Stroke::NONE,
+        )
     } else {
         (
             Color32::TRANSPARENT,
@@ -821,16 +900,26 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
 
     if clicked {
         let next_flash_until = (now + ACTION_FLASH_SECS).max(flash_until);
-        ui.ctx().data_mut(|d| d.insert_temp(anim_id, next_flash_until));
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(anim_id, next_flash_until));
         // Schedule the frame that ends the flash. Without this the click frame's own check
         // below still sees the old (expired) flash_until and schedules nothing, so the blue
         // pill stays on screen until some later input happens to draw a frame.
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis((ACTION_FLASH_SECS * 1000.0) as u64));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(
+                (ACTION_FLASH_SECS * 1000.0) as u64,
+            ));
     } else if now < flash_until {
         // Keep the 160 ms flash filling until it ends; time-driven, so it always ends.
-        let remaining_ms = if now < flash_until { ((flash_until - now) * 1000.0) as u64 } else { 16 };
+        let remaining_ms = if now < flash_until {
+            ((flash_until - now) * 1000.0) as u64
+        } else {
+            16
+        };
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(remaining_ms.min(16).max(1)));
+            .request_repaint_after(std::time::Duration::from_millis(
+                remaining_ms.min(16).max(1),
+            ));
     }
 
     resp
@@ -839,9 +928,19 @@ fn render_action_button(ui: &mut Ui, bit: u32, label: &str, compact: bool) -> Re
 /// Allocates an action button of the size its label asks for, without painting it.
 fn allocate_topbar_button(ui: &mut Ui, label: &str, compact: bool) -> Response {
     let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, Color32::WHITE);
-    let pad = if compact { vec2(4.0, 2.0) } else { vec2(8.0, 4.0) };
-    let min_size = if compact { vec2(24.0, 24.0) } else { vec2(40.0, 32.0) };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font_id, Color32::WHITE);
+    let pad = if compact {
+        vec2(4.0, 2.0)
+    } else {
+        vec2(8.0, 4.0)
+    };
+    let min_size = if compact {
+        vec2(24.0, 24.0)
+    } else {
+        vec2(40.0, 32.0)
+    };
     let size = (galley.size() + pad * 2.0).max(min_size);
     ui.allocate_exact_size(size, egui::Sense::click()).1
 }
@@ -859,17 +958,27 @@ fn paint_topbar_button(
     resp
 }
 
-fn paint_topbar_button_at(ui: &mut Ui, rect: Rect, label: &str, bg_fill: Color32, fg_color: Color32, stroke: Stroke) {
+fn paint_topbar_button_at(
+    ui: &mut Ui,
+    rect: Rect,
+    label: &str,
+    bg_fill: Color32,
+    fg_color: Color32,
+    stroke: Stroke,
+) {
     if !ui.is_rect_visible(rect) {
         return;
     }
     let radius = CornerRadius::same(4);
     ui.painter().rect_filled(rect, radius, bg_fill);
     if stroke != Stroke::NONE {
-        ui.painter().rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+        ui.painter()
+            .rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
     }
     let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id.clone(), fg_color);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font_id.clone(), fg_color);
     let ink_center = galley
         .rows
         .first()
@@ -882,7 +991,13 @@ fn paint_topbar_button_at(ui: &mut Ui, rect: Rect, label: &str, bg_fill: Color32
             ui.painter().galley(pos, galley, Color32::TRANSPARENT);
         }
         None => {
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font_id, fg_color);
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                font_id,
+                fg_color,
+            );
         }
     }
 }
@@ -894,7 +1009,11 @@ fn render_toggle_button(ui: &mut Ui, label: &str, state: &AtomicBool, compact: b
     let (bg_fill, fg_color, stroke) = if active {
         (visuals.selection.bg_fill, Color32::WHITE, Stroke::NONE)
     } else if compact {
-        (Color32::TRANSPARENT, visuals.strong_text_color(), Stroke::NONE)
+        (
+            Color32::TRANSPARENT,
+            visuals.strong_text_color(),
+            Stroke::NONE,
+        )
     } else {
         (
             Color32::TRANSPARENT,

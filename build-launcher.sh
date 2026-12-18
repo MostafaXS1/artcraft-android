@@ -30,10 +30,10 @@ else
     APK_VERSION="${VERSION}"
 fi
 
-BUILT_APK="$SCRIPT_DIR/launcher/target/android/artcraft-launcher-${APK_VERSION}-arm64-v8a.apk"
+BUILT_APK="$(find "$SCRIPT_DIR/launcher/target/android" -maxdepth 1 -type f -name "artcraft-launcher-${APK_VERSION}-*.apk" | head -n 1)"
 
-if [[ ! -f "$BUILT_APK" ]]; then
-    echo "error: built APK not found at $BUILT_APK" >&2
+if [[ -z "$BUILT_APK" || ! -f "$BUILT_APK" ]]; then
+    echo "error: built APK not found under $SCRIPT_DIR/launcher/target/android" >&2
     exit 1
 fi
 

@@ -38,6 +38,11 @@ on:
         options:
           - stable
           - main
+      abis:
+        description: 'Android ABIs to build (comma/space separated: arm64-v8a, x86_64)'
+        required: false
+        default: 'arm64-v8a,x86_64'
+        type: string
       release_build:
         description: 'Android release build number (for repeat releases of same version)'
         required: false
@@ -187,7 +192,7 @@ jobs:
     needs: [prepare]
     if: needs.prepare.outputs.has_apps == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       RUSTC_WRAPPER: "sccache"
       SCCACHE_DIR: "/home/runner/.cache/sccache"
@@ -287,7 +292,9 @@ jobs:
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-          targets: aarch64-linux-android
+          targets: |
+            aarch64-linux-android
+            x86_64-linux-android
 
       # zizmor: ignore[cache-poisoning] lookup-only cache probe in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
       - name: Cache Cargo registry & Git dependencies
@@ -313,6 +320,8 @@ jobs:
           cargo ndk -V
 
       - name: Configure Android SDK and NDK
+        env:
+          INPUT_ABIS: ${{ github.event.inputs.abis }}
         run: |
           # Use pre-installed Android SDK and NDK on the runner (prefer NDK 27.x over NDK 30 preview)
           NDK_27=$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 -name "27.*" -type d 2>/dev/null | sort -V | tail -n 1)
@@ -326,11 +335,12 @@ jobs:
               echo "NDK_HOME=$LATEST_NDK" >> $GITHUB_ENV
             fi
           fi
-          echo "BINDGEN_EXTRA_CLANG_ARGS=--target=aarch64-linux-android28" >> $GITHUB_ENV
+          ABIS="${INPUT_ABIS:-arm64-v8a,x86_64}"
+          echo "ARTCRAFT_ABIS=$ABIS" >> $GITHUB_ENV
           echo "ARTCRAFT_BUILD_TOOLS_VERSION=35.0.0" >> $GITHUB_ENV
 
       - name: Build ${{ matrix.app }} APK
-        timeout-minutes: 55
+        timeout-minutes: 110
         env:
           APP_NAME: ${{ matrix.app }}
           BUILD_MODE: ${{ inputs.mode || 'release' }}
@@ -431,7 +441,7 @@ jobs:
     needs: [prepare]
     if: needs.prepare.outputs.build_launcher == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -462,7 +472,9 @@ jobs:
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-          targets: aarch64-linux-android
+          targets: |
+            aarch64-linux-android
+            x86_64-linux-android
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk
@@ -497,6 +509,8 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
       - name: Configure Android SDK and NDK
+        env:
+          INPUT_ABIS: ${{ github.event.inputs.abis }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           NDK_27=$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -name "27.*" -type d 2>/dev/null | sort -V | tail -n 1)
@@ -511,7 +525,8 @@ jobs:
             echo "ANDROID_NDK_HOME=$LATEST_NDK" >> $GITHUB_ENV
           fi
           echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
-          echo "BINDGEN_EXTRA_CLANG_ARGS=--target=aarch64-linux-android28" >> $GITHUB_ENV
+          ABIS="${INPUT_ABIS:-arm64-v8a,x86_64}"
+          echo "ARTCRAFT_ABIS=$ABIS" >> $GITHUB_ENV
           echo "ARTCRAFT_BUILD_TOOLS_VERSION=35.0.0" >> $GITHUB_ENV
 
       - name: Build Android Launcher
@@ -537,7 +552,11 @@ jobs:
           else
             APK_VERSION="${VERSION}"
           fi
-          BUILT_APK="./launcher/target/android/artcraft-launcher-${APK_VERSION}-arm64-v8a.apk"
+          BUILT_APK="$(find ./launcher/target/android -maxdepth 1 -type f -name "artcraft-launcher-${APK_VERSION}-*.apk" | head -n 1)"
+          if [[ -z "$BUILT_APK" || ! -f "$BUILT_APK" ]]; then
+            echo "error: ArtCraft Launcher APK not found under ./launcher/target/android" >&2
+            exit 1
+          fi
           mkdir -p ./output
           cp "$BUILT_APK" ./output/Artcraft-launcher.apk
           echo "APK_VERSION=${APK_VERSION}" >> $GITHUB_ENV

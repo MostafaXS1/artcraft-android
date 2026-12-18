@@ -7,7 +7,7 @@
 #   PROFILE=dev apps/artcraft-launcher-android/build.sh  # unoptimised library, faster to build
 #   RELEASE_BUILD=3 apps/artcraft-launcher-android/build.sh  # the 3rd Android release of this version
 #
-# The APK lands in target/android/artcraft-launcher-<version>[-<build>]-arm64-v8a.apk. A release of it
+# The APK lands in target/android/artcraft-launcher-<version>[-<build>]-<abi|universal>.apk. A release of it
 # is tagged android-v<version>[-<build>] with the APK attached: installed copies offer to update
 # to it (android/app/src/main/java/.../Updater.java).
 
@@ -44,7 +44,9 @@ else
     TAG="android-v${VERSION}"
 fi
 
-echo "Building ArtCraft Launcher ${APK_VERSION} (${PROFILE}) for arm64-v8a"
+ABIS_RAW="${ARTCRAFT_ABIS:-arm64-v8a}"
+ABIS="${ABIS_RAW//,/ }"
+echo "Building ArtCraft Launcher ${APK_VERSION} (${PROFILE}) for ${ABIS}"
 
 # ---- 1. Build the Rust library with cargo-ndk -------------------------------
 
@@ -56,23 +58,27 @@ if [[ -f "$HERE/app-catalog.json" ]]; then
     "$HERE/generate-about.sh"
 fi
 
-# Build for Android arm64
-cargo ndk -t arm64-v8a -o "$HERE/android/app/src/main/jniLibs" \
-    --platform "$API" --manifest-path "$HERE/Cargo.toml" build ${FEATURE_ARGS[@]} ${PROFILE_ARGS[@]}
+rm -rf "$HERE/android/app/src/main/jniLibs"
+for abi in $ABIS; do
+    case "$abi" in
+        arm64-v8a) rust_target="aarch64-linux-android" ;;
+        x86_64) rust_target="x86_64-linux-android" ;;
+        *) echo "error: unsupported Android ABI: $abi" >&2; exit 1 ;;
+    esac
+    export BINDGEN_EXTRA_CLANG_ARGS="--target=${rust_target}${API}"
+    echo "Building ArtCraft Launcher for $abi ($rust_target)"
+    cargo ndk -t "$abi" -o "$HERE/android/app/src/main/jniLibs" \
+        --platform "$API" --manifest-path "$HERE/Cargo.toml" build ${FEATURE_ARGS[@]} ${PROFILE_ARGS[@]}
 
-# The cdylib ends up in jniLibs/arm64-v8a/libartcraft_launcher_android.so
-# Verify it exists
-if [[ ! -f "$HERE/android/app/src/main/jniLibs/arm64-v8a/libartcraft_launcher_android.so" ]]; then
-    echo "error: Rust library not found at jniLibs/arm64-v8a/libartcraft_launcher_android.so" >&2
-    exit 1
-fi
-
-# Strip debug symbols for release builds (smaller APK)
-if [[ "$PROFILE" == "release" ]]; then
-    "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
-        "$HERE/android/app/src/main/jniLibs/arm64-v8a/libartcraft_launcher_android.so" \
-        || true
-fi
+    lib="$HERE/android/app/src/main/jniLibs/$abi/libartcraft_launcher_android.so"
+    if [[ ! -f "$lib" ]]; then
+        echo "error: Rust library not found at $lib" >&2
+        exit 1
+    fi
+    if [[ "$PROFILE" == "release" ]]; then
+        "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$lib" || true
+    fi
+done
 
 # ---- 2. Build the APK with Gradle ------------------------------------------
 
@@ -123,7 +129,12 @@ OUT_DIR="$ROOT/target/android"
 mkdir -p "$OUT_DIR"
 
 APK_SOURCE="$HERE/android/app/build/outputs/apk/release/app-release.apk"
-APK_DEST="$OUT_DIR/artcraft-launcher-${APK_VERSION}-arm64-v8a.apk"
+if [[ "$ABIS" == "arm64-v8a" ]]; then
+    APK_ABI_SUFFIX="arm64-v8a"
+else
+    APK_ABI_SUFFIX="universal"
+fi
+APK_DEST="$OUT_DIR/artcraft-launcher-${APK_VERSION}-${APK_ABI_SUFFIX}.apk"
 
 cp "$APK_SOURCE" "$APK_DEST"
 echo "APK ready: $APK_DEST"

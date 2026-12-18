@@ -279,6 +279,14 @@ ensure_zig_for_rscode() {
     echo "Zig: $(zig version)"
 }
 
+artcraft_rust_target_for_abi() {
+    case "${1:-}" in
+        arm64-v8a) printf '%s\n' "aarch64-linux-android" ;;
+        x86_64) printf '%s\n' "x86_64-linux-android" ;;
+        *) return 1 ;;
+    esac
+}
+
 init_toolchain() {
     check_cargo_ndk
     say 2 "Finding Android SDK and NDK (the builder's own SDK lives in $ROOT/android-sdk)..."
@@ -306,6 +314,28 @@ init_toolchain() {
     NDK_TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
     [[ -d "$NDK_TOOLCHAIN" ]] || NDK_TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
     export PATH="$NDK_TOOLCHAIN:$SDK/platform-tools:$SDK/build-tools/$BUILD_TOOLS:$PATH"
+    local raw_abis="${ARTCRAFT_ABIS:-arm64-v8a}"
+    raw_abis="${raw_abis//,/ }"
+    local abi rust_target
+    local abis=()
+    for abi in $raw_abis; do
+        case "$abi" in
+            arm64-v8a) rust_target="aarch64-linux-android" ;;
+            x86_64) rust_target="x86_64-linux-android" ;;
+            *) fail "Unsupported Android ABI in ARTCRAFT_ABIS: $abi (use arm64-v8a and/or x86_64)" ;;
+        esac
+        abis+=("$abi")
+    done
+    [[ ${#abis[@]} -gt 0 ]] || fail "ARTCRAFT_ABIS is empty; use arm64-v8a and/or x86_64"
+    local check_abis=("${abis[@]}")
+    case "$APP" in
+        rscode) check_abis=("arm64-v8a") ;;
+    esac
+    if [[ " ${check_abis[*]} " == *" x86_64 "* ]]; then
+        export ARTCRAFT_TERMUX_X86_64=1
+    else
+        unset ARTCRAFT_TERMUX_X86_64
+    fi
     if [[ "$APP" == "rscode" ]]; then
         ensure_zig_for_rscode
         # RSCode's rust-toolchain.toml pins 1.100.0 (gpui_macros trim_prefix, gpui's
@@ -323,8 +353,13 @@ init_toolchain() {
     echo "Platform: android-$TARGET_SDK"
     echo "Build Tools: $BUILD_TOOLS"
     echo "NDK: $NDK"
-    if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed | grep -qx 'aarch64-linux-android'; then
-        fail "Rust target is missing. Install it once with: rustup target add aarch64-linux-android"
+    if command -v rustup >/dev/null 2>&1; then
+        for abi in "${check_abis[@]}"; do
+            rust_target="$(artcraft_rust_target_for_abi "$abi")"
+            if ! rustup target list --installed | grep -qx "$rust_target"; then
+                fail "Rust target $rust_target is missing. Install it once with: rustup target add $rust_target"
+            fi
+        done
     fi
     
     # Compilation profile optimizations: fast builds, low memory consumption on 2-vCPU / 4GB RAM machines,
@@ -338,6 +373,11 @@ init_toolchain() {
     # Avoid downloading large LFS assets that may be missing upstream (e.g. NoteCraft's 404 Large Desktop.one).
     export GIT_LFS_SKIP_SMUDGE=1
     git config --global core.quotePath false 2>/dev/null || true
-    # Ensure bindgen and clang use versioned target triples on NDK 27+ / 30+.
-    export BINDGEN_EXTRA_CLANG_ARGS="--target=aarch64-linux-android28 ${BINDGEN_EXTRA_CLANG_ARGS:-}"
+    # Ensure bindgen and clang use versioned target triples on NDK 27+ / 30+. For multi-ABI
+    # builds, packaging.sh sets the right target before each cargo-ndk invocation.
+    if [[ ${#check_abis[@]} -eq 1 ]]; then
+        export BINDGEN_EXTRA_CLANG_ARGS="--target=$(artcraft_rust_target_for_abi "${check_abis[0]}")28 ${BINDGEN_EXTRA_CLANG_ARGS:-}"
+    else
+        unset BINDGEN_EXTRA_CLANG_ARGS
+    fi
 }

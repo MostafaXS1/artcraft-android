@@ -4634,7 +4634,7 @@ android_logger = "0.15"
 [package.metadata.android]
 package = "{package_name}"
 apk_name = "{apk_basename}"
-build_targets = ["aarch64-linux-android"]
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "res"
 {java_sources}
 [package.metadata.android.sdk]

@@ -25,7 +25,7 @@ serde_json = { workspace = true }
 [package.metadata.android]
 package = "dev.tracedraw.app"
 apk_name = "tracedraw"
-build_targets = ["aarch64-linux-android"]
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "res"
 java_sources = "java"
 

@@ -32,7 +32,10 @@ fn pad_rect(screen: Rect) -> Rect {
 }
 
 fn toggle_rect(screen: Rect) -> Rect {
-    let min = pos2(screen.left() + 12.0, (screen.bottom() - TOGGLE_SIZE - 12.0).max(screen.top() + 12.0));
+    let min = pos2(
+        screen.left() + 12.0,
+        (screen.bottom() - TOGGLE_SIZE - 12.0).max(screen.top() + 12.0),
+    );
     Rect::from_min_size(min, vec2(TOGGLE_SIZE, TOGGLE_SIZE))
 }
 
@@ -86,18 +89,25 @@ fn handle_pad_touch(
             let Some(last) = state.pad_last else { return };
             let delta = pos - last;
             state.pad_last = Some(pos);
-            if state.pad_start.is_some_and(|start| start.distance(pos) > TAP_SLOP) {
+            if state
+                .pad_start
+                .is_some_and(|start| start.distance(pos) > TAP_SLOP)
+            {
                 state.pad_moved = true;
             }
-            let held = state.pad_started.is_some_and(|started| started.elapsed() >= HOLD_TO_SELECT);
+            let held = state
+                .pad_started
+                .is_some_and(|started| started.elapsed() >= HOLD_TO_SELECT);
             if held && !state.pad_button {
                 state.pad_button = true;
                 synthetic.push(pointer_button(cursor, true));
             }
             if delta.length_sq() > 0.01 {
                 let next = pos2(
-                    (cursor.x + delta.x * POINTER_SPEED).clamp(screen.left() + 6.0, screen.right() - 6.0),
-                    (cursor.y + delta.y * POINTER_SPEED).clamp(screen.top() + 6.0, screen.bottom() - 6.0),
+                    (cursor.x + delta.x * POINTER_SPEED)
+                        .clamp(screen.left() + 6.0, screen.right() - 6.0),
+                    (cursor.y + delta.y * POINTER_SPEED)
+                        .clamp(screen.top() + 6.0, screen.bottom() - 6.0),
                 );
                 state.cursor = Some(next);
                 synthetic.push(Event::PointerMoved(next));
@@ -143,7 +153,9 @@ pub fn process_raw_input(ctx: &Context, raw: &mut egui::RawInput) {
     let screen = ctx.content_rect();
     let pad = pad_rect(screen);
     let toggle = toggle_rect(screen);
-    let Ok(mut state) = state().lock() else { return };
+    let Ok(mut state) = state().lock() else {
+        return;
+    };
     let events = std::mem::take(&mut raw.events);
     let mut kept = Vec::with_capacity(events.len() + 8);
     let mut synthetic = Vec::new();
@@ -214,14 +226,27 @@ pub fn show(ctx: &Context) {
     let screen = ctx.content_rect();
     let pad = pad_rect(screen);
     let toggle = toggle_rect(screen);
-    let Ok(mut state) = state().lock() else { return };
+    let Ok(mut state) = state().lock() else {
+        return;
+    };
     let enabled = state.enabled;
-    let cursor = if enabled { Some(*state.cursor.get_or_insert(pad.center())) } else { None };
+    let cursor = if enabled {
+        Some(*state.cursor.get_or_insert(pad.center()))
+    } else {
+        None
+    };
     let button_down = state.pad_button;
     drop(state);
 
-    let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("artcraft_virtual_trackpad")));
-    let accent = if enabled { Color32::from_rgb(102, 153, 255) } else { Color32::from_rgb(130, 134, 145) };
+    let painter = ctx.layer_painter(LayerId::new(
+        Order::Foreground,
+        Id::new("artcraft_virtual_trackpad"),
+    ));
+    let accent = if enabled {
+        Color32::from_rgb(102, 153, 255)
+    } else {
+        Color32::from_rgb(130, 134, 145)
+    };
     painter.rect(
         toggle,
         CornerRadius::same(10),
@@ -255,11 +280,25 @@ pub fn show(ctx: &Context) {
         Color32::from_rgb(190, 195, 210),
     );
     if let Some(c) = cursor {
-        let ring = if button_down { Color32::from_rgb(255, 210, 90) } else { Color32::from_rgb(255, 255, 255) };
-        painter.line_segment([pos2(c.x - 11.0, c.y), pos2(c.x + 11.0, c.y)], Stroke::new(1.2, ring));
-        painter.line_segment([pos2(c.x, c.y - 11.0), pos2(c.x, c.y + 11.0)], Stroke::new(1.2, ring));
+        let ring = if button_down {
+            Color32::from_rgb(255, 210, 90)
+        } else {
+            Color32::from_rgb(255, 255, 255)
+        };
+        painter.line_segment(
+            [pos2(c.x - 11.0, c.y), pos2(c.x + 11.0, c.y)],
+            Stroke::new(1.2, ring),
+        );
+        painter.line_segment(
+            [pos2(c.x, c.y - 11.0), pos2(c.x, c.y + 11.0)],
+            Stroke::new(1.2, ring),
+        );
         painter.circle_filled(c, 4.0, ring);
-        painter.circle_stroke(c, 8.0, Stroke::new(1.2, Color32::from_rgba_unmultiplied(0, 0, 0, 180)));
+        painter.circle_stroke(
+            c,
+            8.0,
+            Stroke::new(1.2, Color32::from_rgba_unmultiplied(0, 0, 0, 180)),
+        );
     }
     painter.text(
         pos2(pad.center().x, pad.bottom() - 8.0),

@@ -986,13 +986,11 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 text = rows_rs.read_text()
                 old_popup = "    let overlay = Overlay::dropdown().dismiss(Dismiss::new().focus_left(true)).list(families);\n"
                 new_popup = (
-                    "    let mut overlay = Overlay::dropdown().dismiss(Dismiss::new().focus_left(true)).list(families);\n"
+                    "    let overlay = Overlay::dropdown().dismiss(Dismiss::new().focus_left(true)).list(families);\n"
                     "    #[cfg(target_os = \"android\")]\n"
-                    "    {\n"
-                    "        overlay = overlay.fit(craft_ui::contract::overlay::OverlayFit::ContentCapped(\n"
-                    "            craft_ui::contract::overlay::ViewportShare::new(0.98, 0.85),\n"
-                    "        ));\n"
-                    "    }\n"
+                    "    let overlay = overlay.fit(craft_ui::contract::overlay::OverlayFit::ContentCapped(\n"
+                    "        craft_ui::contract::overlay::ViewportShare::new(0.98, 0.85),\n"
+                    "    ));\n"
                 )
                 if old_popup in text:
                     rows_rs.write_text(text.replace(old_popup, new_popup, 1))

@@ -8,10 +8,6 @@ SRC_ABS="$ROOT/$SRC"
 ADAPTER="$ROOT/adapters/picassosuite"
 DEST="$SRC_ABS/apps/$APP-android"
 
-# Build directory for external encoder libraries
-FFMPEG_DEPS_PREFIX="$SRC_ABS/ffmpeg-deps"
-mkdir -p "$FFMPEG_DEPS_PREFIX"
-
 # Android NDK toolchain setup
 if [[ -n "${ANDROID_NDK_HOME:-}" && -d "$ANDROID_NDK_HOME" ]]; then
     NDK_PATH="$ANDROID_NDK_HOME"
@@ -31,34 +27,24 @@ else
     exit 1
 fi
 TOOLCHAIN="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64"
-TARGET_ARCH="aarch64-linux-android"
 API_LEVEL="28"
-export BINDGEN_EXTRA_CLANG_ARGS="--target=aarch64-linux-android${API_LEVEL} ${BINDGEN_EXTRA_CLANG_ARGS:-}"
-CC="$TOOLCHAIN/bin/${TARGET_ARCH}${API_LEVEL}-clang"
-CXX="$TOOLCHAIN/bin/${TARGET_ARCH}${API_LEVEL}-clang++"
-AR="$TOOLCHAIN/bin/llvm-ar"
-RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
-STRIP="$TOOLCHAIN/bin/llvm-strip"
-STRINGS="$TOOLCHAIN/bin/llvm-strings"
 export PATH="$TOOLCHAIN/bin:$PATH"
-# Create symlinks for binutils that x264 configure expects
-for tool in ar ranlib strip strings nm objdump objcopy; do
-    if [[ ! -f "$TOOLCHAIN/bin/${TARGET_ARCH}-$tool" ]]; then
-        ln -sf "llvm-$tool" "$TOOLCHAIN/bin/${TARGET_ARCH}-$tool" 2>/dev/null || true
-    fi
-done
-export PKG_CONFIG_PATH="${FFMPEG_DEPS_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-export PKG_CONFIG_LIBDIR="${FFMPEG_DEPS_PREFIX}/lib/pkgconfig"
+export AR="$TOOLCHAIN/bin/llvm-ar"
+export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+export STRIP="$TOOLCHAIN/bin/llvm-strip"
+STRINGS="$TOOLCHAIN/bin/llvm-strings"
+FFMPEG_DEPS_BASE="$SRC_ABS/ffmpeg-deps"
 
-# Function to build a library for Android
+# Function to build a library for the current Android ABI (CURRENT_ABI/TARGET_ARCH/prefix
+# are set by the per-ABI loop below).
 build_lib() {
     local name="$1"
     local url="$2"
     local version="$3"
     local configure_args="${4:-}"
-    local build_dir="$SRC_ABS/build-$name"
+    local build_dir="$SRC_ABS/build-$CURRENT_ABI-$name"
 
-    echo "Building $name $version..."
+    echo "Building $name $version for $CURRENT_ABI..."
     rm -rf "$build_dir"
     mkdir -p "$build_dir"
     cd "$build_dir"
@@ -73,9 +59,6 @@ build_lib() {
     # Set up cross-compilation environment
     export CC="$TOOLCHAIN/bin/${TARGET_ARCH}${API_LEVEL}-clang"
     export CXX="$TOOLCHAIN/bin/${TARGET_ARCH}${API_LEVEL}-clang++"
-    export AR="$TOOLCHAIN/bin/llvm-ar"
-    export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
-    export STRIP="$TOOLCHAIN/bin/llvm-strip"
     export CFLAGS="-fPIC"
     export CXXFLAGS="-fPIC"
     export LDFLAGS=""
@@ -98,7 +81,7 @@ build_lib() {
             export AS="$CC"
             ./configure \
                 --prefix="$FFMPEG_DEPS_PREFIX" \
-                --target=arm64-android-gcc \
+                --target="$LIBVPX_TARGET" \
                 --disable-examples \
                 --disable-tools \
                 --disable-docs \
@@ -107,6 +90,7 @@ build_lib() {
                 --enable-pic \
                 --disable-shared \
                 --enable-static \
+                $LIBVPX_ASM_ARGS \
                 $configure_args
             ;;
         fdk-aac)
@@ -155,7 +139,7 @@ build_lib() {
             elif [[ -f "CMakeLists.txt" ]]; then
                 cmake -DCMAKE_INSTALL_PREFIX="$FFMPEG_DEPS_PREFIX" \
                     -DCMAKE_TOOLCHAIN_FILE="$NDK_PATH/build/cmake/android.toolchain.cmake" \
-                    -DANDROID_ABI=arm64-v8a \
+                    -DANDROID_ABI="$CURRENT_ABI" \
                     -DANDROID_PLATFORM=android-$API_LEVEL \
                     -DBUILD_SHARED_LIBS=OFF \
                     $configure_args .
@@ -168,17 +152,50 @@ build_lib() {
     cd "$ROOT"
 }
 
-# Build x264 (essential for H.264 encoding)
-if [[ ! -f "$FFMPEG_DEPS_PREFIX/lib/pkgconfig/x264.pc" ]]; then
-    build_lib "x264" "https://code.videolan.org/videolan/x264/-/archive/stable/x264-stable.tar.gz" "stable" \
-        ""
-fi
+ABIS_RAW="${ARTCRAFT_ABIS:-arm64-v8a}"
+for abi in ${ABIS_RAW//,/ }; do
+    case "$abi" in
+        arm64-v8a)
+            CURRENT_ABI="arm64-v8a"
+            TARGET_ARCH="aarch64-linux-android"
+            LIBVPX_TARGET="arm64-android-gcc"
+            LIBVPX_ASM_ARGS=""
+            ;;
+        x86_64)
+            CURRENT_ABI="x86_64"
+            TARGET_ARCH="x86_64-linux-android"
+            LIBVPX_TARGET="x86_64-android-gcc"
+            LIBVPX_ASM_ARGS="--disable-asm"
+            ;;
+        *)
+            echo "ERROR: unsupported Android ABI: $abi" >&2
+            exit 1
+            ;;
+    esac
+    FFMPEG_DEPS_PREFIX="$FFMPEG_DEPS_BASE/$CURRENT_ABI"
+    mkdir -p "$FFMPEG_DEPS_PREFIX"
 
-# Build libvpx (for VP9 encoding)
-if [[ ! -f "$FFMPEG_DEPS_PREFIX/lib/pkgconfig/vpx.pc" ]]; then
-    build_lib "libvpx" "https://github.com/webmproject/libvpx/archive/refs/tags/v1.14.1.tar.gz" "v1.14.1" \
-        "--disable-examples --disable-tools --disable-docs --enable-vp9-highbitdepth --as=auto"
-fi
+    # Create symlinks for binutils that x264 configure expects
+    for tool in ar ranlib strip strings nm objdump objcopy; do
+        if [[ ! -f "$TOOLCHAIN/bin/${TARGET_ARCH}-$tool" ]]; then
+            ln -sf "llvm-$tool" "$TOOLCHAIN/bin/${TARGET_ARCH}-$tool" 2>/dev/null || true
+        fi
+    done
+    export PKG_CONFIG_PATH="${FFMPEG_DEPS_PREFIX}/lib/pkgconfig"
+    export PKG_CONFIG_LIBDIR="${FFMPEG_DEPS_PREFIX}/lib/pkgconfig"
+
+    # Build x264 (essential for H.264 encoding)
+    if [[ ! -f "$FFMPEG_DEPS_PREFIX/lib/pkgconfig/x264.pc" ]]; then
+        build_lib "x264" "https://code.videolan.org/videolan/x264/-/archive/stable/x264-stable.tar.gz" "stable" \
+            ""
+    fi
+
+    # Build libvpx (for VP9 encoding)
+    if [[ ! -f "$FFMPEG_DEPS_PREFIX/lib/pkgconfig/vpx.pc" ]]; then
+        build_lib "libvpx" "https://github.com/webmproject/libvpx/archive/refs/tags/v1.14.1.tar.gz" "v1.14.1" \
+            "--disable-examples --disable-tools --disable-docs --enable-vp9-highbitdepth --as=auto"
+    fi
+done
 
 # Skip fdk-aac (uses Android internal APIs not in NDK), use built-in FFmpeg AAC encoder instead
 # Skip mp3lame and opus for now - can be added later if needed
@@ -189,9 +206,27 @@ mkdir -p "$SRC_ABS/vendor"
 rm -rf "$SRC_ABS/vendor/ffmpeg-sys-next"
 cp -a "$ROOT/vendor/ffmpeg-sys-next" "$SRC_ABS/vendor/ffmpeg-sys-next"
 
-# Patch ffmpeg-sys-next build.rs to set PKG_CONFIG_PATH for the configure command
-sed -i '/let mut configure = Command::new(&configure_path);/a\
-    configure.env("PKG_CONFIG_PATH", "'"$FFMPEG_DEPS_PREFIX"'/lib/pkgconfig");' "$SRC_ABS/vendor/ffmpeg-sys-next/build.rs"
+# Patch ffmpeg-sys-next build.rs to pass the target ABI's x264/libvpx pkg-config directory to
+# FFmpeg's configure, so a universal build links each target triple against its own static libs.
+python3 - "$SRC_ABS/vendor/ffmpeg-sys-next/build.rs" "$FFMPEG_DEPS_BASE" <<'PY'
+from pathlib import Path
+import json, sys
+build_rs, deps_base = Path(sys.argv[1]), sys.argv[2]
+text = build_rs.read_text()
+anchor = "    let mut configure = Command::new(&configure_path);\n"
+if "deps_abi" not in text:
+    if anchor not in text:
+        raise SystemExit("ffmpeg-sys-next build.rs configure anchor missing")
+    addition = (
+        anchor
+        + "    let deps_abi = match env::var(\"CARGO_CFG_TARGET_ARCH\") {\n"
+        + "        Ok(ref arch) if arch == \"x86_64\" => \"x86_64\",\n"
+        + "        _ => \"arm64-v8a\",\n"
+        + "    };\n"
+        + f"    configure.env(\"PKG_CONFIG_PATH\", format!(\"{{}}/{{}}/lib/pkgconfig\", {json.dumps(deps_base)}, deps_abi));\n"
+    )
+    build_rs.write_text(text.replace(anchor, addition, 1))
+PY
 
 # Enable ffmpeg-next "build" feature and external encoder features for Android cross-compilation and patch ffmpeg-sys-next
 python3 - "$SRC_ABS/Cargo.toml" <<'PY'
@@ -789,13 +824,11 @@ if p.is_file():
         print("picasso-ui/src/queue.rs: default export path set to Movies on Android")
 PY
 
-# Write .cargo/config.toml to pass PKG_CONFIG_PATH to the build
+# ffmpeg-sys-next's build script selects the target ABI's pkg-config directory itself; a
+# single global PKG_CONFIG_PATH / -L would point x86_64 at the arm64 static libraries.
 mkdir -p "$SRC_ABS/.cargo"
-cat > "$SRC_ABS/.cargo/config.toml" <<EOF
-[build]
-# Pass PKG_CONFIG_PATH so ffmpeg-sys-next can find our custom libraries (x264, libvpx)
-rustflags = ["-L", "$FFMPEG_DEPS_PREFIX/lib"]
-env = { PKG_CONFIG_PATH = "$FFMPEG_DEPS_PREFIX/lib/pkgconfig" }
+cat > "$SRC_ABS/.cargo/config.toml" <<'EOF'
+# ffmpeg-sys-next's build script picks the target ABI's pkg-config prefix itself.
 EOF
 
 python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true

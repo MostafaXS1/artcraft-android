@@ -164,7 +164,7 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
         patches = (ROOT / "lib" / "upstream_patches.py").read_text(encoding="utf-8")
         self.assertIn('target_os = "android", target_arch = "wasm32"', patches)
         self.assertIn('caret_animation: !cfg!(target_os = "android")', patches)
-        self.assertIn('const SYNC_PIXELS: f32 = if cfg!(target_os = "android") { 12.0e6 }', patches)
+        self.assertIn('const SYNC_PIXELS: f32 = if cfg!(target_os = "android") { 2.0e6 }', patches)
         self.assertIn("AfterPick::FolderOption", patches)
         self.assertIn("map.insert(key.to_string(), json!(path));", patches)
         self.assertIn("crates/ui-egui/src/app/fonts.rs", patches)
@@ -175,9 +175,10 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
         self.assertIn('credits.rs', about)
         self.assertIn('crate::dialogs::open(self, "about"', about)
 
-        # Topbar modifiers support v0.20 title_bar.rs + options.rs.
+        # Topbar modifiers support v0.20 tab-row overlay + options.rs.
         topbar = (ROOT / "lib" / "topbar_modifiers.sh").read_text(encoding="utf-8")
-        self.assertIn('chrome" / "title_bar.rs', topbar)
+        self.assertIn("artcraft_tab_row(", topbar)
+        self.assertIn("render_topbar_modifiers_for(ui,", topbar)
         self.assertIn('RowSpec::new("general.topbarButtons"', topbar)
 
     def test_officecraft_suite_fixes_and_egui_winit_variant_parity(self):
