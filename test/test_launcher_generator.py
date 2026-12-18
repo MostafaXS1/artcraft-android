@@ -32,6 +32,16 @@ class TestLauncherGenerator(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("Usage: launcher_generator.py", result.stderr)
 
+    def test_generated_shell_uses_adapter_texture_limits_without_8192_cap(self):
+        # Generated shells must not re-impose egui's 8192px texture cap (documents
+        # wider/taller fell back to the CPU compositor) and must describe the
+        # GL-first backend selection they actually request via gpu_fallback.
+        text = GENERATOR_SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn("Vulkan first", text)
+        self.assertNotIn("max_texture_dimension_2d.min(8192)", text)
+        self.assertIn("max_texture_dimension_2d: supported.max_texture_dimension_2d,", text)
+        self.assertIn("gpu_fallback::configure_wgpu", text)
+
     def test_launcher_generation_on_wordcraft(self):
         wordcraft_src = ROOT / "source" / "wordcraft"
         if not wordcraft_src.is_dir():

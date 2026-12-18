@@ -6182,9 +6182,11 @@ fn android_main(android_app: android_activity::AndroidApp) {{
         }}).unwrap_or(false)
     }};
 
-    // Vulkan first with a GLES fallback for devices without a usable Vulkan driver, and the
-    // adapter's own texture/buffer sizes: egui's 8192 px default cap sends documents wider or
-    // taller than that to the CPU compositor (the desktop apps do this in their gpu_canvas).
+    // GL-first backend selection via gpu_fallback::configure_wgpu below (Vulkan
+    // AHardwareBuffer interop hangs/crashes on several Adreno drivers), and the
+    // adapter's own texture/buffer sizes: do not re-impose egui's 8192 px default
+    // cap here, which sends documents wider or taller than that to the CPU
+    // compositor (the desktop apps raise it in their gpu_canvas too).
     options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
@@ -6202,7 +6204,7 @@ fn android_main(android_app: android_activity::AndroidApp) {{
             eframe::wgpu::DeviceDescriptor {{
                 label: Some("{title} wgpu device"),
                 required_limits: eframe::wgpu::Limits {{
-                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d,
                     max_buffer_size: supported.max_buffer_size,
                     ..base
                 }},
@@ -6278,9 +6280,11 @@ fn android_main(android_app: android_activity::AndroidApp) {{
         }}).unwrap_or(false)
     }};
 
-    // Vulkan first with a GLES fallback for devices without a usable Vulkan driver, and the
-    // adapter's own texture/buffer sizes: egui's 8192 px default cap sends documents wider or
-    // taller than that to the CPU compositor (the desktop apps do this in their gpu_canvas).
+    // GL-first backend selection via gpu_fallback::configure_wgpu below (Vulkan
+    // AHardwareBuffer interop hangs/crashes on several Adreno drivers), and the
+    // adapter's own texture/buffer sizes: do not re-impose egui's 8192 px default
+    // cap here, which sends documents wider or taller than that to the CPU
+    // compositor (the desktop apps raise it in their gpu_canvas too).
     options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
@@ -6298,7 +6302,7 @@ fn android_main(android_app: android_activity::AndroidApp) {{
             eframe::wgpu::DeviceDescriptor {{
                 label: Some("{title} wgpu device"),
                 required_limits: eframe::wgpu::Limits {{
-                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d,
                     max_buffer_size: supported.max_buffer_size,
                     ..base
                 }},
