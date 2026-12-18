@@ -149,11 +149,14 @@ PY
         local wgpu_target="$src_dir/vendor/egui/crates/egui-wgpu"
         [[ -d "$wgpu_target" ]] || wgpu_target="$src_dir/vendor/egui-wgpu"
         python3 "$ROOT/lib/cargo_patches.py" patch-egui-wgpu-surface "$wgpu_target"
-    elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" || "$APP" == "vectorcraft" || "$APP" == "cadcraft" || "$APP" == "wordcraft" || "$APP" == "photocraft" || "$APP" == "materialcraft" || "$APP" == "coiman-mobile" ]]; then
-        # VectorCraft/CadCraft/WordCraft/PhotoCraft/MaterialCraft: upstream's own [patch] pins egui-wgpu to its storytold/egui
+    elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" || "$APP" == "vectorcraft" || "$APP" == "cadcraft" || "$APP" == "wordcraft" || "$APP" == "photocraft" || "$APP" == "materialcraft" || "$APP" == "coiman-mobile" || "$APP" == "anicraft" ]]; then
+        # VectorCraft/CadCraft/WordCraft/PhotoCraft/MaterialCraft/AniCraft: upstream's own [patch] pins egui-wgpu to its storytold/egui
         # fork rev, the same rev as its eframe. Replacing it with the builder copy broke the
         # build when upstream bumped the fork rev (eframe gained has_surface / Option<f32>
-        # expectations the crates.io copy does not have).
+        # expectations the crates.io copy does not have). AniCraft hit this on 2026-12-18
+        # (run 50333661355): its [patch.crates-io] pins the whole egui family incl. eframe and
+        # egui-wgpu to fork rev c81dc56; the builder redirect swapped egui-wgpu for the older
+        # 0.37.0 copy and the fork's eframe failed with E0599 (has_surface / Option<f32>).
         echo "Skipping builder egui-wgpu copy for $APP (handled by prepare.sh / upstream patch)"
 
     elif [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
@@ -164,7 +167,7 @@ PY
         cp -a "$ROOT/vendor/egui-wgpu" "$src_dir/vendor/egui-wgpu"
     fi
 
-    if [[ "$APP" != "solidcraft" && "$APP" != "fieldcraft" && "$APP" != "pcbcraft" && "$APP" != "ferrite" && "$APP" != "rustgis" && "$APP" != "vectorcraft" && "$APP" != "cadcraft" && "$APP" != "wordcraft" && "$APP" != "photocraft" && "$APP" != "materialcraft" && "$APP" != "coiman-mobile" ]]; then
+    if [[ "$APP" != "solidcraft" && "$APP" != "fieldcraft" && "$APP" != "pcbcraft" && "$APP" != "ferrite" && "$APP" != "rustgis" && "$APP" != "vectorcraft" && "$APP" != "cadcraft" && "$APP" != "wordcraft" && "$APP" != "photocraft" && "$APP" != "materialcraft" && "$APP" != "coiman-mobile" && "$APP" != "anicraft" ]]; then
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" egui-wgpu "vendor/egui-wgpu" "https://github.com/storytold/egui.git"
     fi
 

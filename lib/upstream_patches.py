@@ -4277,12 +4277,11 @@ elif app == "anicraft":
         "        // Evict least recently used tiles that are not on screen.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().filter(|(_, t)| !keep.contains(&t.key)).min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }\n        // Hard cap (Android): if every kept tile is on screen the list must still not grow\n        // without bound; evict least recently used overall.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }",
     ):
         fixed.append("src/stage.rs (Android tile list hard cap)")
-    if fix(
-        "src/test_movie.rs",
-        "egui::output::IMEOutput { purpose, rect: r, cursor_rect: egui::Rect::from_min_size(r.left_bottom(), egui::vec2(1.0, 1.0)), should_interrupt_composition: false }",
-        "egui::output::IMEOutput { owner: egui::Id::NULL, context_generation: 0, purpose, rect: r, cursor_rect: egui::Rect::from_min_size(r.left_bottom(), egui::vec2(1.0, 1.0)), should_interrupt_composition: false, reset_request: None, change_cause: egui::output::ImeChangeCause::Other, surrounding_text: egui::output::IMESurroundingText::Unavailable }",
-    ):
-        fixed.append("src/test_movie.rs (IMEOutput storytold fields)")
+    # Removed: the test_movie.rs IMEOutput struct-literal rewrite. Upstream
+    # now builds the descriptor through the fork's own IMEOutput::new(...)
+    # (AniCraft pins the storytold/egui fork rev in [patch.crates-io]), so the
+    # struct-literal anchor is gone and the fork constructor already carries
+    # the extra fields.
 
 elif app == "prowave":
     if fix(
