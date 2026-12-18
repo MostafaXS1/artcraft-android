@@ -269,9 +269,9 @@ pub fn active_modifiers() -> Modifiers {
     }
 }
 
-fn push_key_tap(raw: &mut egui::RawInput, key: Key, modifiers: Modifiers) {
+fn push_key_tap_events(events: &mut Vec<egui::Event>, key: Key, modifiers: Modifiers) {
     for pressed in [true, false] {
-        raw.events.push(egui::Event::Key {
+        events.push(egui::Event::Key {
             key,
             physical_key: Some(key),
             pressed,
@@ -279,6 +279,10 @@ fn push_key_tap(raw: &mut egui::RawInput, key: Key, modifiers: Modifiers) {
             modifiers,
         });
     }
+}
+
+fn push_key_tap(raw: &mut egui::RawInput, key: Key, modifiers: Modifiers) {
+    push_key_tap_events(&mut raw.events, key, modifiers);
 }
 
 /// Maps a single ASCII letter/digit to its egui key so a latched Ctrl/Alt + soft-keyboard
@@ -379,7 +383,7 @@ pub fn apply_to_raw_input(physical: &Modifiers, raw: &mut egui::RawInput) {
                             mac_cmd: combined.mac_cmd,
                             command: combined.command,
                         };
-                        push_key_tap(&mut raw.events, key, mods);
+                        push_key_tap_events(&mut raw.events, key, mods);
                         continue;
                     }
                 }

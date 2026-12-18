@@ -33,7 +33,7 @@ case "$ABI" in
         TARGET_ARCH="x86_64-linux-android"
         FFMPEG_ARCH="x86_64"
         LIBVPX_TARGET="x86_64-android-gcc"
-        LIBVPX_EXTRA_ARGS="--disable-asm"
+        LIBVPX_EXTRA_ARGS=""
         ;;
     *)
         echo "ERROR: unsupported Android ABI for ffmpeg: $ABI" >&2

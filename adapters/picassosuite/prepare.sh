@@ -165,7 +165,7 @@ for abi in ${ABIS_RAW//,/ }; do
             CURRENT_ABI="x86_64"
             TARGET_ARCH="x86_64-linux-android"
             LIBVPX_TARGET="x86_64-android-gcc"
-            LIBVPX_ASM_ARGS="--disable-asm"
+            LIBVPX_ASM_ARGS=""
             ;;
         *)
             echo "ERROR: unsupported Android ABI: $abi" >&2
