@@ -53,6 +53,22 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
             self.assertIn("isHardwareKeyboardActive()", text, rel)
             self.assertIn("if (!implicit || !wasVisible)", text, rel)
 
+    def test_solidcraft_ime_is_wake_driven_without_repaint_poll(self):
+        # SolidCraft's adapter Activity must match the shared templates:
+        # wakeNativeLoop returns right after ArtCraftIme.wake() (synthetic
+        # KEYCODE_UNKNOWN only as fallback), and prepare.sh must not inject
+        # the old 16ms repaint-after poll into its vendored egui-winit (that
+        # forced a continuous 60fps loop while IME was allowed). The
+        # per-frame queue drain stays: wake-driven frames run it per commit.
+        activity = (ROOT / "adapters" / "solidcraft" / "java" / "com" / "artcraft" / "solidcraft" / "SolidCraftActivity.java").read_text(encoding="utf-8")
+        wake_start = activity.index("private void wakeNativeLoop()")
+        wake_body = activity[wake_start : wake_start + 350]
+        self.assertIn("com.artcraft.ime.ArtCraftIme.wake();\n            return;", wake_body)
+
+        prepare = (ROOT / "adapters" / "solidcraft" / "prepare.sh").read_text(encoding="utf-8")
+        self.assertNotIn("request_repaint_after(std::time::Duration::from_millis(16))", prepare)
+        self.assertIn("poll_all_ime_events()", prepare)
+
     def test_android_activity_caches_key_character_map_and_tracks_ime_wake(self):
         sdk_rs = (ROOT / "vendor" / "android-activity" / "src" / "input" / "sdk.rs").read_text(encoding="utf-8")
         self.assertIn("inner: Arc<KeyCharacterMapInner>", sdk_rs)
