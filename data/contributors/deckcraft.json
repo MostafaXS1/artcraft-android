@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "92476e1c4eb05a5f6a1424f7d1fd01b460ee9114",
-  "head_date": "2026-12-16T20:26:20Z",
-  "commits": 3307,
-  "unattributed_commits": 198,
+  "head": "06a698e8c9b333757ca7f4b82659a26e069308f9",
+  "head_date": "2026-12-17T20:28:44Z",
+  "commits": 3336,
+  "unattributed_commits": 212,
   "contributors": [
     {
       "login": "echelon",
@@ -115,14 +115,14 @@
       "login": "yoriswind",
       "people_entry": false,
       "github_name": null,
-      "prs": 33,
-      "commits": 63,
-      "lines_added": 4949,
-      "lines_deleted": 549,
+      "prs": 43,
+      "commits": 75,
+      "lines_added": 5272,
+      "lines_deleted": 613,
       "binary_added": 1,
       "binary_deleted": 0,
       "first_commit": "2026-12-09T16:46:43Z",
-      "last_commit": "2026-12-15T03:44:42Z"
+      "last_commit": "2026-12-17T19:43:33Z"
     },
     {
       "login": "dotCooCoo",
@@ -154,14 +154,14 @@
       "login": "MarekSpodBiedry",
       "people_entry": false,
       "github_name": null,
-      "prs": 40,
-      "commits": 54,
-      "lines_added": 2482,
-      "lines_deleted": 308,
+      "prs": 41,
+      "commits": 55,
+      "lines_added": 2505,
+      "lines_deleted": 309,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-09T14:28:49Z",
-      "last_commit": "2026-11-04T06:52:46Z"
+      "last_commit": "2026-12-17T18:51:24Z"
     },
     {
       "login": "zberry",
@@ -193,14 +193,14 @@
       "login": "mahesh-desu",
       "people_entry": false,
       "github_name": null,
-      "prs": 14,
-      "commits": 36,
-      "lines_added": 1782,
-      "lines_deleted": 211,
+      "prs": 16,
+      "commits": 38,
+      "lines_added": 1858,
+      "lines_deleted": 236,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-27T18:39:42Z",
-      "last_commit": "2026-12-14T20:01:56Z"
+      "last_commit": "2026-12-17T20:16:00Z"
     },
     {
       "login": "marcoarnulfo",

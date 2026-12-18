@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/cadcraft",
   "branch": "main",
-  "head": "35b469e5bb25e159c71e9e80e9b753ffd1863ec5",
-  "head_date": "2026-12-16T21:40:33Z",
-  "commits": 4081,
-  "unattributed_commits": 26,
+  "head": "4a6cf5f5250d1bf557028bb6a7b475e2e55730d5",
+  "head_date": "2026-12-17T10:39:30Z",
+  "commits": 4114,
+  "unattributed_commits": 27,
   "contributors": [
     {
       "login": "tanish2k09",
@@ -24,27 +24,27 @@
       "login": "2ez4gcx",
       "people_entry": true,
       "github_name": null,
-      "prs": 120,
-      "commits": 362,
-      "lines_added": 44455,
-      "lines_deleted": 4960,
+      "prs": 122,
+      "commits": 374,
+      "lines_added": 46541,
+      "lines_deleted": 5129,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-26T08:43:58Z",
-      "last_commit": "2026-12-15T12:16:27Z"
+      "last_commit": "2026-12-17T10:39:30Z"
     },
     {
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 22,
-      "commits": 314,
-      "lines_added": 84681,
-      "lines_deleted": 11904,
+      "prs": 24,
+      "commits": 318,
+      "lines_added": 89296,
+      "lines_deleted": 12042,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-01T12:11:08Z",
-      "last_commit": "2026-12-16T21:40:33Z"
+      "last_commit": "2026-12-17T05:23:34Z"
     },
     {
       "login": "SBaksa",
@@ -500,6 +500,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-12-03T14:13:30Z",
       "last_commit": "2026-12-11T15:08:45Z"
+    },
+    {
+      "login": "mtpiercey",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 16,
+      "lines_added": 763,
+      "lines_deleted": 422,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-11T18:20:52Z",
+      "last_commit": "2026-12-16T16:50:58Z"
     },
     {
       "login": "filforce95",
@@ -2792,9 +2805,9 @@
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 134,
-      "lines_added": 16539,
-      "lines_deleted": 2048
+      "commits": 145,
+      "lines_added": 18625,
+      "lines_deleted": 2217
     },
     {
       "id": "anthropic/claude-fable/5.2",
@@ -2810,9 +2823,9 @@
       "company": "Anthropic",
       "model": "Claude Haiku",
       "version": "5.5",
-      "commits": 59,
-      "lines_added": 1631,
-      "lines_deleted": 144
+      "commits": 61,
+      "lines_added": 6246,
+      "lines_deleted": 282
     },
     {
       "id": "anthropic/claude-fable/5.1",
