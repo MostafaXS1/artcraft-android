@@ -246,6 +246,101 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(result2.returncode, 0)
             self.assertNotIn("8 MiB stack for HLR scoped workers", result2.stdout)
 
+    def test_filmcraft_dual_shape_anchors(self):
+        """CI builds the stable tag, local checks build main: the shapes that
+        differ between the two (ExportRenderer struct/constructor, SHARED
+        tuple, plane_texture body, Done-in status) must each have a variant."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            (tmp_src / "crates" / "gpu" / "src").mkdir(parents=True)
+            (tmp_src / "crates" / "export" / "src").mkdir(parents=True)
+            er_rs = tmp_src / "crates" / "gpu" / "src" / "export_renderer.rs"
+            er_rs.write_text(
+                "pub struct ExportRenderer {\n"
+                "    _instance: wgpu::Instance,\n"
+                '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
+                "    device: wgpu::Device,\n"
+                '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
+                "    queue: wgpu::Queue,\n"
+                "    compositor: GpuCompositor,\n"
+                "}\n"
+                "        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Device, wgpu::Queue)>> = std::sync::OnceLock::new();\n"
+                "        let (instance, device, queue) = SHARED\n"
+                "                Some((instance, device, queue))\n"
+                "            })\n"
+                "        Some(Self { _instance: instance, device, queue, compositor })\n"
+                "    }\n"
+            )
+            # v0.21.1 stable tag has no plane_uploads counter; no Nv12 arm.
+            gpu_rs = tmp_src / "crates" / "gpu" / "src" / "lib.rs"
+            gpu_rs.write_text(
+                "    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n"
+                '        let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
+                '            label: Some("filmcraft-plane"),\n'
+                '            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+                "            mip_level_count: 1,\n"
+                "            sample_count: 1,\n"
+                "            dimension: wgpu::TextureDimension::D2,\n"
+                "            format,\n"
+                "            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n"
+                "            view_formats: &[],\n"
+                "        });\n"
+                "        self.queue.write_texture(\n"
+                "            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n"
+                "            bytes,\n"
+                "            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n"
+                "            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n"
+                "        );\n"
+                "        self.uploaded_bytes += bytes.len() as u64;\n"
+                "        t.create_view(&Default::default())\n"
+                "    }\n"
+            )
+            job_rs = tmp_src / "crates" / "export" / "src" / "job.rs"
+            job_rs.write_text(
+                '            progress.set_status(format!("Done in {secs:.1}s"));\n'
+            )
+
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "filmcraft", "FilmCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
+            for label in (
+                "ExportRenderer surface field",
+                "ExportRenderer shared adapter",
+                "ExportRenderer shared return adapter",
+                "ExportRenderer new with adapter",
+                "GpuCompositor plane_texture pool reuse",
+                "export status HW indicator and log",
+            ):
+                self.assertIn(label, result.stdout)
+            self.assertNotIn("Uploaded textures for resident NV12", result.stdout)
+            # None of the tested variants may be reported missed (other
+            # patches' anchors are absent from this stub by design).
+            self.assertNotIn("no ExportRenderer struct variant", result.stderr)
+            self.assertNotIn("no SHARED tuple variant", result.stderr)
+            self.assertNotIn("no shared-return variant", result.stderr)
+            self.assertNotIn("no ExportRenderer constructor variant", result.stderr)
+            self.assertNotIn("no plane_texture anchor variant", result.stderr)
+            self.assertNotIn("no export-status anchor variant", result.stderr)
+
+            er = er_rs.read_text()
+            self.assertIn("    adapter: wgpu::Adapter,\n", er)
+            self.assertIn("Some((instance, adapter, device, queue))", er)
+            self.assertIn("Some(Self { instance, adapter, device, queue, compositor, surface: None, surface_format: None })", er)
+            self.assertNotIn("shared_with_encoder", er)
+            gpu = gpu_rs.read_text()
+            self.assertIn("fn plane_texture_owned(", gpu)
+            self.assertIn("self.uploaded_bytes += bytes.len() as u64;", gpu)
+            self.assertIn('format!("Done in {secs:.1}s{hw_info}")', job_rs.read_text())
+
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result2.returncode, 0)
+            for label in (
+                "ExportRenderer surface field",
+                "GpuCompositor plane_texture pool reuse",
+                "export status HW indicator and log",
+            ):
+                self.assertNotIn(label, result2.stdout)
+
     def test_filmcraft_export_renderer_surface_anchors(self):
         """ExportRenderer surface patches must anchor on the current upstream
         shape (shared_with_encoder field, 5-tuple SHARED with offered flag)."""

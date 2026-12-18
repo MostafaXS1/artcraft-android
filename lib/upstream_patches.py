@@ -2386,26 +2386,9 @@ elif app == "filmcraft":
             fixed.append("crates/platform/src/android_mediacodec.rs (updated from template)")
 
     # 5. Show hardware encoding status in export completion message and write export report log.
-    if fix(
-        "crates/export/src/job.rs",
-        '            progress.set_status(match self.warnings.first() {\n'
-        '                Some(why) => format!("Done in {secs:.1}s ({encoder} - {why})"),\n'
-        '                None => format!("Done in {secs:.1}s ({encoder})"),\n'
-        '            });\n',
-        '            let enc = crate::hw_encode_stats();\n'
-        '            let dec = filmcraft_codecs::hw::hw_stats();\n'
-        '            let gop = filmcraft_codecs::gop_stats();\n'
-        '            let gpu = crate::gpu_render_stats();\n'
-        '            let hw_info = if gop.frames == 0 {\n'
-        '                format!(" (Still/Gen, GPU: {}, Enc: {} HW)", gpu.frames, enc.frames)\n'
-        '            } else {\n'
-        '                format!(" (Dec: {}/{} HW, GPU: {}, Enc: {} HW)", dec.frames, gop.frames, gpu.frames, enc.frames)\n'
-        '            };\n'
-        '            let st = match self.warnings.first() {\n'
-        '                Some(why) => format!("Done in {secs:.1}s ({encoder} - {why}){hw_info}"),\n'
-        '                None => format!("Done in {secs:.1}s ({encoder}){hw_info}"),\n'
-        '            };\n'
-        '            progress.set_status(st.clone());\n'
+    #    Dual-shape: current main reports through the warnings/encoder match;
+    #    the v0.21.1 stable tag still has the single-line Done-in format.
+    _job_status_tail = (
         '            let log_path = format!("{}.log", self.settings.path);\n'
         '            let mut diag = String::new();\n'
         '            diag.push_str("=== FILMCRAFT EXPORT REPORT ===\\n");\n'
@@ -2428,8 +2411,50 @@ elif app == "filmcraft":
         '                diag.push_str(&format!("  {:?}: {:.1} ms ({:.2}s)\\n", stage, ms, ms / 1000.0));\n'
         '            }\n'
         '            log::info!("{diag}");\n'
-        '            let _ = std::fs::write(&log_path, &diag);\n',
-    ):
+        '            let _ = std::fs::write(&log_path, &diag);\n'
+    )
+    _applied = fix(
+        "crates/export/src/job.rs",
+        '            progress.set_status(match self.warnings.first() {\n'
+        '                Some(why) => format!("Done in {secs:.1}s ({encoder} - {why})"),\n'
+        '                None => format!("Done in {secs:.1}s ({encoder})"),\n'
+        '            });\n',
+        '            let enc = crate::hw_encode_stats();\n'
+        '            let dec = filmcraft_codecs::hw::hw_stats();\n'
+        '            let gop = filmcraft_codecs::gop_stats();\n'
+        '            let gpu = crate::gpu_render_stats();\n'
+        '            let hw_info = if gop.frames == 0 {\n'
+        '                format!(" (Still/Gen, GPU: {}, Enc: {} HW)", gpu.frames, enc.frames)\n'
+        '            } else {\n'
+        '                format!(" (Dec: {}/{} HW, GPU: {}, Enc: {} HW)", dec.frames, gop.frames, gpu.frames, enc.frames)\n'
+        '            };\n'
+        '            let st = match self.warnings.first() {\n'
+        '                Some(why) => format!("Done in {secs:.1}s ({encoder} - {why}){hw_info}"),\n'
+        '                None => format!("Done in {secs:.1}s ({encoder}){hw_info}"),\n'
+        '            };\n'
+        '            progress.set_status(st.clone());\n'
+        + _job_status_tail,
+        record_miss=False,
+    ) or fix(
+        "crates/export/src/job.rs",
+        '            progress.set_status(format!("Done in {secs:.1}s"));\n',
+        '            let enc = crate::hw_encode_stats();\n'
+        '            let dec = filmcraft_codecs::hw::hw_stats();\n'
+        '            let gop = filmcraft_codecs::gop_stats();\n'
+        '            let gpu = crate::gpu_render_stats();\n'
+        '            let hw_info = if gop.frames == 0 {\n'
+        '                format!(" (Still/Gen, GPU: {}, Enc: {} HW)", gpu.frames, enc.frames)\n'
+        '            } else {\n'
+        '                format!(" (Dec: {}/{} HW, GPU: {}, Enc: {} HW)", dec.frames, gop.frames, gpu.frames, enc.frames)\n'
+        '            };\n'
+        '            let st = format!("Done in {secs:.1}s{hw_info}");\n'
+        '            progress.set_status(st.clone());\n'
+        + _job_status_tail,
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/export/src/job.rs: no export-status anchor variant matched")
+    if _applied:
         fixed.append("crates/export/src/job.rs (export status HW indicator and log)")
 
     # 6. Display export status on the on-screen status bar when complete and show live progress.
@@ -2539,7 +2564,7 @@ elif app == "filmcraft":
         '            plane_pool: Vec::new(),\n',
     ):
         fixed.append("crates/gpu/src/lib.rs (GpuCompositor plane_pool init)")
-    if fix(
+    _applied = fix(
         "crates/gpu/src/lib.rs",
         '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
         '        let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
@@ -2594,7 +2619,65 @@ elif app == "filmcraft":
         '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
         '        self.plane_texture_owned(w, h, format, bytes, bpp).1\n'
         '    }\n',
-    ):
+        record_miss=False,
+    ) or fix(
+        "crates/gpu/src/lib.rs",
+        '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
+        '        let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
+        '            label: Some("filmcraft-plane"),\n'
+        '            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '            mip_level_count: 1,\n'
+        '            sample_count: 1,\n'
+        '            dimension: wgpu::TextureDimension::D2,\n'
+        '            format,\n'
+        '            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n'
+        '            view_formats: &[],\n'
+        '        });\n'
+        '        self.queue.write_texture(\n'
+        '            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
+        '            bytes,\n'
+        '            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n'
+        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '        );\n'
+        '        self.uploaded_bytes += bytes.len() as u64;\n'
+        '        t.create_view(&Default::default())\n'
+        '    }\n',
+        '    fn plane_texture_owned(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> (Option<(u32, u32, wgpu::TextureFormat, wgpu::Texture)>, wgpu::TextureView) {\n'
+        '        let (t, v) = if let Some(idx) = self.plane_pool.iter().position(|(pw, ph, pfmt, _, _)| *pw == w && *ph == h && *pfmt == format) {\n'
+        '            let (_, _, _, t, v) = self.plane_pool.swap_remove(idx);\n'
+        '            (t, v)\n'
+        '        } else {\n'
+        '            let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
+        '                label: Some("filmcraft-plane"),\n'
+        '                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '                mip_level_count: 1,\n'
+        '                sample_count: 1,\n'
+        '                dimension: wgpu::TextureDimension::D2,\n'
+        '                format,\n'
+        '                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n'
+        '                view_formats: &[],\n'
+        '            });\n'
+        '            let v = t.create_view(&Default::default());\n'
+        '            (t, v)\n'
+        '        };\n'
+        '        self.queue.write_texture(\n'
+        '            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
+        '            bytes,\n'
+        '            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n'
+        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '        );\n'
+        '        self.uploaded_bytes += bytes.len() as u64;\n'
+        '        (Some((w, h, format, t)), v)\n'
+        '    }\n'
+        '\n'
+        '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
+        '        self.plane_texture_owned(w, h, format, bytes, bpp).1\n'
+        '    }\n',
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/gpu/src/lib.rs: no plane_texture anchor variant matched")
+    if _applied:
         fixed.append("crates/gpu/src/lib.rs (GpuCompositor plane_texture pool reuse)")
     if fix(
         "crates/gpu/src/lib.rs",
@@ -2603,6 +2686,7 @@ elif app == "filmcraft":
         '                    Uploaded {\n'
         '                        textures: [None, None, None, None],\n'
         '                        views: [v.y.clone(), v.uv.clone(), dummy(), dummy()],\n',
+        record_miss=False,
     ):
         fixed.append("crates/gpu/src/lib.rs (Uploaded textures for resident NV12)")
     if fix(
@@ -3005,7 +3089,8 @@ elif app == "filmcraft":
     # missed on current upstream and it would double-apply against 9b).
 
     # 15. Add hardware surface binding and direct surface rendering on ExportRenderer.
-    if fix(
+    # Dual-shape (main has shared_with_encoder; the v0.21.1 stable tag does not).
+    _applied = fix(
         "crates/gpu/src/export_renderer.rs",
         'pub struct ExportRenderer {\n'
         '    _instance: wgpu::Instance,\n'
@@ -3024,34 +3109,93 @@ elif app == "filmcraft":
         '    surface: Option<wgpu::Surface<\'static>>,\n'
         '    surface_format: Option<wgpu::TextureFormat>,\n'
         '}\n',
-    ):
+        record_miss=False,
+    ) or fix(
+        "crates/gpu/src/export_renderer.rs",
+        'pub struct ExportRenderer {\n'
+        '    _instance: wgpu::Instance,\n'
+        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
+        '    device: wgpu::Device,\n'
+        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
+        '    queue: wgpu::Queue,\n'
+        '    compositor: GpuCompositor,\n'
+        '}\n',
+        'pub struct ExportRenderer {\n'
+        '    instance: wgpu::Instance,\n'
+        '    adapter: wgpu::Adapter,\n'
+        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
+        '    device: wgpu::Device,\n'
+        '    #[expect(dead_code, reason = "kept for future frame-accuracy flows (readback fences)")]\n'
+        '    queue: wgpu::Queue,\n'
+        '    compositor: GpuCompositor,\n'
+        '    surface: Option<wgpu::Surface<\'static>>,\n'
+        '    surface_format: Option<wgpu::TextureFormat>,\n'
+        '}\n',
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/gpu/src/export_renderer.rs: no ExportRenderer struct variant matched")
+    if _applied:
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer surface field)")
 
-    if fix(
+    _applied = fix(
         "crates/gpu/src/export_renderer.rs",
         '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Device, wgpu::Queue, bool, bool)>> = std::sync::OnceLock::new();\n'
         '        let (instance, device, queue, shared_with_encoder, offered) = SHARED\n',
         '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue, bool, bool)>> = std::sync::OnceLock::new();\n'
         '        let (instance, adapter, device, queue, shared_with_encoder, offered) = SHARED\n',
-    ):
+        record_miss=False,
+    ) or fix(
+        "crates/gpu/src/export_renderer.rs",
+        '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Device, wgpu::Queue)>> = std::sync::OnceLock::new();\n'
+        '        let (instance, device, queue) = SHARED\n',
+        '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue)>> = std::sync::OnceLock::new();\n'
+        '        let (instance, adapter, device, queue) = SHARED\n',
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/gpu/src/export_renderer.rs: no SHARED tuple variant matched")
+    if _applied:
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer shared adapter)")
 
-    if fix(
+    _applied = fix(
         "crates/gpu/src/export_renderer.rs",
         '                Some((instance, device, queue, shared_with_encoder, open.is_some()))\n'
         '            })\n',
         '                Some((instance, adapter, device, queue, shared_with_encoder, open.is_some()))\n'
         '            })\n',
-    ):
+        record_miss=False,
+    ) or fix(
+        "crates/gpu/src/export_renderer.rs",
+        '                Some((instance, device, queue))\n'
+        '            })\n',
+        '                Some((instance, adapter, device, queue))\n'
+        '            })\n',
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/gpu/src/export_renderer.rs: no shared-return variant matched")
+    if _applied:
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer shared return adapter)")
 
-    if fix(
+    _applied = fix(
         "crates/gpu/src/export_renderer.rs",
         '        Some(Self { _instance: instance, device, queue, shared_with_encoder, compositor })\n'
         '    }\n',
         '        Some(Self { instance, adapter, device, queue, shared_with_encoder, compositor, surface: None, surface_format: None })\n'
         '    }\n',
-    ):
+        record_miss=False,
+    ) or fix(
+        "crates/gpu/src/export_renderer.rs",
+        '        Some(Self { _instance: instance, device, queue, compositor })\n'
+        '    }\n',
+        '        Some(Self { instance, adapter, device, queue, compositor, surface: None, surface_format: None })\n'
+        '    }\n',
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/gpu/src/export_renderer.rs: no ExportRenderer constructor variant matched")
+    if _applied:
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer new with adapter)")
 
     # v0.21.0 imports `prepare_with` (not `prepare`), so the surface path must use it.
