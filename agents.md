@@ -244,6 +244,8 @@ If missing:
    - `-stable` (default): resolve latest published release tag via GitHub releases redirect (`/releases/latest`) with `git ls-remote` semver fallback, checkout tag if found else default branch
    - `-main|-latest`: default branch
    - `-tag=<tag>` or `-branch=<branch>`: use specified ref
+   - Per-app overrides in `lib/catalog.sh` (forced `main`/`master` for tag-less repos, pinned versions for others) apply even under `-stable`
+   - This resolved ref is the only valid basis for patch anchors and decisions — see 35.7 (Build-Ref Policy)
 
 ### 7.3 Craft Fonts (Optional)
 For apps embedding shared fonts (WordCraft, PdfCraft):
@@ -255,7 +257,14 @@ For apps embedding shared fonts (WordCraft, PdfCraft):
 ## 8. Upstream Fixes and Patches
 
 ### 8.1 Upstream Compile Fixes (`lib/upstream_patches.py`)
-Guarded fixes applied only if broken text present and not already fixed:
+Guarded fixes applied only if broken text present and not already fixed.
+
+**Build-ref rule (35.7):** anchors and their verification target the ref the
+builder resolves for the app (stable tag by default, `lib/catalog.sh`
+overrides), never upstream `main` on spec. A patch change is only done when
+it applies with zero misses to a fresh checkout of that exact ref; where
+stable and main differ structurally, per-shape anchor variants are required
+rather than re-anchoring to one side.
 
 **PhotoCraft:**
 - Adds missing `export_presets: take(&mut m, "export_presets")` in `crates/engine/src/presets/mod.rs`
@@ -1337,6 +1346,7 @@ adb shell appops set com.artcraft.<app> MANAGE_EXTERNAL_STORAGE allow
 ## 35. Agent Guidelines
 
 ### 35.1 General Principles
+- **Target the ref the builder builds**: Never write, review, or verify changes against upstream `main` on spec — anchor to the exact ref the builder resolves for that app (stable tag by default; see 35.7). CI builds that ref, and main-only anchors half-apply and break the APK.
 - **Read before modifying**: Always understand existing code patterns
 - **Preserve upstream**: Don't modify upstream source in `source/`, use patches/adapters
 - **Developer Privacy & Relative Paths**: NEVER include absolute local file paths (e.g., `/home/<user>/...`, `C:\Users\<user>\...`, `/Users/<user>/...`, or machine-specific user directory paths) in markdown files, documentation, commit messages, code comments, or PR descriptions. Always use workspace-relative paths (e.g., `lib/build-common.sh`, `agents.md`, `source/<app>/`) to protect developer privacy and prevent accidental exposure of local usernames and filesystem structure.
@@ -1406,10 +1416,53 @@ SubCraft uses external app-private storage via `install_persist_env()`:
 - **Always Use Relative Paths**: Always use workspace-relative paths (e.g., `lib/build-common.sh`, `adapters/photocraft/src/lib.rs`, `agents.md`).
 - **Privacy in Error Logs & Debugging**: When quoting local debug commands, stack traces, or error logs in markdown, documentation, or issue reports, sanitize and scrub personal usernames or local filesystem hierarchies, replacing them with generic relative paths or placeholders.
 
+### 35.7 Build-Ref Policy: anchor to the ref the builder builds, not `main`
+
+Upstream `main` branches change constantly and are **not** what this repo
+builds. Every change or decision that touches an app's upstream source —
+`lib/upstream_patches.py` anchors, `lib/*.sh` patch anchors, adapter code,
+generator templates — must be made and verified against the **exact ref the
+builder resolves for that app**, which is:
+
+1. `-stable` (the default, and what CI runs): the latest published release
+   tag, resolved by `resolve_latest_stable_tag` in `lib/source.sh` (GitHub
+   `/releases/latest` redirect, `git ls-remote` semver fallback), or the
+   default branch when the repo has no tags.
+2. Per-app overrides in `lib/catalog.sh`:
+   - `earthcraft`, `prowave`, `transit`, `rustgis`, `mapcraft`, `anicraft`,
+     `solidcraft`, `pcbcraft` → `main` (tag-less or Android support authored
+     against main)
+   - `ferrite` → `master` (no main branch)
+   - `fieldcraft` → `v0.10.1`, `papercraft` → `v0.4.0`, `pixelcraft` →
+     `v0.12.0`, `vectorcraft` → `v0.25.3` (pinned versions)
+
+**Rules:**
+
+- **Resolve before you write.** Determine the app's ref first (`lib/catalog.sh`
+  overrides, else `resolve_latest_stable_tag`), then fetch that exact ref:
+  `git clone --depth 1 --branch <ref> <repo> <tmp>` or reuse the existing
+  `source/<app>` checkout from a real build. Never assume `main`.
+- **Verify against the resolved ref.** After changing a patch or anchor, apply
+  `lib/upstream_patches.py` (or the relevant shell patch) to a fresh checkout
+  of that ref and require **zero misses** on stderr; for Rust-side changes,
+  back it with `cargo check` on the affected crates. Miss-reporting exists
+  precisely because drifted anchors fail silently.
+- **Shapes can differ between stable and main.** When the two refs structure
+  the code differently, add per-shape anchor variants (the
+  `record_miss=False` chain pattern with one miss recorded per chain) instead
+  of re-anchoring to one side and breaking the other.
+- **Precedent:** FilmCraft run 50333661355 (2026-12-18) — anchors verified
+  against upstream `main` half-applied against the v0.21.1 stable tag CI
+  actually built (call sites patched, definitions missed), failing the APK
+  with E0609/E0599. Dual-shape variants fixed it.
+
+`main` remains valid as *evidence* (what upstream intends next, where a fix
+belongs) but is never the basis for a builder change or a pass/fail decision.
+
 ---
 
-**Document Version:** 57  
-**Last Updated:** November 29, 2026  
+**Document Version:** 58  
+**Last Updated:** December 19, 2026  
 **Maintained by:** ArtCraft Android Builder Team
 
 
