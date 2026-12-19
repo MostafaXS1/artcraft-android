@@ -253,6 +253,10 @@ pub struct State {
     press_origin_repin: Option<winit::dpi::PhysicalPosition<f64>>,
     /// A synthesized tap's `PointerGone` held back a frame (see `take_egui_input`).
     pending_pointer_gone: bool,
+    /// The release of a hold-to-right-click's secondary press, held back until the press has had
+    /// a pass of its own: where the press went down and how many passes it has been pending
+    /// (see `take_egui_input`).
+    pending_secondary_release: Option<(egui::Pos2, u32)>,
     gesture_was_multi_finger: bool,
 
     clipboard_shortcuts: bool,
@@ -313,6 +317,7 @@ impl State {
             pending_pointer_down: None,
             press_origin_repin: None,
             pending_pointer_gone: false,
+            pending_secondary_release: None,
             gesture_was_multi_finger: false,
             clipboard_shortcuts: true,
 
@@ -485,6 +490,26 @@ impl State {
         }
         self.check_pending_pointer_down(window);
         self.check_hold_to_right_click_timer(window);
+        // Release a hold-to-right-click's secondary press one pass after the press. Sent in
+        // the same batch, craft's per-pass press machine reports only the press that pass and
+        // owes the release to a later one, so the context trigger (which fires on the
+        // secondary *release*) never fires: a finger long-press on a tool slot or a row
+        // opened nothing, while a mouse's right click, whose press and release come in
+        // separate frames, opened its flyout or menu (#193).
+        if let Some((pos, passes)) = &mut self.pending_secondary_release {
+            *passes += 1;
+            if *passes >= 2 {
+                let pos = *pos;
+                self.pending_secondary_release = None;
+                self.egui_input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: self.modifiers,
+                });
+            }
+            self.egui_ctx.request_repaint();
+        }
         // Commit a still-pending press once it has aged a frame with the finger
         // still down. Without this a tap's press+release are synthesized in one
         // batch (on release), and craft's press machine — one phase per pass —
@@ -577,11 +602,20 @@ impl State {
         if self.pending_pointer_gone
             && self.pointer_touch_id.is_none()
             && self.pending_pointer_down.is_none()
+            && self.pending_secondary_release.is_none()
             && !self
                 .egui_input
                 .events
                 .iter()
-                .any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
+                // ...nor in the batch of a hold-to-right-click's deferred release, whose
+                // context click a same-batch Gone would cancel the same way.
+                .any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::PointerButton { pressed: true, .. }
+                            | egui::Event::PointerButton { button: egui::PointerButton::Secondary, .. }
+                    )
+                })
         {
             self.pending_pointer_gone = false;
             self.egui_input.events.push(egui::Event::PointerGone);
@@ -1253,15 +1287,15 @@ impl State {
                 // cancel: drop the pending press and send no primary release at all. Nothing
                 // under the finger is activated — not the widget, not a drag, not a stroke.
                 self.pending_pointer_down = None;
-                // Emit Right button Pressed and Released at current pointer position
-                self.on_mouse_button_input(
-                    winit::event::ElementState::Pressed,
-                    winit::event::MouseButton::Right,
-                );
-                self.on_mouse_button_input(
-                    winit::event::ElementState::Released,
-                    winit::event::MouseButton::Right,
-                );
+                // Press the secondary button at the current pointer position now, and release
+                // it a pass later (see `pending_secondary_release` in `take_egui_input`).
+                if let Some(pos) = self.pointer_pos_in_points {
+                    self.on_mouse_button_input(
+                        winit::event::ElementState::Pressed,
+                        winit::event::MouseButton::Right,
+                    );
+                    self.pending_secondary_release = Some((pos, 0));
+                }
                 self.egui_ctx.request_repaint();
             }
         }
@@ -1527,10 +1561,14 @@ impl State {
                         self.pending_pointer_gone = true;
                         self.egui_ctx.request_repaint();
                     } else {
-                        let was_hold_fired = self.hold_to_right_click.as_ref().map_or(false, |h| h.fired);
                         self.hold_to_right_click = None;
                         self.pointer_touch_id = None;
-                        if !was_hold_fired && was_pointer && !self.gesture_was_multi_finger {
+                        // A stylus pressed the primary button at touch-down, so release it even
+                        // when its hold fired: the hold only fires once that press is too old to
+                        // become a click (`hold_may_fire`), and skipping the release left egui's
+                        // primary button down until the next press. A finger is never `was_pointer`
+                        // after a hold (its press stayed pending and was dropped).
+                        if was_pointer && !self.gesture_was_multi_finger {
                             self.on_mouse_button_input(
                                 winit::event::ElementState::Released,
                                 winit::event::MouseButton::Left,

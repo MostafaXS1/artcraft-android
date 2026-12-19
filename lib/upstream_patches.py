@@ -415,6 +415,34 @@ elif app == "cadcraft":
     ):
         fixed.append("crates/ui-egui/src/options/dialog.rs (50% interface scale)")
 
+    # The command line owns no keyboard focus (typing goes to it from anywhere), so egui never asks
+    # for the IME itself: upstream publishes an IME request only while a prompt collects text. On
+    # Android that request is what shows the soft keyboard, so tapping the command line to type a
+    # command showed nothing while every other text box did (#175). A tap on the command line now
+    # keeps the keyboard requested until the next press elsewhere (the drawing, a panel).
+    if fix(
+        "crates/ui-egui/src/cmdline.rs",
+        "    if text_prompt {\n        enable_ime(app, ctx);\n",
+        "    let android_typing = cfg!(target_os = \"android\")\n"
+        "        && ctx.data(|d| d.get_temp::<bool>(egui::Id::new(\"artcraft_cmdline_soft_keyboard\")).unwrap_or(false));\n"
+        "    if text_prompt || android_typing {\n        enable_ime(app, ctx);\n",
+    ):
+        fixed.append("crates/ui-egui/src/cmdline.rs (soft keyboard while typing a command)")
+    if fix(
+        "crates/ui-egui/src/cmdline.rs",
+        '    let resp = ui.interact(z.all, ui.scope_id().with("cmdline"), Sense::click_and_drag());\n',
+        '    let resp = ui.interact(z.all, ui.scope_id().with("cmdline"), Sense::click_and_drag());\n'
+        '    if cfg!(target_os = "android") {\n'
+        '        let typing = egui::Id::new("artcraft_cmdline_soft_keyboard");\n'
+        '        if resp.clicked() {\n'
+        '            ui.ctx().data_mut(|d| d.insert_temp(typing, true));\n'
+        '        } else if ui.input(|i| i.pointer.any_pressed()) && !resp.contains_pointer() {\n'
+        '            ui.ctx().data_mut(|d| d.insert_temp(typing, false));\n'
+        '        }\n'
+        '    }\n',
+    ):
+        fixed.append("crates/ui-egui/src/cmdline.rs (tap opens the soft keyboard)")
+
 elif app == "gridcraft":
     # Expose GridCraft's Interface size control inside File > Options > General alongside the View
     # ribbon control so Chromebook/tablet users looking in Options find it right away (#212).

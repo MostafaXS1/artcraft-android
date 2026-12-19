@@ -556,16 +556,29 @@ public final class MapCraftActivity extends NativeActivity {
     public String safFilesDir() { return appStorageDir().getAbsolutePath(); }
 
     /**
-     * True when the screen is less dense (below 600 dpi) — phones — so the launch applies the app's
-     * own scale; denser screens (tablets and high-density displays) stay at Auto.
-     *
-     * The test is {@link DisplayMetrics#densityDpi}, the screen's density as Android reports it
-     * (160 dpi is the baseline where one dp is one pixel), including the user's Display Size
-     * setting, because that is the density the app is actually drawn at.
+     * True on phones: the display's smallest side is below 600 dp, so the launch applies the
+     * app's own phone scale; tablets, desktops and PC-class devices (ChromeOS, DeX) stay at Auto.
+     * It measures the display (getRealMetrics), not this window, so a phone-sized window on a
+     * large screen is not taken for a phone. It is a width-in-dp test, not a density test: a
+     * high-density phone is still a phone, and a low-density tablet is not.
      */
     public boolean isHighDensityDevice() {
         try {
-            return getResources().getConfiguration().smallestScreenWidthDp < 600;
+            // The display's smallest width, not this window's: a phone-sized window on a
+            // Chromebook, in DeX or in a freeform window is still on a large screen and must not
+            // get the phone interface scale (#199, #212). PC-class devices never do.
+            android.content.pm.PackageManager pm = getPackageManager();
+            if (pm.hasSystemFeature("android.hardware.type.pc")
+                    || pm.hasSystemFeature("org.chromium.arc")
+                    || pm.hasSystemFeature("org.chromium.arc.device_management")) {
+                return false;
+            }
+            android.util.DisplayMetrics real = new android.util.DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(real);
+            if (real.density <= 0f) {
+                return getResources().getConfiguration().smallestScreenWidthDp < 600;
+            }
+            return Math.min(real.widthPixels, real.heightPixels) / real.density < 600f;
         } catch (Throwable error) {
             ALogger.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
             return false;

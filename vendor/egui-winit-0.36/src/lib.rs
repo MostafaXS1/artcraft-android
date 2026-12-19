@@ -234,6 +234,9 @@ pub struct State {
     press_origin_repin: Option<winit::dpi::PhysicalPosition<f64>>,
     /// A synthesized tap's `PointerGone` held back a frame (see `take_egui_input`).
     pending_pointer_gone: bool,
+    /// The release of a hold-to-right-click's secondary press, held back a pass
+    /// (see the main vendored copy and `take_egui_input`).
+    pending_secondary_release: Option<(egui::Pos2, u32)>,
 
     #[cfg(feature = "accesskit")]
     pub accesskit: Option<accesskit_winit::Adapter>,
@@ -290,6 +293,7 @@ impl State {
             pending_pointer_down: None,
             press_origin_repin: None,
             pending_pointer_gone: false,
+            pending_secondary_release: None,
 
             #[cfg(feature = "accesskit")]
             accesskit: None,
@@ -442,6 +446,23 @@ impl State {
             }
         }
         self.check_hold_to_right_click_timer(window);
+        // Release a hold-to-right-click's secondary press one pass after the press, so
+        // craft's per-pass press machine sees the release and fires the context trigger
+        // (#193; see the main vendored copy).
+        if let Some((pos, passes)) = &mut self.pending_secondary_release {
+            *passes += 1;
+            if *passes >= 2 {
+                let pos = *pos;
+                self.pending_secondary_release = None;
+                self.egui_input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: self.modifiers,
+                });
+            }
+            self.egui_ctx.request_repaint();
+        }
         // Commit a still-pending press once it has aged a frame with the finger
         // still down (see the main vendored copy): otherwise a tap's press and
         // release land in one batch and craft's per-pass press machine strands
@@ -524,11 +545,20 @@ impl State {
         if self.pending_pointer_gone
             && self.pointer_touch_id.is_none()
             && self.pending_pointer_down.is_none()
+            && self.pending_secondary_release.is_none()
             && !self
                 .egui_input
                 .events
                 .iter()
-                .any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
+                // ...nor in the batch of a hold-to-right-click's deferred release, whose
+                // context click a same-batch Gone would cancel the same way.
+                .any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::PointerButton { pressed: true, .. }
+                            | egui::Event::PointerButton { button: egui::PointerButton::Secondary, .. }
+                    )
+                })
         {
             self.pending_pointer_gone = false;
             self.egui_input.events.push(egui::Event::PointerGone);
@@ -1167,15 +1197,15 @@ impl State {
             if !hold.fired {
                 hold.fired = true;
                 self.pending_pointer_down = None;
-                // Emit Right button Pressed and Released at current pointer position
-                self.on_mouse_button_input(
-                    winit::event::ElementState::Pressed,
-                    winit::event::MouseButton::Right,
-                );
-                self.on_mouse_button_input(
-                    winit::event::ElementState::Released,
-                    winit::event::MouseButton::Right,
-                );
+                // Press the secondary button at the current pointer position now, and release
+                // it a pass later (see `pending_secondary_release` in `take_egui_input`).
+                if let Some(pos) = self.pointer_pos_in_points {
+                    self.on_mouse_button_input(
+                        winit::event::ElementState::Pressed,
+                        winit::event::MouseButton::Right,
+                    );
+                    self.pending_secondary_release = Some((pos, 0));
+                }
                 self.egui_ctx.request_repaint();
             }
         }

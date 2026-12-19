@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
+import sys
 import tomllib
 import unittest
 
@@ -301,6 +302,59 @@ class TestAdapters(unittest.TestCase):
         prepare_sh = (ADAPTERS_DIR / "prowave" / "prepare.sh").read_text()
 
         self.assertIn("app.ui.recent = recent_files::Recent::load();", prepare_sh)
+
+    def test_notecraft_insert_picture_uses_the_saf_picker(self):
+        """#271: Insert › Picture/File/Printout must not send Android to the in-app folder browser."""
+        prepare_sh = (ADAPTERS_DIR / "notecraft" / "prepare.sh").read_text(encoding="utf-8")
+        blocks = re.findall(r"<<\s*['\"]?PY['\"]?\n(.*?\n)PY", prepare_sh, re.DOTALL)
+        patch = next((b for b in blocks if "SAF picker (#271)" in b), None)
+        self.assertIsNotNone(patch, "notecraft/prepare.sh lost its #271 picker patch")
+
+        upstream = '''
+            ribbon::Act::AddPrintout => {
+                if cfg!(target_os = "android") {
+                    let documents = ["pdf", "doc"];
+                    self.browse(title, want, None, Picked::Printout { dir });
+                    return;
+                }
+            }
+            ribbon::Act::AddFile | ribbon::Act::AddPicture => {
+                if cfg!(target_os = "android") {
+                    let (title, want) = if matches!(act, ribbon::Act::AddPicture) {
+                        (a, b)
+                    } else {
+                        (c, d)
+                    };
+                    self.browse(title, want, None, Picked::Attach { dir });
+                    return;
+                }
+            }
+            crate::codeview::FileAction::AddFile => {
+                if cfg!(target_os = "android")
+                    && let Some(dir) = self.editor.as_ref().map(|ed| ed.dir.clone())
+                {
+                    self.browse(crate::tl_id!("ui.add_file_to_this_page"), want, None, Picked::Attach { dir });
+                }
+            }
+            // Unrelated Android branches stay as they are.
+            if cfg!(target_os = "android") { keep(); }
+        '''
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app_rs = Path(tmp) / "app.rs"
+            app_rs.write_text(upstream, encoding="utf-8")
+            script = Path(tmp) / "patch.py"
+            script.write_text(patch, encoding="utf-8")
+            for _ in range(2):  # the second run must be a no-op
+                res = subprocess.run(  # nosec B603 -- trusted local interpreter, argv list, no shell
+                    [sys.executable, str(script), str(app_rs)],
+                    capture_output=True, text=True, shell=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+            patched = app_rs.read_text(encoding="utf-8")
+        self.assertEqual(patched.count("if false /* artcraft-android: SAF picker (#271) */"), 3, patched)
+        self.assertEqual(patched.count('if cfg!(target_os = "android")'), 1, "only the unrelated branch may remain")
 
     def test_vectorcraft_saf_folder_picker_and_save_export(self):
         """Verify VectorCraft wires PickRequest::Folder and handles SAF save filename suffixes."""
