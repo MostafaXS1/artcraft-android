@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/figcraft",
   "branch": "main",
-  "head": "9f9f68f52355e0b887a75c66ba15e07f281c3252",
-  "head_date": "2026-12-18T01:19:59Z",
-  "commits": 7386,
+  "head": "81a6f492e3082841433f451c64b0f48803b23573",
+  "head_date": "2026-12-18T19:53:14Z",
+  "commits": 7467,
   "unattributed_commits": 18,
   "contributors": [
     {
       "login": "bflatastic",
       "people_entry": false,
       "github_name": null,
-      "prs": 925,
-      "commits": 4222,
-      "lines_added": 666857,
-      "lines_deleted": 236463,
+      "prs": 946,
+      "commits": 4300,
+      "lines_added": 670096,
+      "lines_deleted": 237531,
       "binary_added": 25,
       "binary_deleted": 2,
       "first_commit": "2026-10-09T19:05:58Z",
-      "last_commit": "2026-12-18T01:19:59Z"
+      "last_commit": "2026-12-18T19:53:14Z"
     },
     {
       "login": "TrevorBrown-dev",
@@ -37,9 +37,9 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 161,
-      "commits": 267,
-      "lines_added": 31321,
+      "prs": 162,
+      "commits": 268,
+      "lines_added": 31358,
       "lines_deleted": 17067,
       "binary_added": 11,
       "binary_deleted": 0,
@@ -450,6 +450,19 @@
       "last_commit": "2026-10-24T20:58:07Z"
     },
     {
+      "login": "MarekSpodBiedry",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 17,
+      "commits": 19,
+      "lines_added": 741,
+      "lines_deleted": 85,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-14T14:12:40Z",
+      "last_commit": "2026-12-18T19:05:22Z"
+    },
+    {
       "login": "muamerETS",
       "people_entry": false,
       "github_name": null,
@@ -500,19 +513,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-04T18:38:48Z",
       "last_commit": "2026-11-04T21:22:52Z"
-    },
-    {
-      "login": "MarekSpodBiedry",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 16,
-      "commits": 17,
-      "lines_added": 630,
-      "lines_deleted": 55,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-14T14:12:40Z",
-      "last_commit": "2026-12-17T18:16:41Z"
     },
     {
       "login": "Jeremy8776",
@@ -2848,8 +2848,8 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 831,
-      "lines_added": 226108,
+      "commits": 832,
+      "lines_added": 226145,
       "lines_deleted": 22186
     },
     {

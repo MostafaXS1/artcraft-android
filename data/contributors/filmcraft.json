@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/filmcraft",
   "branch": "main",
-  "head": "cc68f986edf723a445ca20a762f0c9fe6a422c6b",
-  "head_date": "2026-12-17T20:17:05Z",
-  "commits": 8219,
-  "unattributed_commits": 86,
+  "head": "2b73242aa68e6e0dfee1e53066547fbc05d78a3a",
+  "head_date": "2026-12-18T12:07:56Z",
+  "commits": 8253,
+  "unattributed_commits": 94,
   "contributors": [
     {
       "login": "dylanmtaylor",
@@ -50,10 +50,10 @@
       "login": "vangel76",
       "people_entry": true,
       "github_name": null,
-      "prs": 206,
-      "commits": 500,
-      "lines_added": 64744,
-      "lines_deleted": 7286,
+      "prs": 208,
+      "commits": 506,
+      "lines_added": 65161,
+      "lines_deleted": 7374,
       "binary_added": 1,
       "binary_deleted": 14,
       "first_commit": "2026-10-10T13:47:11Z",
@@ -77,13 +77,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 42,
-      "commits": 439,
+      "commits": 445,
       "lines_added": 16322,
       "lines_deleted": 9181,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T01:04:56Z",
-      "last_commit": "2026-12-17T11:23:49Z"
+      "last_commit": "2026-12-18T12:07:56Z"
     },
     {
       "login": "AnarchByte0",
@@ -99,6 +99,19 @@
       "last_commit": "2026-12-16T02:28:00Z"
     },
     {
+      "login": "JonRC",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 50,
+      "commits": 137,
+      "lines_added": 7664,
+      "lines_deleted": 1235,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-02T02:03:31Z",
+      "last_commit": "2026-12-17T06:56:17Z"
+    },
+    {
       "login": "ChristopherLinnett",
       "people_entry": false,
       "github_name": null,
@@ -110,19 +123,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-12-09T03:49:31Z",
       "last_commit": "2026-12-15T01:39:10Z"
-    },
-    {
-      "login": "JonRC",
-      "people_entry": true,
-      "github_name": null,
-      "prs": 48,
-      "commits": 124,
-      "lines_added": 7252,
-      "lines_deleted": 1192,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-02T02:03:31Z",
-      "last_commit": "2026-12-15T12:18:01Z"
     },
     {
       "login": "Felix-Helleckes",
@@ -3219,6 +3219,19 @@
       "last_commit": "2026-11-05T21:22:47Z"
     },
     {
+      "login": "oracola91",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 33,
+      "lines_deleted": 2,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-05T21:59:49Z",
+      "last_commit": "2026-12-05T21:59:49Z"
+    },
+    {
       "login": "per-simmons",
       "people_entry": false,
       "github_name": null,
@@ -3557,6 +3570,19 @@
       "last_commit": ""
     },
     {
+      "login": "nmnhut0208",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 0,
+      "lines_added": 0,
+      "lines_deleted": 0,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "",
+      "last_commit": ""
+    },
+    {
       "login": "ssandweiss",
       "people_entry": false,
       "github_name": null,
@@ -3576,9 +3602,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1323,
-      "lines_added": 479238,
-      "lines_deleted": 31448
+      "commits": 1326,
+      "lines_added": 479385,
+      "lines_deleted": 31475
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
