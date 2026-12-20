@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/filmcraft",
   "branch": "main",
-  "head": "2b73242aa68e6e0dfee1e53066547fbc05d78a3a",
-  "head_date": "2026-12-18T12:07:56Z",
-  "commits": 8253,
+  "head": "c4e987c11c3b06e9f2d337421b6697ce7bb081d0",
+  "head_date": "2026-12-19T17:01:34Z",
+  "commits": 8271,
   "unattributed_commits": 94,
   "contributors": [
     {
       "login": "dylanmtaylor",
       "people_entry": false,
       "github_name": null,
-      "prs": 218,
-      "commits": 2120,
-      "lines_added": 132008,
-      "lines_deleted": 251653,
+      "prs": 219,
+      "commits": 2125,
+      "lines_added": 132051,
+      "lines_deleted": 251667,
       "binary_added": 9,
       "binary_deleted": 2,
       "first_commit": "2026-10-10T00:04:17Z",
-      "last_commit": "2026-12-16T20:07:29Z"
+      "last_commit": "2026-12-19T02:20:02Z"
     },
     {
       "login": "echelon",
@@ -671,6 +671,19 @@
       "last_commit": "2026-12-10T23:09:58Z"
     },
     {
+      "login": "arnav-hiwarkar",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 2,
+      "commits": 13,
+      "lines_added": 987,
+      "lines_deleted": 353,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-18T10:49:57Z",
+      "last_commit": "2026-12-19T15:36:20Z"
+    },
+    {
       "login": "jahvari",
       "people_entry": false,
       "github_name": null,
@@ -827,6 +840,19 @@
       "last_commit": "2026-12-15T00:58:45Z"
     },
     {
+      "login": "gokalpgecekusu",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 3,
+      "commits": 9,
+      "lines_added": 213,
+      "lines_deleted": 16,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-15T13:33:01Z",
+      "last_commit": "2026-12-15T12:22:08Z"
+    },
+    {
       "login": "Guilhermeb-Ferrarezi",
       "people_entry": false,
       "github_name": null,
@@ -864,19 +890,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-20T06:01:59Z",
       "last_commit": "2026-11-02T01:28:43Z"
-    },
-    {
-      "login": "midasmatterhorn",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 3,
-      "commits": 9,
-      "lines_added": 213,
-      "lines_deleted": 16,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-15T13:33:01Z",
-      "last_commit": "2026-12-15T12:22:08Z"
     },
     {
       "login": "sanyamsingh001",
