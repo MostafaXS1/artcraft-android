@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/wordcraft",
   "branch": "main",
-  "head": "7e1da8bae68c229c6bb07590607f3290e4400c5a",
-  "head_date": "2026-12-19T22:57:30Z",
-  "commits": 7544,
-  "unattributed_commits": 1215,
+  "head": "8edd3f0ab674fb7fdb51c5b3a73d3677ceaaa3cb",
+  "head_date": "2026-12-20T23:06:55Z",
+  "commits": 7589,
+  "unattributed_commits": 1234,
   "contributors": [
     {
       "login": "echelon",
@@ -89,14 +89,14 @@
       "login": "yoriswind",
       "people_entry": false,
       "github_name": null,
-      "prs": 137,
-      "commits": 260,
-      "lines_added": 17205,
-      "lines_deleted": 3080,
+      "prs": 139,
+      "commits": 266,
+      "lines_added": 17609,
+      "lines_deleted": 3176,
       "binary_added": 2,
       "binary_deleted": 2,
       "first_commit": "2026-12-01T23:01:52Z",
-      "last_commit": "2026-12-19T22:57:30Z"
+      "last_commit": "2026-12-20T22:17:06Z"
     },
     {
       "login": "dylanmtaylor",
@@ -138,6 +138,19 @@
       "last_commit": "2026-12-18T14:08:16Z"
     },
     {
+      "login": "reubgr",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 29,
+      "commits": 160,
+      "lines_added": 287573,
+      "lines_deleted": 10682,
+      "binary_added": 29,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-03T21:48:53Z",
+      "last_commit": "2026-12-20T12:37:11Z"
+    },
+    {
       "login": "alehel",
       "people_entry": false,
       "github_name": null,
@@ -149,19 +162,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-31T22:58:55Z",
       "last_commit": "2026-11-25T12:03:54Z"
-    },
-    {
-      "login": "reubgr",
-      "people_entry": true,
-      "github_name": null,
-      "prs": 27,
-      "commits": 153,
-      "lines_added": 286706,
-      "lines_deleted": 10436,
-      "binary_added": 29,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-03T21:48:53Z",
-      "last_commit": "2026-12-13T21:50:16Z"
     },
     {
       "login": "Silvertree2010",
@@ -346,6 +346,19 @@
       "last_commit": "2026-10-30T03:41:52Z"
     },
     {
+      "login": "jayzed80",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 18,
+      "commits": 62,
+      "lines_added": 2375,
+      "lines_deleted": 363,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-30T03:40:21Z",
+      "last_commit": "2026-12-20T13:31:54Z"
+    },
+    {
       "login": "fluorine",
       "people_entry": false,
       "github_name": null,
@@ -370,19 +383,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-14T17:43:43Z",
       "last_commit": "2026-11-28T22:27:33Z"
-    },
-    {
-      "login": "jayzed80",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 16,
-      "commits": 58,
-      "lines_added": 2175,
-      "lines_deleted": 356,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-30T03:40:21Z",
-      "last_commit": "2026-12-10T15:53:54Z"
     },
     {
       "login": "ljkx",
@@ -450,6 +450,19 @@
       "last_commit": "2026-12-13T20:25:12Z"
     },
     {
+      "login": "StrajnarFilip",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 81,
+      "commits": 38,
+      "lines_added": 3473,
+      "lines_deleted": 393,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-10T10:34:58Z",
+      "last_commit": "2026-12-20T21:42:13Z"
+    },
+    {
       "login": "Nghiathan13",
       "people_entry": false,
       "github_name": null,
@@ -487,19 +500,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-18T08:25:04Z",
       "last_commit": "2026-11-05T23:27:28Z"
-    },
-    {
-      "login": "StrajnarFilip",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 68,
-      "commits": 29,
-      "lines_added": 3198,
-      "lines_deleted": 369,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-10T10:34:58Z",
-      "last_commit": "2026-12-19T18:04:02Z"
     },
     {
       "login": "codeiou",

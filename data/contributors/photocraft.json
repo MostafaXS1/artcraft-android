@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/photocraft",
   "branch": "main",
-  "head": "8371d78570b453fb5e9e951f14b754c41b3f6933",
-  "head_date": "2026-12-19T20:47:47Z",
-  "commits": 35402,
-  "unattributed_commits": 1268,
+  "head": "2481bfc95c34fd8c9047fd36900f80e50c51ac7a",
+  "head_date": "2026-12-20T21:18:56Z",
+  "commits": 35494,
+  "unattributed_commits": 1269,
   "contributors": [
     {
       "login": "davidmann4",
       "people_entry": false,
       "github_name": null,
-      "prs": 1181,
-      "commits": 11931,
-      "lines_added": 485407,
-      "lines_deleted": 232664,
+      "prs": 1199,
+      "commits": 12006,
+      "lines_added": 492574,
+      "lines_deleted": 244530,
       "binary_added": 7,
       "binary_deleted": 21,
       "first_commit": "2026-10-09T01:49:29Z",
-      "last_commit": "2026-12-19T20:47:47Z"
+      "last_commit": "2026-12-20T21:18:56Z"
     },
     {
       "login": "yoriswind",
@@ -60,6 +60,19 @@
       "last_commit": "2026-12-19T01:12:22Z"
     },
     {
+      "login": "hectorviov",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 320,
+      "commits": 1144,
+      "lines_added": 75414,
+      "lines_deleted": 6987,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-18T19:37:47Z",
+      "last_commit": "2026-12-20T08:41:02Z"
+    },
+    {
       "login": "FredApps",
       "people_entry": true,
       "github_name": null,
@@ -71,19 +84,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-11T16:42:48Z",
       "last_commit": "2026-12-19T18:06:35Z"
-    },
-    {
-      "login": "hectorviov",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 317,
-      "commits": 1138,
-      "lines_added": 75339,
-      "lines_deleted": 6985,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-18T19:37:47Z",
-      "last_commit": "2026-12-19T14:46:49Z"
     },
     {
       "login": "echelon",
@@ -311,13 +311,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 11,
-      "commits": 172,
-      "lines_added": 13635,
-      "lines_deleted": 6816,
+      "commits": 173,
+      "lines_added": 13820,
+      "lines_deleted": 6979,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-01T23:46:05Z",
-      "last_commit": "2026-12-18T12:34:16Z"
+      "last_commit": "2026-12-20T00:02:14Z"
     },
     {
       "login": "FinnNk",
@@ -931,6 +931,19 @@
       "last_commit": "2026-10-22T14:23:55Z"
     },
     {
+      "login": "StrajnarFilip",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 52,
+      "commits": 38,
+      "lines_added": 1944,
+      "lines_deleted": 177,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-29T21:11:05Z",
+      "last_commit": "2026-12-20T12:00:52Z"
+    },
+    {
       "login": "texjer",
       "people_entry": false,
       "github_name": null,
@@ -1163,19 +1176,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-03T09:10:36Z",
       "last_commit": "2026-11-13T23:25:09Z"
-    },
-    {
-      "login": "StrajnarFilip",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 47,
-      "commits": 28,
-      "lines_added": 1547,
-      "lines_deleted": 151,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-29T21:11:05Z",
-      "last_commit": "2026-12-18T18:35:17Z"
     },
     {
       "login": "vanvo",
@@ -8854,18 +8854,18 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 8643,
-      "lines_added": 1042899,
-      "lines_deleted": 393970
+      "commits": 8688,
+      "lines_added": 1049750,
+      "lines_deleted": 405774
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 694,
-      "lines_added": 47745,
-      "lines_deleted": 14147
+      "commits": 698,
+      "lines_added": 47931,
+      "lines_deleted": 14185
     },
     {
       "id": "anthropic/claude",

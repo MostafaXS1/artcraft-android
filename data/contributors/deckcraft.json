@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "68caaba785661d03c61310ded8dc46e45423c0ad",
-  "head_date": "2026-12-19T16:09:44Z",
-  "commits": 3407,
+  "head": "3551bfe16af915d8dea1f86f8ebdd1f1e09be170",
+  "head_date": "2026-12-20T19:52:49Z",
+  "commits": 3412,
   "unattributed_commits": 222,
   "contributors": [
     {
@@ -76,14 +76,14 @@
       "login": "yoriswind",
       "people_entry": false,
       "github_name": null,
-      "prs": 52,
-      "commits": 115,
-      "lines_added": 6952,
-      "lines_deleted": 1012,
+      "prs": 54,
+      "commits": 118,
+      "lines_added": 7050,
+      "lines_deleted": 1032,
       "binary_added": 1,
       "binary_deleted": 0,
       "first_commit": "2026-12-09T16:46:43Z",
-      "last_commit": "2026-12-18T14:27:30Z"
+      "last_commit": "2026-12-20T19:52:49Z"
     },
     {
       "login": "FredApps",
@@ -1007,6 +1007,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-12-02T10:11:20Z",
       "last_commit": "2026-12-04T09:39:19Z"
+    },
+    {
+      "login": "jayzed80",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 2,
+      "lines_added": 88,
+      "lines_deleted": 12,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-20T11:25:24Z",
+      "last_commit": "2026-12-20T13:11:12Z"
     },
     {
       "login": "kbarni",

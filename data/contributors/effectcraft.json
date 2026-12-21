@@ -1,24 +1,24 @@
 {
   "schema": 1,
   "repo": "storytold/effectcraft",
-  "branch": "release",
-  "head": "ac620dd5459a0cd137a6aa3850205c5a7e649566",
-  "head_date": "2026-12-20T06:35:57Z",
-  "commits": 7561,
-  "unattributed_commits": 53,
+  "branch": "main",
+  "head": "fac86c57d9bf7a6ec4f546687be173db133785ed",
+  "head_date": "2026-12-20T13:07:10Z",
+  "commits": 7551,
+  "unattributed_commits": 51,
   "contributors": [
     {
       "login": "arnav-hiwarkar",
       "people_entry": true,
       "github_name": null,
-      "prs": 181,
-      "commits": 1087,
-      "lines_added": 77739,
-      "lines_deleted": 33106,
+      "prs": 184,
+      "commits": 1092,
+      "lines_added": 78043,
+      "lines_deleted": 33114,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-13T07:57:09Z",
-      "last_commit": "2026-12-20T04:44:48Z"
+      "last_commit": "2026-12-20T13:07:10Z"
     },
     {
       "login": "bflatastic",
@@ -63,23 +63,23 @@
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
-      "prs": 102,
-      "commits": 677,
-      "lines_added": 75698,
-      "lines_deleted": 30838,
+      "prs": 101,
+      "commits": 668,
+      "lines_added": 75625,
+      "lines_deleted": 30765,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T20:25:40Z",
-      "last_commit": "2026-12-20T06:35:57Z"
+      "last_commit": "2026-12-20T06:17:00Z"
     },
     {
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
       "prs": 181,
-      "commits": 354,
-      "lines_added": 38486,
-      "lines_deleted": 54061,
+      "commits": 352,
+      "lines_added": 38446,
+      "lines_deleted": 54021,
       "binary_added": 6,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T00:04:14Z",
@@ -216,19 +216,6 @@
       "last_commit": "2026-10-31T21:35:33Z"
     },
     {
-      "login": "skylartaylor",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 19,
-      "commits": 52,
-      "lines_added": 8436,
-      "lines_deleted": 2189,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-10T23:14:12Z",
-      "last_commit": "2026-11-26T19:54:55Z"
-    },
-    {
       "login": "nazar-gavrylyk",
       "people_entry": true,
       "github_name": "Nazar",
@@ -253,6 +240,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T14:59:03Z",
       "last_commit": "2026-10-30T05:07:37Z"
+    },
+    {
+      "login": "skylartaylor",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 19,
+      "commits": 50,
+      "lines_added": 8436,
+      "lines_deleted": 2189,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-10T23:14:12Z",
+      "last_commit": "2026-11-26T19:54:55Z"
     },
     {
       "login": "Ni-zav",
