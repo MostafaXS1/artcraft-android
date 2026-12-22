@@ -99,12 +99,14 @@ class TestVendoringRegressions(unittest.TestCase):
         self.assertIn('"$APP" != "designcraft"', redirect_line)
         self.assertIn('"$APP" != "effectcraft"', redirect_line)
 
-    def test_vendored_egui_winit_exposes_owner_handle_shims(self):
+    def test_vendored_egui_winit_exposes_owner_handle_and_recreated_bounds_shims(self):
         # DesignCraft v0.23.0 (eframe fork 327a96f) calls these; on Android they are no-ops.
         lib = (ROOT / "vendor" / "egui-winit" / "src" / "lib.rs").read_text(encoding="utf-8")
         for symbol in ("pub struct OwnerHandle", "pub struct DisabledOwner",
                        "pub fn apply_owner_to_window_attributes("):
             self.assertIn(symbol, lib)
+        recreated = (ROOT / "vendor" / "egui-winit" / "src" / "recreated_window.rs").read_text(encoding="utf-8")
+        self.assertIn("pub fn from_info(info: &ViewportInfo, zoom_factor: f32) -> Option<Self>", recreated)
 
     def test_registry_patch_covers_egui_winit_038_patch_releases(self):
         # RustGIS and DiagramCraft resolve crates.io egui-winit 0.38.1, which has the same

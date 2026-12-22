@@ -3934,8 +3934,8 @@ from pathlib import Path
 import sys
 p = Path(sys.argv[1])
 t = p.read_text()
-old = "                workbench.show_release_notes_after_update(args.iter().any(|arg| arg == \"--skip-release-notes\"), window, cx);\n"
-new = old + "                #[cfg(target_os = \"android\")]\n                workbench.open_linux_backend_setup_if_needed(window, cx);\n"
+old = "    workbench.show_release_notes_after_update(args.iter().any(|arg| arg == \"--skip-release-notes\"), window, cx);\n"
+new = old + "    #[cfg(target_os = \"android\")]\n    workbench.open_linux_backend_setup_if_needed(window, cx);\n"
 if "open_linux_backend_setup_if_needed" in t:
     print("main.rs: Linux backend setup auto-open already present")
 elif t.count(old) != 1:
@@ -4011,11 +4011,11 @@ else:
     print("configuration.rs: Android immersive fullscreen setting listener added")
 
 main = main_path.read_text()
-old = '''                #[cfg(target_os = "android")]
-                workbench.open_linux_backend_setup_if_needed(window, cx);
+old = '''    #[cfg(target_os = "android")]
+    workbench.open_linux_backend_setup_if_needed(window, cx);
 '''
-new = old + '''                #[cfg(target_os = "android")]
-                workbench.sync_android_immersive_fullscreen();
+new = old + '''    #[cfg(target_os = "android")]
+    workbench.sync_android_immersive_fullscreen();
 '''
 if "sync_android_immersive_fullscreen" in main:
     print("main.rs: immersive fullscreen startup sync already present")
@@ -4097,11 +4097,11 @@ else:
     print("configuration.rs: window.zoomLevel listener added")
 
 main = main_path.read_text()
-old_main = '''                #[cfg(target_os = "android")]
-                workbench.sync_android_immersive_fullscreen();
+old_main = '''    #[cfg(target_os = "android")]
+    workbench.sync_android_immersive_fullscreen();
 '''
-new_main = old_main + '''                #[cfg(target_os = "android")]
-                workbench.sync_android_zoom();
+new_main = old_main + '''    #[cfg(target_os = "android")]
+    workbench.sync_android_zoom();
 '''
 if "sync_android_zoom" in main:
     print("main.rs: Android zoom startup sync already present")
