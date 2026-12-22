@@ -4288,7 +4288,7 @@ fetch_deb() {
 }
 TERMUX_POOL="https://packages.termux.dev/apt/termux-main/pool/main"
 fetch_deb proot "$TERMUX_POOL/p/proot/proot_5.1.107.105_aarch64.deb" da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439
-fetch_deb libtalloc "$TERMUX_POOL/libt/libtalloc/libtalloc_2.5.0_aarch64.deb" 556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7
+fetch_deb libtalloc "$TERMUX_POOL/libt/libtalloc/libtalloc_2.6.0_aarch64.deb" 9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d
 fetch_deb libandroid-shmem "$TERMUX_POOL/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb" 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
 fetch_deb xz-utils "$TERMUX_POOL/x/xz-utils/xz-utils_5.8.5_aarch64.deb" a072317e6bfcd3924c4d308c74913fc09662cbdc3c4772fe8aaf2e6b67cfc354
 fetch_deb liblzma "$TERMUX_POOL/libl/liblzma/liblzma_5.8.5_aarch64.deb" 941f2d822b81dd649ff921d14c024f7823ae55d9ddb085292634a9eb430b0de7
@@ -4309,7 +4309,7 @@ extract_deb() {
 for pkg in proot libtalloc libandroid-shmem xz-utils liblzma; do extract_deb "$pkg"; done
 cp -f "$PROOT_EXTRACT/proot/data/data/com.termux/files/usr/bin/proot" "$SHIM_DIR/libproot.so"
 cp -f "$PROOT_EXTRACT/proot/data/data/com.termux/files/usr/libexec/proot/loader" "$SHIM_DIR/libproot_loader.so"
-cp -f "$PROOT_EXTRACT/libtalloc/data/data/com.termux/files/usr/lib/libtalloc.so.2.5.0" "$SHIM_DIR/libproot_talloc.so"
+cp -f "$PROOT_EXTRACT/libtalloc/data/data/com.termux/files/usr/lib/libtalloc.so.2.6.0" "$SHIM_DIR/libproot_talloc.so"
 cp -f "$PROOT_EXTRACT/libandroid-shmem/data/data/com.termux/files/usr/lib/libandroid-shmem.so" "$SHIM_DIR/libproot_shmem.so"
 cp -f "$PROOT_EXTRACT/xz-utils/data/data/com.termux/files/usr/bin/xz" "$SHIM_DIR/libxz.so"
 cp -f "$PROOT_EXTRACT/liblzma/data/data/com.termux/files/usr/lib/liblzma.so.5.8.5" "$SHIM_DIR/libproot_lzma.so"
