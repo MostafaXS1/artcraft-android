@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "3551bfe16af915d8dea1f86f8ebdd1f1e09be170",
-  "head_date": "2026-12-20T19:52:49Z",
-  "commits": 3412,
+  "head": "54bbcbda07f9a925abf4132643c55130adb1a9aa",
+  "head_date": "2026-12-21T23:06:41Z",
+  "commits": 3413,
   "unattributed_commits": 222,
   "contributors": [
     {
@@ -570,14 +570,14 @@
       "login": "oracola91",
       "people_entry": false,
       "github_name": null,
-      "prs": 4,
-      "commits": 8,
-      "lines_added": 193,
+      "prs": 5,
+      "commits": 9,
+      "lines_added": 207,
       "lines_deleted": 55,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-20T11:21:42Z",
-      "last_commit": "2026-12-05T22:20:23Z"
+      "last_commit": "2026-12-21T23:06:41Z"
     },
     {
       "login": "xmaks82",
