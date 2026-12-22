@@ -1657,34 +1657,53 @@ public final class SolidCraftActivity extends NativeActivity {
     }
 
     private void copyUriToFile(Uri uri, File destination) throws Exception {
-        try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
-            if (pfd != null) {
-                try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
-                     FileOutputStream out = new FileOutputStream(destination)) {
-                    java.nio.channels.FileChannel inChannel = in.getChannel();
-                    java.nio.channels.FileChannel outChannel = out.getChannel();
-                    long size = inChannel.size();
-                    long transferred = 0;
-                    while (transferred < size) {
-                        long count = outChannel.transferFrom(inChannel, transferred, size - transferred);
-                        if (count <= 0) break;
-                        transferred += count;
-                    }
-                    if (size > 0 && transferred == size) {
-                        out.flush();
-                        return;
+        long copied = 0;
+        if ("file".equalsIgnoreCase(uri.getScheme())) {
+            String path = uri.getPath();
+            if (path == null) throw new Exception("Android gave a file URI without a path: " + uri);
+            try (InputStream in = new FileInputStream(path);
+                 FileOutputStream out = new FileOutputStream(destination)) {
+                copied = copyStreamBytes(in, out);
+            }
+        } else {
+            // Some providers report no (or a stale) size on their descriptor — cloud storage,
+            // browser download providers, web converters — so trust the bytes: read the
+            // descriptor to end-of-file instead of the size the provider reports (#294).
+            try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+                if (pfd != null) {
+                    try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+                         FileOutputStream out = new FileOutputStream(destination)) {
+                        copied = copyStreamBytes(in, out);
                     }
                 }
+            } catch (Exception ignored) { }
+            if (copied == 0) {
+                InputStream input = getContentResolver().openInputStream(uri);
+                if (input == null) throw new Exception("Android document provider did not open the selected file");
+                try (InputStream in = input; FileOutputStream out = new FileOutputStream(destination)) {
+                    copied = copyStreamBytes(in, out);
+                }
             }
-        } catch (Exception ignored) { }
-        InputStream input = getContentResolver().openInputStream(uri);
-        if (input == null) throw new Exception("Android document provider did not open the selected file");
-        try (InputStream in = input; FileOutputStream out = new FileOutputStream(destination)) {
-            byte[] buffer = new byte[256 * 1024];
-            int count;
-            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-            out.flush();
         }
+        if (copied <= 0) {
+            // Never hand the app a zero-byte "document" the user picked (#294).
+            destination.delete();
+            throw new Exception("Android document provider returned 0 bytes for " + uri);
+        }
+    }
+
+    /** Copies every byte of {@code in} to {@code out} and returns the count written. */
+    private static long copyStreamBytes(InputStream in, FileOutputStream out) throws Exception {
+        byte[] buffer = new byte[256 * 1024];
+        long total = 0;
+        int count;
+        while ((count = in.read(buffer)) != -1) {
+            if (count == 0) continue;
+            out.write(buffer, 0, count);
+            total += count;
+        }
+        out.flush();
+        return total;
     }
 
     /**
@@ -1716,7 +1735,7 @@ public final class SolidCraftActivity extends NativeActivity {
         }
         List<Uri> validUris = new ArrayList<>();
         for (Uri uri : uris) {
-            if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
+            if (uri != null && ("content".equalsIgnoreCase(uri.getScheme()) || "file".equalsIgnoreCase(uri.getScheme()))) {
                 validUris.add(uri);
             } else if (uri != null) {
                 ALogger.w(TAG, "Rejected non-content incoming URI: " + uri);

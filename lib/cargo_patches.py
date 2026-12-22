@@ -402,10 +402,12 @@ def patch_craft_libs(cargo_home: Path | None = None) -> None:
     if cargo_home is None:
         cargo_home = Path(os.environ.get("CARGO_HOME", os.path.expanduser("~/.cargo")))
     roots = [cargo_home / "git" / "checkouts", Path.home() / ".cargo" / "git" / "checkouts"]
-    android_stub = '''//! Android: the system clipboard is served by the patched egui-winit/arboard JNI bridge,
-//! so the desktop offer backend has nothing to add.
-use super::Plan;
-use crate::clipboard::types::ClipboardError;
+    android_stub = '''//! Android: the offer helpers delegate to the system clipboard through the patched arboard
+//! JNI backend (there is no Wayland/X11 here). A no-op write/formats made `craft`'s
+//! `SystemClipboard` report success without writing and claim no formats were available, so
+//! PDFCraft's copy/cut/paste did nothing (#303).
+use super::{arboard_write, Plan};
+use crate::clipboard::types::{ClipboardError, HTML, TEXT};
 
 pub(super) struct State;
 
@@ -417,17 +419,18 @@ impl State {
     pub(super) fn forget(&mut self) {}
 }
 
-pub(super) fn offered_has(_offered: &[String], _mime: &str) -> bool {
-    false
+pub(super) fn offered_has(offered: &[String], mime: &str) -> bool {
+    offered.iter().any(|name| name == mime)
 }
 
 pub(super) fn write(
-    _handle: &mut arboard::Clipboard,
+    handle: &mut arboard::Clipboard,
     _state: &mut State,
-    _plan: &Plan<'_>,
+    plan: &Plan<'_>,
     _owner: &[u8],
 ) -> Result<usize, ClipboardError> {
-    Ok(0)
+    let (index, _) = arboard_write(handle, plan)?;
+    Ok(index)
 }
 
 pub(super) fn rtf(_state: &mut State, _limit: u64) -> Result<Option<Vec<u8>>, ClipboardError> {
@@ -435,7 +438,16 @@ pub(super) fn rtf(_state: &mut State, _limit: u64) -> Result<Option<Vec<u8>>, Cl
 }
 
 pub(super) fn formats(_state: &mut State) -> Vec<String> {
-    Vec::new()
+    let mut out = Vec::new();
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        if clipboard.get().text().map(|text| !text.is_empty()).unwrap_or(false) {
+            out.push(TEXT.to_owned());
+        }
+        if clipboard.get().html().map(|html| !html.is_empty()).unwrap_or(false) {
+            out.push(HTML.to_owned());
+        }
+    }
+    out
 }
 
 pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {

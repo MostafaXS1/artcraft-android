@@ -319,8 +319,12 @@ android {{
                 storePassword pass ?: 'android'
                 keyAlias alias
                 keyPassword keyPass ?: pass ?: 'android'
-                v1SigningEnabled true
-                v2SigningEnabled true
+                // AGP 8's ApkSigningConfig only knows `enableV1Signing`/`enableV2Signing`; the
+                // old `v1SigningEnabled`/`v2SigningEnabled` names were silently ignored as
+                // extra properties and the APK came out v3-only, which some installers reject
+                // (#301). Enable every scheme explicitly so the APK verifies everywhere.
+                enableV1Signing true
+                enableV2Signing true
                 enableV3Signing true
                 enableV4Signing true
             }}

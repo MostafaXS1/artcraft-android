@@ -461,6 +461,10 @@ For apps with `recent_paths`/`open_paths` in recipes:
 
 - Patched egui-winit provides system clipboard via JNI (`ClipboardManager`) on Android
 - Shell also handles Ctrl/Cmd+C/X/V shortcuts, synthesizing egui Copy/Cut/Paste events
+- `craft::platform::clipboard::SystemClipboard` (used by PDFCraft, PhotoCraft, VectorCraft, …)
+  writes and reads through `vendor/arboard`'s Android JNI backend. `patch_craft_libs` in
+  `lib/cargo_patches.py` injects the Android `offer` backend that delegates `write`/`formats` to
+  arboard (the Wayland/X11 backend cannot compile on Android), so menu Copy/Cut/Paste works.
 
 ---
 
@@ -615,7 +619,7 @@ Adapter README (`adapters/README.md`) explains when to use adapters vs generated
 
 Fifteen patched dependencies are maintained in `vendor/`:
 - **android-activity**: ANR-safe callbacks, native GameActivity IME show/hide, exported `set_nonblocking_callbacks`
-- **arboard**: Android clipboard stub backend
+- **arboard**: Android JNI clipboard backend (`ClipboardManager`); `set_html` writes the plain-text alternative
 - **egui_dock**: Docking tab panels for egui workspaces
 - **egui-wgpu** / **egui-wgpu-0.36**: Surface recovery fix (release old surface before creating new)
 - **egui-winit** / **egui-winit-0.36**: Android clipboard backend via JNI

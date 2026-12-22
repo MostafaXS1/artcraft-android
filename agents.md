@@ -2336,8 +2336,14 @@ An APK with no certificate cannot be installed at all ("The installation package
 contain any certificates"). The builder now:
 - validates the keystore with `keytool -list` before building and **fails** instead of emitting an
   unsigned APK (`lib/signing.sh`);
-- verifies the finished APK with `apksigner verify --print-certs` and fails if it has no
-  `Signer #1` (`verify_apk_signature` in `lib/toolchain.sh`, called from `lib/packaging.sh`);
+- verifies the finished APK with `apksigner verify --verbose --print-certs` and fails if it has no
+  `Signer #1` (`verify_apk_signature` in `lib/toolchain.sh`, called from `lib/packaging.sh`), or if
+  v1, v2 or v3 signing is missing;
+- enables all three schemes explicitly in the generated Gradle with AGP 8's property names
+  (`enableV1Signing`/`enableV2Signing`/`enableV3Signing`, `lib/android_project.py` and the
+  launcher `build.gradle`). The old `v1SigningEnabled`/`v2SigningEnabled` names are silently
+  ignored as extra properties by AGP 8.7, which produced **v3-only** APKs that some Android
+  installers reject (#301);
 - keeps the checked-in `keys/.keystore-password` in CI when no secret password is configured
   (writing `android` there used to break signing for every release).
 
@@ -2364,6 +2370,21 @@ in every staged shell, so apps that honour the XDG user dirs export where the us
   template cannot abort the process.
 - **Coiman IDE**: the generated Termux script defaults `HOME`/`PREFIX` (git, cargo and the language
   servers need them) and keeps `safe.directory=*` for shared-storage projects.
+
+### 62.6 System clipboard for craft-libs apps (issue #303)
+`craft-platform`'s `SystemClipboard` writes through `offer::write`, whose Android backend is
+injected by `patch_craft_libs` in `lib/cargo_patches.py`. It used to be a no-op returning
+`Ok(0)` with an empty `formats()`, so PDFCraft's Copy/Cut/Paste reported success without touching
+the clipboard. The Android offer now delegates `write` to the parent's `arboard_write` (and
+`formats` asks `arboard` whether the clipboard holds text/HTML), and `vendor/arboard`'s Android
+`set_html` writes the plain-text alternative so a rich-text copy still pastes as text.
+
+### 62.7 Incoming file staging (issue #294)
+`copyUriToFile` in `templates/android/SafActivity.java` and the adapter Activities streams the
+descriptor to end-of-file (`copyStreamBytes`) instead of trusting `FileChannel.size()` (cloud,
+browser-download and web-converter providers report 0/unknown sizes), accepts `file://` incoming
+URIs as well as `content://`, and deletes the staged file and throws when a provider returns
+0 bytes, so the app never opens an empty document.
 
 ## 61. Android Font Import (File › Add Font File… / Add Font Folder…)
 

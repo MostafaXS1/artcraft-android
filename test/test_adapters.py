@@ -492,8 +492,8 @@ class TestAdapters(unittest.TestCase):
 
         self.assertEqual(checked, 26, f"Expected 26 Java files with SAF openOutputStream checked, got {checked}")
 
-    def test_copy_uri_to_file_falls_back_when_channel_size_is_zero(self):
-        """Ensure copyUriToFile never returns 0B silently when FileChannel.size() is 0 or incomplete."""
+    def test_copy_uri_to_file_streams_and_rejects_empty_copies(self):
+        """Ensure copyUriToFile streams descriptors to EOF (no size reliance) and rejects 0-byte copies (#294)."""
         java_files = list((ROOT / "adapters").glob("*/java/**/*.java"))
         java_files.append(ROOT / "templates" / "android" / "SafActivity.java")
         java_files.append(ROOT / "templates" / "android" / "__CLASS__.java")
@@ -501,17 +501,19 @@ class TestAdapters(unittest.TestCase):
         checked = 0
         for f in java_files:
             text = f.read_text()
-            if "outChannel.transferFrom" not in text:
+            if "private void copyUriToFile(" not in text:
                 continue
             rel = f.relative_to(ROOT)
+            self.assertIn("copyStreamBytes(in, out)", text, f"{rel} must stream the descriptor to EOF")
             self.assertIn(
-                "if (size > 0 && transferred == size)",
+                "Android document provider returned 0 bytes for ",
                 text,
-                f"{rel} must verify size > 0 && transferred == size before skipping InputStream fallback",
+                f"{rel} must refuse to hand a zero-byte copy to the app",
             )
+            self.assertNotIn("inChannel.size()", text, f"{rel} must not rely on the descriptor's reported size")
             checked += 1
 
-        self.assertGreaterEqual(checked, 23)
+        self.assertEqual(checked, 25, f"Expected 25 Java files with copyUriToFile, got {checked}")
 
     def test_coiman_spawn_args_and_shim_use_pty(self):
         """Ensure Coiman IDE Run-button spawn_args requests a PTY in termux_shim.c."""

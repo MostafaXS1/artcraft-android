@@ -84,8 +84,10 @@ android {
 
     signingConfigs {
         release {
-            v1SigningEnabled true
-            v2SigningEnabled true
+            // AGP 8 only knows `enableV1Signing`/`enableV2Signing`; the old `v1SigningEnabled`
+            // names were ignored and produced v3-only APKs that some installers reject (#301).
+            enableV1Signing true
+            enableV2Signing true
             enableV3Signing true
             enableV4Signing true
             def keystorePath = System.getenv('ARTCRAFT_KEYSTORE') ?: System.getenv('RELEASE_KEYSTORE')

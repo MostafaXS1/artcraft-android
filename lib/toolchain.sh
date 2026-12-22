@@ -98,13 +98,25 @@ verify_apk_signature() {
         echo "  -> apksigner not found; skipping the APK signature check" >&2
         return 0
     fi
-    certs="$(apksigner verify --print-certs "$apk" 2>&1)" || {
+    certs="$(apksigner verify --verbose --print-certs "$apk" 2>&1)" || {
         fail "The built APK $apk is not signed (apksigner: $certs). Check the signing key and ARTCRAFT_KEYSTORE_PASSWORD."
     }
     if ! grep -Eq 'Signer #1|V[0-9.]+ Signer:' <<<"$certs"; then
         fail "The built APK $apk has no signing certificate. Check the signing key and ARTCRAFT_KEYSTORE_PASSWORD."
     fi
+    # Enable all three schemes in Gradle (a v3-only APK is rejected by some Android installers,
+    # #301): fail the build if one of them was silently left off again.
+    local missing_schemes=""
+    for scheme in "v1 scheme (JAR signing)" "v2 scheme (APK Signature Scheme v2)" "v3 scheme (APK Signature Scheme v3)"; do
+        if ! grep -q "Verified using $scheme: true" <<<"$certs"; then
+            missing_schemes="$missing_schemes, $scheme"
+        fi
+    done
+    if [[ -n "$missing_schemes" ]]; then
+        fail "The built APK $apk is missing required signing scheme(s):${missing_schemes# , }. Check enableV1Signing/enableV2Signing/enableV3Signing in the generated build.gradle."
+    fi
     echo "Verified the APK signature: $(grep -Em1 'Signer #1|V[0-9.]+ Signer:' <<<"$certs" | sed 's/^[[:space:]]*//')"
+    echo "  schemes: v1, v2, v3 verified"
 }
 
 # Prove the packaged APK really carries the Android file bridge the adapter declares. The
