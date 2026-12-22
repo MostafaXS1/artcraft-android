@@ -644,7 +644,7 @@ See `.github/workflows/build.yml` and `docs/ci-workflow.md`. Key points:
 - **Toolchain:** Python 3.12, Java 21 (Temurin 21), Rust stable (`aarch64-linux-android`), and prebuilt `cargo-ndk`.
 - **Integrity Validation & Release:** Validates APK size (>= 1MB) and ZIP structure (`unzip -tq`), aggregates all APKs into `artcraft-all-apks`, packages failed build logs, and automatically creates GitHub Releases on version tag pushes (`v*` or `android-v*`).
 - **Failure diagnostics:** a failed job also appends the last 150 log lines to the public run summary (`Report build log on failure`), because the raw job log needs authentication to read.
-- **Signing:** the builder validates the keystore before building and verifies the finished APK with `apksigner` (`verify_apk_signature`), so an unsigned APK fails the build instead of reaching a device.
+- **Signing:** the builder validates the keystore before building and verifies the finished APK with `apksigner verify --verbose --min-sdk-version 21 --print-certs` (`verify_apk_signature`), checking that v1, v2 and v3 schemes are all present; `--min-sdk-version 21` is required because apksigner otherwise skips v1/v2 verification for minSdk 28 APKs.
 
 ---
 

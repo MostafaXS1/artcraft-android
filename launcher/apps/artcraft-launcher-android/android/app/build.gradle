@@ -84,8 +84,7 @@ android {
 
     signingConfigs {
         release {
-            // Groovy property assignments (the `=` is required; the bare method-call form is
-            // silently ignored). v3-only APKs are rejected by some installers (#301).
+            // AGP 8.7 signing properties; enable every scheme explicitly (#301).
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true

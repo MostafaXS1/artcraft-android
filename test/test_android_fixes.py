@@ -434,8 +434,8 @@ class TestBuildPatches(unittest.TestCase):
             self.assertEqual(offer.read_text(), before)
 
     def test_gradle_enables_v1_v2_v3_with_agp_8_property_names(self):
-        # AGP 8 only knows `enableV1Signing`/`enableV2Signing`; the old `v1SigningEnabled` names
-        # were ignored and produced v3-only APKs that some installers reject (#301).
+        # Enable all signing schemes explicitly with AGP 8.7's property names; apksigner needs
+        # --min-sdk-version 21 to report v1/v2 for minSdk 28 APKs (#301).
         gen = (ROOT / "lib" / "android_project.py").read_text(encoding="utf-8")
         for line in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
             self.assertIn(line, gen)
@@ -447,6 +447,7 @@ class TestBuildPatches(unittest.TestCase):
         self.assertNotIn("v1SigningEnabled true", launcher)
         self.assertNotIn("enableV1Signing true", launcher)
         toolchain = (ROOT / "lib/toolchain.sh").read_text(encoding="utf-8")
+        self.assertIn("--min-sdk-version 21", toolchain)
         self.assertIn("missing_schemes", toolchain)
         self.assertIn("is missing required signing scheme", toolchain)
 

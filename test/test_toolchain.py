@@ -34,6 +34,9 @@ class TestToolchain(unittest.TestCase):
         with open(TOOLCHAIN_SCRIPT, "r") as fh:
             text = fh.read()
         self.assertIn("Signer #1|V[0-9.]+ Signer:", text)
+        # apksigner defaults to the APK's minSdk (28) and then reports v1/v2 as false even
+        # when they are present; force 21 so all three schemes are verified (#301).
+        self.assertIn("apksigner verify --verbose --min-sdk-version 21 --print-certs", text)
 
 
 if __name__ == "__main__":

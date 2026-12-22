@@ -98,7 +98,11 @@ verify_apk_signature() {
         echo "  -> apksigner not found; skipping the APK signature check" >&2
         return 0
     fi
-    certs="$(apksigner verify --verbose --print-certs "$apk" 2>&1)" || {
+    # apksigner verifies only the schemes that apply at the APK's own minSdk: for minSdk 28
+    # it reports v1/v2 as false and verifies v3 alone even when the APK carries all three
+    # signatures. Force min-sdk-version 21 so v1 (<24), v2 (24-27) and v3 (28+) are all
+    # verified (#301).
+    certs="$(apksigner verify --verbose --min-sdk-version 21 --print-certs "$apk" 2>&1)" || {
         fail "The built APK $apk is not signed (apksigner: $certs). Check the signing key and ARTCRAFT_KEYSTORE_PASSWORD."
     }
     if ! grep -Eq 'Signer #1|V[0-9.]+ Signer:' <<<"$certs"; then

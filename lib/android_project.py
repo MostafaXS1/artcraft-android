@@ -319,9 +319,10 @@ android {{
                 storePassword pass ?: 'android'
                 keyAlias alias
                 keyPassword keyPass ?: pass ?: 'android'
-                // AGP 8's ApkSigningConfig exposes these as Groovy properties, so the assignment
-                // needs `=`: the bare method-call form is silently ignored and leaves AGP's
-                // v3-only default for minSdk >= 28. Some installers reject v3-only APKs (#301).
+                // AGP 8.7's ApkSigningConfig exposes these as Groovy properties; enable v1,
+                // v2 and v3 explicitly so the APK carries every signing scheme (#301). Note
+                // apksigner verify needs --min-sdk-version 21 to check all of them (see
+                // lib/toolchain.sh).
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
