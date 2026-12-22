@@ -53,12 +53,20 @@ pub use android::{ClipView, Retained, View, place, supported};''',
     '#[cfg(target_os = "android")]\nmod android;',
 )
 
-text = replace_once(
-    webview,
-    '#[cfg(any(target_os = "windows", test))]\nfn https_url_parts(',
-    '#[cfg(any(target_os = "windows", target_os = "android", test))]\nfn https_url_parts(',
-    'target_os = "android", test))]\nfn https_url_parts',
-)
+if 'fn webview_url_parts(' in text:
+    text = replace_once(
+        webview,
+        '#[cfg(any(target_os = "windows", test))]\nfn webview_url_parts(',
+        '#[cfg(any(target_os = "windows", target_os = "android", test))]\nfn webview_url_parts(',
+        'target_os = "android", test))]\nfn webview_url_parts',
+    )
+else:
+    text = replace_once(
+        webview,
+        '#[cfg(any(target_os = "windows", test))]\nfn https_url_parts(',
+        '#[cfg(any(target_os = "windows", target_os = "android", test))]\nfn https_url_parts(',
+        'target_os = "android", test))]\nfn https_url_parts',
+    )
 
 notebook = root / "native/crates/app/src/workbench/notebook_editor.rs"
 replace_once(

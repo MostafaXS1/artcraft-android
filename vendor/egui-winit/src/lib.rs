@@ -3057,3 +3057,53 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
     }
 }
 
+/// The window that owns a new window ([`ViewportBuilder::with_owner`]).
+///
+/// Newer eframe forks call this from their winit integration. Android has no window
+/// ownership model, so like upstream's non-Windows build it never produces a handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnerHandle {
+    window_id: winit::window::WindowId,
+}
+
+impl OwnerHandle {
+    /// The handle of `owner`; `None` on platforms other than Windows.
+    pub fn new(owner: &Window) -> Option<Self> {
+        let _ = owner;
+        None
+    }
+
+    /// The id of the owner window.
+    pub fn window_id(&self) -> winit::window::WindowId {
+        self.window_id
+    }
+}
+
+/// Apply [`ViewportBuilder::with_owner`] to freshly-built [`winit::window::WindowAttributes`].
+///
+/// No-op outside Windows, where windows have no owner.
+pub fn apply_owner_to_window_attributes(
+    window_attributes: winit::window::WindowAttributes,
+    owner: Option<OwnerHandle>,
+) -> winit::window::WindowAttributes {
+    let _ = owner;
+    window_attributes
+}
+
+/// Keeps an owner window disabled while a modal window it owns is open
+/// ([`ViewportBuilder::with_modal`]).
+///
+/// No-op outside Windows, so creating one always yields `None`.
+pub struct DisabledOwner {
+    /// Not `Send`: the modal-window count is per thread.
+    _not_send: core::marker::PhantomData<*const ()>,
+}
+
+impl DisabledOwner {
+    /// Disables `owner` for a modal window created for `builder`; `None` when not modal.
+    pub fn new(builder: &ViewportBuilder, owner: OwnerHandle) -> Option<Self> {
+        let _ = (builder, owner);
+        None
+    }
+}
+

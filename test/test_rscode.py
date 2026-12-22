@@ -64,9 +64,20 @@ class TestRSCodePrepare(unittest.TestCase):
         prep = read(ADAPTER / "prepare.sh")
         self.assertIn("patch('workbench/lifecycle.rs'", prep)
         self.assertIn("pub(super) end_session: Option<Box<dyn FnOnce()>>", prep)
-        self.assertIn("self.lifecycle.end_session = Some(Box::new(move || {", prep)
-        # Both removal paths (window close, and quit) end the session before remove_window().
-        self.assertEqual(prep.count("if let Some(end_session) = workbench.lifecycle.end_session.take() {"), 2)
+        self.assertIn("self.lifecycle.end_session = Some(Box::new(move || host.close()));", prep)
+        # The window-close path ends the session before remove_window().
+        self.assertEqual(prep.count("if let Some(end_session) = workbench.lifecycle.end_session.take() {"), 1)
+
+    def test_prepare_tracks_current_rscode_and_webview_apis(self):
+        prep = read(ADAPTER / "prepare.sh")
+        self.assertIn('BUILD_EXTHOST="port/tools/build/build-exthost"', prep)
+        self.assertIn("fn editor_laid_out_inner", prep)
+        self.assertIn("fn prepare_user_data(override_dir: Option<&str>)", prep)
+        webview = read(ADAPTER / "webview" / "android.rs")
+        self.assertIn("let Some((scheme, host, path, query)) = super::webview_url_parts(url)", webview)
+        self.assertIn("resources.serve(scheme, &host, &path, &query", webview)
+        self.assertNotIn("https_url_parts", webview)
+        self.assertNotIn("HOST_SITE", webview)
 
     def test_android_main_unpacks_off_thread_and_relaunches_on_reentry(self):
         prep = read(ADAPTER / "prepare.sh")

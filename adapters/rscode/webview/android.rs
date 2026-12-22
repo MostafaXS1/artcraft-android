@@ -17,7 +17,7 @@ use gpui::{App, Bounds, Pixels, Window, point, px};
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JObjectArray, JString};
 
-use super::{BRIDGE_SCRIPT, HOST_SITE, Resources, Webview};
+use super::{BRIDGE_SCRIPT, Resources, Webview};
 
 pub type View = Rc<Host>;
 pub type Retained<T> = Rc<T>;
@@ -105,14 +105,14 @@ fn serve_request(handle: i64, url: &str, range: Option<String>, response: &Arc<R
         set_outcome(response, ServeOutcome::Error("webview closed".into()));
         return;
     };
-    let Some((host, path, query)) = super::https_url_parts(url) else {
+    let Some((scheme, host, path, query)) = super::webview_url_parts(url) else {
         set_outcome(response, ServeOutcome::Skip);
         return;
     };
-    let inject = path == "/index.html" && super::is_subdomain(&host, HOST_SITE);
+    let inject = scheme == super::HOST_SCHEME && path == "/index.html";
     let range = range.filter(|range| !range.is_empty());
     let slot = Arc::clone(response);
-    let served = resources.serve(&host, &path, &query, range, move |answer| {
+    let served = resources.serve(scheme, &host, &path, &query, range, move |answer| {
         set_outcome(&slot, response_outcome(answer, inject));
     });
     if !served {

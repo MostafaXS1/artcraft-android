@@ -611,10 +611,12 @@ patch('workbench.rs', [
         '        let disabled = self.color("disabledForeground");\n'
         '        let command_center = div()\n'
         '            .id("command-center-center")\n'
+        '            .debug_selector(|| "command-center-center".into())\n'
         '            .flex()\n'
         '            .items_center()\n'
-        '            // .command-center-center is 38vw wide plus its border (titlebarpart.css).\n'
-        '            .w(px(viewport_width * 0.38 + 2.))',
+        '            // .command-center-center is 38vw wide, at most 600px, plus its border (titlebarpart.css); it shrinks\n'
+        '            // between the menu bar and the actions instead of overlapping them in a narrow window.\n'
+        '            .w(px((viewport_width * 0.38).min(600.) + 2.))',
         '        let layout_control_enabled = self.setting("workbench.layoutControl.enabled") != Value::Bool(false);\n'
         '        let disabled = self.color("disabledForeground");\n'
         '        let right_pad = if OS == Os::Windows || linux_controls { 138. + 12. } else { 12. };\n'
@@ -625,7 +627,7 @@ patch('workbench.rs', [
         '        };\n'
         '        let right_reserve = right_pad + (layout_buttons as f32) * 26. + 12.;\n'
         '        let nav_w = if contextkey::truthy(Some(&self.setting("workbench.navigationControl.enabled"))) { 58. } else { 0. };\n'
-        '        let cc_w = (viewport_width * 0.38 + 2.).min((viewport_width - 2. * right_reserve - nav_w - 6.).max(96.));\n'
+        '        let cc_w = (viewport_width * 0.38).min(600.).min((viewport_width - 2. * right_reserve - nav_w - 6.).max(96.));\n'
         '        let cc_debug = self.command_center_debug_actions(window, cx);\n'
         '        let cc_extra = if cc_debug.is_some() { 24. } else { 0. };\n'
         '        let center_left = ((viewport_width - (nav_w + cc_w + cc_extra + 6.)) / 2.).max(0.);\n'
@@ -633,22 +635,30 @@ patch('workbench.rs', [
         '        let max_menubar_width = (if command_center_visible { center_left - appicon_w - 8. } else { viewport_width - right_reserve - appicon_w - 8. }).max(0.);\n'
         '        let command_center = div()\n'
         '            .id("command-center-center")\n'
+        '            .debug_selector(|| "command-center-center".into())\n'
         '            .flex()\n'
         '            .items_center()\n'
-        '            // .command-center-center is 38vw wide plus its border, clamped on narrow viewports.\n'
+        '            // .command-center-center is 38vw wide, at most 600px, plus its border (titlebarpart.css); it shrinks\n'
+        '            // between the menu bar and the actions instead of overlapping them in a narrow window.\n'
         '            .w(px(cc_w))',
     ),
     (
         '            .map(|center| match self.command_center_debug_actions(window, cx) {\n'
         '                Some(actions) => center\n'
-        '                    .w(px(viewport_width * 0.38 + 2. + 24.))',
+        '                    .w(px((viewport_width * 0.38).min(600.) + 2. + 24.))',
         '            .map(|center| match cc_debug {\n'
         '                Some(actions) => center\n'
         '                    .w(px(cc_w + 24.))',
     ),
     (
-        '            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left(auxiliary, foreground, global_context.as_ref(), window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))',
-        '            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left_with_width(auxiliary, foreground, global_context.as_ref(), max_menubar_width, window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))',
+        '            .map(|bar| match OS != Os::Macintosh {\n'
+        '                true => bar.child(self.title_bar_left(auxiliary, foreground, global_context, window, cx).flex_grow(1.).flex_basis(px(0.)).h_full().opacity(opacity)),\n'
+        '                false => bar.child(div().flex_grow(1.).flex_basis(px(0.))),\n'
+        '            })',
+        '            .map(|bar| match OS != Os::Macintosh {\n'
+        '                true => bar.child(self.title_bar_left_with_width(auxiliary, foreground, global_context, max_menubar_width, window, cx).flex_grow(1.).flex_basis(px(0.)).h_full().opacity(opacity)),\n'
+        '                false => bar.child(div().flex_grow(1.).flex_basis(px(0.))),\n'
+        '            })',
     ),
 ])
 # Window close and "open a folder in this window" (relaunch): the window's extension host
@@ -673,24 +683,14 @@ patch('workbench/lifecycle.rs', [
      '            window.remove_window();\n'),
 ])
 patch('workbench/host.rs', [
-    ('    pub fn watch_session_end(&mut self, closed: Arc<AtomicBool>, waker: Waker, ended: oneshot::Receiver<()>, cx: &mut Context<Self>) {\n        cx.on_release(move |_, _| {\n',
-     '    pub fn watch_session_end(&mut self, closed: Arc<AtomicBool>, waker: Waker, ended: oneshot::Receiver<()>, cx: &mut Context<Self>) {\n'
+    ('    pub fn watch_session_end(&mut self, shutdown: HostShutdown, ended: oneshot::Receiver<()>, cx: &mut Context<Self>) {\n        if let Some(previous) = self.lifecycle.host_shutdown.replace(shutdown) {\n',
+     '    pub fn watch_session_end(&mut self, shutdown: HostShutdown, ended: oneshot::Receiver<()>, cx: &mut Context<Self>) {\n'
      '        #[cfg(target_os = "android")]\n'
      '        {\n'
-     '            let (closed, waker) = (closed.clone(), waker.clone());\n'
-     '            self.lifecycle.end_session = Some(Box::new(move || {\n'
-     '                closed.store(true, Ordering::Relaxed);\n'
-     '                waker.wake();\n'
-     '            }));\n'
+     '            let host = shutdown.clone();\n'
+     '            self.lifecycle.end_session = Some(Box::new(move || host.close()));\n'
      '        }\n'
-     '        cx.on_release(move |_, _| {\n'),
-    ('            cx.set_quit_mode(gpui::QuitMode::Explicit);\n            window.remove_window();\n',
-     '            cx.set_quit_mode(gpui::QuitMode::Explicit);\n'
-     '            #[cfg(target_os = "android")]\n'
-     '            if let Some(end_session) = workbench.lifecycle.end_session.take() {\n'
-     '                end_session();\n'
-     '            }\n'
-     '            window.remove_window();\n'),
+     '        if let Some(previous) = self.lifecycle.host_shutdown.replace(shutdown) {\n'),
 ])
 # Frosted glass (menus, pickers, hovers): the blur behind the 80% surface exists only on Metal
 # (gpui Window::paint_backdrop_blur); elsewhere the surface is painted unblurred, and on a phone
@@ -778,34 +778,27 @@ patch('workbench/editor_view.rs', [
         '                window.focus(&workbench.editor_focus, cx);',
     ),
     (
-        '    pub(super) fn editor_laid_out(&mut self, viewport: Viewport, minimap: Option<(MinimapLayoutInfo, f64)>) -> bool {\n'
-        '        let resized = self.editors.viewport != viewport;\n'
-        '        let font_changed = (self.editors.viewport.char_width, self.editors.viewport.line_height) != (viewport.char_width, viewport.line_height);\n'
-        '        let minimap_changed = self.minimap.info != minimap;\n'
-        '        self.editors.viewport = viewport;\n'
-        '        self.minimap.info = minimap;\n'
+        '    fn editor_laid_out_inner(&mut self, viewport: Viewport, minimap: Option<(MinimapLayoutInfo, f64)>, window: Option<(EditorMetrics, &mut Window)>) -> bool {\n'
+        '        let resized = self.editors.viewport != viewport;\n',
+        '    fn editor_laid_out_inner(&mut self, viewport: Viewport, minimap: Option<(MinimapLayoutInfo, f64)>, window: Option<(EditorMetrics, &mut Window)>) -> bool {\n'
+        '        let prev_height = self.editors.viewport.height;\n'
+        '        let resized = self.editors.viewport != viewport;\n',
+    ),
+    (
         '        // A reveal waits for the focused editor\'s layout, not one an unfocused editor drawn before it.\n'
         '        let reveal = if self.editors.drawn.is_none() { self.editors.reveal_after_layout.take() } else { None };\n'
-        '        let rewrapped = self.configure_word_wrap();\n'
-        '        let editor = self.editors.active_mut().expect("laid out only with an editor open");\n'
+        '        let mut rewrapped = self.configure_word_wrap();\n'
         '        if let Some(line) = reveal {\n'
-        '            editor.reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
+        '            self.editors.active_mut().expect("laid out only with an editor open").reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
         '        }',
-        '    pub(super) fn editor_laid_out(&mut self, viewport: Viewport, minimap: Option<(MinimapLayoutInfo, f64)>) -> bool {\n'
-        '        let prev_height = self.editors.viewport.height;\n'
-        '        let resized = self.editors.viewport != viewport;\n'
-        '        let font_changed = (self.editors.viewport.char_width, self.editors.viewport.line_height) != (viewport.char_width, viewport.line_height);\n'
-        '        let minimap_changed = self.minimap.info != minimap;\n'
-        '        self.editors.viewport = viewport;\n'
-        '        self.minimap.info = minimap;\n'
         '        // A reveal waits for the focused editor\'s layout, not one an unfocused editor drawn before it.\n'
         '        let focused_editor = self.editors.drawn.is_none();\n'
         '        let reveal = if focused_editor { self.editors.reveal_after_layout.take() } else { None };\n'
-        '        let rewrapped = self.configure_word_wrap();\n'
-        '        let editor = self.editors.active_mut().expect("laid out only with an editor open");\n'
+        '        let mut rewrapped = self.configure_word_wrap();\n'
         '        if let Some(line) = reveal {\n'
-        '            editor.reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
+        '            self.editors.active_mut().expect("laid out only with an editor open").reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
         '        } else if cfg!(target_os = "android") && focused_editor && prev_height > 0. && viewport.height < prev_height {\n'
+        '            let editor = self.editors.active_mut().expect("laid out only with an editor open");\n'
         '            let caret = editor.selection().head;\n'
         '            editor.reveal_range(caret, caret, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
         '        }',
@@ -1595,25 +1588,29 @@ patch(sys.argv[4], [
      '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn has_child_processes(&self) -> bool {'),
     ('    #[cfg(target_os = "linux")]\n    pub fn foreground_process(&self) -> Option<String> {',
      '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn foreground_process(&self) -> Option<String> {'),
-    ('        let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;\n'
-     '        let name = cmdline.split(|byte| *byte == 0).next()?;\n'
-     '        Some(String::from_utf8_lossy(name).into_owned())',
-     '        let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;\n'
-     '        let name = cmdline.split(|byte| *byte == 0).next()?;\n'
-     '        let raw = String::from_utf8_lossy(name).into_owned();\n'
-     '        #[cfg(target_os = "android")]\n'
-     '        {\n'
-     '            if raw.contains("librscode_termux_shell") {\n'
-     '                return Some("Termux".into());\n'
-     '            }\n'
-     '            if let Some(base) = std::path::Path::new(&raw).file_name() {\n'
-     '                let base = base.to_string_lossy();\n'
-     '                if !base.is_empty() {\n'
-     '                    return Some(base.into_owned());\n'
-     '                }\n'
+    ('#[cfg(target_os = "linux")]\nfn foreground_process_name(cmdline: &[u8]) -> Option<String> {\n'
+     '    // node-pty pty.cc `pty_getproc` returns NULL for both EOF and a leading NUL.\n'
+     '    let name = cmdline.split(|byte| *byte == 0).next().filter(|name| !name.is_empty())?;\n'
+     '    Some(String::from_utf8_lossy(name).into_owned())\n'
+     '}',
+     '#[cfg(any(target_os = "linux", target_os = "android"))]\nfn foreground_process_name(cmdline: &[u8]) -> Option<String> {\n'
+     '    // node-pty pty.cc `pty_getproc` returns NULL for both EOF and a leading NUL.\n'
+     '    let name = cmdline.split(|byte| *byte == 0).next().filter(|name| !name.is_empty())?;\n'
+     '    let raw = String::from_utf8_lossy(name).into_owned();\n'
+     '    #[cfg(target_os = "android")]\n'
+     '    {\n'
+     '        if raw.contains("librscode_termux_shell") {\n'
+     '            return Some("Termux".into());\n'
+     '        }\n'
+     '        if let Some(base) = std::path::Path::new(&raw).file_name() {\n'
+     '            let base = base.to_string_lossy();\n'
+     '            if !base.is_empty() {\n'
+     '                return Some(base.into_owned());\n'
      '            }\n'
      '        }\n'
-     '        Some(raw)'),
+     '    }\n'
+     '    Some(raw)\n'
+     '}'),
     ('    #[cfg(target_os = "linux")]\n    pub fn cwd(&self) -> Option<String> {',
      '    #[cfg(any(target_os = "linux", target_os = "android"))]\n    pub fn cwd(&self) -> Option<String> {'),
     # Android: the Termux child is a shim relaying bytes to Termux's own pty, which handles
@@ -1692,29 +1689,27 @@ print("storage Cargo.toml: bundled rusqlite on Android")
 PY
 
 # Android's NativeActivity glue passes no argv (std::env::args() is empty), so the
-# desktop main's args[1..] slice panics. Guard it.
+# desktop main's args[1..] slices panic. Guard them.
 python3 - "$SRC_ABS/native/crates/app/src/main.rs" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
 t = p.read_text()
-old_startup = "    let startup_args = &args[if cli_start { 2 } else { 1 }..];"
-new_startup = "    let startup_args = args.get(if cli_start { 2 } else { 1 }..).unwrap_or(&[]);"
-if t.count(old_startup) == 1:
-    t = t.replace(old_startup, new_startup, 1)
-    p.write_text(t)
-    print("main.rs: startup_args slice guarded for empty Android argv")
-elif t.count(new_startup) != 1:
-    raise SystemExit("main.rs startup_args slice anchor gone")
+old_user = "    let user_data = prepare_user_data(argv::user_data_dir(&args[1..]).as_deref())?;"
+new_user = ("    let args_rest: &[String] = if args.len() > 1 { &args[1..] } else { &[] };\n"
+            "    let user_data = prepare_user_data(argv::user_data_dir(args_rest).as_deref())?;")
+if t.count(old_user) == 1:
+    t = t.replace(old_user, new_user, 1)
+elif t.count(new_user) != 1:
+    raise SystemExit("main.rs user_data args[1..] anchor gone")
 old = "    let parsed = match argv::parse_and_validate(&args[1..]) {"
-new = ("    let argv_rest: &[String] = if args.len() > 1 { &args[1..] } else { &[] };\n"
-       "    let parsed = match argv::parse_and_validate(argv_rest) {")
+new = "    let parsed = match argv::parse_and_validate(args_rest) {"
 if t.count(old) == 1:
     t = t.replace(old, new, 1)
-    p.write_text(t)
-    print("main.rs: argv slice guarded for empty Android argv")
 elif t.count(new) != 1:
     raise SystemExit("main.rs argv[1..] anchor gone")
+p.write_text(t)
+print("main.rs: args slices guarded for empty Android argv")
 PY
 
 # Stage checkpoints inside the desktop main (Android stderr is swallowed, so the
@@ -1742,10 +1737,6 @@ if True:
          "    #[cfg(target_os = \"android\")]\n"
          "    stage_log(\"enter\");"))
     pairs += [
-        ("    std::fs::create_dir_all(&user_data).with_context(|| format!(\"creating {}\", user_data.display()))?;",
-         "    std::fs::create_dir_all(&user_data).with_context(|| format!(\"creating {}\", user_data.display()))?;\n"
-         "    #[cfg(target_os = \"android\")]\n"
-         "    stage_log(&format!(\"user_data ok: {}\", user_data.display()));"),
         ("    product::load(&app_root, product::is_bundled(&app_root));",
          "    product::load(&app_root, product::is_bundled(&app_root));\n"
          "    #[cfg(target_os = \"android\")]\n"
@@ -2463,7 +2454,7 @@ else:
     t = t.replace(anchor, helpers + anchor, 1)
     old_exit = '''        self.stop_extension_host(cx);
         if !self.extension_development {
-            return;
+            return self.extension_host_crashed(window, cx);
         }
 '''
     new_exit = '''        self.stop_extension_host(cx);
@@ -2482,10 +2473,12 @@ else:
 # 2. Retry a stopped host whenever the window regains focus.
 t = opener_path.read_text()
 old_focus = '''            if window.is_window_active() {
+                workbench.system_wide_window_activated();
                 workbench.window_activated(None, cx);
             } else {
 '''
 new_focus = '''            if window.is_window_active() {
+                workbench.system_wide_window_activated();
                 workbench.window_activated(None, cx);
                 #[cfg(target_os = "android")]
                 workbench.restart_stopped_extension_host(window, cx);
@@ -2529,26 +2522,10 @@ t = main_path.read_text()
 if "ANDROID_USER_DATA_DIR" in t:
     print("main.rs: Android user data directory already applied")
 else:
-    anchor = '''/// `os.homedir()`: a Windows session started from Explorer has `USERPROFILE` but no `HOME`.
-pub(crate) fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
-}
-
-fn default_user_data() -> anyhow::Result<PathBuf> {
-    let home = home_dir().ok_or_else(|| anyhow::anyhow!("HOME or USERPROFILE is not set"))?;
-    // Artur: all user data lives in ~/.rscode, product.json `dataFolderName`.
-    let dir = home.join(".rscode");
-    move_legacy_user_data(&home.join(".vsrustium"), &dir)?;
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
+    anchor = '''fn prepare_user_data(override_dir: Option<&str>) -> anyhow::Result<PathBuf> {
+    let dir = match (override_dir, portable::data()) {
 '''
-    replacement = '''/// `os.homedir()`: a Windows session started from Explorer has `USERPROFILE` but no `HOME`.
-pub(crate) fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
-}
-
-/// RSCode's `~/.rscode` on Android: shared media storage, so settings and extensions can be
+    replacement = '''/// RSCode's `~/.rscode` on Android: shared media storage, so settings and extensions can be
 /// edited outside the app, without the media scanner picking up its files.
 #[cfg(target_os = "android")]
 pub(crate) const ANDROID_USER_DATA_DIR: &str = "/storage/emulated/0/Android/media/com.artcraft.rscode";
@@ -2726,28 +2703,28 @@ fn android_migrate_user_data(legacy: &Path, target: &Path) {
     let _ = std::fs::write(marker, b"");
 }
 
-fn default_user_data() -> anyhow::Result<PathBuf> {
-    let home = home_dir().ok_or_else(|| anyhow::anyhow!("HOME or USERPROFILE is not set"))?;
+fn prepare_user_data(override_dir: Option<&str>) -> anyhow::Result<PathBuf> {
     #[cfg(target_os = "android")]
-    {
+    if override_dir.is_none() && portable::data().is_none() {
+        let home = home_dir();
         let dir = PathBuf::from(ANDROID_USER_DATA_DIR);
         if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(dir.join(".nomedia"), b"").is_ok() {
             android_migrate_legacy_shared(Path::new(ANDROID_LEGACY_SHARED_DIR), &dir);
-            android_migrate_user_data(&home.join(".rscode"), &dir);
+            if let Some(home) = home.as_deref() {
+                android_migrate_user_data(&home.join(".rscode"), &dir);
+            }
             eprintln!("[user-data] using {}", dir.display());
             return Ok(dir);
         }
-        eprintln!(
-            "[user-data] cannot use {}, falling back to {}",
-            dir.display(),
-            home.join(".rscode").display()
-        );
+        if let Some(home) = home.as_deref() {
+            eprintln!(
+                "[user-data] cannot use {}, falling back to {}",
+                dir.display(),
+                home.join(".rscode").display()
+            );
+        }
     }
-    let dir = home.join(".rscode");
-    move_legacy_user_data(&home.join(".vsrustium"), &dir)?;
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
+    let dir = match (override_dir, portable::data()) {
 '''
     if t.count(anchor) != 1:
         raise SystemExit(f"main.rs default_user_data anchor gone (count={t.count(anchor)})")
@@ -2759,7 +2736,10 @@ if "crate::ANDROID_USER_DATA_DIR" in t:
     print("output/log_levels.rs: Android argv.json path already applied")
 else:
     old_argv = '''pub fn argv_file(home: &Path) -> PathBuf {
-    home.join(".rscode/argv.json")
+    match crate::portable::data() {
+        Some(portable) => portable.join("argv.json"),
+        None => home.join(".rscode/argv.json"),
+    }
 }
 '''
     new_argv = '''pub fn argv_file(home: &Path) -> PathBuf {
@@ -2770,7 +2750,10 @@ else:
     }
     #[cfg(not(target_os = "android"))]
     {
-        home.join(".rscode/argv.json")
+        match crate::portable::data() {
+            Some(portable) => portable.join("argv.json"),
+            None => home.join(".rscode/argv.json"),
+        }
     }
 }
 '''
@@ -2794,8 +2777,8 @@ else:
     if cfg!(windows) {
         return windows_pipe_name(user_data, &crate::VERSION);
     }
-    user_data.join(format!("{}-main.sock", *crate::VERSION))
-}'''
+    let runtime = if cfg!(target_os = "linux") && std::env::var_os("VSCODE_PORTABLE").is_none_or(|value| value.is_empty()) {
+'''
     new = '''pub fn socket_path(user_data: &Path) -> PathBuf {
     if cfg!(windows) {
         return windows_pipe_name(user_data, &crate::VERSION);
@@ -2803,14 +2786,11 @@ else:
     #[cfg(target_os = "android")]
     {
         // Unix sockets cannot bind on shared storage; TMPDIR is the app's internal files/tmp.
-        let _ = user_data;
-        return std::env::temp_dir().join(format!("{}-main.sock", *crate::VERSION));
+        let temp = std::env::temp_dir();
+        return unix_socket_path(user_data, &crate::VERSION, Some(temp.as_path()));
     }
-    #[cfg(not(target_os = "android"))]
-    {
-        user_data.join(format!("{}-main.sock", *crate::VERSION))
-    }
-}'''
+    let runtime = if cfg!(target_os = "linux") && std::env::var_os("VSCODE_PORTABLE").is_none_or(|value| value.is_empty()) {
+'''
     if t.count(old) != 1:
         raise SystemExit(f"launch.rs socket_path anchor gone (count={t.count(old)})")
     p.write_text(t.replace(old, new, 1))
@@ -3572,7 +3552,10 @@ fi
 [[ -f "$BUN_ANDROID" ]] || { echo "ERROR: Bun Android executable missing after extraction" >&2; exit 1; }
 
 echo "Building the extension host bundle from latest main sources..."
-( cd "$SRC_ABS" && "$BUN_HOST" port/tools/build-exthost ) || { echo "ERROR: build-exthost failed" >&2; exit 1; }
+BUILD_EXTHOST="port/tools/build/build-exthost"
+[[ -f "$SRC_ABS/$BUILD_EXTHOST" ]] || BUILD_EXTHOST="port/tools/build-exthost"
+[[ -f "$SRC_ABS/$BUILD_EXTHOST" ]] || { echo "ERROR: build-exthost script not found in $SRC_ABS" >&2; exit 1; }
+( cd "$SRC_ABS" && "$BUN_HOST" "$BUILD_EXTHOST" ) || { echo "ERROR: build-exthost failed" >&2; exit 1; }
 python3 - "$SRC_ABS/out-exthost/bootstrap-exthost.js" <<'PY'
 from pathlib import Path
 import sys

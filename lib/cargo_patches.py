@@ -1013,9 +1013,9 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
 def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) -> None:
     """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support.
 
-    `app` gates the egui-winit 0.38 patch (step 4): RustGIS builds against upstream
-    winit (no ImeResetCompleted variant), so the patch is reversed there instead of
-    applied -- this also repairs a registry cache poisoned by an earlier app's patch.
+    `app` is accepted for CLI compatibility; every app's vendored winit receives the
+    ImeResetCompleted variant through `patch-winit-ime`, so any registry egui-winit 0.38.x
+    is patched unconditionally.
     """
     if cargo_home is None:
         cargo_home = Path(os.environ.get("CARGO_HOME", os.path.expanduser("~/.cargo")))
@@ -1088,9 +1088,9 @@ def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) 
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 
-        # 4. Patch egui-winit 0.38 exhaustive WindowEvent matches for the builder winit's
-        # ImeResetCompleted variant (added by patch-winit-ime; upstream 0.38.0 predates it).
-        for p in base.glob("**/egui-winit-0.38.0/src/lib.rs"):
+        # 4. Patch egui-winit 0.38.x exhaustive WindowEvent matches for the builder winit's
+        # ImeResetCompleted variant (added by patch-winit-ime; upstream 0.38.0/0.38.1 predate it).
+        for p in base.glob("**/egui-winit-0.38.*/src/lib.rs"):
             try:
                 p.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 txt = p.read_text()
