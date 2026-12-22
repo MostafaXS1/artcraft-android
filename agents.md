@@ -2339,11 +2339,12 @@ contain any certificates"). The builder now:
 - verifies the finished APK with `apksigner verify --verbose --print-certs` and fails if it has no
   `Signer #1` (`verify_apk_signature` in `lib/toolchain.sh`, called from `lib/packaging.sh`), or if
   v1, v2 or v3 signing is missing;
-- enables all three schemes explicitly in the generated Gradle with AGP 8's property names
-  (`enableV1Signing`/`enableV2Signing`/`enableV3Signing`, `lib/android_project.py` and the
-  launcher `build.gradle`). The old `v1SigningEnabled`/`v2SigningEnabled` names are silently
-  ignored as extra properties by AGP 8.7, which produced **v3-only** APKs that some Android
-  installers reject (#301);
+- enables all three schemes explicitly in the generated Gradle as Groovy property assignments
+  (`enableV1Signing = true`, `enableV2Signing = true`, `enableV3Signing = true` in
+  `lib/android_project.py` and the launcher `build.gradle`). Without `=` Groovy treats
+  `enableV1Signing true` as a call to a non-existent method and silently ignores it, and the
+  old `v1SigningEnabled`/`v2SigningEnabled` names are ignored too — either way AGP 8.7 defaults
+  to **v3-only** for `minSdk >= 28`, which some Android installers reject (#301);
 - keeps the checked-in `keys/.keystore-password` in CI when no secret password is configured
   (writing `android` there used to break signing for every release).
 

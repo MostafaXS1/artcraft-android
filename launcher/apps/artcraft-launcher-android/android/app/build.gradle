@@ -84,12 +84,12 @@ android {
 
     signingConfigs {
         release {
-            // AGP 8 only knows `enableV1Signing`/`enableV2Signing`; the old `v1SigningEnabled`
-            // names were ignored and produced v3-only APKs that some installers reject (#301).
-            enableV1Signing true
-            enableV2Signing true
-            enableV3Signing true
-            enableV4Signing true
+            // Groovy property assignments (the `=` is required; the bare method-call form is
+            // silently ignored). v3-only APKs are rejected by some installers (#301).
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = true
             def keystorePath = System.getenv('ARTCRAFT_KEYSTORE') ?: System.getenv('RELEASE_KEYSTORE')
             def fallback = file('../../../../../keys/artcraft-builder.jks')
             if (keystorePath && file(keystorePath).exists()) {

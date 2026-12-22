@@ -437,14 +437,15 @@ class TestBuildPatches(unittest.TestCase):
         # AGP 8 only knows `enableV1Signing`/`enableV2Signing`; the old `v1SigningEnabled` names
         # were ignored and produced v3-only APKs that some installers reject (#301).
         gen = (ROOT / "lib" / "android_project.py").read_text(encoding="utf-8")
-        for line in ("enableV1Signing true", "enableV2Signing true", "enableV3Signing true"):
+        for line in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
             self.assertIn(line, gen)
         self.assertNotIn("v1SigningEnabled true", gen)
-        self.assertNotIn("v2SigningEnabled true", gen)
+        self.assertNotIn("enableV1Signing true", gen)
         launcher = (ROOT / "launcher/apps/artcraft-launcher-android/android/app/build.gradle").read_text(encoding="utf-8")
-        for line in ("enableV1Signing true", "enableV2Signing true", "enableV3Signing true"):
+        for line in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
             self.assertIn(line, launcher)
         self.assertNotIn("v1SigningEnabled true", launcher)
+        self.assertNotIn("enableV1Signing true", launcher)
         toolchain = (ROOT / "lib/toolchain.sh").read_text(encoding="utf-8")
         self.assertIn("missing_schemes", toolchain)
         self.assertIn("is missing required signing scheme", toolchain)

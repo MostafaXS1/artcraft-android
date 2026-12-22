@@ -109,11 +109,11 @@ verify_apk_signature() {
     local missing_schemes=""
     for scheme in "v1 scheme (JAR signing)" "v2 scheme (APK Signature Scheme v2)" "v3 scheme (APK Signature Scheme v3)"; do
         if ! grep -q "Verified using $scheme: true" <<<"$certs"; then
-            missing_schemes="$missing_schemes, $scheme"
+            missing_schemes="${missing_schemes:+$missing_schemes, }$scheme"
         fi
     done
     if [[ -n "$missing_schemes" ]]; then
-        fail "The built APK $apk is missing required signing scheme(s):${missing_schemes# , }. Check enableV1Signing/enableV2Signing/enableV3Signing in the generated build.gradle."
+        fail "The built APK $apk is missing required signing scheme(s): $missing_schemes. Check enableV1Signing = true / enableV2Signing = true / enableV3Signing = true in the generated build.gradle."
     fi
     echo "Verified the APK signature: $(grep -Em1 'Signer #1|V[0-9.]+ Signer:' <<<"$certs" | sed 's/^[[:space:]]*//')"
     echo "  schemes: v1, v2, v3 verified"
