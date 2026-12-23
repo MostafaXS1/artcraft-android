@@ -65,7 +65,7 @@
 
 ## 1. Project Overview
 
-ArtCraft Android Builder produces locally-signed, 64-bit ARM (`arm64-v8a`) Android APKs from official upstream repositories of the ArtCraft suite. It uses a hybrid approach where desktop-native egui/eframe applications are wrapped with Android-specific launchers without modifying the upstream source (except for minor automated patches).
+ArtCraft Android Builder produces locally-signed 64-bit Android APKs (`arm64-v8a` and `x86_64`; universal APKs in CI where upstream supports it, with RSCode remaining arm64-only) from official upstream repositories of the ArtCraft suite. It uses a hybrid approach where desktop-native egui/eframe applications are wrapped with Android-specific launchers without modifying the upstream source (except for minor automated patches).
 
 **Core Principles:**
 - **Zero-touch app migration**: Upstream source remains desktop-agnostic
@@ -78,13 +78,14 @@ ArtCraft Android Builder produces locally-signed, 64-bit ARM (`arm64-v8a`) Andro
 
 From `lib/catalog.sh`, `lib/build-common.sh`, and `README.md`:
 ```text
-photocraft vectorcraft filmcraft lightcraft pdfcraft effectcraft
+subcraft photocraft vectorcraft filmcraft lightcraft pdfcraft effectcraft
 designcraft figcraft wordcraft soundcraft deckcraft cadcraft gridcraft
-subcraft solidcraft materialcraft texturecraft
-notecraft diagramcraft paintcraft bimcraft tracedraw picassosuite capsulecraft humanmotioncraft
-rustgis earthcraft mapcraft prowave transit anicraft coimanide pcbcraft fieldcraft papercraft ferrite pixelcraft clothcraft
+solidcraft materialcraft texturecraft notecraft diagramcraft paintcraft
+bimcraft tracedraw picassosuite capsulecraft humanmotioncraft rustgis
+earthcraft mapcraft prowave transit anicraft coiman-tablet coiman-mobile
+pcbcraft rscode fieldcraft papercraft ferrite pixelcraft clothcraft
 ```
-Total: 38 buildable applications + 1 ArtCraft Launcher = 39 built by repository; 7 external community applications tracked via launcher catalog; 46 applications across the ecosystem.
+Total: 40 buildable applications (16 official + 24 community) + 1 ArtCraft Launcher = 41 built by the repository; 7 external community applications tracked via the launcher catalog; 47 applications across the ecosystem (48 entries including the launcher).
 
 ## 3. Repository Structure
 
@@ -143,7 +144,7 @@ artcraft-android-builder/
 │   │   ├── touch_gestures.rs
 │   │   └── UpdateCheck.java
 │   └── gradle/             # Gradle wrapper template
-├── adapters/               # 25 per-app custom adapters
+├── adapters/               # 27 per-app custom adapters
 ├── vendor/                 # 17 vendored patched crates
 ├── .github/workflows/      # CI configuration
 ├── docs/                   # Documentation
@@ -381,8 +382,9 @@ SAF_APPS = {
     "figcraft", "subcraft", "solidcraft", "materialcraft", "texturecraft",
     "notecraft", "diagramcraft", "paintcraft", "bimcraft", "tracedraw",
     "picassosuite", "capsulecraft", "humanmotioncraft", "rustgis", "earthcraft",
-    "mapcraft", "prowave", "transit", "anicraft", "coimanide",
-    "pcbcraft", "fieldcraft", "papercraft", "ferrite"
+    "mapcraft", "prowave", "transit", "anicraft", "coiman-tablet",
+    "coiman-mobile", "rscode", "pcbcraft", "fieldcraft", "papercraft",
+    "ferrite", "pixelcraft", "clothcraft"
 }
 ```
 Note: PhotoCraft and VectorCraft use adapters (custom SAF), so not in SAF_APPS list.
@@ -730,8 +732,9 @@ SAF_APPS = {
     "figcraft", "subcraft", "solidcraft", "materialcraft", "texturecraft",
     "notecraft", "diagramcraft", "paintcraft", "bimcraft", "tracedraw",
     "picassosuite", "capsulecraft", "humanmotioncraft", "rustgis", "earthcraft",
-    "mapcraft", "prowave", "transit", "anicraft", "coimanide",
-    "pcbcraft", "fieldcraft", "papercraft", "ferrite"
+    "mapcraft", "prowave", "transit", "anicraft", "coiman-tablet",
+    "coiman-mobile", "rscode", "pcbcraft", "fieldcraft", "papercraft",
+    "ferrite", "pixelcraft", "clothcraft"
 }
 ```
 PhotoCraft and VectorCraft use custom adapters with similar SAF patterns.
@@ -1093,7 +1096,7 @@ ARTCRAFT_KEY_PASSWORD="$ARTCRAFT_KEYSTORE_PASSWORD"
 | `keys/artcraft-builder.jks` | Persistent signing keystore |
 
 **APK naming:** Version from app's Cargo.toml
-**Target:** `arm64-v8a` only
+**Target ABIs:** `arm64-v8a` and `x86_64` (universal APK; RSCode is arm64-only)
 
 **Note:** Keystore is for local builds only. Do not use for public distribution.
 
@@ -1175,7 +1178,7 @@ Located in `vendor/` with Android-specific patches:
 **File:** `.github/workflows/build.yml`
 
 ### 31.1 Triggers
-- **Push to branches/tags:** Defaults to building all 38 apps and launcher.
+- **Push to branches/tags:** Defaults to building all 40 apps and the launcher.
 - **Commit Message Directives:** Pushes can specify which apps to build via commit message or description tags:
   - `[build: wordcraft]` or `[ci: wordcraft]` — Builds only WordCraft.
   - `[build: wordcraft, filmcraft]` — Builds WordCraft and FilmCraft.
@@ -1281,7 +1284,7 @@ adb install -r output/soundcraft-0.12.1.apk
 - **Font links**: Must be in internal storage (external can't symlink)
 - **Intent pending**: Only adapters define it; generated launchers may need handling
 - **isHighDensityDevice naming**: Returns true for small screens (width < 600dp), not high DPI
-- **Docs drift**: older revisions said 13/14 apps; the builder and CI now agree on 38.
+- **Docs drift**: older revisions said 13/14 apps; the builder and CI now agree on 40.
 
 ### 33.3 Testing Permissions
 ```bash
@@ -1495,7 +1498,7 @@ belongs) but is never the basis for a builder change or a pass/fail decision.
 - Links JDK to `/opt/jdk/temurin-21` in CI
 
 ### 36.3 Cross-compilation Setup
-- Target: `aarch64-linux-android` (64-bit ARM only)
+- Targets: `aarch64-linux-android` and `x86_64-linux-android` (universal APKs in CI; RSCode arm64-only)
 - `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` set by cargo-ndk
 - `NDK_HOME`/`ANDROID_NDK_HOME` configured
 - `MIN_SDK_VERSION` written to `.artcraft-gradle.properties` for cargo-ndk
@@ -2385,6 +2388,21 @@ descriptor to end-of-file (`copyStreamBytes`) instead of trusting `FileChannel.s
 browser-download and web-converter providers report 0/unknown sizes), accepts `file://` incoming
 URIs as well as `content://`, and deletes the staged file and throws when a provider returns
 0 bytes, so the app never opens an empty document.
+
+### 62.8 Upstream compatibility repairs (Dec 2026)
+- **Egui-winit / egui-wgpu drift**: `patch_wgpu_registry` patches crates.io `egui-winit` 0.38.x
+  for the vendored winit's `ImeResetCompleted` event (RustGIS, DiagramCraft). DesignCraft and
+  EffectCraft pin newer storytold/egui fork revisions whose eframe expects `Painter::has_surface`
+  and `Option<f32>` paint results, so `lib/vendoring.sh` leaves their upstream `egui-wgpu` pin
+  untouched; the vendored 0.37 `egui-winit` exposes `OwnerHandle`, `DisabledOwner`,
+  `apply_owner_to_window_attributes` and `RecreatedWindowBounds::from_info` shims for those
+  fork revisions.
+- **RSCode adapter**: `adapters/rscode/prepare.sh` follows current upstream refactors
+  (`editor_laid_out_inner`, `prepare_user_data`, `launch::socket_path`, `HostShutdown`,
+  `extension_host_restart`, `webview_url_parts`/`Resources::serve` scheme, `port/tools/build/build-exthost`,
+  and the top-level release-notes/immersive/zoom startup hook). Termux's `libtalloc` pin is 2.6.0.
+- **Signing verification**: `verify_apk_signature` runs `apksigner verify --verbose --min-sdk-version 21 --print-certs`
+  because apksigner otherwise reports v1/v2 false for minSdk 28 APKs; v1, v2 and v3 are required.
 
 ## 61. Android Font Import (File › Add Font File… / Add Font Folder…)
 

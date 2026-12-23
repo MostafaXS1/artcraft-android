@@ -412,9 +412,9 @@ graph TD
   - Audio recording and track sequencer.
   - Maps multi-track audio buffers to Android low-latency audio devices.
 
-### 32. Coiman IDE (`coimanide`) — Advanced Port with Termux Bridge
+### 32. Coiman IDE Tablet/Mobile (`coiman-tablet` / `coiman-mobile`) — Advanced Port with Termux Bridge
 * **Upstream:** [ManuelCoimbra/coiman-ide](https://github.com/ManuelCoimbra/coiman-ide)
-* **Adapter:** `adapters/coimanide`
+* **Adapter:** `adapters/coiman-tablet` (and `adapters/coiman-mobile`)
 * **Specialized Architecture:**
   1. **Binary to Library Transformation (`prepare.sh`):** Upstream Coiman IDE is a binary crate with an embedded PTY. `prepare.sh` generates `src/lib.rs`, replaces the desktop pty and `trash` crates with stubs, and switches the windowing harness to wgpu/NativeActivity.
   2. **Termux Broker IPC Bridge (`TermuxBroker.java`):** Android forbids executing third-party binaries directly. Coiman routes command executions (git, cargo, rust-analyzer, python, lldb) through Termux's `RUN_COMMAND` intent service.
@@ -982,7 +982,7 @@ Depending on how the upstream desktop application is structured, you may need to
   if "[lib]" not in s:
       s = s.rstrip() + '\n\n[lib]\nname = "myapp"\npath = "src/lib.rs"\n'
   ```
-  *(If upstream lacks `src/lib.rs` entirely, generate a thin `src/lib.rs` that re-exports `pub use crate::app::*` or the main App struct, as done in `adapters/ferrite` and `adapters/coimanide`.)*
+  *(If upstream lacks `src/lib.rs` entirely, generate a thin `src/lib.rs` that re-exports `pub use crate::app::*` or the main App struct, as done in `adapters/ferrite` and `adapters/coiman-tablet`.)*
 
 * **Case B: Incompatible Desktop Crates (`rfd`, `termios`, `trash`, `pty`):**
   * **File Dialogs:** Older versions of `rfd` (Rust File Dialog) fail to compile on Android. Patch the dependency version to 0.17+:

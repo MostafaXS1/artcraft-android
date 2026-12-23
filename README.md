@@ -73,9 +73,9 @@ Video editing and timeline applications on mobile require extreme throughput tha
 
 The ArtCraft applications originate from the official Storytold repositories and community creative suites. ArtCraft Android adds the Android launch environment, shared platform integrations, and app-specific adapters required to run them natively on Android.
 
-The ecosystem currently supports **46 applications**:
+The ecosystem currently supports **47 applications plus the ArtCraft Launcher**:
 - **16 Official Storytold Suite applications** (PhotoCraft, VectorCraft, FilmCraft, WordCraft, etc.)
-- **22 Community applications** with in-tree adapters and direct CI build targets (SubCraft, SolidCraft, Coiman IDE, Transit, ClothCraft, etc.)
+- **24 Community applications** with in-tree adapters and direct CI build targets (SubCraft, SolidCraft, Coiman IDE Tablet/Mobile, RSCode, Transit, ClothCraft, etc.)
 - **7 External community applications** indexed and tracked via the launcher catalog
 - **ArtCraft Launcher:** A dedicated Android dashboard for installing, launching, and updating the suite
 
@@ -112,7 +112,7 @@ The ArtCraft Launcher (originally created by ArtCraft / Storytold, and adapted b
 
 ## Build from Source
 
-Build locally signed, 64-bit ARM Android APKs from the official Storytold repositories and supported community projects.
+Build locally signed 64-bit Android APKs (`arm64-v8a`, plus universal `x86_64` builds where the upstream app supports it) from the official Storytold repositories and supported community projects.
 
 ### Requirements
 
@@ -179,8 +179,10 @@ App names are passed as command-line flags, such as `-photocraft` or `-vectorcra
 - **RustGIS** (`-rustgis`): Geospatial information systems (GIS) and map analysis
 - **TraceDraw** (`-tracedraw`): Vector illustration, bezier tracing and print design
 - **Transit** (`-transit`): Digital audio workstation for sequencing and arrangement
-- **Coiman IDE** (`-coimanide`): Code editor with language servers (LSP), Git and Termux bridge
+- **Coiman IDE Tablet** (`-coiman-tablet`): Code editor with language servers (LSP), Git and Termux bridge
+- **Coiman IDE Mobile** (`-coiman-mobile`): Code editor with language servers (LSP), Git and Termux bridge for phones
 - **PCBCraft** (`-pcbcraft`): Printed circuit board design and layout
+- **RSCode** (`-rscode`): VS Code rebuilt in Rust on GPUI, with built-in Android shell backends
 - **FieldCraft** (`-fieldcraft`): Finite element analysis and physics simulation
 - **PaperCraft** (`-papercraft`): Local design canvas built in Rust and egui
 - **Ferrite** (`-ferrite`): Fast, lightweight text editor for Markdown and JSON
@@ -253,6 +255,8 @@ adb shell dumpsys package com.artcraft.photocraft | grep -A 15 "requested permis
 Builds are signed with a local development keystore stored under `keys/`. Keep the keystore and its password safe if you want future builds to install as updates over earlier builds signed with the same key.
 
 Do not use the local development key for public distribution. Use a separately managed release-signing key for public releases.
+
+The builder validates the keystore before building and verifies every finished APK with `apksigner` (v1, v2 and v3 signature schemes; see `verify_apk_signature` in `lib/toolchain.sh`).
 
 Existing source checkouts are reused to preserve local Android port work. The build does not automatically reset or overwrite local source changes. Update existing checkouts deliberately with Git and review the diff before switching versions or incorporating upstream changes.
 

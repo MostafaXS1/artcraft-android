@@ -234,5 +234,5 @@ If you are new to Android platform engineering, work through the concepts in thi
 > [!TIP]
 > **Real-World Examples in ArtCraft Android:**
 > * For Storage Access Framework (SAF) JNI bridges: inspect [`adapters/papercraft/src/lib.rs`](../adapters/papercraft/src/lib.rs) and [`adapters/photocraft/src/lib.rs`](../adapters/photocraft/src/lib.rs).
-> * For Termux IPC command execution: inspect [`adapters/coimanide/`](../adapters/coimanide/).
+> * For Termux IPC command execution: inspect [`adapters/coiman-tablet/`](../adapters/coiman-tablet/).
 > * For Hardware-Accelerated Video: inspect [`docs/FILMCRAFT_OPTIMIZATION_ROADMAP.md`](FILMCRAFT_OPTIMIZATION_ROADMAP.md).
