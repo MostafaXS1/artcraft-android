@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/filmcraft",
   "branch": "main",
-  "head": "c4e987c11c3b06e9f2d337421b6697ce7bb081d0",
-  "head_date": "2026-12-19T17:01:34Z",
-  "commits": 8271,
-  "unattributed_commits": 94,
+  "head": "323d3456cd12bc3e4134421c413b636dd5064d9b",
+  "head_date": "2026-12-22T01:54:47Z",
+  "commits": 8281,
+  "unattributed_commits": 96,
   "contributors": [
     {
       "login": "dylanmtaylor",
       "people_entry": false,
       "github_name": null,
       "prs": 219,
-      "commits": 2125,
+      "commits": 2127,
       "lines_added": 132051,
       "lines_deleted": 251667,
       "binary_added": 9,
       "binary_deleted": 2,
       "first_commit": "2026-10-10T00:04:17Z",
-      "last_commit": "2026-12-19T02:20:02Z"
+      "last_commit": "2026-12-22T01:54:47Z"
     },
     {
       "login": "echelon",
@@ -697,6 +697,19 @@
       "last_commit": "2026-10-25T19:03:09Z"
     },
     {
+      "login": "jayzed80",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 5,
+      "commits": 13,
+      "lines_added": 397,
+      "lines_deleted": 61,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-12T21:28:33Z",
+      "last_commit": "2026-12-22T01:54:47Z"
+    },
+    {
       "login": "MrCloudy2",
       "people_entry": false,
       "github_name": null,
@@ -1059,19 +1072,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-06T21:04:48Z",
       "last_commit": "2026-10-08T16:17:58Z"
-    },
-    {
-      "login": "jayzed80",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 2,
-      "commits": 7,
-      "lines_added": 206,
-      "lines_deleted": 54,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-15T01:16:49Z",
-      "last_commit": "2026-12-17T20:17:05Z"
     },
     {
       "login": "Kristoooof",
@@ -3624,9 +3624,9 @@
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 254,
-      "lines_added": 27743,
-      "lines_deleted": 3305
+      "commits": 255,
+      "lines_added": 27745,
+      "lines_deleted": 3307
     },
     {
       "id": "openai/codex",

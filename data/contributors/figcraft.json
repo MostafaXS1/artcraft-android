@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/figcraft",
   "branch": "main",
-  "head": "d4ef3f14277fd744b130659a7c04902c0c152a38",
-  "head_date": "2026-12-22T01:39:53Z",
-  "commits": 7667,
+  "head": "c1906c0557758748b804b872dee1a604c1cfb556",
+  "head_date": "2026-12-23T01:22:06Z",
+  "commits": 7850,
   "unattributed_commits": 18,
   "contributors": [
     {
       "login": "bflatastic",
       "people_entry": false,
       "github_name": null,
-      "prs": 977,
-      "commits": 4475,
-      "lines_added": 705685,
-      "lines_deleted": 264947,
+      "prs": 1009,
+      "commits": 4647,
+      "lines_added": 738048,
+      "lines_deleted": 288734,
       "binary_added": 27,
       "binary_deleted": 2,
       "first_commit": "2026-10-09T19:05:58Z",
-      "last_commit": "2026-12-22T01:39:53Z"
+      "last_commit": "2026-12-23T01:22:06Z"
     },
     {
       "login": "TrevorBrown-dev",
@@ -37,14 +37,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 163,
-      "commits": 276,
-      "lines_added": 31528,
-      "lines_deleted": 17166,
+      "prs": 165,
+      "commits": 278,
+      "lines_added": 31543,
+      "lines_deleted": 17167,
       "binary_added": 11,
       "binary_deleted": 0,
       "first_commit": "2026-10-15T23:53:22Z",
-      "last_commit": "2026-12-19T03:36:06Z"
+      "last_commit": "2026-12-22T18:00:03Z"
     },
     {
       "login": "Silvertree2010",
@@ -359,6 +359,19 @@
       "last_commit": "2026-11-30T00:35:56Z"
     },
     {
+      "login": "MarekSpodBiedry",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 18,
+      "commits": 28,
+      "lines_added": 1177,
+      "lines_deleted": 187,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-14T14:12:40Z",
+      "last_commit": "2026-12-22T21:07:00Z"
+    },
+    {
       "login": "yelintong",
       "people_entry": false,
       "github_name": null,
@@ -448,19 +461,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-14T09:11:00Z",
       "last_commit": "2026-10-24T20:58:07Z"
-    },
-    {
-      "login": "MarekSpodBiedry",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 17,
-      "commits": 19,
-      "lines_added": 741,
-      "lines_deleted": 85,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-14T14:12:40Z",
-      "last_commit": "2026-12-18T19:05:22Z"
     },
     {
       "login": "muamerETS",
