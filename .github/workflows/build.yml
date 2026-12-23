@@ -344,7 +344,7 @@ jobs:
           echo "ARTCRAFT_BUILD_TOOLS_VERSION=35.0.0" >> $GITHUB_ENV
 
       - name: Build ${{ matrix.app }} APK
-        timeout-minutes: 110
+        timeout-minutes: 180
         env:
           APP_NAME: ${{ matrix.app }}
           BUILD_MODE: ${{ inputs.mode || 'release' }}
