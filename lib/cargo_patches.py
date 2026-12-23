@@ -1067,8 +1067,18 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 text = access_rs.read_text()
                 if "android_skip_accesskit_when_off" in text:
                     continue
-                guard_void = '    if cfg!(target_os = "android") && !builds_nodes(ctx) {\n        return; // android_skip_accesskit_when_off\n    }\n'
-                guard_false = '    if cfg!(target_os = "android") && !builds_nodes(ctx) {\n        return false; // android_skip_accesskit_when_off\n    }\n'
+                if "fn builds_nodes(" in text:
+                    nodes_on = "builds_nodes(ctx)"
+                elif "with_accesskit_parents" in text:
+                    nodes_on = "ctx.with_accesskit_parents(|_| ()).is_some()"
+                else:
+                    print(
+                        f"WARNING: craft-libs perf patch missed (skip AccessKit when off — no builds_nodes/with_accesskit_parents): {access_rs}",
+                        file=sys.stderr,
+                    )
+                    continue
+                guard_void = f'    if cfg!(target_os = "android") && !{nodes_on} {{\n        return; // android_skip_accesskit_when_off\n    }}\n'
+                guard_false = f'    if cfg!(target_os = "android") && !{nodes_on} {{\n        return false; // android_skip_accesskit_when_off\n    }}\n'
                 repls = [
                     ("pub(crate) fn create_node(ctx: &Context, id: Id) -> bool {\n", guard_false),
                     ("fn emit(ctx: &Context, id: Id) {\n", guard_void),

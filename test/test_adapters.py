@@ -673,6 +673,7 @@ class TestAdapters(unittest.TestCase):
                 p.parent.mkdir(parents=True, exist_ok=True)
 
             access_rs.write_text(
+                "pub(crate) fn builds_nodes(ctx: &Context) -> bool {\n    ctx.with_accesskit_parents(|_| ()).is_some()\n}\n"
                 "pub(crate) fn create_node(ctx: &Context, id: Id) -> bool {\n    emit(ctx, id);\n    true\n}\n"
                 "fn emit(ctx: &Context, id: Id) {\n}\n"
                 "pub(crate) fn note_written(ctx: &Context, id: Id) {\n}\n"
@@ -710,6 +711,20 @@ class TestAdapters(unittest.TestCase):
             frame_out = frame_rs.read_text()
             self.assertEqual(frame_out.count("pass_state::hold(&ctx);"), 1)
             self.assertIn("let ctx = ui.ctx().clone();\n    pass_state::hold(&ctx);\n", frame_out)
+
+            # Legacy access.rs without `fn builds_nodes` (8fa4db64a / a4db79956 / 9888a5855)
+            legacy = base / "git" / "checkouts" / "craft-libs-legacy" / "rev4"
+            legacy_access = legacy / "crates" / "ui-contract" / "src" / "runtime" / "egui" / "access.rs"
+            legacy_access.parent.mkdir(parents=True, exist_ok=True)
+            legacy_access.write_text(
+                "pub(crate) fn check_parents_acyclic(ctx: &Context) {\n    let _ = ctx.with_accesskit_parents(|_| ());\n}\n"
+                "pub(crate) fn create_node(ctx: &Context, id: Id) -> bool {\n    emit(ctx, id);\n    true\n}\n"
+                "fn emit(ctx: &Context, id: Id) {\n}\n"
+            )
+            cargo_patches.patch_craft_libs(cargo_home=base)
+            legacy_out = legacy_access.read_text()
+            self.assertNotIn("builds_nodes(", legacy_out)
+            self.assertEqual(legacy_out.count("ctx.with_accesskit_parents(|_| ()).is_some()"), 2)
     def test_photocraft_starts_gpu_compositor_and_checks_rw_permissions(self):
         """Ensure PhotoCraft starts the GPU compositor asynchronously and checks both R/W storage permissions."""
         lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
