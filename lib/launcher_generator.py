@@ -36,7 +36,29 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "97"
+GENERATOR_VERSION = "98"
+
+# Official Storytold suite apps use the fork's GPU canvas/compositor, GPU export and 3D renderers.
+# Those features need Vulkan capabilities the Android GLES backend lacks or never converges on
+# (GLES is kept as the per-app crash fallback). Community apps stay on the stable GLES backend.
+OFFICIAL_STORYTOLD_APPS = (
+    "photocraft",
+    "vectorcraft",
+    "filmcraft",
+    "lightcraft",
+    "pdfcraft",
+    "effectcraft",
+    "designcraft",
+    "figcraft",
+    "wordcraft",
+    "soundcraft",
+    "deckcraft",
+    "cadcraft",
+    "gridcraft",
+    "materialcraft",
+    "texturecraft",
+    "anicraft",
+)
 
 # A complete adapter supplied by the user wins over auto-detection. This folder is maintained
 # inside the builder, while its contents are copied into this source checkout.
@@ -56,6 +78,7 @@ if (custom / "Cargo.toml").is_file() and (custom / "src" / "lib.rs").is_file():
     shutil.copy2(root / "templates" / "android" / text_bar_file, android_dir / "src" / "mobile_text_bar.rs")
     shutil.copy2(root / "templates" / "android" / "touch_gestures.rs", android_dir / "src" / "touch_gestures.rs")
     shutil.copy2(root / "templates" / "android" / "gpu_fallback.rs", android_dir / "src" / "gpu_fallback.rs")
+    shutil.copy2(root / "templates" / "android" / "virtual_trackpad.rs", android_dir / "src" / "virtual_trackpad.rs")
     if app in ("subcraft", "tracedraw", "picassosuite", "bimcraft", "earthcraft", "mapcraft", "transit", "anicraft", "papercraft", "ferrite", "pixelcraft", "clothcraft"):
         tg = android_dir / "src" / "touch_gestures.rs"
         if tg.is_file():
@@ -95,7 +118,7 @@ if android_dir.exists():
             # bridge) has to reach the launcher that is already there. IME is handled natively by
             # Android's input method framework via NativeActivity — egui's TextEdit widgets
             # request the soft keyboard automatically, no bridge needed.
-            for shared in ("system_fonts.rs", "mobile_text_bar.rs", "touch_gestures.rs", "gpu_fallback.rs"):
+            for shared in ("system_fonts.rs", "mobile_text_bar.rs", "touch_gestures.rs", "gpu_fallback.rs", "virtual_trackpad.rs"):
                 real_shared = text_bar_file if shared == "mobile_text_bar.rs" else shared
                 src_shared = root / "templates" / "android" / real_shared
                 dst_shared = android_dir / "src" / shared
@@ -178,6 +201,14 @@ ui_root = (ui_src / "lib.rs").read_text(errors="replace")
 ui_text = "\n".join(p.read_text(errors="replace") for p in ui_src.rglob("*.rs"))
 wordcraft_v20 = app == "wordcraft" and bool(re.search(r"pub\s+fn\s+frame_input\b", ui_text))
 filmcraft_new_ctx = app == "filmcraft" and bool(re.search(r"pub\s+fn\s+new\s*\(\s*session\s*:\s*Session\s*,\s*ctx\s*:\s*&egui::Context", ui_text))
+filmcraft_has_set_wgpu = app == "filmcraft" and bool(re.search(r"pub\s+fn\s+set_wgpu\b", ui_text))
+_filmcraft_gpu_lib = src / "crates" / "gpu" / "src" / "lib.rs"
+filmcraft_has_optional_features = (
+    app == "filmcraft"
+    and _filmcraft_gpu_lib.is_file()
+    and bool(re.search(r"pub\s+fn\s+optional_features\b", _filmcraft_gpu_lib.read_text(errors="replace")))
+)
+materialcraft_has_gpu_attach = app == "materialcraft" and "pub fn attach_window_gpu" in ui_text
 deckcraft_platform_new = app == "deckcraft" and bool(
     re.search(r"pub\s+fn\s+new\s*\(\s*ctx\s*:\s*&egui::Context\s*,\s*platform\s*:\s*Platform\s*\)", ui_text)
 )
@@ -3868,46 +3899,71 @@ fn app_data_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
     app.internal_data_path()
 }
 
-/// The app's private files directory plus a `config` subfolder, where the settings, preferences and
-/// recent-files list are kept. The folder survives restarts and app updates, which is what the
-/// desktop versions get from their per-user config folder.
-fn persist_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
-    app_data_dir(app).map(|base| base.join("config"))
+/// Internal app-private directory for lockable config, state, cache, and temp files so `flock`
+/// and atomic rename do not hit external FUSE `MediaProvider` stalls or I/O errors.
+fn internal_persist_base(app: &AndroidApp) -> Option<std::path::PathBuf> {
+    app.internal_data_path().or_else(|| app_data_dir(app))
 }
 
-/// Point the platform path helpers at app-private storage before the app reads them, so anything
-/// the app writes itself (autosave, recovery copies, caches) also lands there.
-///
-/// Only the settings and caches are set here, and only to the external app directory, so they stay
-/// reachable over USB. `HOME` and `XDG_DATA_HOME` are left to
-/// [`super::system_fonts::install_font_env`], which keeps them on internal storage: they are the
-/// roots the apps' font scanners read, and the symlinks to `/system/fonts` they need can only be
-/// created there (`/storage/emulated/0` refuses `symlink`).
+fn migrate_persist_tree(src: &std::path::Path, dst: &std::path::Path) {
+    if src == dst || !src.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(src) else { return };
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let name = entry.file_name();
+        if name.to_string_lossy().ends_with(".lock") {
+            continue;
+        }
+        let to = dst.join(&name);
+        if from.is_dir() {
+            let _ = std::fs::create_dir_all(&to);
+            migrate_persist_tree(&from, &to);
+        } else if !to.exists() {
+            if let Some(parent) = to.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+}
+
+/// The app's internal files directory plus a `config` subfolder, where settings, preferences and
+/// recent-files lists are kept. The folder survives restarts and app updates without hitting FUSE
+/// `flock` errors.
+fn persist_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
+    internal_persist_base(app).map(|base| base.join("config"))
+}
+
+/// Point the platform path helpers at internal app-private storage before the app reads them, so
+/// settings locks, autosave, recovery copies, caches, and temp files avoid external FUSE stalls.
 #[allow(unused_unsafe)]
 fn install_persist_env(app: &AndroidApp) {
-    let Some(base) = app_data_dir(app) else { return };
-    let config = base.join("config");
-    let cache = base.join("cache");
-    let tmp = base.join("tmp");
+    let Some(persist_base) = internal_persist_base(app) else { return };
+    let data_base = app_data_dir(app).unwrap_or_else(|| persist_base.clone());
+    let config = persist_base.join("config");
+    let cache = persist_base.join("cache");
+    let tmp = persist_base.join("tmp");
+    let state_dir = persist_base.join("state");
     let _ = std::fs::create_dir_all(config.join(".config"));
     let _ = std::fs::create_dir_all(&cache);
     let _ = std::fs::create_dir_all(&tmp);
+    let _ = std::fs::create_dir_all(&state_dir);
+    let legacy_config = data_base.join("config");
+    if legacy_config != config && legacy_config.is_dir() {
+        migrate_persist_tree(&legacy_config, &config);
+    }
     // SAFETY: `android_main` runs before the app starts any worker thread, so no other thread is
     // reading the environment here.
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
-        std::env::set_var("XDG_DATA_HOME", &base);
-        // Keep XDG_STATE_HOME on internal ext4/f2fs storage so craft-platform's RecoveryStore
-        // (used by PdfCraft and other craft-libs apps) can flock its `instance-*.lock` files
-        // without hitting FUSE/sdcardfs I/O errors.
-        if let Some(state_dir) = app.internal_data_path().map(|p| p.join("state")) {
-            let _ = std::fs::create_dir_all(&state_dir);
-            std::env::set_var("XDG_STATE_HOME", &state_dir);
-        }
+        std::env::set_var("XDG_DATA_HOME", &data_base);
+        std::env::set_var("XDG_STATE_HOME", &state_dir);
         std::env::set_var("TMPDIR", &tmp);
-        let internal = app.internal_data_path().map(|p| p.join("models")).unwrap_or_else(|| base.join("models"));
-        let external = base.join("models");
+        let internal = app.internal_data_path().map(|p| p.join("models")).unwrap_or_else(|| data_base.join("models"));
+        let external = data_base.join("models");
         if !internal.join("text-detection.onnx").is_file() || !internal.join("text-recognition.onnx").is_file() {
             let _ = std::fs::create_dir_all(&internal);
             for name in ["text-detection.onnx", "text-recognition.onnx"] {
@@ -4108,6 +4164,11 @@ STAGED_SWEEP_METHODS = r'''
     /// sweep of the whole directory clears out copies this diff never saw (an older session, or a
     /// crash); it runs once, half a minute after start, to let session restore finish first.
     fn staged_prune_tick(&mut self) {
+        let now = std::time::Instant::now();
+        if self.staged_last.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        self.staged_last = Some(now);
         let current: Vec<String> = __RECENT__;
         let open: Vec<String> = __OPEN__;
         for stale in self.staged_seen.iter().filter(|path| !current.contains(*path) && !open.contains(*path)) {
@@ -4299,8 +4360,8 @@ if deckcraft_platform_new:
 # read their recent list and open documents; the others keep whatever is under `media/`.
 _staged = (saf or {}).get("recent_paths")
 if _staged:
-    staged_fields = "\n    staged_seen: Vec<String>,\n    staged_sweep_at: Option<std::time::Instant>,"
-    staged_new_init = ", staged_seen: Vec::new(), staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30))"
+    staged_fields = "\n    staged_seen: Vec<String>,\n    staged_sweep_at: Option<std::time::Instant>,\n    staged_last: Option<std::time::Instant>,"
+    staged_new_init = ", staged_seen: Vec::new(), staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)), staged_last: None"
     staged_methods = STAGED_SWEEP_METHODS.replace("__RECENT__", _staged).replace("__OPEN__", (saf or {}).get("open_paths") or "Vec::new()")
     staged_logic = "        self.staged_prune_tick();\n"
 else:
@@ -4608,7 +4669,7 @@ android_logger = "0.15"
 [package.metadata.android]
 package = "{package_name}"
 apk_name = "{apk_basename}"
-build_targets = ["aarch64-linux-android"]
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "res"
 {java_sources}
 [package.metadata.android.sdk]
@@ -4670,6 +4731,8 @@ icon = "@mipmap/ic_launcher"
     imports.append("mod mobile_text_bar;")
     imports.append("mod touch_gestures;")
     imports.append("mod gpu_fallback;")
+    if app == "wordcraft":
+        imports.append("mod virtual_trackpad;")
     # The custom IME bridge is removed: reference Android apps use egui's native IME via
     # android-activity + eframe, without an EditText bridge. The custom bridge conflicts with
     # egui's IMEOutput handling and breaks input.
@@ -5486,6 +5549,22 @@ fn install_cadcraft_io() {
             intent_init = ""
         saf_setup = saf.get("setup", "")
         post_construct = saf.get("post_construct", "")
+        # The desktop apps' main.rs enables their GPU canvas/compositor on eframe's device; the
+        # generated shell has to do the same for official-suite GPU rendering to leave the CPU.
+        if filmcraft_has_set_wgpu and "inner.set_wgpu(" not in post_construct:
+            post_construct += (
+                "    if let Some(rs) = cc.wgpu_render_state.clone()\n"
+                "        && std::env::var_os(\"FILMCRAFT_CPU_COMPOSITE\").is_none()\n"
+                "    {\n"
+                "        inner.set_wgpu(rs);\n"
+                "    }\n"
+            )
+        if materialcraft_has_gpu_attach and "attach_window_gpu" not in post_construct:
+            post_construct += (
+                "    if let Some(rs) = cc.wgpu_render_state.as_ref() {\n"
+                "        inner.attach_window_gpu(rs, &cc.egui_ctx);\n"
+                "    }\n"
+            )
         if has_deckcraft_recovery and "recovery_dir" not in post_construct:
             post_construct += (
                 "    // Keep DeckCraft's AutoRecover folder on internal ext4/f2fs storage so its\n"
@@ -5572,6 +5651,11 @@ fn install_cadcraft_io() {
             f"            android_activity::hardware_keyboard_connected(),\n"
             f"        );\n"
         )
+
+    virtual_trackpad_hook = (
+        "        virtual_trackpad::process_raw_input(ctx, raw);\n" if app == "wordcraft" else ""
+    )
+    virtual_trackpad_ui = "        virtual_trackpad::show(ui.ctx());\n" if app == "wordcraft" else ""
 
     app_clipboard_init = ""
     if app == "wordcraft" and not wordcraft_islahi_recipe:
@@ -5898,6 +5982,7 @@ impl eframe::App for AndroidShell {{
         {font_ui_line}
         {inner_ui}
 {show_file_dialogs_hook}        mobile_text_bar::show_text_bar(ui.ctx());
+{virtual_trackpad_ui}
         if self.back_pending {{
             self.back_pending = false;
             // A back press was mapped onto Escape. If the app consumed that Escape (a dialog
@@ -5916,7 +6001,7 @@ impl eframe::App for AndroidShell {{
     }}
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {{
-        mobile_text_bar::process_raw_input(ctx, raw);
+{virtual_trackpad_hook}        mobile_text_bar::process_raw_input(ctx, raw);
         {touch_hook}
         self.probe.observe(raw);
         self.refresh_fullscreen(raw);
@@ -6086,6 +6171,30 @@ impl eframe::App for AndroidShell {{
         outer_construct = f"{saf_setup}    {inner_decl} = {construct_expr};\n{post_construct}    {shell_decl} = AndroidShell::new(inner, android_app.clone(), saf_bridge, saf_state, saf_inbox);\n"
 
     soundcraft_mic = "    saf_bridge.request_microphone_permission();\n" if app == "soundcraft" else ""
+    official_app = app in OFFICIAL_STORYTOLD_APPS
+    gpu_configure = "gpu_fallback::configure_wgpu_vulkan" if official_app else "gpu_fallback::configure_wgpu"
+    gpu_backend_comment = (
+        "    // Official Storytold suite apps prefer Vulkan with an OpenGL ES fallback: their GPU\n"
+        "    // canvas, compositor, export and 3D renderers need capabilities the Android GLES\n"
+        "    // backend lacks or never converges on, while a failed Vulkan start falls back to GLES.\n"
+        if official_app
+        else "    // Community apps keep the stable OpenGL ES backend; the startup marker makes a\n"
+        "    // driver crash recoverable without pinning them to another backend.\n"
+    )
+    # App-specific device setup from the desktop entry points, so the shared window device
+    # carries the features/limits those GPU engines expect.
+    gpu_device_adjust = ""
+    if filmcraft_has_optional_features:
+        gpu_device_adjust += "            descriptor.required_features |= filmcraft_gpu::optional_features(adapter);\n"
+    if app == "materialcraft" and "configure_material_device" in ui_text:
+        gpu_device_adjust += "            materialcraft_ui_egui::configure_material_device(&mut descriptor, adapter);\n"
+    if app == "texturecraft" and "pub use texturecraft_render::gpu_memory" in ui_text:
+        gpu_device_adjust += (
+            "            texturecraft_ui_egui::gpu_memory::configure_device_memory(adapter, &mut descriptor);\n"
+            "            descriptor.required_limits = supported;\n"
+            "            descriptor.required_features |= adapter.features() & eframe::wgpu::Features::PIPELINE_CACHE;\n"
+        )
+    gpu_descriptor_decl = "let mut descriptor" if gpu_device_adjust else "let descriptor"
 
     if saf:
         entry = f'''//! Generated Android launcher for {title}.
@@ -6148,12 +6257,12 @@ fn android_main(android_app: android_activity::AndroidApp) {{
         }}).unwrap_or(false)
     }};
 
-    // Vulkan first with a GLES fallback for devices without a usable Vulkan driver, and the
-    // adapter's own texture/buffer sizes: egui's 8192 px default cap sends documents wider or
-    // taller than that to the CPU compositor (the desktop apps do this in their gpu_canvas).
-    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
+    // Backend selection via gpu_fallback below, and the adapter's own texture/buffer sizes:
+    // do not re-impose egui's 8192 px default cap here, which sends documents wider or taller
+    // than that to the CPU compositor (the desktop apps raise it in their gpu_canvas too).
+{gpu_backend_comment}    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
-    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
+    let gpu_guard = {gpu_configure}(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {{
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
@@ -6165,15 +6274,16 @@ fn android_main(android_app: android_activity::AndroidApp) {{
                 eframe::wgpu::Limits::default()
             }};
             let base = base.or_worse_values_from(&supported);
-            eframe::wgpu::DeviceDescriptor {{
+            {gpu_descriptor_decl} = eframe::wgpu::DeviceDescriptor {{
                 label: Some("{title} wgpu device"),
                 required_limits: eframe::wgpu::Limits {{
-                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d,
                     max_buffer_size: supported.max_buffer_size,
                     ..base
                 }},
                 ..Default::default()
-            }}
+            }};
+{gpu_device_adjust}            descriptor
         }});
     }}
     let result = eframe::run_native(
@@ -6244,12 +6354,12 @@ fn android_main(android_app: android_activity::AndroidApp) {{
         }}).unwrap_or(false)
     }};
 
-    // Vulkan first with a GLES fallback for devices without a usable Vulkan driver, and the
-    // adapter's own texture/buffer sizes: egui's 8192 px default cap sends documents wider or
-    // taller than that to the CPU compositor (the desktop apps do this in their gpu_canvas).
-    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
+    // Backend selection via gpu_fallback below, and the adapter's own texture/buffer sizes:
+    // do not re-impose egui's 8192 px default cap here, which sends documents wider or taller
+    // than that to the CPU compositor (the desktop apps raise it in their gpu_canvas too).
+{gpu_backend_comment}    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
-    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
+    let gpu_guard = {gpu_configure}(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {{
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
@@ -6261,15 +6371,16 @@ fn android_main(android_app: android_activity::AndroidApp) {{
                 eframe::wgpu::Limits::default()
             }};
             let base = base.or_worse_values_from(&supported);
-            eframe::wgpu::DeviceDescriptor {{
+            {gpu_descriptor_decl} = eframe::wgpu::DeviceDescriptor {{
                 label: Some("{title} wgpu device"),
                 required_limits: eframe::wgpu::Limits {{
-                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d,
                     max_buffer_size: supported.max_buffer_size,
                     ..base
                 }},
                 ..Default::default()
-            }}
+            }};
+{gpu_device_adjust}            descriptor
         }});
     }}
     let result = eframe::run_native(
@@ -6293,6 +6404,7 @@ fn android_main(android_app: android_activity::AndroidApp) {{
     shutil.copy2(root / "templates" / "android" / text_bar_file, staging_dir / "src" / "mobile_text_bar.rs")
     shutil.copy2(root / "templates" / "android" / "touch_gestures.rs", staging_dir / "src" / "touch_gestures.rs")
     shutil.copy2(root / "templates" / "android" / "gpu_fallback.rs", staging_dir / "src" / "gpu_fallback.rs")
+    shutil.copy2(root / "templates" / "android" / "virtual_trackpad.rs", staging_dir / "src" / "virtual_trackpad.rs")
     if app in ("subcraft", "tracedraw", "picassosuite", "bimcraft", "earthcraft", "mapcraft", "transit", "anicraft", "papercraft", "ferrite", "pixelcraft", "clothcraft"):
         tg = staging_dir / "src" / "touch_gestures.rs"
         if tg.is_file():

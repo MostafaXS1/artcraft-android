@@ -32,6 +32,54 @@ class TestLauncherGenerator(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("Usage: launcher_generator.py", result.stderr)
 
+    def test_generated_shell_uses_adapter_texture_limits_without_8192_cap(self):
+        # Generated shells must not re-impose egui's 8192px texture cap (documents
+        # wider/taller fell back to the CPU compositor) and must describe the
+        # GL-first backend selection they actually request via gpu_fallback.
+        text = GENERATOR_SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn("Vulkan first", text)
+        self.assertNotIn("max_texture_dimension_2d.min(8192)", text)
+        self.assertIn("max_texture_dimension_2d: supported.max_texture_dimension_2d,", text)
+        self.assertIn("gpu_fallback::configure_wgpu", text)
+
+    def test_official_suite_apps_use_vulkan_with_gl_fallback(self):
+        # Official Storytold suite GPU features (canvas/compositor/export/3D) need Vulkan;
+        # community apps keep the working GLES path. Custom official adapters must match.
+        text = GENERATOR_SCRIPT.read_text(encoding="utf-8")
+        official = (
+            "photocraft", "vectorcraft", "filmcraft", "lightcraft", "pdfcraft", "effectcraft",
+            "designcraft", "figcraft", "wordcraft", "soundcraft", "deckcraft", "cadcraft",
+            "gridcraft", "materialcraft", "texturecraft", "anicraft",
+        )
+        for app in official:
+            self.assertIn(f'"{app}"', text)
+        self.assertIn('gpu_configure = "gpu_fallback::configure_wgpu_vulkan" if official_app else "gpu_fallback::configure_wgpu"', text)
+        self.assertIn("let gpu_guard = {gpu_configure}(&mut options, &gpu_state_dir);", text)
+        # Official apps' desktop GPU wiring has to be replicated in generated shells:
+        # FilmCraft sets its compositor on eframe's device; MaterialCraft attaches its 3D/2D
+        # GPU views and blur executor; their device descriptors carry app-required setup.
+        self.assertIn("filmcraft_has_set_wgpu", text)
+        self.assertIn("materialcraft_has_gpu_attach", text)
+        self.assertIn('"        inner.set_wgpu(rs);\\n"', text)
+        self.assertIn('"        inner.attach_window_gpu(rs, &cc.egui_ctx);\\n"', text)
+        self.assertIn("filmcraft_gpu::optional_features(adapter)", text)
+        self.assertIn("materialcraft_ui_egui::configure_material_device(&mut descriptor, adapter)", text)
+        self.assertIn("texturecraft_ui_egui::gpu_memory::configure_device_memory(adapter, &mut descriptor)", text)
+        for adapter in ("photocraft", "vectorcraft", "anicraft"):
+            lib = (ROOT / "adapters" / adapter / "src" / "lib.rs").read_text(encoding="utf-8")
+            self.assertIn("gpu_fallback::configure_wgpu_vulkan", lib, adapter)
+            self.assertNotIn("max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192)", lib, adapter)
+
+    def test_gpu_fallback_has_vulkan_preference_and_bounded_gles_fallback(self):
+        fallback = (ROOT / "templates" / "android" / "gpu_fallback.rs").read_text(encoding="utf-8")
+        self.assertIn("pub fn configure_wgpu_vulkan(", fallback)
+        self.assertIn("eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL", fallback)
+        self.assertIn("const GL_RETRY_AFTER_SECS: u64 = 7 * 24 * 60 * 60;", fallback)
+        self.assertIn("gl_fallback_fresh(&backend_pref)", fallback)
+        self.assertIn("gl:{}\\n", fallback)
+        self.assertIn("pub fn configure_wgpu(options: &mut eframe::NativeOptions, state_dir: &Path) -> StartupGuard", fallback)
+        self.assertIn("eframe::wgpu::Backends::GL", fallback)
+
     def test_launcher_generation_on_wordcraft(self):
         wordcraft_src = ROOT / "source" / "wordcraft"
         if not wordcraft_src.is_dir():
@@ -248,6 +296,11 @@ class TestLauncherGenerator(unittest.TestCase):
             self.assertIn("figcraft_text::scan_system_fonts();", lib_rs)
             self.assertIn("figcraft_text::rescan_system_fonts();", lib_rs)
             self.assertIn("system_fonts::refresh_font_links();", lib_rs)
+
+    def test_generated_shell_frame_latency(self):
+        """Generated shells keep frame latency 1 so CPU-bound UI frames do not add extra input lag."""
+        gen = GENERATOR_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);", gen)
 
 
 if __name__ == "__main__":

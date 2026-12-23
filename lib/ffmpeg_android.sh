@@ -19,7 +19,28 @@ set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 # The cache lives on the workspace filesystem, not on `build/` (a removable drive that cannot
 # set file permissions, which the libraries' `make install` needs).
-PREFIX="${FFMPEG_ANDROID_PREFIX:-$ROOT/.cache/ffmpeg-android}"
+# Target ABI (default arm64-v8a). Callers building a universal APK call this once per ABI
+# with FFMPEG_ANDROID_ABI set; each ABI has its own cached prefix.
+ABI="${FFMPEG_ANDROID_ABI:-arm64-v8a}"
+case "$ABI" in
+    arm64-v8a)
+        TARGET_ARCH="aarch64-linux-android"
+        FFMPEG_ARCH="aarch64"
+        LIBVPX_TARGET="arm64-android-gcc"
+        LIBVPX_EXTRA_ARGS=""
+        ;;
+    x86_64)
+        TARGET_ARCH="x86_64-linux-android"
+        FFMPEG_ARCH="x86_64"
+        LIBVPX_TARGET="x86_64-android-gcc"
+        LIBVPX_EXTRA_ARGS=""
+        ;;
+    *)
+        echo "ERROR: unsupported Android ABI for ffmpeg: $ABI" >&2
+        exit 1
+        ;;
+esac
+PREFIX="${FFMPEG_ANDROID_PREFIX:-$ROOT/.cache/ffmpeg-android-$ABI}"
 INSTALL_DIR="${1:-}"
 INSTALL_NAME="${2:-ffmpeg}"
 JOBS="$(nproc 2>/dev/null || echo 4)"
@@ -58,7 +79,6 @@ else
         exit 1
     fi
     TOOLCHAIN="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64"
-    TARGET_ARCH="aarch64-linux-android"
     API_LEVEL="28"
     export CC="$TOOLCHAIN/bin/${TARGET_ARCH}${API_LEVEL}-clang"
     export CXX="$TOOLCHAIN/bin/${TARGET_ARCH}${API_LEVEL}-clang++"
@@ -78,7 +98,7 @@ else
         fi
     done
 
-    WORK="${FFMPEG_ANDROID_WORK:-$ROOT/.cache/ffmpeg-android-work}"
+    WORK="${FFMPEG_ANDROID_WORK:-$ROOT/.cache/ffmpeg-android-work-$ABI}"
     mkdir -p "$WORK" "$PREFIX"
 
     # --- One library at a time ----------------------------------------------
@@ -129,7 +149,7 @@ else
                 export AS="$CC"
                 ./configure \
                     --prefix="$PREFIX" \
-                    --target=arm64-android-gcc \
+                    --target="$LIBVPX_TARGET" \
                     --disable-examples \
                     --disable-tools \
                     --disable-docs \
@@ -138,6 +158,7 @@ else
                     --enable-pic \
                     --disable-shared \
                     --enable-static \
+                    $LIBVPX_EXTRA_ARGS \
                     $configure_args
                 ;;
             opus)
@@ -181,7 +202,7 @@ else
         --enable-cross-compile \
         --cross-prefix="${TARGET_ARCH}-" \
         --target-os=android \
-        --arch=aarch64 \
+        --arch="$FFMPEG_ARCH" \
         --cc="$CC" \
         --cxx="$CXX" \
         --ar="$AR" \

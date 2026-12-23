@@ -65,7 +65,7 @@ When building 35+ upstream applications against their latest stable releases, re
 python3 test/check_releases.py -v
 
 # Check specific applications
-python3 test/check_releases.py diagramcraft coimanide notecraft
+python3 test/check_releases.py diagramcraft coiman-tablet notecraft
 
 # Output machine-readable JSON (useful for automation and CI)
 python3 test/check_releases.py --json
@@ -85,7 +85,7 @@ wordcraft            stable     v0.2.1               v0.2.1               OK
 solidcraft           stable     v0.45.0              v0.45.0              OK (filtered RC)
 notecraft            stable     v0.0.15              v0.0.15              OK (filtered nightly)
 diagramcraft         stable     v0.2.18              v0.2.18              OK
-coimanide            stable     v0.6.0               v0.6.0               OK
+coiman-tablet        stable     v0.6.0               v0.6.0               OK
 earthcraft           main       main                 main                 OK (branch override)
 --------------------------------------------------------------------------------
 Audit Summary: 35 apps checked: 35 in sync, 0 desynced, 0 errors.
@@ -136,7 +136,7 @@ python3 -m unittest discover -s test -p 'test_*.py'
 - **Target:** `lib/catalog.sh`
 - **What It Verifies:**
   - Syntax validity under `bash -n`.
-  - Mapping of application flags (e.g., `-wordcraft`, `-subcraft`, `-coimanide`) to human-readable titles, Git repository URLs, and source directories.
+  - Mapping of application flags (e.g., `-wordcraft`, `-subcraft`, `-coiman-tablet`) to human-readable titles, Git repository URLs, and source directories.
   - Correct detection of custom Git remotes (e.g., SubCraft, SolidCraft, Coiman IDE, Transit).
   - Main-branch override detection for apps without release tags.
   - Validation that invalid application names trigger appropriate usage errors.

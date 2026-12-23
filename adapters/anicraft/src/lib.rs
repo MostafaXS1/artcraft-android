@@ -454,8 +454,8 @@ fn android_main(android_app: AndroidApp) {
         android_app: Some(android_app.clone()),
         ..Default::default()
     };
-    native.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
-    let gpu_guard = gpu_fallback::configure_wgpu(&mut native, &gpu_state_dir);
+    native.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
+    let gpu_guard = gpu_fallback::configure_wgpu_vulkan(&mut native, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut native.wgpu_options.wgpu_setup {
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
@@ -470,7 +470,7 @@ fn android_main(android_app: AndroidApp) {
             eframe::wgpu::DeviceDescriptor {
                 label: Some("wgpu device"),
                 required_limits: eframe::wgpu::Limits {
-                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d,
                     max_buffer_size: supported.max_buffer_size,
                     ..base
                 },

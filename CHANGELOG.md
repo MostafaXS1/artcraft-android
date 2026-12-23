@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — 2026-12-23
+
+**Fixed**: GPU features in the 16 official Storytold apps — PhotoCraft/VectorCraft/AniCraft adapters and generated official-suite shells now prefer Vulkan (`configure_wgpu_vulkan`) with bounded OpenGL ES crash fallback, while community apps keep their working GLES backend; `patch_wgpu_registry` no longer injects the unused `VK_ANDROID_external_memory_android_hardware_buffer` device extension (Adreno then probes rejected 4x4 GraphicBuffers and hangs/aborts Vulkan device creation) and cleans the injection from cached registry sources; generated official shells now run the desktop GPU wiring they skipped (FilmCraft `set_wgpu` + optional device features, MaterialCraft window-device attach (only when upstream includes its GPU views; v0.5.0 is CPU-only) + `configure_material_device`, TextureCraft adapter limits/`PIPELINE_CACHE`/memory hints), and official adapters no longer cap the GPU canvas at 8192 px or override PhotoCraft's timestamp-query device setup
+**Fixed**: APK signature verification now uses `apksigner --min-sdk-version 21` so v1, v2 and v3 schemes are actually checked for minSdk 28 APKs (#301); the released v0.7.x APKs already carried all three schemes
+**Fixed**: PDFCraft copy/cut/paste via the Android system clipboard — the patched `craft-platform` offer backend delegates to `arboard` instead of returning a no-op, and `arboard`'s Android `set_html` writes the plain-text alternative (#303)
+**Fixed**: File-open “0 B” documents — incoming `content://`/`file://` URIs are streamed to EOF instead of trusting `FileChannel.size()`, and zero-byte staged files are deleted and rejected (#294)
+**Fixed**: universal `arm64-v8a` + `x86_64` CI APKs (#272), WordCraft virtual trackpad (#285), FilmCraft/EffectCraft media browser shared-storage roots (#284), NoteCraft picture picker/storage JNI (#271), and the OpenGL ES default backend/font-picker sizing for Android GPU issues (#283, #275)
+**Fixed**: upstream drift for RSCode (current prepare anchors, `webview_url_parts`/`Resources::serve` scheme, Termux `libtalloc` 2.6.0), RustGIS/DiagramCraft (`egui-winit` 0.38.1 `ImeResetCompleted` registry patch), and DesignCraft/EffectCraft (upstream fork-pinned `egui-wgpu` preserved; vendored `egui-winit` `OwnerHandle`/`DisabledOwner`/`RecreatedWindowBounds::from_info` shims)
+**Fixed**: RSCode webviews — Android WebView now loads upstream's `vscode-webview://<hash>/index.html` host page through `https://<hash>.vscode-webview.vscode-cdn.net`, with the Rust bridge mapping that host family back to `vscode-webview` before `Resources::serve`
+
+---
+
+## v0.7.5 — 2026-12-12
+
+**Changed**: Consolidated stack from #249 — WordCraft pickers/theme, Desktop-Mode/Exit, settings persistence, EffectCraft downloads, PhotoCraft build, launcher signing and IME latency
+**Fixed**: Stop PhotoCraft's RAW sidecar from overwriting the original raw file (#262)
+
+---
+
 ## v0.7.45 — 2026-12-07
 
 **Fixed**: Backported scrollable context menu behavior for `craft::ui` apps (restored standard vertical scrollbars instead of hover-only scroll strips and enabled touch drag-to-scroll inside popup menus)

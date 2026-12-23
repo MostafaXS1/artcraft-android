@@ -165,8 +165,12 @@ pub(crate) struct PathUpload {
 pub(crate) struct PlannedScene<'a> {
     scene: &'a Scene,
     groups: Vec<GroupPlan>,
-    /// The size of the texture the scene is drawn into.
+    /// The size of the texture the scene is drawn into (also the depth target size).
     viewport: (u32, u32),
+    /// The size the scene's coordinates are laid out for, after safe-area insets.
+    content_viewport: (u32, u32),
+    /// The origin of the scene inside the target texture, in physical pixels.
+    viewport_origin: (u32, u32),
     /// The scene's first path tile in the frame's path tiles.
     tiles_start: u32,
     /// Whether the scene is a rounded clip scope's content, drawn masked.
@@ -193,6 +197,8 @@ struct PathData<'a> {
 fn plan_scene<'a>(
     scene: &'a Scene,
     viewport: (u32, u32),
+    content_viewport: (u32, u32),
+    viewport_origin: (u32, u32),
     clipped: bool,
     scenes: &mut Vec<PlannedScene<'a>>,
     paths: &mut PathData,
@@ -203,7 +209,15 @@ fn plan_scene<'a>(
             continue;
         };
         let child = frame.content.scene().expect("rounded clip content");
-        let content = plan_scene(child, viewport, true, scenes, paths);
+        let content = plan_scene(
+            child,
+            viewport,
+            content_viewport,
+            viewport_origin,
+            true,
+            scenes,
+            paths,
+        );
         groups.push(GroupPlan {
             texture: sprite.tile.texture_id.index,
             content,
@@ -218,6 +232,8 @@ fn plan_scene<'a>(
         scene,
         groups,
         viewport,
+        content_viewport,
+        viewport_origin,
         tiles_start,
         clipped,
     });
@@ -235,7 +251,8 @@ pub(crate) fn record_frame(
     size: gpui::Size<gpui::DevicePixels>,
     clear_color: wgpu::Color,
 ) -> Result<Option<wgpu::SubmissionIndex>> {
-    record_into(renderer, scene, frame_view, size, clear_color)
+    let insets = renderer.content_insets;
+    record_into_with_insets(renderer, scene, frame_view, size, clear_color, insets)
 }
 
 /// Records `scene` into `frame_view`, of `size`, cleared to `clear` first, and
@@ -247,10 +264,21 @@ pub(crate) fn record_into(
     size: gpui::Size<gpui::DevicePixels>,
     clear: wgpu::Color,
 ) -> Result<Option<wgpu::SubmissionIndex>> {
+    record_into_with_insets(host, scene, frame_view, size, clear, (0, 0))
+}
+
+pub(crate) fn record_into_with_insets(
+    host: &mut impl FrameHost,
+    scene: &Scene,
+    frame_view: &wgpu::TextureView,
+    size: gpui::Size<gpui::DevicePixels>,
+    clear: wgpu::Color,
+    insets: (u32, u32),
+) -> Result<Option<wgpu::SubmissionIndex>> {
     // The state is taken for the frame so that it can change while the host
     // lends out the GPU objects.
     let mut state = std::mem::take(host.frame_state());
-    let result = record_with(host, &mut state, scene, frame_view, size, clear);
+    let result = record_with(host, &mut state, scene, frame_view, size, clear, insets);
     *host.frame_state() = state;
     result
 }
@@ -262,6 +290,7 @@ fn record_with(
     frame_view: &wgpu::TextureView,
     size: gpui::Size<gpui::DevicePixels>,
     clear: wgpu::Color,
+    insets: (u32, u32),
 ) -> Result<Option<wgpu::SubmissionIndex>> {
     state.bind_groups.begin_frame();
     state.depth.begin_frame();
@@ -287,13 +316,26 @@ fn record_with(
         raster_indices.push(plan_scene(
             &raster.scene,
             (tile_size, tile_size),
+            (tile_size, tile_size),
+            (0, 0),
             false,
             &mut scenes,
             &mut path_data,
         ));
     }
     let viewport = (size.width.0 as u32, size.height.0 as u32);
-    plan_scene(scene, viewport, false, &mut scenes, &mut path_data);
+    let top = insets.0.min(viewport.1.saturating_sub(1));
+    let bottom = insets.1.min(viewport.1.saturating_sub(1).saturating_sub(top));
+    let content_viewport = (viewport.0.max(1), (viewport.1 - top - bottom).max(1));
+    plan_scene(
+        scene,
+        viewport,
+        content_viewport,
+        (0, top),
+        false,
+        &mut scenes,
+        &mut path_data,
+    );
 
     let result = upload(host, &state.bind_groups, &scenes, &paints, &curves, &tiles)
         .with_context(|| {
@@ -317,7 +359,10 @@ fn record_with(
             globals.extend(scenes.iter().zip(&uploads).map(|(plan, upload)| {
                 let quad_count = upload.quads.first + plan.scene.quads.len() as u32;
                 GlobalParams {
-                    viewport_size: [plan.viewport.0 as f32, plan.viewport.1 as f32],
+                    viewport_size: [
+                        plan.content_viewport.0 as f32,
+                        plan.content_viewport.1 as f32,
+                    ],
                     path_paint_base: paths.paint_base,
                     path_curve_base: paths.curve_base,
                     depth_scale: quad_depth_scale(quad_count as usize),
@@ -775,6 +820,8 @@ pub(crate) fn draw_scene(
         debug_assert!(false, "no depth target for the scene");
         return;
     };
+    let (content_width, content_height) = graph.scenes[draw.scene].content_viewport;
+    let (viewport_x, viewport_y) = graph.scenes[draw.scene].viewport_origin;
     let texture_bind_group = |label: &str, view: &wgpu::TextureView| {
         state.bind_groups.texture(
             target.device,
@@ -843,10 +890,10 @@ pub(crate) fn draw_scene(
         pass.set_bind_group(3, clip_binding, &[clip_offset]);
         if viewport != Some(step.depth) {
             pass.set_viewport(
-                0.,
-                0.,
-                width as f32,
-                height as f32,
+                viewport_x as f32,
+                viewport_y as f32,
+                content_width as f32,
+                content_height as f32,
                 step.depth.0.clamp(0., 1.),
                 step.depth.1.clamp(0., 1.),
             );

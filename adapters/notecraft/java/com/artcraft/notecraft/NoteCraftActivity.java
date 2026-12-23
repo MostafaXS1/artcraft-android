@@ -108,6 +108,10 @@ public final class NoteCraftActivity extends NativeActivity {
         static int e(String tag, String msg, Throwable tr) { return emit('E', tag, msg, tr); }
     }
     private static final String TAG = "NoteCraftSAF";
+    /** The activity on screen, used by the upstream Rust UI's static JNI callbacks. */
+    private static volatile NoteCraftActivity current;
+    private static final int MAX_PICTURE_BYTES = 64 * 1024 * 1024;
+    private static volatile String dropPage = "";
     private static final int REQ_OPEN = 0x5043;
     private static final int REQ_SAVE = 0x5044;
     private static final int REQ_FOLDER = 0x5046;
@@ -557,16 +561,29 @@ public final class NoteCraftActivity extends NativeActivity {
     public String safFilesDir() { return appStorageDir().getAbsolutePath(); }
 
     /**
-     * True when the screen is less dense (below 600 dpi) — phones — so the launch applies the app's
-     * own scale; denser screens (tablets and high-density displays) stay at Auto.
-     *
-     * The test is {@link DisplayMetrics#densityDpi}, the screen's density as Android reports it
-     * (160 dpi is the baseline where one dp is one pixel), including the user's Display Size
-     * setting, because that is the density the app is actually drawn at.
+     * True on phones: the display's smallest side is below 600 dp, so the launch applies the
+     * app's own phone scale; tablets, desktops and PC-class devices (ChromeOS, DeX) stay at Auto.
+     * It measures the display (getRealMetrics), not this window, so a phone-sized window on a
+     * large screen is not taken for a phone. It is a width-in-dp test, not a density test: a
+     * high-density phone is still a phone, and a low-density tablet is not.
      */
     public boolean isHighDensityDevice() {
         try {
-            return getResources().getConfiguration().smallestScreenWidthDp < 600;
+            // The display's smallest width, not this window's: a phone-sized window on a
+            // Chromebook, in DeX or in a freeform window is still on a large screen and must not
+            // get the phone interface scale (#199, #212). PC-class devices never do.
+            android.content.pm.PackageManager pm = getPackageManager();
+            if (pm.hasSystemFeature("android.hardware.type.pc")
+                    || pm.hasSystemFeature("org.chromium.arc")
+                    || pm.hasSystemFeature("org.chromium.arc.device_management")) {
+                return false;
+            }
+            android.util.DisplayMetrics real = new android.util.DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(real);
+            if (real.density <= 0f) {
+                return getResources().getConfiguration().smallestScreenWidthDp < 600;
+            }
+            return Math.min(real.widthPixels, real.heightPixels) / real.density < 600f;
         } catch (Throwable error) {
             ALogger.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
             return false;
@@ -706,6 +723,183 @@ public final class NoteCraftActivity extends NativeActivity {
                 requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, REQ_PERMISSIONS);
             }
         });
+    }
+
+    // ---- Static callbacks used by upstream crates/ui-egui/src/java.android.rs ----
+    // The upstream activity in android/java is not part of the builder-generated shell; these
+    // methods expose the same JNI surface on com.artcraft.notecraft.NoteCraftActivity (see the
+    // class-name rewrite in lib/upstream_patches.py), fixing shared-storage browsing/access.
+
+    public static boolean hasAllFilesAccess() {
+        NoteCraftActivity activity = current;
+        if (activity == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager();
+        }
+        return activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public static void askAllFilesAccess() {
+        final NoteCraftActivity activity = current;
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Intent intent = new Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + activity.getPackageName()));
+                    try {
+                        activity.startActivity(intent);
+                    } catch (Exception first) {
+                        activity.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                    }
+                } else {
+                    activity.requestPermissions(
+                            new String[] {
+                                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                            },
+                            REQ_PERMISSIONS);
+                }
+            } catch (Exception e) {
+                ALogger.w(TAG, "Could not open All files access settings", e);
+            }
+        });
+    }
+
+    public static String storageRoots() {
+        NoteCraftActivity activity = current;
+        ArrayList<String> roots = new ArrayList<>();
+        File primary = Environment.getExternalStorageDirectory();
+        if (primary != null) roots.add(primary.getAbsolutePath());
+        if (activity != null) {
+            try {
+                File[] dirs = activity.getExternalFilesDirs(null);
+                if (dirs != null) {
+                    for (File dir : dirs) {
+                        if (dir == null) continue;
+                        File volume = dir.getParentFile();
+                        for (int i = 0; i < 3 && volume != null; i++) {
+                            volume = volume.getParentFile();
+                        }
+                        if (volume != null && !roots.contains(volume.getAbsolutePath())) {
+                            roots.add(volume.getAbsolutePath());
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        return String.join("\n", roots);
+    }
+
+    public static String clipboardText() {
+        NoteCraftActivity activity = current;
+        if (activity == null) return null;
+        android.content.ClipboardManager board =
+                (android.content.ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (board == null || !board.hasPrimaryClip()) return null;
+        ClipData clip = board.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return null;
+        CharSequence text = clip.getItemAt(0).coerceToText(activity);
+        return text == null || text.length() == 0 ? null : text.toString();
+    }
+
+    public static String clipboardHtml() {
+        NoteCraftActivity activity = current;
+        if (activity == null) return null;
+        android.content.ClipboardManager board =
+                (android.content.ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (board == null || !board.hasPrimaryClip()) return null;
+        ClipData clip = board.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return null;
+        return clip.getItemAt(0).getHtmlText();
+    }
+
+    public static boolean setClipboard(String text, String html) {
+        NoteCraftActivity activity = current;
+        if (activity == null) return false;
+        android.content.ClipboardManager board =
+                (android.content.ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (board == null) return false;
+        ClipData clip = html == null
+                ? ClipData.newPlainText("NoteCraft", text)
+                : ClipData.newHtmlText("NoteCraft", text, html);
+        board.setPrimaryClip(clip);
+        return true;
+    }
+
+    public static boolean clipboardHasPicture() {
+        NoteCraftActivity activity = current;
+        if (activity == null) return false;
+        android.content.ClipboardManager board =
+                (android.content.ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (board == null || !board.hasPrimaryClip()) return false;
+        ClipDescription description = board.getPrimaryClipDescription();
+        return description != null && description.hasMimeType("image/*");
+    }
+
+    public static byte[] clipboardPicture() {
+        NoteCraftActivity activity = current;
+        if (activity == null) return null;
+        android.content.ClipboardManager board =
+                (android.content.ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (board == null || !board.hasPrimaryClip()) return null;
+        ClipData clip = board.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return null;
+        Uri uri = clip.getItemAt(0).getUri();
+        if (uri == null) return null;
+        try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+                if (out.size() > MAX_PICTURE_BYTES) return null;
+            }
+            return out.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static void setDropPage(String page) {
+        dropPage = page == null ? "" : page;
+    }
+
+    public static String takeDrop() {
+        // Drops are staged into intentPaths and drained by the builder Rust shell.
+        return "";
+    }
+
+    public static void setKeyboard(final boolean shown) {
+        final NoteCraftActivity activity = current;
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (shown) activity.imeShowImplicit();
+            else activity.imeHide();
+        });
+    }
+
+    public static void resetKeyboard() {
+        // The builder's ArtCraftInputView owns composition state; a focus change resets it.
+    }
+
+    public static String takeKeyboardInput() {
+        return null;
+    }
+
+    public static boolean waitForKeyboardInput(long timeoutMs) {
+        // The builder shell uses egui's native IME path; upstream's keyboard waker still polls
+        // this method from a background thread. Sleep instead of returning immediately so that
+        // thread does not spin at 100% CPU.
+        try {
+            Thread.sleep(Math.min(Math.max(timeoutMs, 50L), 1000L));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return false;
     }
 
     public boolean isDesktopOrFreeform() {
@@ -1056,6 +1250,7 @@ public final class NoteCraftActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        current = this;
         super.onCreate(savedInstanceState);
         getWindow().getDecorView().setFilterTouchesWhenObscured(true);
         setupAudioRouting();
@@ -1097,6 +1292,7 @@ public final class NoteCraftActivity extends NativeActivity {
      */
     @Override
     protected void onDestroy() {
+        if (current == this) current = null;
         try {
             if (audioManager != null) {
                 audioManager.setSpeakerphoneOn(originalSpeakerphoneOn);
@@ -1614,34 +1810,53 @@ public final class NoteCraftActivity extends NativeActivity {
     }
 
     private void copyUriToFile(Uri uri, File destination) throws Exception {
-        try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
-            if (pfd != null) {
-                try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
-                     FileOutputStream out = new FileOutputStream(destination)) {
-                    java.nio.channels.FileChannel inChannel = in.getChannel();
-                    java.nio.channels.FileChannel outChannel = out.getChannel();
-                    long size = inChannel.size();
-                    long transferred = 0;
-                    while (transferred < size) {
-                        long count = outChannel.transferFrom(inChannel, transferred, size - transferred);
-                        if (count <= 0) break;
-                        transferred += count;
-                    }
-                    if (size > 0 && transferred == size) {
-                        out.flush();
-                        return;
+        long copied = 0;
+        if ("file".equalsIgnoreCase(uri.getScheme())) {
+            String path = uri.getPath();
+            if (path == null) throw new Exception("Android gave a file URI without a path: " + uri);
+            try (InputStream in = new FileInputStream(path);
+                 FileOutputStream out = new FileOutputStream(destination)) {
+                copied = copyStreamBytes(in, out);
+            }
+        } else {
+            // Some providers report no (or a stale) size on their descriptor — cloud storage,
+            // browser download providers, web converters — so trust the bytes: read the
+            // descriptor to end-of-file instead of the size the provider reports (#294).
+            try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+                if (pfd != null) {
+                    try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+                         FileOutputStream out = new FileOutputStream(destination)) {
+                        copied = copyStreamBytes(in, out);
                     }
                 }
+            } catch (Exception ignored) { }
+            if (copied == 0) {
+                InputStream input = getContentResolver().openInputStream(uri);
+                if (input == null) throw new Exception("Android document provider did not open the selected file");
+                try (InputStream in = input; FileOutputStream out = new FileOutputStream(destination)) {
+                    copied = copyStreamBytes(in, out);
+                }
             }
-        } catch (Exception ignored) { }
-        InputStream input = getContentResolver().openInputStream(uri);
-        if (input == null) throw new Exception("Android document provider did not open the selected file");
-        try (InputStream in = input; FileOutputStream out = new FileOutputStream(destination)) {
-            byte[] buffer = new byte[256 * 1024];
-            int count;
-            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-            out.flush();
         }
+        if (copied <= 0) {
+            // Never hand the app a zero-byte "document" the user picked (#294).
+            destination.delete();
+            throw new Exception("Android document provider returned 0 bytes for " + uri);
+        }
+    }
+
+    /** Copies every byte of {@code in} to {@code out} and returns the count written. */
+    private static long copyStreamBytes(InputStream in, FileOutputStream out) throws Exception {
+        byte[] buffer = new byte[256 * 1024];
+        long total = 0;
+        int count;
+        while ((count = in.read(buffer)) != -1) {
+            if (count == 0) continue;
+            out.write(buffer, 0, count);
+            total += count;
+        }
+        out.flush();
+        return total;
     }
 
     /**
@@ -1673,7 +1888,7 @@ public final class NoteCraftActivity extends NativeActivity {
         }
         List<Uri> validUris = new ArrayList<>();
         for (Uri uri : uris) {
-            if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
+            if (uri != null && ("content".equalsIgnoreCase(uri.getScheme()) || "file".equalsIgnoreCase(uri.getScheme()))) {
                 validUris.add(uri);
             } else if (uri != null) {
                 ALogger.w(TAG, "Rejected non-content incoming URI: " + uri);

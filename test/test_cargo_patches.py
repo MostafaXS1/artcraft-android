@@ -130,6 +130,41 @@ wayland-dlopen = []
             self.assertNotIn("wayland", doc["features"].get("default", []))
             self.assertEqual(doc["features"]["wayland"], [])
 
+    def test_wgpu_registry_never_enables_android_hardware_buffer(self):
+        # Enabling VK_ANDROID_external_memory_android_hardware_buffer on Adreno makes the
+        # driver probe 4x4 GraphicBuffers and abort; wgpu-hal does not use the extension.
+        # The patch must clean cached registry sources that still carry the old injection
+        # and leave a clean source untouched.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            home = Path(tmp_dir) / "cargo"
+            adapter = home / "registry" / "src" / "index" / "wgpu-hal-30.0.1" / "src" / "vulkan" / "adapter.rs"
+            adapter.parent.mkdir(parents=True)
+            marker = "        if self.supports_extension(ext::external_memory_dma_buf::NAME) {"
+            injected = (
+                '        const ANDROID_HWB_EXT: &std::ffi::CStr = c"VK_ANDROID_external_memory_android_hardware_buffer";\n'
+                "        if self.supports_extension(ANDROID_HWB_EXT) {\n"
+                "            extensions.push(ANDROID_HWB_EXT);\n"
+                "        }\n"
+                + marker
+            )
+            adapter.write_text("fn required_extensions() {\n" + injected + "\n    extensions.push(NAME);\n}\n")
+            result = subprocess.run(
+                [sys.executable, str(PATCHES_SCRIPT), "patch-wgpu-registry", str(home), "photocraft"],
+                capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, result.stderr)
+            cleaned = adapter.read_text()
+            self.assertNotIn("ANDROID_HWB_EXT", cleaned)
+            self.assertNotIn("VK_ANDROID_external_memory_android_hardware_buffer", cleaned)
+            self.assertEqual(cleaned.count(marker), 1)
+
+            clean = "fn required_extensions() {\n" + marker + "\n    extensions.push(NAME);\n}\n"
+            adapter.write_text(clean)
+            result = subprocess.run(
+                [sys.executable, str(PATCHES_SCRIPT), "patch-wgpu-registry", str(home), "photocraft"],
+                capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(adapter.read_text(), clean)
+
 
 if __name__ == "__main__":
     unittest.main()

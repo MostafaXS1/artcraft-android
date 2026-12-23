@@ -113,9 +113,11 @@ if lib_rs.is_file():
 
     ime_poll = """        #[cfg(target_os = "android")]
         {
-            if self.allow_ime {
-                self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
-            }
+            // Frames are driven by the wake-based IME bridge (ArtCraftIme.wake()
+            // in the Activity, synthetic-key fallback when the native wake is
+            // unavailable): each queued commit wakes the loop and this drain
+            // runs on that frame. Do not add a repaint-after poll here — it
+            // forced a continuous 60 fps loop for as long as IME was allowed.
             for ev in crate::ime::android::poll_all_ime_events() {
                 if ev == "\\x08" {
                     self.egui_input.events.push(egui::Event::Key {

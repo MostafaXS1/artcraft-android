@@ -3,7 +3,7 @@ use android_activity::AndroidApp;
 use anyhow::Context as _;
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels, DispatchEventResult, GpuSpecs,
-    Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    Modifiers, MouseButton, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     FrameRequestSource, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
     RequestFrameOptions, WindowVisibility,
     ResizeEdge, Scene, Size, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
@@ -13,6 +13,7 @@ use gpui_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Wraps the current `ANativeWindow` so `WgpuRenderer` can create a surface
 /// from it via raw-window-handle.
@@ -89,6 +90,16 @@ pub(crate) struct AndroidWindowInner {
     /// show or hide the soft keyboard.
     pub(crate) pending_soft_input_tap: Cell<Option<Point<Pixels>>>,
     pending_physical_size: Cell<Option<Size<DevicePixels>>>,
+    /// Visible soft-keyboard height in physical pixels; the GPUI layout height shrinks
+    /// by this while the renderer surface stays full-size.
+    pub(crate) ime_inset_bottom: Cell<i32>,
+    /// Safe-area inset above the app content in physical pixels (Samsung DeX / freeform
+    /// caption bar, status bar in non-immersive mode).
+    pub(crate) safe_inset_top: Cell<i32>,
+    pub(crate) hovered: Cell<bool>,
+    pub(crate) mouse_pressed: RefCell<Option<MouseButton>>,
+    pub(crate) mouse_click_count: Cell<usize>,
+    pub(crate) cursor_visible: Cell<bool>,
 }
 
 pub struct AndroidWindow {
@@ -96,6 +107,32 @@ pub struct AndroidWindow {
     display: Rc<dyn PlatformDisplay>,
     #[allow(dead_code)]
     handle: AnyWindowHandle,
+}
+
+/// GPUI drops its platform window when it removes the window (closing it, or reloading and
+/// opening a folder in the same place, which removes this window before the next one opens).
+/// The platform keeps the inner state for the activity's single surface until then
+/// (`active_window`), so release what refers back into GPUI now: the focused element's input
+/// handler holds its view (and so the workbench) alive, and the workbench's extension-host
+/// session only ends, letting the next window open, once the workbench is released. The
+/// callbacks would also keep asking GPUI to draw a window it no longer has. Pairs with the
+/// `end_session` patch in prepare.sh (workbench/lifecycle.rs, workbench/host.rs).
+impl Drop for AndroidWindow {
+    fn drop(&mut self) {
+        let handler = match self.inner.state.try_borrow_mut() {
+            Ok(mut state) => state.input_handler.take(),
+            Err(_) => None,
+        };
+        drop(handler);
+        // The keyboard belongs to the text input of this window; the next window (a folder
+        // opened in its place) shows it again only when a tap lands on one of its inputs.
+        self.inner.app.hide_soft_input(false);
+        let callbacks = match self.inner.callbacks.try_borrow_mut() {
+            Ok(mut callbacks) => std::mem::take(&mut *callbacks),
+            Err(_) => AndroidWindowCallbacks::default(),
+        };
+        drop(callbacks);
+    }
 }
 
 fn surface_config(size: Size<DevicePixels>) -> WgpuSurfaceConfig {
@@ -108,8 +145,30 @@ fn surface_config(size: Size<DevicePixels>) -> WgpuSurfaceConfig {
     }
 }
 
+static USER_SCALE_MULTIPLIER: AtomicU32 = AtomicU32::new(f32::to_bits(1.0));
+static USER_SCALE_DIRTY: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_user_scale(scale: f32) {
+    let clamped = if scale.is_finite() { scale.clamp(0.4, 2.5) } else { 1.0 };
+    let bits = clamped.to_bits();
+    if USER_SCALE_MULTIPLIER.swap(bits, Ordering::Relaxed) != bits {
+        USER_SCALE_DIRTY.store(true, Ordering::Release);
+    }
+}
+
+pub(crate) fn take_scale_dirty() -> bool {
+    USER_SCALE_DIRTY.swap(false, Ordering::AcqRel)
+}
+
 pub(crate) fn scale_factor(app: &AndroidApp) -> f32 {
-    app.config().density().map_or(2.0, |dpi| dpi as f32 / 160.0)
+    let density = app.config().density().map_or(2.0, |dpi| dpi as f32 / 160.0);
+    // Scale phone layouts (< 600dp smallestScreenWidthDp) so the shortest logical side is 600dp.
+    let base = match crate::platform::smallest_screen_width_dp(app) {
+        Some(sw) if sw < 600 => density * (sw as f32 / 600.0),
+        _ => density,
+    };
+    let multiplier = f32::from_bits(USER_SCALE_MULTIPLIER.load(Ordering::Relaxed));
+    (base * multiplier).max(0.5)
 }
 
 impl AndroidWindow {
@@ -164,6 +223,12 @@ impl AndroidWindow {
             appearance: Cell::new(appearance),
             pending_soft_input_tap: Cell::new(None),
             pending_physical_size: Cell::new(None),
+            ime_inset_bottom: Cell::new(0),
+            safe_inset_top: Cell::new(0),
+            hovered: Cell::new(false),
+            mouse_pressed: RefCell::new(None),
+            mouse_click_count: Cell::new(1),
+            cursor_visible: Cell::new(true),
         });
 
         Ok(Self {
@@ -227,25 +292,67 @@ impl AndroidWindowInner {
 
     pub(crate) fn update_size(&self) {
         let scale = scale_factor(&self.app);
-        let (physical_size, changed) = {
+        let (physical_size, logical, changed) = {
             let mut state = self.state.borrow_mut();
             let physical_size = state.raw_window.physical_size();
-            let logical = logical_size(physical_size, scale);
+            let top = self
+                .safe_inset_top
+                .get()
+                .clamp(0, (physical_size.height.0 - 1).max(0));
+            let ime_bottom = self
+                .ime_inset_bottom
+                .get()
+                .clamp(0, (physical_size.height.0 - 1 - top).max(0));
+            let visible_size = Size {
+                width: physical_size.width,
+                height: DevicePixels((physical_size.height.0 - top - ime_bottom).max(1)),
+            };
+            let logical = logical_size(visible_size, scale);
             let changed = state.bounds.size != logical || state.scale_factor != scale;
             state.bounds.size = logical;
             state.scale_factor = scale;
-            (physical_size, changed)
+            (physical_size, logical, changed)
         };
 
         if !changed {
             return;
         }
+        // The renderer keeps the full native surface; only the GPUI layout height shrinks
+        // above the soft keyboard, so the top-left of the scene stays 1:1 with the surface.
         self.pending_physical_size.set(Some(physical_size));
 
-        let logical = logical_size(physical_size, scale);
         let mut callbacks = self.callbacks.borrow_mut();
         if let Some(ref mut callback) = callbacks.resize {
             callback(logical, scale);
+        }
+    }
+
+    pub(crate) fn set_ime_inset_bottom(&self, bottom: i32) {
+        let bottom = bottom.max(0);
+        if self.ime_inset_bottom.replace(bottom) == bottom {
+            return;
+        }
+        self.update_size();
+        self.request_frame(true);
+    }
+
+    pub(crate) fn set_safe_inset_top(&self, top: i32) {
+        let top = top.max(0);
+        crate::platform::record_safe_inset_top(top);
+        if self.safe_inset_top.replace(top) == top {
+            return;
+        }
+        self.update_size();
+        self.request_frame(true);
+    }
+
+    pub(crate) fn set_hovered(&self, hovered: bool) {
+        if self.hovered.replace(hovered) == hovered {
+            return;
+        }
+        let mut callbacks = self.callbacks.borrow_mut();
+        if let Some(ref mut callback) = callbacks.hover_status_change {
+            callback(hovered);
         }
     }
 
@@ -390,7 +497,7 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn is_hovered(&self) -> bool {
-        false
+        self.inner.hovered.get()
     }
 
     fn background_appearance(&self) -> WindowBackgroundAppearance {
@@ -461,6 +568,9 @@ impl PlatformWindow for AndroidWindow {
         if let Some(physical_size) = self.inner.pending_physical_size.take() {
             state.renderer.update_drawable_size(physical_size);
         }
+        state
+            .renderer
+            .set_content_insets(self.inner.safe_inset_top.get(), self.inner.ime_inset_bottom.get());
         state.renderer.draw(scene);
     }
 

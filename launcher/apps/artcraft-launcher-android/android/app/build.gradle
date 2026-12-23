@@ -72,7 +72,7 @@ android {
         versionCode computedVersionCode
         versionName appVersionName
         ndk {
-            abiFilters 'arm64-v8a'
+            abiFilters 'arm64-v8a', 'x86_64'
         }
         // The Rust library is linked by GameActivity via android.app.lib_name
         externalNativeBuild {
@@ -84,10 +84,11 @@ android {
 
     signingConfigs {
         release {
-            v1SigningEnabled true
-            v2SigningEnabled true
-            enableV3Signing true
-            enableV4Signing true
+            // AGP 8.7 signing properties; enable every scheme explicitly (#301).
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = true
             def keystorePath = System.getenv('ARTCRAFT_KEYSTORE') ?: System.getenv('RELEASE_KEYSTORE')
             def fallback = file('../../../../../keys/artcraft-builder.jks')
             if (keystorePath && file(keystorePath).exists()) {

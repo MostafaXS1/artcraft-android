@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
+import sys
 import tomllib
 import unittest
 
@@ -302,8 +303,61 @@ class TestAdapters(unittest.TestCase):
 
         self.assertIn("app.ui.recent = recent_files::Recent::load();", prepare_sh)
 
+    def test_notecraft_insert_picture_uses_the_saf_picker(self):
+        """#271: Insert › Picture/File/Printout must not send Android to the in-app folder browser."""
+        prepare_sh = (ADAPTERS_DIR / "notecraft" / "prepare.sh").read_text(encoding="utf-8")
+        blocks = re.findall(r"<<\s*['\"]?PY['\"]?\n(.*?\n)PY", prepare_sh, re.DOTALL)
+        patch = next((b for b in blocks if "SAF picker (#271)" in b), None)
+        self.assertIsNotNone(patch, "notecraft/prepare.sh lost its #271 picker patch")
+
+        upstream = '''
+            ribbon::Act::AddPrintout => {
+                if cfg!(target_os = "android") {
+                    let documents = ["pdf", "doc"];
+                    self.browse(title, want, None, Picked::Printout { dir });
+                    return;
+                }
+            }
+            ribbon::Act::AddFile | ribbon::Act::AddPicture => {
+                if cfg!(target_os = "android") {
+                    let (title, want) = if matches!(act, ribbon::Act::AddPicture) {
+                        (a, b)
+                    } else {
+                        (c, d)
+                    };
+                    self.browse(title, want, None, Picked::Attach { dir });
+                    return;
+                }
+            }
+            crate::codeview::FileAction::AddFile => {
+                if cfg!(target_os = "android")
+                    && let Some(dir) = self.editor.as_ref().map(|ed| ed.dir.clone())
+                {
+                    self.browse(crate::tl_id!("ui.add_file_to_this_page"), want, None, Picked::Attach { dir });
+                }
+            }
+            // Unrelated Android branches stay as they are.
+            if cfg!(target_os = "android") { keep(); }
+        '''
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app_rs = Path(tmp) / "app.rs"
+            app_rs.write_text(upstream, encoding="utf-8")
+            script = Path(tmp) / "patch.py"
+            script.write_text(patch, encoding="utf-8")
+            for _ in range(2):  # the second run must be a no-op
+                res = subprocess.run(  # nosec B603 -- trusted local interpreter, argv list, no shell
+                    [sys.executable, str(script), str(app_rs)],
+                    capture_output=True, text=True, shell=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+            patched = app_rs.read_text(encoding="utf-8")
+        self.assertEqual(patched.count("if false /* artcraft-android: SAF picker (#271) */"), 3, patched)
+        self.assertEqual(patched.count('if cfg!(target_os = "android")'), 1, "only the unrelated branch may remain")
+
     def test_vectorcraft_saf_folder_picker_and_save_export(self):
-        """Verify VectorCraft wires PickRequest::Folder and handles SAF save filename suffixes."""
+        """Verify VectorCraft wires PickKind::Folder and handles SAF save filename suffixes."""
         vc_lib = (ADAPTERS_DIR / "vectorcraft" / "src" / "lib.rs").read_text()
         vc_java = (
             ADAPTERS_DIR
@@ -316,9 +370,9 @@ class TestAdapters(unittest.TestCase):
         ).read_text()
 
         # Folder picker must be wired to vcRequestFolder instead of returning None
-        self.assertIn("PickRequest::Folder =>", vc_lib)
+        self.assertIn("PickKind::Folder =>", vc_lib)
         self.assertIn('jni_str!("vcRequestFolder")', vc_lib)
-        self.assertNotIn("PickRequest::Folder => return None", vc_lib)
+        self.assertNotIn("PickKind::Folder => return None", vc_lib)
 
         # Save requests must never pass wildcard */* to ACTION_CREATE_DOCUMENT
         self.assertIn('"*/*".equals(mime)', vc_java)
@@ -471,8 +525,8 @@ class TestAdapters(unittest.TestCase):
 
         self.assertEqual(checked, 26, f"Expected 26 Java files with SAF openOutputStream checked, got {checked}")
 
-    def test_copy_uri_to_file_falls_back_when_channel_size_is_zero(self):
-        """Ensure copyUriToFile never returns 0B silently when FileChannel.size() is 0 or incomplete."""
+    def test_copy_uri_to_file_streams_and_rejects_empty_copies(self):
+        """Ensure copyUriToFile streams descriptors to EOF (no size reliance) and rejects 0-byte copies (#294)."""
         java_files = list((ROOT / "adapters").glob("*/java/**/*.java"))
         java_files.append(ROOT / "templates" / "android" / "SafActivity.java")
         java_files.append(ROOT / "templates" / "android" / "__CLASS__.java")
@@ -480,17 +534,19 @@ class TestAdapters(unittest.TestCase):
         checked = 0
         for f in java_files:
             text = f.read_text()
-            if "outChannel.transferFrom" not in text:
+            if "private void copyUriToFile(" not in text:
                 continue
             rel = f.relative_to(ROOT)
+            self.assertIn("copyStreamBytes(in, out)", text, f"{rel} must stream the descriptor to EOF")
             self.assertIn(
-                "if (size > 0 && transferred == size)",
+                "Android document provider returned 0 bytes for ",
                 text,
-                f"{rel} must verify size > 0 && transferred == size before skipping InputStream fallback",
+                f"{rel} must refuse to hand a zero-byte copy to the app",
             )
+            self.assertNotIn("inChannel.size()", text, f"{rel} must not rely on the descriptor's reported size")
             checked += 1
 
-        self.assertGreaterEqual(checked, 23)
+        self.assertEqual(checked, 25, f"Expected 25 Java files with copyUriToFile, got {checked}")
 
     def test_coiman_spawn_args_and_shim_use_pty(self):
         """Ensure Coiman IDE Run-button spawn_args requests a PTY in termux_shim.c."""
@@ -574,7 +630,10 @@ class TestAdapters(unittest.TestCase):
                 "    }\n"
             )
             targets_rs.write_text("            reach: size.hit.target,\n")
-            divider_rs.write_text("        divider.bar = divider.bar.intersect(rect);\n")
+            divider_rs.write_text(
+                "    pub(crate) fn column_edge(rect: Rect, edge: DockEdge, (least, most): (f32, f32), reach: f32) -> Self {\n"
+                "        divider.bar = divider.bar.intersect(rect);\n"
+            )
             tool_host_rs.write_text(
                 "        if let Some(at) = press.context {\n"
                 "            self.response.context = Some(ContextRequest { at, mods: press.mods, momentary: self.momentary, source: ContextSource::Pointer });\n"
@@ -593,10 +652,112 @@ class TestAdapters(unittest.TestCase):
             self.assertIn(".scroll(Scroll::vertical())", popup_rs.read_text())
             self.assertNotIn(".strips()", popup_rs.read_text())
             self.assertIn("craft_touch_scroll", scroll_rs.read_text())
+            self.assertIn("std::sync::Arc<[(egui::TouchId, egui::TouchPhase, egui::Pos2)]>", scroll_rs.read_text())
+            self.assertIn("if st != prev_st", scroll_rs.read_text())
             self.assertIn("craft_touch_scroll", hooks_rs.read_text())
+            self.assertIn("std::sync::Arc<[(egui::TouchId, egui::TouchPhase, egui::Pos2)]>", hooks_rs.read_text())
+            self.assertIn("if st != prev_st", hooks_rs.read_text())
             self.assertIn("reach: size.hit.target.max(44.0),", targets_rs.read_text())
-            self.assertNotIn("divider.bar.intersect(rect)", divider_rs.read_text())
+            self.assertIn("divider.bar = divider.bar.intersect(rect);", divider_rs.read_text())
+            self.assertIn("column reach clamped", divider_rs.read_text())
             self.assertIn("PressPhase::DragStart", tool_host_rs.read_text())
+
+    def test_patch_craft_libs_warns_on_perf_anchor_drift(self):
+        """Ensure patch_craft_libs reports stderr warnings when critical perf anchors drift."""
+        import cargo_patches
+        import contextlib
+        import io
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            checkout = base / "git" / "checkouts" / "craft-libs-def" / "rev2"
+            server_rs = checkout / "crates" / "automation" / "src" / "server.rs"
+            control_rs = checkout / "crates" / "automation" / "src" / "control.rs"
+            frame_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "frame.rs"
+            env_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "env.rs"
+            access_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "egui" / "access.rs"
+            for p in (server_rs, control_rs, frame_rs, env_rs, access_rs):
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("// drifted upstream file\n")
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                cargo_patches.patch_craft_libs(cargo_home=base)
+            err = stderr.getvalue()
+            self.assertIn("lazy AccessKit server", err)
+            self.assertIn("lazy AccessKit poll_input", err)
+            self.assertIn("pass_state::hold hoist", err)
+            self.assertIn("Android motion-off", err)
+            self.assertIn("skip AccessKit when off", err)
+
+    def test_patch_craft_libs_accesskit_ribbon_motion_and_legacy_hold(self):
+        """Verify skip-AccessKit-when-off, idle ribbon transform skip (#4285), let mut motion, and legacy hold hoist."""
+        import cargo_patches
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            checkout = base / "git" / "checkouts" / "craft-libs-ghi" / "rev3"
+            access_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "egui" / "access.rs"
+            ribbon_rs = checkout / "crates" / "menu" / "src" / "ribbon.rs"
+            env_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "env.rs"
+            frame_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "frame.rs"
+            for p in (access_rs, ribbon_rs, env_rs, frame_rs):
+                p.parent.mkdir(parents=True, exist_ok=True)
+
+            access_rs.write_text(
+                "pub(crate) fn builds_nodes(ctx: &Context) -> bool {\n    ctx.with_accesskit_parents(|_| ()).is_some()\n}\n"
+                "pub(crate) fn create_node(ctx: &Context, id: Id) -> bool {\n    emit(ctx, id);\n    true\n}\n"
+                "fn emit(ctx: &Context, id: Id) {\n}\n"
+                "pub(crate) fn note_written(ctx: &Context, id: Id) {\n}\n"
+                "pub(crate) fn note_clip(ctx: &Context, id: Id, clip: egui::Rect) {\n}\n"
+                "fn note_folded(ctx: &Context, widget: Id, owner: Id) {\n}\n"
+                "pub(crate) fn hide(ctx: &Context, id: Id) {\n}\n"
+                "pub(crate) fn pass_through(ctx: &Context, id: Id) {\n}\n"
+                "pub(crate) fn offer_context_menu(ctx: &Context, id: Id) {\n}\n"
+                "pub(crate) fn offer_part_context_menu(ctx: &Context, owner: Id, node: Id) {\n}\n"
+                "pub(crate) fn offers_context_menu(ctx: &Context, id: Id) -> bool {\n    false\n}\n"
+            )
+            ribbon_rs.write_text(
+                "    fn slide(lead: f32) -> Self {\n"
+                "        let props = ContainerProps::new().sizing(Sizing::FillWidth).transform(CanvasTransform::new(1.0, vec2(lead, 0.0)));\n"
+                "        Region { common: Common::new(), props, senses: false }\n"
+                "    }\n"
+            )
+            env_rs.write_text(
+                "        let mut motion = MotionPolicy::new(motion_mode(ctx, resolved.motion), tokens.tokens().motion);\n"
+                "        fn motion_mode(ctx: &Context, motion: MotionMode) -> MotionMode { motion.lowered_by(MotionMode::Off) }\n"
+            )
+            frame_rs.write_text(
+                "pub(crate) fn begin_pass(ui: &mut Ui) {\n"
+                "    let ctx = ui.ctx().clone();\n"
+                "    // The pass this hook begins is not on the running stack yet.\n"
+                "    pass_state::hold(&ctx);\n"
+                "    if root_pass.is_some() && pass::first_of_frame(&ctx) {\n"
+            )
+            cargo_patches.patch_craft_libs(cargo_home=base)
+            access_out = access_rs.read_text()
+            self.assertEqual(access_out.count("android_skip_accesskit_when_off"), 10)
+            self.assertIn("if lead != 0.0 {", ribbon_rs.read_text())
+            self.assertIn("let mut motion = MotionPolicy::new(", env_rs.read_text())
+            self.assertIn("MotionMode::Off", env_rs.read_text())
+            frame_out = frame_rs.read_text()
+            self.assertEqual(frame_out.count("pass_state::hold(&ctx);"), 1)
+            self.assertIn("let ctx = ui.ctx().clone();\n    pass_state::hold(&ctx);\n", frame_out)
+
+            # Legacy access.rs without `fn builds_nodes` (8fa4db64a / a4db79956 / 9888a5855)
+            legacy = base / "git" / "checkouts" / "craft-libs-legacy" / "rev4"
+            legacy_access = legacy / "crates" / "ui-contract" / "src" / "runtime" / "egui" / "access.rs"
+            legacy_access.parent.mkdir(parents=True, exist_ok=True)
+            legacy_access.write_text(
+                "pub(crate) fn check_parents_acyclic(ctx: &Context) {\n    let _ = ctx.with_accesskit_parents(|_| ());\n}\n"
+                "pub(crate) fn create_node(ctx: &Context, id: Id) -> bool {\n    emit(ctx, id);\n    true\n}\n"
+                "fn emit(ctx: &Context, id: Id) {\n}\n"
+            )
+            cargo_patches.patch_craft_libs(cargo_home=base)
+            legacy_out = legacy_access.read_text()
+            self.assertNotIn("builds_nodes(", legacy_out)
+            self.assertEqual(legacy_out.count("ctx.with_accesskit_parents(|_| ()).is_some()"), 2)
     def test_photocraft_starts_gpu_compositor_and_checks_rw_permissions(self):
         """Ensure PhotoCraft starts the GPU compositor asynchronously and checks both R/W storage permissions."""
         lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()

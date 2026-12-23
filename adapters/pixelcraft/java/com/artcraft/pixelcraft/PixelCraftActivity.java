@@ -556,16 +556,29 @@ public final class PixelCraftActivity extends NativeActivity {
     public String safFilesDir() { return appStorageDir().getAbsolutePath(); }
 
     /**
-     * True when the screen is less dense (below 600 dpi) — phones — so the launch applies the app's
-     * own scale; denser screens (tablets and high-density displays) stay at Auto.
-     *
-     * The test is {@link DisplayMetrics#densityDpi}, the screen's density as Android reports it
-     * (160 dpi is the baseline where one dp is one pixel), including the user's Display Size
-     * setting, because that is the density the app is actually drawn at.
+     * True on phones: the display's smallest side is below 600 dp, so the launch applies the
+     * app's own phone scale; tablets, desktops and PC-class devices (ChromeOS, DeX) stay at Auto.
+     * It measures the display (getRealMetrics), not this window, so a phone-sized window on a
+     * large screen is not taken for a phone. It is a width-in-dp test, not a density test: a
+     * high-density phone is still a phone, and a low-density tablet is not.
      */
     public boolean isHighDensityDevice() {
         try {
-            return getResources().getConfiguration().smallestScreenWidthDp < 600;
+            // The display's smallest width, not this window's: a phone-sized window on a
+            // Chromebook, in DeX or in a freeform window is still on a large screen and must not
+            // get the phone interface scale (#199, #212). PC-class devices never do.
+            android.content.pm.PackageManager pm = getPackageManager();
+            if (pm.hasSystemFeature("android.hardware.type.pc")
+                    || pm.hasSystemFeature("org.chromium.arc")
+                    || pm.hasSystemFeature("org.chromium.arc.device_management")) {
+                return false;
+            }
+            android.util.DisplayMetrics real = new android.util.DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(real);
+            if (real.density <= 0f) {
+                return getResources().getConfiguration().smallestScreenWidthDp < 600;
+            }
+            return Math.min(real.widthPixels, real.heightPixels) / real.density < 600f;
         } catch (Throwable error) {
             ALogger.w(TAG, "Could not read screen size; leaving UI scale at Auto", error);
             return false;
@@ -1643,34 +1656,53 @@ public final class PixelCraftActivity extends NativeActivity {
     }
 
     private void copyUriToFile(Uri uri, File destination) throws Exception {
-        try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
-            if (pfd != null) {
-                try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
-                     FileOutputStream out = new FileOutputStream(destination)) {
-                    java.nio.channels.FileChannel inChannel = in.getChannel();
-                    java.nio.channels.FileChannel outChannel = out.getChannel();
-                    long size = inChannel.size();
-                    long transferred = 0;
-                    while (transferred < size) {
-                        long count = outChannel.transferFrom(inChannel, transferred, size - transferred);
-                        if (count <= 0) break;
-                        transferred += count;
-                    }
-                    if (size > 0 && transferred == size) {
-                        out.flush();
-                        return;
+        long copied = 0;
+        if ("file".equalsIgnoreCase(uri.getScheme())) {
+            String path = uri.getPath();
+            if (path == null) throw new Exception("Android gave a file URI without a path: " + uri);
+            try (InputStream in = new FileInputStream(path);
+                 FileOutputStream out = new FileOutputStream(destination)) {
+                copied = copyStreamBytes(in, out);
+            }
+        } else {
+            // Some providers report no (or a stale) size on their descriptor — cloud storage,
+            // browser download providers, web converters — so trust the bytes: read the
+            // descriptor to end-of-file instead of the size the provider reports (#294).
+            try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+                if (pfd != null) {
+                    try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+                         FileOutputStream out = new FileOutputStream(destination)) {
+                        copied = copyStreamBytes(in, out);
                     }
                 }
+            } catch (Exception ignored) { }
+            if (copied == 0) {
+                InputStream input = getContentResolver().openInputStream(uri);
+                if (input == null) throw new Exception("Android document provider did not open the selected file");
+                try (InputStream in = input; FileOutputStream out = new FileOutputStream(destination)) {
+                    copied = copyStreamBytes(in, out);
+                }
             }
-        } catch (Exception ignored) { }
-        InputStream input = getContentResolver().openInputStream(uri);
-        if (input == null) throw new Exception("Android document provider did not open the selected file");
-        try (InputStream in = input; FileOutputStream out = new FileOutputStream(destination)) {
-            byte[] buffer = new byte[256 * 1024];
-            int count;
-            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-            out.flush();
         }
+        if (copied <= 0) {
+            // Never hand the app a zero-byte "document" the user picked (#294).
+            destination.delete();
+            throw new Exception("Android document provider returned 0 bytes for " + uri);
+        }
+    }
+
+    /** Copies every byte of {@code in} to {@code out} and returns the count written. */
+    private static long copyStreamBytes(InputStream in, FileOutputStream out) throws Exception {
+        byte[] buffer = new byte[256 * 1024];
+        long total = 0;
+        int count;
+        while ((count = in.read(buffer)) != -1) {
+            if (count == 0) continue;
+            out.write(buffer, 0, count);
+            total += count;
+        }
+        out.flush();
+        return total;
     }
 
     /**
@@ -1702,7 +1734,7 @@ public final class PixelCraftActivity extends NativeActivity {
         }
         List<Uri> validUris = new ArrayList<>();
         for (Uri uri : uris) {
-            if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
+            if (uri != null && ("content".equalsIgnoreCase(uri.getScheme()) || "file".equalsIgnoreCase(uri.getScheme()))) {
                 validUris.add(uri);
             } else if (uri != null) {
                 ALogger.w(TAG, "Rejected non-content incoming URI: " + uri);

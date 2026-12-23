@@ -21,6 +21,7 @@ test_android_fixes.py; the NoteCraft check runs prepare.sh against a stub tree.
 
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -84,6 +85,66 @@ class TestVendoringRegressions(unittest.TestCase):
             "vendor/egui-wgpu-0.37fork is unused and its Option<f32> paint API "
             "mismatches pinned eframe revs; CadCraft must use vendor/egui-wgpu",
         )
+
+    def test_designcraft_effectcraft_keep_upstream_fork_pinned_egui_wgpu(self):
+        # Their upstream [patch.crates-io] pins egui-wgpu to a storytold/egui rev whose
+        # eframe expects Painter::has_surface / Option<f32>; the builder's 0.37.0 copy breaks
+        # them (E0599). Skip both the copy and the crates-io redirect, like AniCraft.
+        vendoring = (ROOT / "lib" / "vendoring.sh").read_text()
+        skip_line = next(line for line in vendoring.splitlines() if '"$APP" == "designcraft"' in line)
+        self.assertIn('"$APP" == "effectcraft"', skip_line)
+        self.assertIn('"$APP" == "anicraft"', skip_line)
+        # Both apps also skip the [patch.crates-io] egui-wgpu redirect.
+        redirect_line = next(line for line in vendoring.splitlines() if '"$APP" != "solidcraft"' in line)
+        self.assertIn('"$APP" != "designcraft"', redirect_line)
+        self.assertIn('"$APP" != "effectcraft"', redirect_line)
+
+    def test_vendored_egui_winit_exposes_owner_handle_and_recreated_bounds_shims(self):
+        # DesignCraft v0.23.0 (eframe fork 327a96f) calls these; on Android they are no-ops.
+        lib = (ROOT / "vendor" / "egui-winit" / "src" / "lib.rs").read_text(encoding="utf-8")
+        for symbol in ("pub struct OwnerHandle", "pub struct DisabledOwner",
+                       "pub fn apply_owner_to_window_attributes("):
+            self.assertIn(symbol, lib)
+        recreated = (ROOT / "vendor" / "egui-winit" / "src" / "recreated_window.rs").read_text(encoding="utf-8")
+        self.assertIn("pub fn from_info(info: &ViewportInfo, zoom_factor: f32) -> Option<Self>", recreated)
+
+    def test_registry_patch_covers_egui_winit_038_patch_releases(self):
+        # RustGIS and DiagramCraft resolve crates.io egui-winit 0.38.1, which has the same
+        # exhaustive WindowEvent matches as 0.38.0; the patch glob must cover 0.38.x.
+        script = (ROOT / "lib" / "cargo_patches.py").read_text(encoding="utf-8")
+        self.assertIn('base.glob("**/egui-winit-0.38.*/src/lib.rs")', script)
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "cargo"
+            src = home / "registry" / "src" / "index" / "egui-winit-0.38.1" / "src"
+            src.mkdir(parents=True)
+            fixture = (
+                "fn on_window_event() {\n"
+                "            WindowEvent::PanGesture { .. } => {\n"
+                "                EventResponse {\n"
+                "                    repaint: true,\n"
+                "                    consumed: self.egui_ctx.egui_wants_pointer_input(),\n"
+                "                }\n"
+                "            }\n"
+                "        }\n"
+                "    }\n"
+                "\n"
+                "    #[cfg(not(target_os = \"windows\"))]\n"
+                "}\n"
+                "fn describe() {\n"
+                "    match event {\n"
+                "        WindowEvent::PanGesture { .. } => \"WindowEvent::PanGesture\",\n"
+                "    }\n"
+                "}\n"
+            )
+            lib = src / "lib.rs"
+            lib.write_text(fixture)
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "lib" / "cargo_patches.py"), "patch-wgpu-registry", str(home), "diagramcraft"],
+                capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, result.stderr)
+            patched = lib.read_text()
+            self.assertIn("WindowEvent::ImeResetCompleted { .. } => EventResponse {", patched)
+            self.assertIn('WindowEvent::ImeResetCompleted { .. } => "WindowEvent::ImeResetCompleted"', patched)
 
 
 class TestNoteCraftPreparePatchRewrite(unittest.TestCase):

@@ -79,6 +79,28 @@ impl RecreatedWindowBounds {
         )
     }
 
+    /// The geometry `info` last recorded for a window that is already gone, such as an owned
+    /// window Windows destroyed with its owner. `zoom_factor` is egui's zoom.
+    ///
+    /// Returns `None` in the same cases as [`Self::capture`], and when `info` has no geometry.
+    pub fn from_info(info: &ViewportInfo, zoom_factor: f32) -> Option<Self> {
+        let scale_factor = info.native_pixels_per_point?;
+        let pixels_per_point = zoom_factor * scale_factor;
+        let inner_size = (info.inner_rect?.size() * pixels_per_point).round();
+        let outer_position = info
+            .outer_rect
+            .map(|rect| (rect.min.to_vec2() * pixels_per_point).round());
+        Self::from_state(
+            info.minimized,
+            info.maximized.unwrap_or(false),
+            info.fullscreen.unwrap_or(false),
+            PhysicalSize::new(inner_size.x as u32, inner_size.y as u32),
+            outer_position
+                .map(|position| PhysicalPosition::new(position.x as i32, position.y as i32)),
+            f64::from(scale_factor),
+        )
+    }
+
     fn from_state(
         minimized: Option<bool>,
         maximized: bool,

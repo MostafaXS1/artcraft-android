@@ -6,11 +6,11 @@ This document details the architecture, design principles, caching strategy, sec
 
 ## 1. Overview & Architecture
 
-The workflow automates building, testing, verifying, and publishing Android APKs for all 13 Storytold applications across an independent build matrix.
+The workflow automates building, testing, verifying, and publishing Android APKs for all 40 supported applications across an independent build matrix.
 
 ```mermaid
 flowchart TD
-    Trigger([Push / Tag / Manual Dispatch]) --> Matrix[Matrix Jobs: 13 Parallel Runners]
+    Trigger([Push / Tag / Manual Dispatch]) --> Matrix[Matrix Jobs: one runner per selected app]
     
     subgraph BuildJob ["build (matrix per app)"]
         SetupToolchain[Setup Python 3.12, Java 21, Rust ARM64, NDK]

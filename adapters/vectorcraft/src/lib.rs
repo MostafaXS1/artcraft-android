@@ -821,17 +821,21 @@ fn persist_load(app: &mut VectorcraftApp, dir: &Path) {
 }
 
 /// Save the UI state and engine preferences, as the desktop app does on exit.
-fn persist_save(app: &mut VectorcraftApp, dir: &Path) {
+fn persist_save_with_recovery(app: &mut VectorcraftApp, dir: &Path, flush_recovery: bool) {
     let mut ui = app.ui.clone();
     ui.engine_prefs = app.session.prefs.to_json();
     if let Ok(bytes) = serde_json::to_vec_pretty(&ui) {
         persist_write(dir, "ui.json", &bytes);
     }
-    if app.session.documents().iter().any(|doc| doc.is_dirty()) {
+    if flush_recovery && app.session.documents().iter().any(|doc| doc.is_dirty()) {
         vectorcraft_ui_egui::recovery::tick(app, 0.0);
         vectorcraft_ui_egui::recovery::tick(app, 1e9);
         vectorcraft_ui_egui::background::wait_all(app);
     }
+}
+
+fn persist_save(app: &mut VectorcraftApp, dir: &Path) {
+    persist_save_with_recovery(app, dir, true);
 }
 
 /// Reconstruct egui's modifier state on Android.
@@ -1113,6 +1117,7 @@ struct VectorCraftAndroidApp {
     modifiers: egui::Modifiers,
     persist: Option<std::path::PathBuf>,
     persist_last: Option<std::time::Instant>,
+    persist_last_input: Option<std::time::Instant>,
     // Files the system asked us to open are staged by the Activity; this is the shared queue the
     // app's own inbox drains. `intent_warmup` skips the first couple of frames so the app has
     // finished its own start-up, and goes negative (stop polling) if the host has no intent bridge.
@@ -1122,6 +1127,7 @@ struct VectorCraftAndroidApp {
     // when the one-time orphan sweep of the directory is due.
     staged_seen: Vec<String>,
     staged_sweep_at: Option<std::time::Instant>,
+    staged_last: Option<std::time::Instant>,
     last_system_theme: Option<egui::Theme>,
     _mcp: Option<mcp_http::Endpoint>,
 }
@@ -1243,6 +1249,11 @@ impl VectorCraftAndroidApp {
     /// sweep of the whole directory clears out copies this diff never saw (an older session, or a
     /// crash); it runs once, half a minute after start, to let session restore finish first.
     fn staged_prune_tick(&mut self) {
+        let now = std::time::Instant::now();
+        if self.staged_last.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        self.staged_last = Some(now);
         let current: Vec<String> = self.inner.ui.recent_files.clone();
         let open: Vec<String> = self
             .inner
@@ -1270,17 +1281,25 @@ impl VectorCraftAndroidApp {
         self.staged_seen = current;
     }
 
-    /// Save settings, preferences and the recent-files list, at most every two seconds. Android
-    /// can kill a backgrounded app without a clean exit, so waiting for `on_exit` alone would lose
-    /// whatever changed since the last write.
+    /// Save settings, preferences and the recent-files list periodically, deferred while input is
+    /// active so synchronous JSON writes never stutter gestures/keystrokes. Never calls
+    /// `background::wait_all` on the UI thread during periodic ticks; `persist_now` flushes
+    /// recovery snapshots synchronously on focus loss and exit.
     fn persist_tick(&mut self) {
         let Some(dir) = self.persist.clone() else { return };
         let now = std::time::Instant::now();
-        if self.persist_last.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(2)) {
+        let since_last = self.persist_last.map(|last| now.duration_since(last));
+        if since_last.is_some_and(|elapsed| elapsed < std::time::Duration::from_secs(5)) {
+            return;
+        }
+        let active = self
+            .persist_last_input
+            .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(3));
+        if active && since_last.is_none_or(|elapsed| elapsed < std::time::Duration::from_secs(15)) {
             return;
         }
         self.persist_last = Some(now);
-        persist_save(&mut self.inner, &dir);
+        persist_save_with_recovery(&mut self.inner, &dir, false);
     }
 
     /// Save now: the window lost focus (the app is being backgrounded) or it is exiting.
@@ -1406,6 +1425,18 @@ impl eframe::App for VectorCraftAndroidApp {
         vectorcraft_ui_egui::topbar_modifiers::set_hardware_keyboard_connected(
             android_activity::hardware_keyboard_connected(),
         );
+        if raw.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key { pressed: true, .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Ime(_)
+                    | egui::Event::PointerMoved(_)
+                    | egui::Event::Touch { .. }
+            )
+        }) {
+            self.persist_last_input = Some(std::time::Instant::now());
+        }
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
             self.persist_now();
         }
@@ -1471,8 +1502,8 @@ fn android_main(android_app: AndroidApp) {
         android_app: Some(android_app),
         ..Default::default()
     };
-    options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
-    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
+    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
+    let gpu_guard = gpu_fallback::configure_wgpu_vulkan(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
@@ -1487,7 +1518,7 @@ fn android_main(android_app: AndroidApp) {
             eframe::wgpu::DeviceDescriptor {
                 label: Some("VectorCraft wgpu device"),
                 required_limits: eframe::wgpu::Limits {
-                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d,
                     max_buffer_size: supported.max_buffer_size,
                     ..base
                 },
@@ -1566,10 +1597,12 @@ fn android_main(android_app: AndroidApp) {
                 modifiers: egui::Modifiers::default(),
                 persist,
                 persist_last: None,
+                persist_last_input: None,
                 intent_inbox: app_intent_inbox.clone(),
                 intent_warmup: 2,
                 staged_seen: Vec::new(),
                 staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+                staged_last: None,
                 last_system_theme: initial_system_theme,
                 _mcp,
             }))

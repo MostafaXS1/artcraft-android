@@ -168,8 +168,14 @@ impl Clipboard {
         Err(Error::ContentNotAvailable)
     }
 
-    pub(crate) fn set_html(&mut self, _html: Cow<'_, str>, _alt: Option<Cow<'_, str>>) -> Result<(), Error> {
-        Ok(())
+    pub(crate) fn set_html(&mut self, html: Cow<'_, str>, alt: Option<Cow<'_, str>>) -> Result<(), Error> {
+        // Android's ClipData has no HTML flavour: put the plain-text alternative (or the markup
+        // itself) on the system clipboard so a rich-text copy still pastes as text elsewhere.
+        let text = match alt {
+            Some(text) if !text.is_empty() => text,
+            _ => html,
+        };
+        self.set_text(text)
     }
 
     pub(crate) fn get_file_list(&mut self, _selection: ()) -> Result<Vec<PathBuf>, Error> {

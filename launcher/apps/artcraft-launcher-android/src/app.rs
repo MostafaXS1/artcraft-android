@@ -124,6 +124,10 @@ pub fn run(android: AndroidApp) -> Result<(), String> {
         "ArtCraft Launcher",
         native_options,
         Box::new(move |cc| {
+            // Keep the Android launcher a little more compact on tablets; pinch gestures no
+            // longer change the UI scale (see LauncherUi::zoom_input).
+            #[cfg(target_os = "android")]
+            cc.egui_ctx.set_zoom_factor(0.9);
             // Install fonts (theme::install_fonts handles Archivo/Inter/Geist + CJK)
             artcraft_launcher_ui_egui::theme::install_fonts(&cc.egui_ctx, None);
 

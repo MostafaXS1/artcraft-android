@@ -151,7 +151,8 @@ class TestAppCrashes(unittest.TestCase):
             )
             open_meshing = src / "crates" / "ui-egui" / "src" / "open_meshing.rs"
             open_meshing.write_text(
-                '        let spawned = threads()\n'
+                '        let spawned = !browser\n'
+                '            && threads()\n'
                 '            && std::thread::Builder::new()\n'
                 '                .name("open-meshing".into())\n'
                 '                .spawn(move || {\n'
@@ -417,6 +418,13 @@ class TestBuildPatches(unittest.TestCase):
             self.assertIn("mod android;", text)
             self.assertIn("use self::android as platform;", text)
             self.assertTrue((offer.parent / "android.rs").is_file())
+            # The Android offer delegates to arboard (a no-op write made PDFCraft's copy/paste
+            # do nothing, #303) and reports the system clipboard's text format.
+            stub = (offer.parent / "android.rs").read_text()
+            self.assertIn("arboard_write(handle, plan)", stub)
+            self.assertIn("arboard::Clipboard::new()", stub)
+            self.assertIn("out.push(TEXT.to_owned());", stub)
+            self.assertNotIn("Ok(0)", stub)
             # Idempotent: a second run leaves the file alone.
             before = text
             subprocess.run(
@@ -424,6 +432,45 @@ class TestBuildPatches(unittest.TestCase):
                 capture_output=True,
                 text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
             self.assertEqual(offer.read_text(), before)
+
+    def test_gradle_enables_v1_v2_v3_with_agp_8_property_names(self):
+        # Enable all signing schemes explicitly with AGP 8.7's property names; apksigner needs
+        # --min-sdk-version 21 to report v1/v2 for minSdk 28 APKs (#301).
+        gen = (ROOT / "lib" / "android_project.py").read_text(encoding="utf-8")
+        for line in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
+            self.assertIn(line, gen)
+        self.assertNotIn("v1SigningEnabled true", gen)
+        self.assertNotIn("enableV1Signing true", gen)
+        launcher = (ROOT / "launcher/apps/artcraft-launcher-android/android/app/build.gradle").read_text(encoding="utf-8")
+        for line in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
+            self.assertIn(line, launcher)
+        self.assertNotIn("v1SigningEnabled true", launcher)
+        self.assertNotIn("enableV1Signing true", launcher)
+        toolchain = (ROOT / "lib/toolchain.sh").read_text(encoding="utf-8")
+        self.assertIn("--min-sdk-version 21", toolchain)
+        self.assertIn("missing_schemes", toolchain)
+        self.assertIn("is missing required signing scheme", toolchain)
+
+    def test_arboard_android_html_copy_writes_text(self):
+        text = (ROOT / "vendor/arboard/src/platform/android.rs").read_text(encoding="utf-8")
+        self.assertIn("pub(crate) fn set_html", text)
+        self.assertIn("self.set_text(text)", text)
+
+    def test_incoming_uri_copy_streams_and_rejects_zero_bytes(self):
+        java_files = [Path("templates/android/SafActivity.java"), Path("templates/android/__CLASS__.java")]
+        java_files += sorted(Path("adapters").glob("*/java/com/artcraft/*/*.java"))
+        checked = 0
+        for rel in java_files:
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            if "copyStreamBytes" not in text:
+                continue
+            checked += 1
+            self.assertIn("returned 0 bytes for", text, str(rel))
+            self.assertIn("copyStreamBytes(in, out)", text, str(rel))
+            self.assertIn('"file".equalsIgnoreCase(uri.getScheme())', text, str(rel))
+            # A zero-byte staged file is deleted instead of being handed to the app (#294).
+            self.assertIn("destination.delete();", text, str(rel))
+        self.assertEqual(checked, 25)
 
     def test_craft_font_catalog_discovers_android_fonts(self):
         with tempfile.TemporaryDirectory() as tmp:

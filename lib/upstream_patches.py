@@ -10,6 +10,7 @@ Extracted from lib/build-common.sh as part of modularization (issue #73).
 """
 
 from pathlib import Path
+import os
 import re
 import sys
 
@@ -29,14 +30,31 @@ def read(rel: str) -> str:
         return ""
 
 
-def fix(rel: str, old: str, new: str) -> bool:
-    """Replace the single `old` in `rel` with `new`, unless it is already gone or already fixed."""
+MISSED_PATCHES = []
+
+
+def fix(rel: str, old: str, new: str, record_miss: bool = True) -> bool:
+    """Replace the single `old` in `rel` with `new`, unless it is already gone or already fixed.
+
+    A missing file is silent (partial checkouts, dual-path tries such as
+    engine/engine-core). A file that exists but whose anchor is absent or
+    ambiguous is recorded in MISSED_PATCHES and reported at the end, so an
+    upstream drift that silently drops a repair (or a perf patch) is visible
+    in the build log instead of vanishing. Anchor-variant chains pass
+    record_miss=False per variant and record one miss themselves if no
+    variant applies.
+    """
     path = src / rel
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return False
-    if old not in text or new in text or text.count(old) != 1:
+    if new in text:
+        return False
+    if old not in text or text.count(old) != 1:
+        if record_miss:
+            reason = "anchor absent" if old not in text else "anchor ambiguous"
+            MISSED_PATCHES.append(f"{rel}: {reason}: {old[:70]!r}")
         return False
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
     return True
@@ -342,6 +360,195 @@ if app == "photocraft":
         '}',
     ):
         fixed.append("crates/ui-egui/src/dialogs/export_dialog.rs (SAF write on Quick Export)")
+    # Keep layout versions stable across live colour/slider drags so dragging the colour picker,
+    # sliders, or canvas does not cascade measure_run across docked panels, toolbar footer, or
+    # options bars.
+    if fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        "pub(crate) fn show_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: &str) {\n"
+        "    let version = panel(app, id);\n"
+        "    let body = PanelBody { id, version, app };\n"
+        "    let _ =\n"
+        '        MemoView::new(("photocraft.panel", id), body, |body: &mut PanelBody<\'_>, ui: &mut egui::Ui| super::panel_docking::body(body.app, ui, body.id)).show(ui);\n'
+        "}",
+        "pub(crate) fn show_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: &str) {\n"
+        "    let version = panel(app, id);\n"
+        "    let layout = panel_layout(app, id);\n"
+        "    let body = PanelBody { id, version, app };\n"
+        "    let _ =\n"
+        '        MemoView::new(("photocraft.panel", id), body, |body: &mut PanelBody<\'_>, ui: &mut egui::Ui| super::panel_docking::body(body.app, ui, body.id))\n'
+        "            .layout_version(layout)\n"
+        "            .show(ui);\n"
+        "}",
+    ):
+        fixed.append("crates/ui-egui/src/panels/region_versions.rs (show_panel layout_version)")
+    if fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        "pub(crate) fn options_bar(app: &PhotocraftApp) -> u64 {\n"
+        "    options_bar_of(app, crate::transform_tool::bar_key(app))\n"
+        "}\n"
+        "\n"
+        "/// The layout version of the options bar ([`options_bar`] with the open Free Transform's [`bar_layout_key`] in place of\n"
+        "/// its live box): a Free Transform drag changes the values of the bar's fields in every frame and not what the bar\n"
+        "/// shows, so the bar keeps its layout through the drag instead of measuring itself again in every frame (#21698).\n"
+        "///\n"
+        "/// [`bar_layout_key`]: crate::transform_tool::bar_layout_key\n"
+        "pub(crate) fn options_bar_layout(app: &PhotocraftApp) -> u64 {\n"
+        "    options_bar_of(app, crate::transform_tool::bar_layout_key(app))\n"
+        "}\n"
+        "\n"
+        "/// [`options_bar`] with `transform` as the open Free Transform's key.\n"
+        "fn options_bar_of(app: &PhotocraftApp, transform: Option<u64>) -> u64 {",
+        "pub(crate) fn options_bar(app: &PhotocraftApp) -> u64 {\n"
+        "    options_bar_of(app, crate::transform_tool::bar_key(app), true)\n"
+        "}\n"
+        "\n"
+        "/// The layout version of the options bar ([`options_bar`] with the open Free Transform's [`bar_layout_key`] in place of\n"
+        "/// its live box): a Free Transform drag changes the values of the bar's fields in every frame and not what the bar\n"
+        "/// shows, so the bar keeps its layout through the drag instead of measuring itself again in every frame (#21698).\n"
+        "///\n"
+        "/// [`bar_layout_key`]: crate::transform_tool::bar_layout_key\n"
+        "pub(crate) fn options_bar_layout(app: &PhotocraftApp) -> u64 {\n"
+        "    options_bar_of(app, crate::transform_tool::bar_layout_key(app), false)\n"
+        "}\n"
+        "\n"
+        "/// [`options_bar`] with `transform` as the open Free Transform's key.\n"
+        "fn options_bar_of(app: &PhotocraftApp, transform: Option<u64>, include_colours: bool) -> u64 {",
+    ) and fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        "    version(app, (bar_view(app), sessions, shown, brush(app), colours(app), gesture, paths, right_end, app.session.prefs().workspace.narrow_options_bar()))",
+        "    let c = include_colours.then(|| colours(app));\n"
+        "    version(app, (bar_view(app), sessions, shown, brush(app), c, gesture, paths, right_end, app.session.prefs().workspace.narrow_options_bar()))",
+    ):
+        fixed.append("crates/ui-egui/src/panels/region_versions.rs (options_bar_layout excludes colours)")
+    if fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        "pub(crate) fn toolbar_footer(app: &PhotocraftApp) -> u64 {\n"
+        "    let quick_mask = super::toolbar::QuickMaskState::of(app);\n"
+        "    let place = (app.session.active().is_some(), app.services.files.is_some(), crate::menus::is_enabled(app, super::toolbar::PLACE_IMAGE));\n"
+        "    chrome(app, (colours(app), quick_mask, app.ui.view.screen_mode, place))\n"
+        "}",
+        "pub(crate) fn toolbar_footer(app: &PhotocraftApp) -> u64 {\n"
+        "    toolbar_footer_of(app, true)\n"
+        "}\n"
+        "\n"
+        "pub(crate) fn toolbar_footer_layout(app: &PhotocraftApp) -> u64 {\n"
+        "    toolbar_footer_of(app, false)\n"
+        "}\n"
+        "\n"
+        "fn toolbar_footer_of(app: &PhotocraftApp, include_colours: bool) -> u64 {\n"
+        "    let quick_mask = super::toolbar::QuickMaskState::of(app);\n"
+        "    let place = (app.session.active().is_some(), app.services.files.is_some(), crate::menus::is_enabled(app, super::toolbar::PLACE_IMAGE));\n"
+        "    chrome(app, (include_colours.then(|| colours(app)), quick_mask, app.ui.view.screen_mode, place))\n"
+        "}",
+    ):
+        fixed.append("crates/ui-egui/src/panels/region_versions.rs (toolbar_footer_layout)")
+    if fix(
+        "crates/ui-egui/src/panels/toolbar.rs",
+        '    let version = super::region_versions::toolbar_footer(app);\n'
+        '    let props = FooterProps { version, columns: rail.columns, measuring, app };\n'
+        '    let _ = MemoView::new("photocraft.toolbar_footer", props, |props: &mut FooterProps<\'_>, ui: &mut egui::Ui| {\n'
+        '        footer_now(props.app, ui, props.columns, props.measuring)\n'
+        '    })\n'
+        '    .show(ui);',
+        '    let version = super::region_versions::toolbar_footer(app);\n'
+        '    let layout_key = craft::ui::contract::MemoKey::of(&(super::region_versions::toolbar_footer_layout(app), rail.columns, measuring));\n'
+        '    let layout = (layout_key as u64) ^ ((layout_key >> 64) as u64);\n'
+        '    let props = FooterProps { version, columns: rail.columns, measuring, app };\n'
+        '    let _ = MemoView::new("photocraft.toolbar_footer", props, |props: &mut FooterProps<\'_>, ui: &mut egui::Ui| {\n'
+        '        footer_now(props.app, ui, props.columns, props.measuring)\n'
+        '    })\n'
+        '    .layout_version(layout)\n'
+        '    .show(ui);',
+    ):
+        fixed.append("crates/ui-egui/src/panels/toolbar.rs (toolbar_footer layout_version)")
+    if fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        "pub(crate) fn panel(app: &PhotocraftApp, id: &str) -> u64 {\n"
+        "    match id {",
+        "pub(crate) fn panel(app: &PhotocraftApp, id: &str) -> u64 {\n"
+        "    panel_of(app, id, true)\n"
+        "}\n"
+        "\n"
+        "pub(crate) fn panel_layout(app: &PhotocraftApp, id: &str) -> u64 {\n"
+        "    panel_of(app, id, false)\n"
+        "}\n"
+        "\n"
+        "fn panel_of(app: &PhotocraftApp, id: &str, include_colours: bool) -> u64 {\n"
+        "    let c = || include_colours.then(|| colours(app));\n"
+        "    match id {",
+    ) and fix(
+        "crates/ui-egui/src/panels/region_versions.rs",
+        '        "properties" => version(\n'
+        '            app,\n'
+        '            (crate::color_picker_ui::window_picker_state(app, PickWindow::Properties), colours(app), text_target(app), crate::type_tool::families_key()),\n'
+        '        ),\n'
+        '        "brushSettings" | "brushes" => version(app, brush(app)),\n'
+        '        "histogram" => version(app, (adjustment_preview(app), histograms(app))),\n'
+        '        "character" => version(app, (colours(app), type_defaults(app), text_target(app), crate::type_tool::families_key())),\n'
+        '        "paragraph" => version(app, (type_defaults(app), text_target(app))),\n'
+        '        "glyphs" => version(app, (text_target(app), crate::type_tool::families_key())),\n'
+        '        "color" | "swatches" | "gradients" | "gradientEditor" => version(app, colours(app)),',
+        '        "properties" => version(\n'
+        '            app,\n'
+        '            (crate::color_picker_ui::window_picker_state(app, PickWindow::Properties), c(), text_target(app), crate::type_tool::families_key()),\n'
+        '        ),\n'
+        '        "brushSettings" | "brushes" => version(app, brush(app)),\n'
+        '        "histogram" => version(app, (adjustment_preview(app), histograms(app))),\n'
+        '        "character" => version(app, (c(), type_defaults(app), text_target(app), crate::type_tool::families_key())),\n'
+        '        "paragraph" => version(app, (type_defaults(app), text_target(app))),\n'
+        '        "glyphs" => version(app, (text_target(app), crate::type_tool::families_key())),\n'
+        '        "color" | "swatches" | "gradients" | "gradientEditor" => version(app, c()),',
+    ):
+        fixed.append("crates/ui-egui/src/panels/region_versions.rs (panel_layout excludes live colours)")
+    if fix(
+        "crates/ui-egui/src/panels/options_bar/paint.rs",
+        '    let _ = MemoView::new("paint-members", props, paint_view).show(ui);',
+        '    let layout_key = craft::ui::contract::MemoKey::of(&(props.tool, &props.eraser, props.threshold));\n'
+        '    let layout = (layout_key as u64) ^ ((layout_key >> 64) as u64);\n'
+        '    let _ = MemoView::new("paint-members", props, paint_view).layout_version(layout).show(ui);',
+    ):
+        fixed.append("crates/ui-egui/src/panels/options_bar/paint.rs (paint-members layout_version)")
+    # On Android GLES, wgpu-hal's single AdapterContext mutex panics ("Could not lock adapter
+    # context") if background Rayon threads compile shaders concurrently with the UI thread.
+    # Initialize the GPU compositor lazily on the UI thread instead so GPU Rendering activates
+    # without background GLES contention.
+    if fix(
+        "crates/ui-egui/src/canvas/gpu_canvas/compositor_build.rs",
+        "pub(super) fn start(device: &eframe::wgpu::Device, format: eframe::wgpu::TextureFormat, ctx: &egui::Context, slot: &Slot, completion: &Completion) {\n"
+        "    let mut state = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);\n"
+        "    if !matches!(*state, BuildState::NotStarted) {\n"
+        "        return;\n"
+        "    }",
+        "pub(super) fn start(device: &eframe::wgpu::Device, format: eframe::wgpu::TextureFormat, ctx: &egui::Context, slot: &Slot, completion: &Completion) {\n"
+        "    let mut state = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);\n"
+        "    if !matches!(*state, BuildState::NotStarted) {\n"
+        "        return;\n"
+        "    }\n"
+        '    #[cfg(target_os = "android")]\n'
+        "    {\n"
+        "        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n"
+        "            photocraft_gpu::Compositor::try_new_with_format(device, format)\n"
+        "        })) {\n"
+        "            Ok(Ok(comp)) => {\n"
+        "                *state = BuildState::Ready(Box::new(comp));\n"
+        "                *completion.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Ok(()));\n"
+        "            }\n"
+        "            Ok(Err(error)) => {\n"
+        "                let msg = error.to_string();\n"
+        "                *state = BuildState::Failed(error);\n"
+        "                *completion.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Err((msg, false)));\n"
+        "            }\n"
+        "            Err(_) => {\n"
+        '                let msg = "building the GPU compositor panicked".to_owned();\n'
+        "                *state = BuildState::Failed(photocraft_gpu::Unsupported(msg.clone()));\n"
+        "                *completion.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Err((msg, false)));\n"
+        "            }\n"
+        "        }\n"
+        "        return;\n"
+        "    }",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/gpu_canvas/compositor_build.rs (single-thread GLES compositor init on Android)")
 elif app == "cadcraft":
     # cadcraft's own crates/fonts/src/complex.rs was written against harfrust 0.14
     # (FontRef::from_index, ShaperData, UnicodeBuffer::push(u32, u32), shape()), but the
@@ -414,6 +621,34 @@ elif app == "cadcraft":
         "            for n in [50u16, 75, 100, 125, 150, 175, 200, 250, 300] {\n",
     ):
         fixed.append("crates/ui-egui/src/options/dialog.rs (50% interface scale)")
+
+    # The command line owns no keyboard focus (typing goes to it from anywhere), so egui never asks
+    # for the IME itself: upstream publishes an IME request only while a prompt collects text. On
+    # Android that request is what shows the soft keyboard, so tapping the command line to type a
+    # command showed nothing while every other text box did (#175). A tap on the command line now
+    # keeps the keyboard requested until the next press elsewhere (the drawing, a panel).
+    if fix(
+        "crates/ui-egui/src/cmdline.rs",
+        "    if text_prompt {\n        enable_ime(app, ctx);\n",
+        "    let android_typing = cfg!(target_os = \"android\")\n"
+        "        && ctx.data(|d| d.get_temp::<bool>(egui::Id::new(\"artcraft_cmdline_soft_keyboard\")).unwrap_or(false));\n"
+        "    if text_prompt || android_typing {\n        enable_ime(app, ctx);\n",
+    ):
+        fixed.append("crates/ui-egui/src/cmdline.rs (soft keyboard while typing a command)")
+    if fix(
+        "crates/ui-egui/src/cmdline.rs",
+        '    let resp = ui.interact(z.all, ui.scope_id().with("cmdline"), Sense::click_and_drag());\n',
+        '    let resp = ui.interact(z.all, ui.scope_id().with("cmdline"), Sense::click_and_drag());\n'
+        '    if cfg!(target_os = "android") {\n'
+        '        let typing = egui::Id::new("artcraft_cmdline_soft_keyboard");\n'
+        '        if resp.clicked() {\n'
+        '            ui.ctx().data_mut(|d| d.insert_temp(typing, true));\n'
+        '        } else if ui.input(|i| i.pointer.any_pressed()) && !resp.contains_pointer() {\n'
+        '            ui.ctx().data_mut(|d| d.insert_temp(typing, false));\n'
+        '        }\n'
+        '    }\n',
+    ):
+        fixed.append("crates/ui-egui/src/cmdline.rs (tap opens the soft keyboard)")
 
 elif app == "gridcraft":
     # Expose GridCraft's Interface size control inside File > Options > General alongside the View
@@ -755,13 +990,12 @@ elif app == "wordcraft":
     ):
         fixed.append("crates/ui-egui/src/prefs.rs (snappier non-gliding caret default on Android)")
 
-    # 3. Render high-DPI tablet caret pages synchronously in the keystroke's own frame instead of
-    #    deferring every keystroke to a background worker thread (which added 1-2 frames of typing
-    #    lag on 2560x1600+ displays like Galaxy Tab S9).
+    # 3. Render moderate viewport caret pages synchronously on Android while keeping large zoomed
+    #    pages (>2 Mpx) on the background worker thread so zoom/scroll drags stay interactive.
     if fix(
         "crates/ui-egui/src/canvas/source.rs",
         "const SYNC_PIXELS: f32 = 4.0e6;",
-        'const SYNC_PIXELS: f32 = if cfg!(target_os = "android") { 12.0e6 } else { 4.0e6 };',
+        'const SYNC_PIXELS: f32 = if cfg!(target_os = "android") { 2.0e6 } else { 4.0e6 };',
     ):
         fixed.append("crates/ui-egui/src/canvas/source.rs (synchronous high-DPI caret page render on Android)")
 
@@ -1177,6 +1411,23 @@ elif app == "lightcraft":
     # already open ...", which is the file-usage error on startup. The OS lock is
     # only there to keep two *programs* apart, so treat a busy lock as unprotected on
     # Android (the same path a file system without locks already takes).
+    # `detect_physical_memory` gates /proc/meminfo on target_os = "linux", so on
+    # Android it returns None and the GPU canvas assumes 16 GB RAM (4 GB GPU
+    # budgets) — the same OOM-on-import failure PhotoCraft patches. (This fix
+    # previously sat in a second, unreachable `elif app == "lightcraft"` branch
+    # near the pdfcraft section and never ran; it lives here now.)
+    if fix(
+        "crates/engine/src/memory.rs",
+        '#[cfg(target_os = "linux")]',
+        '#[cfg(any(target_os = "linux", target_os = "android"))]',
+    ):
+        fixed.append("crates/engine/src/memory.rs (Android meminfo)")
+    if fix(
+        "crates/engine/src/memory.rs",
+        '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]',
+        '#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]',
+    ):
+        fixed.append("crates/engine/src/memory.rs (Android meminfo fallback cfg)")
     if fix(
         "crates/catalog/src/lock.rs",
         '            Err(TryLockError::WouldBlock) => {\n'
@@ -1401,6 +1652,30 @@ elif app == "deckcraft":
         fixed.append("crates/ui-egui/src/show/presenter.rs (high-contrast A-/A+ notes buttons)")
 
 elif app == "effectcraft":
+    # The builder points HOME at app-private storage (fonts/config), so the Media Browser's
+    # default Home folder showed only the app's own directory and shared footage was unreachable
+    # (#284). On Android open the browser at shared storage instead; MANAGE_EXTERNAL_STORAGE
+    # (requested by the builder shell) allows listing it once granted.
+    if fix(
+        "crates/engine/src/footage/media_browser.rs",
+        '/// The user\'s home folder (or `/`).\n'
+        'pub fn home() -> String {\n'
+        '    std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| "/".into())\n'
+        '}\n',
+        '/// The user\'s home folder (or `/`).\n'
+        'pub fn home() -> String {\n'
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        let shared = "/storage/emulated/0";\n'
+        '        if std::path::Path::new(shared).is_dir() {\n'
+        '            return shared.into();\n'
+        '        }\n'
+        '    }\n'
+        '    std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| "/".into())\n'
+        '}\n',
+    ):
+        fixed.append("crates/engine/src/footage/media_browser.rs (Android shared-storage home; #284)")
+
     # Allow touch devices to apply effects and animation presets by tapping an already-selected row (#231).
     if fix(
         "crates/ui-egui/src/panels/effects_presets.rs",
@@ -1830,6 +2105,49 @@ elif app == "effectcraft":
             print(f"  Note: could not add ureq to {title}'s {engine_toml} ({err}); the Android model download will not build")
 
 elif app == "filmcraft":
+    # HOME is app-private on Android (fonts/config), so the Media Browser opened in its own
+    # directory and listed only inaccessible desktop volumes (#284). Add Android shared storage
+    # (primary + removable volumes) and use it as the default Home.
+    if fix(
+        "crates/engine/src/media_browser.rs",
+        '    v.push(Volume { name: "/".into(), path: "/".into(), kind: VolumeKind::Local });\n'
+        '    for base in ["/media", "/mnt", "/run/media"] {\n',
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        let shared = "/storage/emulated/0";\n'
+        '        if std::path::Path::new(shared).is_dir() {\n'
+        '            v.push(Volume { name: "Internal storage".into(), path: shared.into(), kind: VolumeKind::Local });\n'
+        '        }\n'
+        '        for n in dir_names("/storage") {\n'
+        '            if n == "emulated" || n == "self" {\n'
+        '                continue;\n'
+        '            }\n'
+        '            let p = format!("/storage/{n}");\n'
+        '            if std::path::Path::new(&p).is_dir() {\n'
+        '                v.push(Volume { name: n, path: p, kind: VolumeKind::Local });\n'
+        '            }\n'
+        '        }\n'
+        '    }\n'
+        '    v.push(Volume { name: "/".into(), path: "/".into(), kind: VolumeKind::Local });\n'
+        '    for base in ["/media", "/mnt", "/run/media"] {\n',
+    ):
+        fixed.append("crates/engine/src/media_browser.rs (Android shared-storage volumes; #284)")
+    if fix(
+        "crates/engine/src/media_browser.rs",
+        'pub fn std_home_dir() -> Option<String> {\n'
+        '    let vars = if cfg!(windows) { ["USERPROFILE", "HOME"] } else { ["HOME", "USERPROFILE"] };\n',
+        'pub fn std_home_dir() -> Option<String> {\n'
+        '    #[cfg(target_os = "android")]\n'
+        '    {\n'
+        '        let shared = "/storage/emulated/0";\n'
+        '        if std::path::Path::new(shared).is_dir() {\n'
+        '            return Some(shared.into());\n'
+        '        }\n'
+        '    }\n'
+        '    let vars = if cfg!(windows) { ["USERPROFILE", "HOME"] } else { ["HOME", "USERPROFILE"] };\n',
+    ):
+        fixed.append("crates/engine/src/media_browser.rs (Android shared-storage home; #284)")
+
     # 0. Allow unsafe code in workspace for hardware surface interop.
     if fix(
         "Cargo.toml",
@@ -2068,20 +2386,9 @@ elif app == "filmcraft":
             fixed.append("crates/platform/src/android_mediacodec.rs (updated from template)")
 
     # 5. Show hardware encoding status in export completion message and write export report log.
-    if fix(
-        "crates/export/src/job.rs",
-        '            progress.set_status(format!("Done in {secs:.1}s"));\n',
-        '            let enc = crate::hw_encode_stats();\n'
-        '            let dec = filmcraft_codecs::hw::hw_stats();\n'
-        '            let gop = filmcraft_codecs::gop_stats();\n'
-        '            let gpu = crate::gpu_render_stats();\n'
-        '            let hw_info = if gop.frames == 0 {\n'
-        '                format!(" (Still/Gen, GPU: {}, Enc: {} HW)", gpu.frames, enc.frames)\n'
-        '            } else {\n'
-        '                format!(" (Dec: {}/{} HW, GPU: {}, Enc: {} HW)", dec.frames, gop.frames, gpu.frames, enc.frames)\n'
-        '            };\n'
-        '            let st = format!("Done in {secs:.1}s{hw_info}");\n'
-        '            progress.set_status(st.clone());\n'
+    #    Dual-shape: current main reports through the warnings/encoder match;
+    #    the v0.21.1 stable tag still has the single-line Done-in format.
+    _job_status_tail = (
         '            let log_path = format!("{}.log", self.settings.path);\n'
         '            let mut diag = String::new();\n'
         '            diag.push_str("=== FILMCRAFT EXPORT REPORT ===\\n");\n'
@@ -2104,8 +2411,50 @@ elif app == "filmcraft":
         '                diag.push_str(&format!("  {:?}: {:.1} ms ({:.2}s)\\n", stage, ms, ms / 1000.0));\n'
         '            }\n'
         '            log::info!("{diag}");\n'
-        '            let _ = std::fs::write(&log_path, &diag);\n',
-    ):
+        '            let _ = std::fs::write(&log_path, &diag);\n'
+    )
+    _applied = fix(
+        "crates/export/src/job.rs",
+        '            progress.set_status(match self.warnings.first() {\n'
+        '                Some(why) => format!("Done in {secs:.1}s ({encoder} - {why})"),\n'
+        '                None => format!("Done in {secs:.1}s ({encoder})"),\n'
+        '            });\n',
+        '            let enc = crate::hw_encode_stats();\n'
+        '            let dec = filmcraft_codecs::hw::hw_stats();\n'
+        '            let gop = filmcraft_codecs::gop_stats();\n'
+        '            let gpu = crate::gpu_render_stats();\n'
+        '            let hw_info = if gop.frames == 0 {\n'
+        '                format!(" (Still/Gen, GPU: {}, Enc: {} HW)", gpu.frames, enc.frames)\n'
+        '            } else {\n'
+        '                format!(" (Dec: {}/{} HW, GPU: {}, Enc: {} HW)", dec.frames, gop.frames, gpu.frames, enc.frames)\n'
+        '            };\n'
+        '            let st = match self.warnings.first() {\n'
+        '                Some(why) => format!("Done in {secs:.1}s ({encoder} - {why}){hw_info}"),\n'
+        '                None => format!("Done in {secs:.1}s ({encoder}){hw_info}"),\n'
+        '            };\n'
+        '            progress.set_status(st.clone());\n'
+        + _job_status_tail,
+        record_miss=False,
+    ) or fix(
+        "crates/export/src/job.rs",
+        '            progress.set_status(format!("Done in {secs:.1}s"));\n',
+        '            let enc = crate::hw_encode_stats();\n'
+        '            let dec = filmcraft_codecs::hw::hw_stats();\n'
+        '            let gop = filmcraft_codecs::gop_stats();\n'
+        '            let gpu = crate::gpu_render_stats();\n'
+        '            let hw_info = if gop.frames == 0 {\n'
+        '                format!(" (Still/Gen, GPU: {}, Enc: {} HW)", gpu.frames, enc.frames)\n'
+        '            } else {\n'
+        '                format!(" (Dec: {}/{} HW, GPU: {}, Enc: {} HW)", dec.frames, gop.frames, gpu.frames, enc.frames)\n'
+        '            };\n'
+        '            let st = format!("Done in {secs:.1}s{hw_info}");\n'
+        '            progress.set_status(st.clone());\n'
+        + _job_status_tail,
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/export/src/job.rs: no export-status anchor variant matched")
+    if _applied:
         fixed.append("crates/export/src/job.rs (export status HW indicator and log)")
 
     # 6. Display export status on the on-screen status bar when complete and show live progress.
@@ -2151,7 +2500,9 @@ elif app == "filmcraft":
     ):
         fixed.append("crates/export/src/pipeline.rs (bound GPU renderers on Android)")
 
-    # 9. Bound GPU texture upload cache on Android.
+    # 9. Bound GPU texture upload cache on Android; recycle evicted plane textures
+    #    into plane_pool (patch 9b) for reuse instead of returning them to the
+    #    allocator — every reuse skips a Vulkan image allocation + view creation.
     if fix(
         "crates/gpu/src/lib.rs",
         '        if self.uploads.len() > 24 {\n'
@@ -2166,11 +2517,232 @@ elif app == "filmcraft":
         '            let mut v: Vec<(u64, (usize, u32, u32))> = self.uploads.iter().map(|(k, u)| (u.last_used, *k)).collect();\n'
         '            v.sort_unstable();\n'
         '            for (_, k) in v.into_iter().take(self.uploads.len() - max_uploads) {\n'
-        '                self.uploads.remove(&k);\n'
+        '                if let Some(removed) = self.uploads.remove(&k) {\n'
+        '                    for opt in removed.textures {\n'
+        '                        if let Some((w, h, fmt, tex)) = opt {\n'
+        '                            if self.plane_pool.len() < 32 {\n'
+        '                                let view = tex.create_view(&Default::default());\n'
+        '                                self.plane_pool.push((w, h, fmt, tex, view));\n'
+        '                            }\n'
+        '                        }\n'
+        '                    }\n'
+        '                }\n'
         '            }\n'
         '        }\n',
     ):
-        fixed.append("crates/gpu/src/lib.rs (bound texture upload cache on Android)")
+        fixed.append("crates/gpu/src/lib.rs (bound texture upload cache and recycle textures into plane_pool on Android)")
+
+    # 9b. Persistent plane-texture pool on GpuCompositor. Re-landed after an earlier
+    #     attempt was dropped when it half-applied against v0.21.0 (initializers
+    #     missing the new field, tuple returns at un-updated call sites). This
+    #     version keeps plane_texture's signature (it delegates to the tracked
+    #     variant), tracks owned textures on Uploaded at every construction site,
+    #     and anchors are verified against current upstream; fix() miss-reporting
+    #     now surfaces any future drift instead of failing half-applied.
+    if fix(
+        "crates/gpu/src/lib.rs",
+        'struct Uploaded {\n'
+        '    /// Y, Cb, Cr (or the RGBA texture) and the alpha plane (the dummy texture when there is none).\n'
+        '    views: [wgpu::TextureView; 4],\n',
+        'struct Uploaded {\n'
+        '    textures: [Option<(u32, u32, wgpu::TextureFormat, wgpu::Texture)>; 4],\n'
+        '    /// Y, Cb, Cr (or the RGBA texture) and the alpha plane (the dummy texture when there is none).\n'
+        '    views: [wgpu::TextureView; 4],\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (struct Uploaded textures field)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '    uploads: HashMap<(usize, u32, u32), Uploaded>,\n',
+        '    uploads: HashMap<(usize, u32, u32), Uploaded>,\n'
+        '    plane_pool: Vec<(u32, u32, wgpu::TextureFormat, wgpu::Texture, wgpu::TextureView)>,\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor plane_pool field)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '            uploads: HashMap::new(),\n',
+        '            uploads: HashMap::new(),\n'
+        '            plane_pool: Vec::new(),\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor plane_pool init)")
+    _applied = fix(
+        "crates/gpu/src/lib.rs",
+        '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
+        '        let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
+        '            label: Some("filmcraft-plane"),\n'
+        '            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '            mip_level_count: 1,\n'
+        '            sample_count: 1,\n'
+        '            dimension: wgpu::TextureDimension::D2,\n'
+        '            format,\n'
+        '            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n'
+        '            view_formats: &[],\n'
+        '        });\n'
+        '        self.queue.write_texture(\n'
+        '            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
+        '            bytes,\n'
+        '            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n'
+        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '        );\n'
+        '        self.plane_uploads += 1;\n'
+        '        self.uploaded_bytes += bytes.len() as u64;\n'
+        '        t.create_view(&Default::default())\n'
+        '    }\n',
+        '    fn plane_texture_owned(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> (Option<(u32, u32, wgpu::TextureFormat, wgpu::Texture)>, wgpu::TextureView) {\n'
+        '        let (t, v) = if let Some(idx) = self.plane_pool.iter().position(|(pw, ph, pfmt, _, _)| *pw == w && *ph == h && *pfmt == format) {\n'
+        '            let (_, _, _, t, v) = self.plane_pool.swap_remove(idx);\n'
+        '            (t, v)\n'
+        '        } else {\n'
+        '            let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
+        '                label: Some("filmcraft-plane"),\n'
+        '                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '                mip_level_count: 1,\n'
+        '                sample_count: 1,\n'
+        '                dimension: wgpu::TextureDimension::D2,\n'
+        '                format,\n'
+        '                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n'
+        '                view_formats: &[],\n'
+        '            });\n'
+        '            let v = t.create_view(&Default::default());\n'
+        '            (t, v)\n'
+        '        };\n'
+        '        self.queue.write_texture(\n'
+        '            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
+        '            bytes,\n'
+        '            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n'
+        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '        );\n'
+        '        self.plane_uploads += 1;\n'
+        '        self.uploaded_bytes += bytes.len() as u64;\n'
+        '        (Some((w, h, format, t)), v)\n'
+        '    }\n'
+        '\n'
+        '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
+        '        self.plane_texture_owned(w, h, format, bytes, bpp).1\n'
+        '    }\n',
+        record_miss=False,
+    ) or fix(
+        "crates/gpu/src/lib.rs",
+        '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
+        '        let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
+        '            label: Some("filmcraft-plane"),\n'
+        '            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '            mip_level_count: 1,\n'
+        '            sample_count: 1,\n'
+        '            dimension: wgpu::TextureDimension::D2,\n'
+        '            format,\n'
+        '            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n'
+        '            view_formats: &[],\n'
+        '        });\n'
+        '        self.queue.write_texture(\n'
+        '            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
+        '            bytes,\n'
+        '            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n'
+        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '        );\n'
+        '        self.uploaded_bytes += bytes.len() as u64;\n'
+        '        t.create_view(&Default::default())\n'
+        '    }\n',
+        '    fn plane_texture_owned(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> (Option<(u32, u32, wgpu::TextureFormat, wgpu::Texture)>, wgpu::TextureView) {\n'
+        '        let (t, v) = if let Some(idx) = self.plane_pool.iter().position(|(pw, ph, pfmt, _, _)| *pw == w && *ph == h && *pfmt == format) {\n'
+        '            let (_, _, _, t, v) = self.plane_pool.swap_remove(idx);\n'
+        '            (t, v)\n'
+        '        } else {\n'
+        '            let t = self.device.create_texture(&wgpu::TextureDescriptor {\n'
+        '                label: Some("filmcraft-plane"),\n'
+        '                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '                mip_level_count: 1,\n'
+        '                sample_count: 1,\n'
+        '                dimension: wgpu::TextureDimension::D2,\n'
+        '                format,\n'
+        '                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,\n'
+        '                view_formats: &[],\n'
+        '            });\n'
+        '            let v = t.create_view(&Default::default());\n'
+        '            (t, v)\n'
+        '        };\n'
+        '        self.queue.write_texture(\n'
+        '            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
+        '            bytes,\n'
+        '            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * bpp), rows_per_image: Some(h) },\n'
+        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
+        '        );\n'
+        '        self.uploaded_bytes += bytes.len() as u64;\n'
+        '        (Some((w, h, format, t)), v)\n'
+        '    }\n'
+        '\n'
+        '    fn plane_texture(&mut self, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], bpp: u32) -> wgpu::TextureView {\n'
+        '        self.plane_texture_owned(w, h, format, bytes, bpp).1\n'
+        '    }\n',
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/gpu/src/lib.rs: no plane_texture anchor variant matched")
+    if _applied:
+        fixed.append("crates/gpu/src/lib.rs (GpuCompositor plane_texture pool reuse)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '                    Uploaded {\n'
+        '                        views: [v.y.clone(), v.uv.clone(), dummy(), dummy()],\n',
+        '                    Uploaded {\n'
+        '                        textures: [None, None, None, None],\n'
+        '                        views: [v.y.clone(), v.uv.clone(), dummy(), dummy()],\n',
+        record_miss=False,
+    ):
+        fixed.append("crates/gpu/src/lib.rs (Uploaded textures for resident NV12)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '                let v = self.plane_texture(w, h, wgpu::TextureFormat::Rgba8UnormSrgb, d, 4);\n'
+        '                Uploaded {\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n',
+        '                let (t, v) = self.plane_texture_owned(w, h, wgpu::TextureFormat::Rgba8UnormSrgb, d, 4);\n'
+        '                Uploaded {\n'
+        '                    textures: [t, None, None, None],\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (Uploaded textures for Rgba8)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '                let v = self.plane_texture(w, h, wgpu::TextureFormat::Rgba16Float, half, 8);\n'
+        '                Uploaded {\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n',
+        '                let (t, v) = self.plane_texture_owned(w, h, wgpu::TextureFormat::Rgba16Float, half, 8);\n'
+        '                Uploaded {\n'
+        '                    textures: [t, None, None, None],\n'
+        '                    views: [v, dummy(), dummy(), dummy()],\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (Uploaded textures for RgbaF32)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '                let y = self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, &planes[0], 1);\n'
+        '                let u = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[1], 1);\n'
+        '                let v = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[2], 1);\n'
+        '                let a = alpha.as_ref().map(|a| self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, a, 1));\n'
+        '                let alpha_scale = if a.is_some() { 1.0 } else { 0.0 };\n'
+        '                Uploaded {\n'
+        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n',
+        '                let (yt, y) = self.plane_texture_owned(w, h, wgpu::TextureFormat::R8Unorm, &planes[0], 1);\n'
+        '                let (ut, u) = self.plane_texture_owned(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[1], 1);\n'
+        '                let (vt, v) = self.plane_texture_owned(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[2], 1);\n'
+        '                let a = alpha.as_ref().map(|a| self.plane_texture_owned(w, h, wgpu::TextureFormat::R8Unorm, a, 1));\n'
+        '                let alpha_scale = if a.is_some() { 1.0 } else { 0.0 };\n'
+        '                Uploaded {\n'
+        '                    textures: [yt, ut, vt, a.as_ref().and_then(|(t, _)| t.clone())],\n'
+        '                    views: [y, u, v, a.map(|(_, view)| view).unwrap_or_else(dummy)],\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (Uploaded textures for Yuv8)")
+    if fix(
+        "crates/gpu/src/lib.rs",
+        '                Uploaded {\n'
+        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
+        '                    kind: 2,\n'
+        '                    code_scale,\n',
+        '                Uploaded {\n'
+        '                    textures: [None, None, None, None],\n'
+        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
+        '                    kind: 2,\n'
+        '                    code_scale,\n',
+    ):
+        fixed.append("crates/gpu/src/lib.rs (Uploaded textures for Yuv16)")
 
     # 10. Bound in-flight export memory budget and batch size on Android to prevent OOM/LMK during 4K exports.
     if fix(
@@ -2249,7 +2821,7 @@ elif app == "filmcraft":
         '        let (mut u, mut v) = (pool::take_u8(cw * ch), pool::take_u8(cw * ch));\n'
         '        for y in 0..ch {\n'
         '            // two passes over the row: each is a simple strided copy the compiler vectorises\n'
-        '            let pairs = row(src.chroma, src.stride, coy + y, cox * 2, cw * 2)?.as_chunks::<2>().0;\n'
+        '            let pairs = row(src.chroma, src.chroma_stride, coy + y, cox * 2, cw * 2)?.as_chunks::<2>().0;\n'
         '            u.extend(pairs.iter().map(|p| p[0]));\n'
         '            v.extend(pairs.iter().map(|p| p[1]));\n'
         '        }\n'
@@ -2273,7 +2845,7 @@ elif app == "filmcraft":
         '        v.resize(cw * ch, 0);\n'
         '        let total_chroma_needed = cw.saturating_mul(ch).saturating_mul(2);\n'
         '        let mut done = false;\n'
-        '        if cox == 0 && coy == 0 && src.stride == w && src.rows >= h {\n'
+        '        if cox == 0 && coy == 0 && src.stride == w && src.chroma_stride == cw * 2 && src.rows >= h {\n'
         '            if let Some(chroma_slice) = src.chroma.get(..total_chroma_needed) {\n'
         '                deinterleave_uv(chroma_slice, &mut u, &mut v);\n'
         '                done = true;\n'
@@ -2281,7 +2853,7 @@ elif app == "filmcraft":
         '        }\n'
         '        if !done {\n'
         '            for y in 0..ch {\n'
-        '                let row_bytes = row(src.chroma, src.stride, coy + y, cox * 2, cw * 2)?;\n'
+        '                let row_bytes = row(src.chroma, src.chroma_stride, coy + y, cox * 2, cw * 2)?;\n'
         '                let row_start = y * cw;\n'
         '                let row_end = row_start + cw;\n'
         '                if let (Some(row_u), Some(row_v)) = (u.get_mut(row_start..row_end), v.get_mut(row_start..row_end)) {\n'
@@ -2306,7 +2878,7 @@ elif app == "filmcraft":
         '    }\n'
         '}\n'
     )
-    if fix(
+    _applied = fix(
         "crates/export/src/registry.rs",
         '    fn prepare_ahead(&self) -> Option<PrepareAhead> {\n'
         '        None\n'
@@ -2315,6 +2887,7 @@ elif app == "filmcraft":
         '    fn prepare_ahead(&self) -> Option<PrepareAhead> {\n'
         '        None\n'
         '    }\n' + _venc_methods,
+        record_miss=False,
     ) or fix(
         "crates/export/src/registry.rs",
         '    fn hardware(&self) -> Option<&\'static str> {\n'
@@ -2324,6 +2897,7 @@ elif app == "filmcraft":
         '    fn hardware(&self) -> Option<&\'static str> {\n'
         '        None\n'
         '    }\n' + _venc_methods,
+        record_miss=False,
     ) or fix(
         "crates/export/src/registry.rs",
         '    fn id(&self) -> &\'static str {\n'
@@ -2333,7 +2907,11 @@ elif app == "filmcraft":
         '    fn id(&self) -> &\'static str {\n'
         '        "software"\n'
         '    }\n' + _venc_methods,
-    ):
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/export/src/registry.rs: no VideoEncoder trait anchor variant matched")
+    if _applied:
         fixed.append("crates/export/src/registry.rs (VideoEncoder input_surface)")
 
     _frame_renderer_surface = (
@@ -2354,7 +2932,7 @@ elif app == "filmcraft":
         '        None\n'
         '    }\n'
     )
-    if fix(
+    _applied = fix(
         "crates/export/src/registry.rs",
         '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
         '}\n',
@@ -2371,6 +2949,7 @@ elif app == "filmcraft":
         '        None\n'
         '    }\n'
         '}\n',
+        record_miss=False,
     ) or fix(
         "crates/export/src/registry.rs",
         '    fn caps(&self) -> filmcraft_render::plan::DeviceCaps;\n'
@@ -2380,7 +2959,11 @@ elif app == "filmcraft":
         + _frame_renderer_surface
         + '\n'
         '    /// The frame as [`render`](Self::render)',
-    ):
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/export/src/registry.rs: no FrameRenderer trait anchor variant matched")
+    if _applied:
         fixed.append("crates/export/src/registry.rs (FrameRenderer surface and rgba8 methods)")
 
     # 13.5 Add fs_linear to composite.wgsl for direct hardware sRGB surface rendering.
@@ -2500,279 +3083,34 @@ elif app == "filmcraft":
     ):
         fixed.append("crates/gpu/src/lib.rs (GpuCompositor render_to_view)")
 
-    if fix(
-        "crates/gpu/src/lib.rs",
-        '        self.queue.submit([enc.finish()]);\n'
-        '        export_renderer::timing::add_submit(t.elapsed());\n'
-        '        self.map_accumulator(size)\n'
-        '    }\n\n'
-        '    /// Run the effect stage of a layer alone: `frame` decoded into its working image and `fx`\n',
-        '        self.queue.submit([enc.finish()]);\n'
-        '        export_renderer::timing::add_submit(t.elapsed());\n'
-        '        self.map_accumulator(size)\n'
-        '    }\n\n'
-        '    pub fn render_export_rgba8(&mut self, plan: &FramePlan, prep: Option<&PreparedPlan>) -> Option<(u32, u32, Vec<u8>)> {\n'
-        '        let t = std::time::Instant::now();\n'
-        '        self.render_plan(plan, prep, true, true);\n'
-        '        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("filmcraft-composite-rgba8") });\n'
-        '        let size = self.copy_output(&mut enc)?;\n'
-        '        self.queue.submit([enc.finish()]);\n'
-        '        export_renderer::timing::add_submit(t.elapsed());\n'
-        '        self.map_output(size)\n'
-        '    }\n\n'
-        '    fn copy_output(&mut self, enc: &mut wgpu::CommandEncoder) -> Option<(u32, u32, u32)> {\n'
-        '        let (_, _, (w, h)) = self.output.as_ref()?;\n'
-        '        let (w, h) = (*w, *h);\n'
-        '        let row = w.checked_mul(4)?.div_ceil(256).checked_mul(256)?;\n'
-        '        let needed = u64::from(row) * u64::from(h);\n'
-        '        if self.output_readback_buf.as_ref().is_none_or(|(_, size)| *size < needed) {\n'
-        '            let b = self.device.create_buffer(&wgpu::BufferDescriptor {\n'
-        '                label: Some("output-readback"),\n'
-        '                size: needed,\n'
-        '                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,\n'
-        '                mapped_at_creation: false,\n'
-        '            });\n'
-        '            self.output_readback_buf = Some((b, needed));\n'
-        '        }\n'
-        '        let (tex, _, _) = self.output.as_ref()?;\n'
-        '        let (buf, _) = self.output_readback_buf.as_ref()?;\n'
-        '        enc.copy_texture_to_buffer(\n'
-        '            wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },\n'
-        '            wgpu::TexelCopyBufferInfo { buffer: buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },\n'
-        '            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },\n'
-        '        );\n'
-        '        Some((w, h, row))\n'
-        '    }\n\n'
-        '    fn map_output(&mut self, (w, h, row): (u32, u32, u32)) -> Option<(u32, u32, Vec<u8>)> {\n'
-        '        if w == 0 || h == 0 {\n'
-        '            return None;\n'
-        '        }\n'
-        '        let t = std::time::Instant::now();\n'
-        '        let (buf, capacity) = self.output_readback_buf.take()?;\n'
-        '        let slice = buf.slice(..);\n'
-        '        let (tx, rx) = std::sync::mpsc::channel();\n'
-        '        slice.map_async(wgpu::MapMode::Read, move |r| {\n'
-        '            let _ = tx.send(r);\n'
-        '        });\n'
-        '        wait_mapped(&self.device, &rx)?;\n'
-        '        let data = slice.get_mapped_range().ok()?;\n'
-        '        let mut out = vec![0u8; (w * h * 4) as usize];\n'
-        '        let width_bytes = (w * 4) as usize;\n'
-        '        let row_bytes = row as usize;\n'
-        '        if row_bytes == width_bytes {\n'
-        '            out.copy_from_slice(&data[..width_bytes * h as usize]);\n'
-        '        } else {\n'
-        '            for (y, dst) in out.chunks_exact_mut(width_bytes).enumerate() {\n'
-        '                let src = &data[y * row_bytes..y * row_bytes + width_bytes];\n'
-        '                dst.copy_from_slice(src);\n'
-        '            }\n'
-        '        }\n'
-        '        drop(data);\n'
-        '        buf.unmap();\n'
-        '        self.output_readback_buf = Some((buf, capacity));\n'
-        '        export_renderer::timing::add_convert(t.elapsed());\n'
-        '        Some((w, h, out))\n'
-        '    }\n\n'
-        '    /// Run the effect stage of a layer alone: `frame` decoded into its working image and `fx`\n',
-    ):
-        fixed.append("crates/gpu/src/lib.rs (GpuCompositor render_export_rgba8)")
-
-    if fix(
-        "crates/gpu/src/lib.rs",
-        '        let up = match &f.data {\n'
-        '            PixelData::Rgba8(d) => {\n'
-        '                let v = self.plane_texture(w, h, wgpu::TextureFormat::Rgba8UnormSrgb, d, 4);\n'
-        '                Uploaded {\n'
-        '                    views: [v, dummy(), dummy(), dummy()],\n'
-        '                    kind: 0,\n'
-        '                    code_scale: 1.0,\n'
-        '                    alpha_scale: 0.0,\n'
-        '                    chroma: (w, h),\n'
-        '                    last_used: self.clock,\n'
-        '                    _pixels: f.data.clone(),\n'
-        '                }\n'
-        '            }\n'
-        '            PixelData::RgbaF32(d) => {\n'
-        '                let owned;\n'
-        '                let half = match prep {\n'
-        '                    Some(p) => &p.planes[0],\n'
-        '                    None => {\n'
-        '                        owned = f32_to_f16_bytes(d);\n'
-        '                        &owned\n'
-        '                    }\n'
-        '                };\n'
-        '                let v = self.plane_texture(w, h, wgpu::TextureFormat::Rgba16Float, half, 8);\n'
-        '                Uploaded {\n'
-        '                    views: [v, dummy(), dummy(), dummy()],\n'
-        '                    kind: 1,\n'
-        '                    code_scale: 1.0,\n'
-        '                    alpha_scale: 0.0,\n'
-        '                    chroma: (w, h),\n'
-        '                    last_used: self.clock,\n'
-        '                    _pixels: f.data.clone(),\n'
-        '                }\n'
-        '            }\n'
-        '            PixelData::Yuv8 { planes, chroma, alpha } => {\n'
-        '                let (sx, sy) = chroma.shifts();\n'
-        '                let (cw, ch) = (w.div_ceil(1 << sx), h.div_ceil(1 << sy));\n'
-        '                let y = self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, &planes[0], 1);\n'
-        '                let u = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[1], 1);\n'
-        '                let v = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[2], 1);\n'
-        '                let a = alpha.as_ref().map(|a| self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, a, 1));\n'
-        '                let alpha_scale = if a.is_some() { 1.0 } else { 0.0 };\n'
-        '                Uploaded {\n'
-        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
-        '                    kind: 2,\n'
-        '                    code_scale: 255.0,\n'
-        '                    alpha_scale,\n'
-        '                    chroma: (cw, ch),\n'
-        '                    last_used: self.clock,\n'
-        '                    _pixels: f.data.clone(),\n'
-        '                }\n'
-        '            }\n'
-        '            PixelData::Yuv16 { planes, chroma, bits, alpha } => {\n'
-        '                let (sx, sy) = chroma.shifts();\n'
-        '                let (cw, ch) = (w.div_ceil(1 << sx), h.div_ceil(1 << sy));\n'
-        '                let scale = (1u32 << bits) as f32;\n'
-        '                let owned;\n'
-        '                let p = match prep {\n'
-        '                    Some(p) => p,\n'
-        '                    None => {\n'
-        '                        owned = Prepared { planes: planes.iter().chain(alpha.as_ref()).map(|p| codes_to_f16_bytes(p, *bits)).collect() };\n'
-        '                        &owned\n'
-        '                    }\n'
-        '                };\n'
-        '                let y = self.plane_texture(w, h, wgpu::TextureFormat::R16Float, &p.planes[0], 2);\n'
-        '                let u = self.plane_texture(cw, ch, wgpu::TextureFormat::R16Float, &p.planes[1], 2);\n'
-        '                let v = self.plane_texture(cw, ch, wgpu::TextureFormat::R16Float, &p.planes[2], 2);\n'
-        '                // (full-resolution alpha plane: its codes span 0..2^bits - 1, hence the scale)\n'
-        '                let a = alpha.as_ref().and_then(|_| p.planes.get(3)).map(|b| self.plane_texture(w, h, wgpu::TextureFormat::R16Float, b, 2));\n'
-        '                let alpha_scale = if a.is_some() { scale / (scale - 1.0) } else { 0.0 };\n'
-        '                let _ = Chroma::C420;\n'
-        '                Uploaded {\n'
-        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
-        '                    kind: 2,\n'
-        '                    code_scale: scale,\n'
-        '                    alpha_scale,\n'
-        '                    chroma: (cw, ch),\n'
-        '                    last_used: self.clock,\n'
-        '                    _pixels: f.data.clone(),\n'
-        '                }\n'
-        '            }\n'
-        '        };\n'
-        '        self.uploads.insert(key, up);\n',
-        '        let up = match &f.data {\n'
-        '            PixelData::Rgba8(d) => {\n'
-        '                let (t, v) = self.plane_texture(w, h, wgpu::TextureFormat::Rgba8UnormSrgb, d, 4);\n'
-        '                Uploaded {\n'
-        '                    textures: [Some((w, h, wgpu::TextureFormat::Rgba8UnormSrgb, t)), None, None, None],\n'
-        '                    views: [v, dummy(), dummy(), dummy()],\n'
-        '                    kind: 0,\n'
-        '                    code_scale: 1.0,\n'
-        '                    alpha_scale: 0.0,\n'
-        '                    chroma: (w, h),\n'
-        '                    last_used: self.clock,\n'
-        '                    _pixels: f.data.clone(),\n'
-        '                }\n'
-        '            }\n'
-        '            PixelData::RgbaF32(d) => {\n'
-        '                let owned;\n'
-        '                let half = match prep {\n'
-        '                    Some(p) => &p.planes[0],\n'
-        '                    None => {\n'
-        '                        owned = f32_to_f16_bytes(d);\n'
-        '                        &owned\n'
-        '                    }\n'
-        '                };\n'
-        '                let (t, v) = self.plane_texture(w, h, wgpu::TextureFormat::Rgba16Float, half, 8);\n'
-        '                Uploaded {\n'
-        '                    textures: [Some((w, h, wgpu::TextureFormat::Rgba16Float, t)), None, None, None],\n'
-        '                    views: [v, dummy(), dummy(), dummy()],\n'
-        '                    kind: 1,\n'
-        '                    code_scale: 1.0,\n'
-        '                    alpha_scale: 0.0,\n'
-        '                    chroma: (w, h),\n'
-        '                    last_used: self.clock,\n'
-        '                    _pixels: f.data.clone(),\n'
-        '                }\n'
-        '            }\n'
-        '            PixelData::Yuv8 { planes, chroma, alpha } => {\n'
-        '                let (sx, sy) = chroma.shifts();\n'
-        '                let (cw, ch) = (w.div_ceil(1 << sx), h.div_ceil(1 << sy));\n'
-        '                let (ty, y) = self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, &planes[0], 1);\n'
-        '                let (tu, u) = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[1], 1);\n'
-        '                let (tv, v) = self.plane_texture(cw, ch, wgpu::TextureFormat::R8Unorm, &planes[2], 1);\n'
-        '                let (ta, a) = match alpha.as_ref() {\n'
-        '                    Some(ab) => {\n'
-        '                        let (t, v) = self.plane_texture(w, h, wgpu::TextureFormat::R8Unorm, ab, 1);\n'
-        '                        (Some((w, h, wgpu::TextureFormat::R8Unorm, t)), Some(v))\n'
-        '                    }\n'
-        '                    None => (None, None),\n'
-        '                };\n'
-        '                let alpha_scale = if a.is_some() { 1.0 } else { 0.0 };\n'
-        '                Uploaded {\n'
-        '                    textures: [\n'
-        '                        Some((w, h, wgpu::TextureFormat::R8Unorm, ty)),\n'
-        '                        Some((cw, ch, wgpu::TextureFormat::R8Unorm, tu)),\n'
-        '                        Some((cw, ch, wgpu::TextureFormat::R8Unorm, tv)),\n'
-        '                        ta,\n'
-        '                    ],\n'
-        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
-        '                    kind: 2,\n'
-        '                    code_scale: 255.0,\n'
-        '                    alpha_scale,\n'
-        '                    chroma: (cw, ch),\n'
-        '                    last_used: self.clock,\n'
-        '                    _pixels: f.data.clone(),\n'
-        '                }\n'
-        '            }\n'
-        '            PixelData::Yuv16 { planes, chroma, bits, alpha } => {\n'
-        '                let (sx, sy) = chroma.shifts();\n'
-        '                let (cw, ch) = (w.div_ceil(1 << sx), h.div_ceil(1 << sy));\n'
-        '                let scale = (1u32 << bits) as f32;\n'
-        '                let owned;\n'
-        '                let p = match prep {\n'
-        '                    Some(p) => p,\n'
-        '                    None => {\n'
-        '                        owned = Prepared { planes: planes.iter().chain(alpha.as_ref()).map(|p| codes_to_f16_bytes(p, *bits)).collect() };\n'
-        '                        &owned\n'
-        '                    }\n'
-        '                };\n'
-        '                let (ty, y) = self.plane_texture(w, h, wgpu::TextureFormat::R16Float, &p.planes[0], 2);\n'
-        '                let (tu, u) = self.plane_texture(cw, ch, wgpu::TextureFormat::R16Float, &p.planes[1], 2);\n'
-        '                let (tv, v) = self.plane_texture(cw, ch, wgpu::TextureFormat::R16Float, &p.planes[2], 2);\n'
-        '                let (ta, a) = match alpha.as_ref().and_then(|_| p.planes.get(3)) {\n'
-        '                    Some(ab) => {\n'
-        '                        let (t, v) = self.plane_texture(w, h, wgpu::TextureFormat::R16Float, ab, 2);\n'
-        '                        (Some((w, h, wgpu::TextureFormat::R16Float, t)), Some(v))\n'
-        '                    }\n'
-        '                    None => (None, None),\n'
-        '                };\n'
-        '                let alpha_scale = if a.is_some() { scale / (scale - 1.0) } else { 0.0 };\n'
-        '                let _ = Chroma::C420;\n'
-        '                Uploaded {\n'
-        '                    textures: [\n'
-        '                        Some((w, h, wgpu::TextureFormat::R16Float, ty)),\n'
-        '                        Some((cw, ch, wgpu::TextureFormat::R16Float, tu)),\n'
-        '                        Some((cw, ch, wgpu::TextureFormat::R16Float, tv)),\n'
-        '                        ta,\n'
-        '                    ],\n'
-        '                    views: [y, u, v, a.unwrap_or_else(dummy)],\n'
-        '                    kind: 2,\n'
-        '                    code_scale: scale,\n'
-        '                    alpha_scale,\n'
-        '                    chroma: (cw, ch),\n'
-        '                    last_used: self.clock,\n'
-        '                    _pixels: f.data.clone(),\n'
-        '                }\n'
-        '            }\n'
-        '        };\n'
-        '        self.uploads.insert(key, up);\n',
-    ):
-        fixed.append("crates/gpu/src/lib.rs (GpuCompositor upload texture pooling and eviction recycle)")
+    # Removed: the render_export_rgba8 injection (upstream now ships
+    # render_export_rgba8_prepared/_texture and nothing calls the old name)
+    # and the first plane-pool attempt (superseded by 9/9b above; its anchor
+    # missed on current upstream and it would double-apply against 9b).
 
     # 15. Add hardware surface binding and direct surface rendering on ExportRenderer.
-    if fix(
+    # Dual-shape (main has shared_with_encoder; the v0.21.1 stable tag does not).
+    _applied = fix(
+        "crates/gpu/src/export_renderer.rs",
+        'pub struct ExportRenderer {\n'
+        '    _instance: wgpu::Instance,\n'
+        '    device: wgpu::Device,\n'
+        '    queue: wgpu::Queue,\n'
+        '    shared_with_encoder: bool,\n'
+        '    compositor: GpuCompositor,\n'
+        '}\n',
+        'pub struct ExportRenderer {\n'
+        '    instance: wgpu::Instance,\n'
+        '    adapter: wgpu::Adapter,\n'
+        '    device: wgpu::Device,\n'
+        '    queue: wgpu::Queue,\n'
+        '    shared_with_encoder: bool,\n'
+        '    compositor: GpuCompositor,\n'
+        '    surface: Option<wgpu::Surface<\'static>>,\n'
+        '    surface_format: Option<wgpu::TextureFormat>,\n'
+        '}\n',
+        record_miss=False,
+    ) or fix(
         "crates/gpu/src/export_renderer.rs",
         'pub struct ExportRenderer {\n'
         '    _instance: wgpu::Instance,\n'
@@ -2793,34 +3131,71 @@ elif app == "filmcraft":
         '    surface: Option<wgpu::Surface<\'static>>,\n'
         '    surface_format: Option<wgpu::TextureFormat>,\n'
         '}\n',
-    ):
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/gpu/src/export_renderer.rs: no ExportRenderer struct variant matched")
+    if _applied:
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer surface field)")
 
-    if fix(
+    _applied = fix(
+        "crates/gpu/src/export_renderer.rs",
+        '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Device, wgpu::Queue, bool, bool)>> = std::sync::OnceLock::new();\n'
+        '        let (instance, device, queue, shared_with_encoder, offered) = SHARED\n',
+        '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue, bool, bool)>> = std::sync::OnceLock::new();\n'
+        '        let (instance, adapter, device, queue, shared_with_encoder, offered) = SHARED\n',
+        record_miss=False,
+    ) or fix(
         "crates/gpu/src/export_renderer.rs",
         '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Device, wgpu::Queue)>> = std::sync::OnceLock::new();\n'
         '        let (instance, device, queue) = SHARED\n',
         '        static SHARED: std::sync::OnceLock<Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue)>> = std::sync::OnceLock::new();\n'
         '        let (instance, adapter, device, queue) = SHARED\n',
-    ):
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/gpu/src/export_renderer.rs: no SHARED tuple variant matched")
+    if _applied:
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer shared adapter)")
 
-    if fix(
+    _applied = fix(
+        "crates/gpu/src/export_renderer.rs",
+        '                Some((instance, device, queue, shared_with_encoder, open.is_some()))\n'
+        '            })\n',
+        '                Some((instance, adapter, device, queue, shared_with_encoder, open.is_some()))\n'
+        '            })\n',
+        record_miss=False,
+    ) or fix(
         "crates/gpu/src/export_renderer.rs",
         '                Some((instance, device, queue))\n'
         '            })\n',
         '                Some((instance, adapter, device, queue))\n'
         '            })\n',
-    ):
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/gpu/src/export_renderer.rs: no shared-return variant matched")
+    if _applied:
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer shared return adapter)")
 
-    if fix(
+    _applied = fix(
+        "crates/gpu/src/export_renderer.rs",
+        '        Some(Self { _instance: instance, device, queue, shared_with_encoder, compositor })\n'
+        '    }\n',
+        '        Some(Self { instance, adapter, device, queue, shared_with_encoder, compositor, surface: None, surface_format: None })\n'
+        '    }\n',
+        record_miss=False,
+    ) or fix(
         "crates/gpu/src/export_renderer.rs",
         '        Some(Self { _instance: instance, device, queue, compositor })\n'
         '    }\n',
         '        Some(Self { instance, adapter, device, queue, compositor, surface: None, surface_format: None })\n'
         '    }\n',
-    ):
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/gpu/src/export_renderer.rs: no ExportRenderer constructor variant matched")
+    if _applied:
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer new with adapter)")
 
     # v0.21.0 imports `prepare_with` (not `prepare`), so the surface path must use it.
@@ -2937,40 +3312,10 @@ elif app == "filmcraft":
     ):
         fixed.append("crates/gpu/src/export_renderer.rs (ExportRenderer bind_surface, render_to_surface and render_rgba8)")
 
-    # 16. Support surface rendering and fast GPU RGBA8 dispatch in Pipeline.
-    if fix(
-        "crates/export/src/pipeline.rs",
-        '        let pool = self.renderer.as_ref().filter(|pool| !filmcraft_render::plan::is_cpu_frame(&self.project, self.seq, t, self.opts, pool.caps));\n'
-        '        let gpu = match pool {\n',
-        '        let pool = self.renderer.as_ref().filter(|pool| !filmcraft_render::plan::is_cpu_frame(&self.project, self.seq, t, self.opts, pool.caps));\n'
-        '        let is_fullscreen = match self.geom.content {\n'
-        '            None => true,\n'
-        '            Some((cw, ch)) => cw == self.w as usize && ch == self.h as usize,\n'
-        '        };\n'
-        '        let can_fast_rgba8 = !self.hdr_out\n'
-        '            && !self.alpha\n'
-        '            && is_fullscreen\n'
-        '            && self.geom.offset == (0, 0)\n'
-        '            && !self.effects.image_overlay.enabled\n'
-        '            && !self.effects.name_overlay.enabled\n'
-        '            && !self.effects.timecode_overlay.enabled\n'
-        '            && !self.effects.video_limiter.enabled;\n'
-        '        if can_fast_rgba8 {\n'
-        '            if let Some(pool) = pool {\n'
-        '                let asked = web_time::Instant::now();\n'
-        '                let rgba = pool.with(|r| {\n'
-        '                    crate::note_lock_wait(asked.elapsed());\n'
-        '                    r.render_rgba8(&self.project, self.seq, t, self.opts, sources)\n'
-        '                }).flatten();\n'
-        '                if let Some(rgba) = rgba {\n'
-        '                    note_gpu_frame();\n'
-        '                    return (rgba, Vec::new());\n'
-        '                }\n'
-        '            }\n'
-        '        }\n'
-        '        let gpu = match pool {\n',
-    ):
-        fixed.append("crates/export/src/pipeline.rs (Pipeline fast rgba8 dispatch)")
+    # Removed: Pipeline fast-rgba8 dispatch injection. Upstream now has
+    # frame_for_encoder/direct_rgba8 doing this natively (render_gpu_rgba8
+    # resident/host dispatch); the old anchor (pool filter + gpu match)
+    # no longer exists and the injection would duplicate upstream.
 
     # 16. Support surface rendering in Pipeline.
     _pipeline_fields = (
@@ -2979,17 +3324,10 @@ elif app == "filmcraft":
         '    surface_renderer: std::sync::Mutex<Option<Box<dyn FrameRenderer>>>,\n'
         '    surface_bound: std::sync::atomic::AtomicBool,\n'
         '    surface_caps: std::sync::atomic::AtomicU32,\n'
-        '}\n'
     )
     if fix(
         "crates/export/src/pipeline.rs",
-        '    trim_pool: bool,\n'
-        '}\n',
-        '    trim_pool: bool,\n' + _pipeline_fields,
-    ) or fix(
-        "crates/export/src/pipeline.rs",
-        '    rgba8_direct: bool,\n'
-        '}\n',
+        '    rgba8_direct: bool,\n',
         '    rgba8_direct: bool,\n' + _pipeline_fields,
     ):
         fixed.append("crates/export/src/pipeline.rs (Pipeline surface_bound field)")
@@ -3095,15 +3433,20 @@ elif app == "filmcraft":
         fixed.append("crates/export/src/pipeline.rs (Pipeline bind_surface and render_to_surface)")
 
     # 17. Bind surface in Exporter::set_up and use step_surface_batch for zero-copy hardware encoding.
-    if fix(
+    _applied = fix(
         "crates/export/src/job.rs",
         '        let venc = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
         '        let mut venc = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
+        record_miss=False,
     ) or fix(
         "crates/export/src/job.rs",
         '        let (venc, declined) = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
         '        let (mut venc, declined) = make_venc(&settings, pipe.w, pipe.h, pipe.rate)?;\n',
-    ):
+        record_miss=False,
+    )
+    if not _applied:
+        MISSED_PATCHES.append("crates/export/src/job.rs: no make_venc anchor variant matched")
+    if _applied:
         fixed.append("crates/export/src/job.rs (Exporter let mut venc in set_up)")
 
     if fix(
@@ -3318,10 +3661,6 @@ elif app == "vectorcraft":
         "    shown.inner",
     ):
         fixed.append("crates/ui-egui/src/dialogs/modal.rs (keep modal popups above modal dialog)")
-elif app == "lightcraft":
-    if fix("crates/engine/src/memory.rs", '#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]'):
-        fixed.append("crates/engine/src/memory.rs (Android meminfo)")
-    fix("crates/engine/src/memory.rs", '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]', '#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]')
 elif app == "pdfcraft":
     if fix(
         "crates/ui-egui/src/chrome.rs",
@@ -3497,6 +3836,29 @@ elif app == "figcraft":
         fixed.append("crates/ui-egui/src/panels/list_drag.rs (touch drop)")
 
 elif app == "solidcraft":
+    # rquickjs-sys 0.15 ships prebuilt bindings only for selected targets; Android is not one of
+    # them (the same gap upstream already handles for FreeBSD and 32-bit Windows). Leave the JS
+    # runtime out on Android and use the existing "unavailable" fallback instead of pulling in
+    # bindgen/libclang; the workspace script runtime then fails cleanly when asked to run TS.
+    if fix(
+        "crates/script/Cargo.toml",
+        '[target.\'cfg(not(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd")))\'.dependencies]',
+        '[target.\'cfg(not(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd", target_os = "android")))\'.dependencies]',
+    ):
+        fixed.append("crates/script/Cargo.toml (skip rquickjs on Android: no prebuilt bindings)")
+    if fix_all(
+        "crates/script/src/ts/mod.rs",
+        '#[cfg(not(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd")))]',
+        '#[cfg(not(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd", target_os = "android")))]',
+    ):
+        fixed.append("crates/script/src/ts/mod.rs (Android uses unavailable TS runtime)")
+    if fix_all(
+        "crates/script/src/ts/mod.rs",
+        '#[cfg(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd"))]',
+        '#[cfg(any(all(target_os = "windows", target_arch = "x86"), target_os = "freebsd", target_os = "android"))]',
+    ):
+        fixed.append("crates/script/src/ts/mod.rs (include unavailable.rs on Android)")
+
     # Bypass wasmtime JIT runtime on Android (prevents multi-gigabyte memory consumption and OOM crashes)
     if fix(
         "crates/craft-plugin-wasm/Cargo.toml",
@@ -3581,17 +3943,30 @@ elif app == "solidcraft":
         fixed.append("crates/ui-egui/src/file_load.rs (8 MiB stack for file-load)")
     if fix(
         "crates/ui-egui/src/open_meshing.rs",
-        '        let spawned = threads()\n'
+        '        let spawned = !browser\n'
+        '            && threads()\n'
         '            && std::thread::Builder::new()\n'
         '                .name("open-meshing".into())\n'
         '                .spawn(move || {',
-        '        let spawned = threads()\n'
+        '        let spawned = !browser\n'
+        '            && threads()\n'
         '            && std::thread::Builder::new()\n'
         '                .name("open-meshing".into())\n'
         '                .stack_size(8 << 20)\n'
         '                .spawn(move || {',
     ):
         fixed.append("crates/ui-egui/src/open_meshing.rs (8 MiB stack for open-meshing)")
+
+    # HLR scoped workers spawn with the default stack, unlike every other kernel
+    # thread (par::kernel_thread and the rayon pools all use KERNEL_STACK 8 MiB).
+    # HLR recurses over B-Rep faces like the rest of solidcore; give it the same.
+    # (Upstream's step_in parallel code already uses this exact pattern.)
+    if fix(
+        "crates/kernel-solidcore/src/hlr.rs",
+        'std::thread::Builder::new().name("solidcraft-hlr".into()).spawn_scoped(scope, work)',
+        'crate::par::kernel_thread("solidcraft-hlr").spawn_scoped(scope, work)',
+    ):
+        fixed.append("crates/kernel-solidcore/src/hlr.rs (8 MiB stack for HLR scoped workers)")
 
 elif app == "notecraft":
     if fix(
@@ -3611,6 +3986,15 @@ elif app == "notecraft":
         "        // An explicit command-line/control request wins over the page saved by the\n",
     ):
         fixed.append("crates/ui-egui/src/app.rs (import .one/.onetoc2/.onepkg in open_path)")
+    # The upstream Java activity (android/java) is not built by the builder's generated shell.
+    # Point the Rust JNI helper at the builder's com.artcraft.notecraft.NoteCraftActivity, which
+    # implements the same static callbacks (notably All-files-access and storage roots; #271).
+    if fix_all(
+        "crates/ui-egui/src/java.android.rs",
+        "com.alientechsoftware.notecraft.NoteCraftActivity",
+        "com.artcraft.notecraft.NoteCraftActivity",
+    ):
+        fixed.append("crates/ui-egui/src/java.android.rs (builder NoteCraftActivity JNI class)")
 
 elif app in ("coiman-tablet", "coiman-mobile"):
     if fix(
@@ -3726,6 +4110,43 @@ elif app in ("coiman-tablet", "coiman-mobile"):
             fixed.append("crates/coiman-ide/src/app/views/app_window.rs (IMEOutput::new for the fork IMEOutput fields)")
 
 elif app == "materialcraft":
+    # Android's generated shell builds MaterialCraftApp::headless() with the shared headless
+    # craft runtime (no desktop window services); expose the window-device attach step from
+    # ::new so the launcher can attach the 3D/2D views and blur executor. Without it the 3D
+    # viewport never initializes on Vulkan and stays on the CPU ray tracer.
+    # Only newer upstream sources (main / after v0.5.0) have a GPU viewport to attach.
+    # v0.5.0 is CPU-only and has no `view3d.attach_gpu`, `display_loss` or blur factory;
+    # inserting the method there breaks the build.
+    app_rs = "crates/ui-egui/src/material_craft_app.rs"
+    app_text = read(app_rs)
+    if (
+        "app.view3d.attach_gpu(display)" in app_text
+        and "materialcraft_render::presentation_executor" in app_text
+        and ".install_blur_factory(" in app_text
+        and fix(
+            app_rs,
+            "impl MaterialCraftApp {\n"
+            "    /// Installs the framework runtime on `ctx`: the app's root environment, fonts and window frame. Returns the",
+            "impl MaterialCraftApp {\n"
+            "    /// Attach the window's wgpu device to the 3D/2D views and the filter executor (the GPU step of [`Self::new`]).\n"
+            "    pub fn attach_window_gpu(&mut self, display: &eframe::egui_wgpu::RenderState, ctx: &egui::Context) {\n"
+            "        #[cfg(not(target_arch = \"wasm32\"))]\n"
+            "        {\n"
+            "            let health = self.view3d.attach_gpu(display);\n"
+            "            self.display_loss.watch(display, ctx, health.clone());\n"
+            "            if let Some(health) = health {\n"
+            "                self.view2d.attach_gpu(display, health.clone());\n"
+            "                let (device, queue, info) = (display.device.clone(), display.queue.clone(), display.adapter.get_info());\n"
+            "                self.session.install_blur_factory(move || materialcraft_render::presentation_executor(device.clone(), queue.clone(), info.clone(), health.clone()));\n"
+            "            }\n"
+            "        }\n"
+            "        #[cfg(target_arch = \"wasm32\")]\n"
+            "        let _ = (display, ctx);\n"
+            "    }\n\n"
+            "    /// Installs the framework runtime on `ctx`: the app's root environment, fonts and window frame. Returns the",
+        )
+    ):
+        fixed.append("crates/ui-egui/src/material_craft_app.rs (attach_window_gpu for launcher)")
     # Idle cook loop: the retained-thumbnail rebuild below re-dirties the session whenever a
     # pinned/visible port's cooked output is still flagged as a thumbnail. On the Android GL
     # path those outputs never graduate to full pictures, so the cook worker re-ran forever at
@@ -3893,12 +4314,11 @@ elif app == "anicraft":
         "        // Evict least recently used tiles that are not on screen.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().filter(|(_, t)| !keep.contains(&t.key)).min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }\n        // Hard cap (Android): if every kept tile is on screen the list must still not grow\n        // without bound; evict least recently used overall.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }",
     ):
         fixed.append("src/stage.rs (Android tile list hard cap)")
-    if fix(
-        "src/test_movie.rs",
-        "egui::output::IMEOutput { purpose, rect: r, cursor_rect: egui::Rect::from_min_size(r.left_bottom(), egui::vec2(1.0, 1.0)), should_interrupt_composition: false }",
-        "egui::output::IMEOutput { owner: egui::Id::NULL, context_generation: 0, purpose, rect: r, cursor_rect: egui::Rect::from_min_size(r.left_bottom(), egui::vec2(1.0, 1.0)), should_interrupt_composition: false, reset_request: None, change_cause: egui::output::ImeChangeCause::Other, surrounding_text: egui::output::IMESurroundingText::Unavailable }",
-    ):
-        fixed.append("src/test_movie.rs (IMEOutput storytold fields)")
+    # Removed: the test_movie.rs IMEOutput struct-literal rewrite. Upstream
+    # now builds the descriptor through the fork's own IMEOutput::new(...)
+    # (AniCraft pins the storytold/egui fork rev in [patch.crates-io]), so the
+    # struct-literal anchor is gone and the fork constructor already carries
+    # the extra fields.
 
 elif app == "prowave":
     if fix(
@@ -4006,3 +4426,14 @@ elif app == "prowave":
 
 if fixed:
     print(f"  Repaired upstream compile errors still present in {title}: {', '.join(fixed)}")
+
+if MISSED_PATCHES:
+    print(
+        f"  WARNING {title}: {len(MISSED_PATCHES)} patch anchor(s) did not apply "
+        "(upstream drift? the repair/perf fix is NOT in this build):",
+        file=sys.stderr,
+    )
+    for missed in MISSED_PATCHES:
+        print(f"    - {missed}", file=sys.stderr)
+    if os.environ.get("ARTCRAFT_PATCH_STRICT"):
+        sys.exit(1)

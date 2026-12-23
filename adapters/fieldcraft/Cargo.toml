@@ -27,7 +27,7 @@ android_logger = "0.15"
 [package.metadata.android]
 package = "com.artcraft.fieldcraft"
 apk_name = "fieldcraft-0.8.1"
-build_targets = ["aarch64-linux-android"]
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "res"
 java_sources = "java"
 

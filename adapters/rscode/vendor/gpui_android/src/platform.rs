@@ -23,12 +23,54 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
+static MAIN_LOOP_WAKER: OnceLock<android_activity::AndroidAppWaker> = OnceLock::new();
+static SAFE_INSET_TOP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+thread_local! {
+    static MAIN_LOOP_TICK: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+}
 
 /// Stores the `AndroidApp` handed to `android_main` so that
 /// `gpui_platform::current_platform` (which takes no arguments) can reach it.
 /// Must be called before constructing the platform.
 pub fn init(app: AndroidApp) {
+    let waker = app.create_waker();
+    let _ = MAIN_LOOP_WAKER.set(waker);
     ANDROID_APP.set(app).ok();
+}
+
+/// Wakes the Android event loop from another thread (JNI WebView callbacks).
+pub fn wake_main_loop() {
+    if let Some(waker) = MAIN_LOOP_WAKER.get() {
+        waker.wake();
+    }
+}
+
+/// Registers a callback run on GPUI's main thread after each event-loop iteration.
+pub fn set_main_loop_tick(callback: Box<dyn FnMut()>) {
+    MAIN_LOOP_TICK.with(|tick| *tick.borrow_mut() = Some(callback));
+}
+
+pub(crate) fn run_main_loop_tick() {
+    MAIN_LOOP_TICK.with(|tick| {
+        if let Ok(mut slot) = tick.try_borrow_mut()
+            && let Some(callback) = slot.as_mut()
+        {
+            callback();
+        }
+    });
+}
+
+pub fn safe_inset_top() -> i32 {
+    SAFE_INSET_TOP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn record_safe_inset_top(top: i32) {
+    SAFE_INSET_TOP.store(top.max(0), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn android_app() -> Option<&'static AndroidApp> {
+    ANDROID_APP.get()
 }
 
 const POLL_TIMEOUT: Duration = Duration::from_millis(8);
@@ -49,6 +91,8 @@ pub struct AndroidPlatform {
     key_maps: RefCell<HashMap<i32, KeyCharacterMap>>,
     touch_gesture: RefCell<TouchGesture>,
     last_frame: Cell<Instant>,
+    last_ime_poll: Cell<Instant>,
+    pointer_icon: Cell<i32>,
 }
 
 #[derive(Default)]
@@ -101,6 +145,8 @@ impl AndroidPlatform {
             key_maps: RefCell::new(HashMap::new()),
             touch_gesture: RefCell::new(TouchGesture::default()),
             last_frame: Cell::new(Instant::now()),
+            last_ime_poll: Cell::new(Instant::now() - Duration::from_secs(1)),
+            pointer_icon: Cell::new(1000),
         }
     }
 
@@ -161,6 +207,7 @@ impl AndroidPlatform {
                 }
             }
             MainEvent::LostFocus => {
+                events::clear_held_modifiers();
                 if let Some(window) = self.window() {
                     window.set_active(false);
                 }
@@ -185,11 +232,30 @@ impl AndroidPlatform {
         let mut gesture = self.touch_gesture.borrow_mut();
         loop {
             let more = iter.next(|event| {
-                events::handle_input_event(event, &window, &mut gesture, &mut key_maps, &self.app)
+                events::handle_input_event(
+                    event,
+                    &window,
+                    &mut gesture,
+                    &mut key_maps,
+                    &self.app,
+                    &self.pointer_icon,
+                )
             });
             if !more {
                 break;
             }
+        }
+    }
+
+    fn check_pending_long_press(&self) {
+        let Some(window) = self.window() else {
+            return;
+        };
+        let mut gesture = self.touch_gesture.borrow_mut();
+        if events::check_long_press(&window, &mut gesture) {
+            drop(gesture);
+            window.request_frame(true);
+            self.last_frame.set(Instant::now());
         }
     }
 
@@ -260,6 +326,180 @@ impl AndroidPlatform {
             self.app.hide_soft_input(false);
         }
     }
+
+    /// Poll the Activity's visible IME bottom inset so GPUI lays out above the keyboard.
+    fn poll_ime_inset(&self) {
+        if self.last_ime_poll.get().elapsed() < Duration::from_millis(33) {
+            return;
+        }
+        self.last_ime_poll.set(Instant::now());
+        // Apply to the current window every poll: the window setters early-return when the
+        // inset did not change, and a window recreated after a relaunch starts at zero.
+        if let Some(window) = self.window() {
+            if let Some(bottom) = query_ime_inset(&self.app) {
+                window.set_ime_inset_bottom(bottom);
+            }
+            if let Some(top) = query_safe_inset_top(&self.app) {
+                window.set_safe_inset_top(top);
+            }
+        }
+    }
+}
+
+fn call_activity_int(app: &AndroidApp, method: &str) -> Option<i32> {
+    use jni::{
+        objects::{JObject, JValueOwned},
+        JavaVM,
+    };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return None;
+    }
+    let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    let out = env.call_method(&*activity, method, "()I", &[]).ok()?;
+    match out {
+        JValueOwned::Int(val) => Some(val),
+        _ => None,
+    }
+}
+
+fn query_ime_inset(app: &AndroidApp) -> Option<i32> {
+    call_activity_int(app, "getImeInsetBottom")
+}
+
+fn query_safe_inset_top(app: &AndroidApp) -> Option<i32> {
+    call_activity_int(app, "getSafeInsetTop")
+}
+
+pub(crate) fn smallest_screen_width_dp(app: &AndroidApp) -> Option<i32> {
+    call_activity_int(app, "getSmallestScreenWidthDp").filter(|&dp| dp > 0)
+}
+
+fn clipboard_get_text(app: &AndroidApp) -> Option<String> {
+    use jni::{
+        objects::{JObject, JString, JValueOwned},
+        JavaVM,
+    };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return None;
+    }
+    let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    let out = env
+        .call_method(&*activity, "getClipboardText", "()Ljava/lang/String;", &[])
+        .ok()?;
+    if let JValueOwned::Object(obj) = out {
+        if !obj.is_null() {
+            return env
+                .get_string(&JString::from(obj))
+                .ok()
+                .map(|text| text.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn open_external_url(app: &AndroidApp, url: &str) {
+    use jni::{
+        objects::{JObject, JValue},
+        JavaVM,
+    };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    if let Ok(value) = env.new_string(url) {
+        let _ = env.call_method(
+            &*activity,
+            "openExternalUrl",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&value)],
+        );
+        let _ = env.exception_clear();
+    }
+}
+
+fn clipboard_set_text(app: &AndroidApp, text: &str) {
+    use jni::{
+        objects::{JObject, JValue},
+        JavaVM,
+    };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    if let Ok(value) = env.new_string(text) {
+        let _ = env.call_method(
+            &*activity,
+            "setClipboardText",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&value)],
+        );
+    }
+}
+
+fn call_activity_void<'a>(app: &AndroidApp, method: &str, sig: &str, args: &[jni::objects::JValue<'a, 'a>]) {
+    use jni::{objects::JObject, JavaVM};
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    let _ = env.call_method(&*activity, method, sig, args);
+}
+
+fn set_pointer_icon(app: &AndroidApp, kind: i32) {
+    call_activity_void(app, "setPointerIcon", "(I)V", &[jni::objects::JValue::Int(kind)]);
+}
+
+pub(crate) fn move_task_to_back(app: &AndroidApp) {
+    call_activity_void(app, "moveAppToBack", "()V", &[]);
+}
+
+fn android_pointer_icon(style: CursorStyle) -> i32 {
+    // android.view.PointerIcon system icon types.
+    match style {
+        CursorStyle::ContextualMenu => 1001,
+        CursorStyle::PointingHand | CursorStyle::OpenHand | CursorStyle::ClosedHand => 1002,
+        CursorStyle::Crosshair => 1006,
+        CursorStyle::IBeam | CursorStyle::IBeamCursorForVerticalLayout => 1007,
+        CursorStyle::OperationNotAllowed => 1012,
+        CursorStyle::ResizeLeft | CursorStyle::ResizeRight => 1014,
+        CursorStyle::ResizeLeftRight | CursorStyle::ResizeColumn => 1014,
+        CursorStyle::ResizeUp | CursorStyle::ResizeDown => 1015,
+        CursorStyle::ResizeUpDown | CursorStyle::ResizeRow => 1015,
+        CursorStyle::ResizeUpLeftDownRight | CursorStyle::ResizeUpRightDownLeft => 1016,
+        _ => 1000,
+    }
 }
 
 fn system_fonts() -> Vec<Cow<'static, [u8]>> {
@@ -275,6 +515,8 @@ fn system_fonts() -> Vec<Cow<'static, [u8]>> {
         };
         let wanted = name.starts_with("Roboto-")
             || name.starts_with("RobotoStatic-")
+            || name == "DroidSansMono.ttf"
+            || name == "CutiveMono.ttf"
             || name == "NotoColorEmoji.ttf"
             || name.starts_with("NotoSansSymbols-");
         if !wanted {
@@ -405,8 +647,15 @@ impl Platform for AndroidPlatform {
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
-        *self.pending_launch.borrow_mut() = Some(on_finish_launching);
         let app = self.app.clone();
+        if app.native_window().is_some() {
+            // The window already exists: android_main kept polling events while it unpacked the
+            // app's files (so the Activity's lifecycle callbacks never waited on it), and that
+            // consumed the first InitWindow. Launch now instead of waiting for one.
+            on_finish_launching();
+        } else {
+            *self.pending_launch.borrow_mut() = Some(on_finish_launching);
+        }
         while !self.quit_requested.get() {
             app.poll_events(Some(POLL_TIMEOUT), |event| {
                 match event {
@@ -415,8 +664,17 @@ impl Platform for AndroidPlatform {
                     _ => {}
                 }
                 self.drain_main_runnables();
+                if crate::window::take_scale_dirty() {
+                    if let Some(window) = self.window() {
+                        window.update_size();
+                        window.request_frame(true);
+                    }
+                }
+                self.check_pending_long_press();
                 self.maybe_request_frame();
                 self.check_pending_soft_input();
+                self.poll_ime_inset();
+                run_main_loop_tick();
             });
         }
         let mut callbacks = self.callbacks.borrow_mut();
@@ -489,7 +747,11 @@ impl Platform for AndroidPlatform {
     }
 
     fn open_url(&self, url: &str) {
-        log::warn!("AndroidPlatform::open_url is not implemented (url: {url})");
+        if let Some(app) = android_app() {
+            open_external_url(app, url);
+        } else {
+            log::warn!("AndroidPlatform::open_url without an activity (url: {url})");
+        }
     }
 
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {
@@ -617,12 +879,17 @@ impl Platform for AndroidPlatform {
         ))
     }
 
-    fn set_cursor_style(&self, _style: CursorStyle) {}
+    fn set_cursor_style(&self, style: CursorStyle) {
+        let kind = android_pointer_icon(style);
+        if self.pointer_icon.replace(kind) != kind {
+            set_pointer_icon(&self.app, kind);
+        }
+    }
 
     fn hide_cursor_until_mouse_moves(&self) {}
 
     fn is_cursor_visible(&self) -> bool {
-        false
+        true
     }
 
     fn should_auto_hide_scrollbars(&self) -> bool {
@@ -630,10 +897,14 @@ impl Platform for AndroidPlatform {
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        None
+        clipboard_get_text(&self.app).map(ClipboardItem::new_string)
     }
 
-    fn write_to_clipboard(&self, _item: ClipboardItem) {}
+    fn write_to_clipboard(&self, item: ClipboardItem) {
+        if let Some(text) = item.text() {
+            clipboard_set_text(&self.app, &text);
+        }
+    }
 
     fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
         Task::ready(Err(anyhow::anyhow!(

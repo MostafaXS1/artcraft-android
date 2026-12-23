@@ -1006,7 +1006,9 @@ struct PhotoCraftAndroidApp {
     // when the one-time orphan sweep of the directory is due.
     staged_seen: Vec<String>,
     staged_sweep_at: Option<std::time::Instant>,
+    staged_last: Option<std::time::Instant>,
     persist_last: Option<std::time::Instant>,
+    persist_last_input: Option<std::time::Instant>,
     focus_lost_flush: bool,
     system_theme: Option<egui::Theme>,
     _mcp: Option<mcp_http::Endpoint>,
@@ -1129,6 +1131,11 @@ impl PhotoCraftAndroidApp {
     /// sweep of the whole directory clears out copies this diff never saw (an older session, or a
     /// crash); it runs once, half a minute after start, to let session restore finish first.
     fn staged_prune_tick(&mut self) {
+        let now = std::time::Instant::now();
+        if self.staged_last.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        self.staged_last = Some(now);
         let current: Vec<String> = self.inner.ui.recent_files.to_vec();
         let open: Vec<String> = self
             .inner
@@ -1158,7 +1165,14 @@ impl PhotoCraftAndroidApp {
 
     fn persist_tick(&mut self) {
         let now = std::time::Instant::now();
-        if self.persist_last.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(2)) {
+        let since_last = self.persist_last.map(|last| now.duration_since(last));
+        if since_last.is_some_and(|elapsed| elapsed < std::time::Duration::from_secs(5)) {
+            return;
+        }
+        let active = self
+            .persist_last_input
+            .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(3));
+        if active && since_last.is_none_or(|elapsed| elapsed < std::time::Duration::from_secs(15)) {
             return;
         }
         self.persist_last = Some(now);
@@ -1301,6 +1315,18 @@ impl eframe::App for PhotoCraftAndroidApp {
         photocraft_ui_egui::topbar_modifiers::set_hardware_keyboard_connected(
             android_activity::hardware_keyboard_connected(),
         );
+        if raw.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key { pressed: true, .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Ime(_)
+                    | egui::Event::PointerMoved(_)
+                    | egui::Event::Touch { .. }
+            )
+        }) {
+            self.persist_last_input = Some(std::time::Instant::now());
+        }
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
             photocraft_ui_egui::prefs_ui::autosave_now(&mut self.inner);
             self.focus_lost_flush = true;
@@ -1396,19 +1422,50 @@ fn android_main(android_app: AndroidApp) {
             return;
         }
     };
-    let config = files_dir.join("config");
-    let cache = files_dir.join("cache");
+    fn migrate_dir_if_missing(src: &std::path::Path, dst: &std::path::Path) {
+        if src == dst || !src.is_dir() {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(src) else { return };
+        for entry in entries.flatten() {
+            let from = entry.path();
+            let name = entry.file_name();
+            if name.to_string_lossy().ends_with(".lock") {
+                continue;
+            }
+            let to = dst.join(&name);
+            if from.is_dir() {
+                let _ = fs::create_dir_all(&to);
+                migrate_dir_if_missing(&from, &to);
+            } else if !to.exists() {
+                if let Some(parent) = to.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::copy(&from, &to);
+            }
+        }
+    }
+    let internal_dir = android_app.internal_data_path().unwrap_or_else(|| files_dir.clone());
+    let config = internal_dir.join("config");
+    let cache = internal_dir.join("cache");
+    let state = internal_dir.join("state");
+    let prefs_dir = internal_dir.join("PhotoCraft");
     let _ = fs::create_dir_all(&config);
     let _ = fs::create_dir_all(&cache);
+    let _ = fs::create_dir_all(&state);
+    let _ = fs::create_dir_all(&prefs_dir);
+    migrate_dir_if_missing(&files_dir.join("config"), &config);
+    migrate_dir_if_missing(&files_dir.join("PhotoCraft"), &prefs_dir);
     unsafe {
         std::env::set_var("XDG_DATA_HOME", &files_dir);
         std::env::set_var("XDG_CONFIG_HOME", &config);
         std::env::set_var("XDG_CACHE_HOME", &cache);
+        std::env::set_var("XDG_STATE_HOME", &state);
     }
     // Runs after `files_dir` env setup so `HOME` and `XDG_DATA_HOME` stay pointed at internal
     // storage (which supports symlinks into `/system/fonts` and `/storage/emulated/0/Fonts`).
     system_fonts::install_font_env(&android_app);
-    let prefs_path = files_dir.join("PhotoCraft").join("preferences.json");
+    let prefs_path = prefs_dir.join("preferences.json");
     if let Some(parent) = prefs_path.parent() {
         if let Err(error) = fs::create_dir_all(parent) {
             log::error!("Could not create preferences directory: {error}");
@@ -1426,32 +1483,14 @@ fn android_main(android_app: AndroidApp) {
         ..Default::default()
     };
     // The adapter's real texture and buffer limits, so large documents stay on the GPU canvas;
-    // Vulkan first, GLES on devices without a usable Vulkan driver — the same setup the desktop
-    // app and the generated launchers use.
-    options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
+    // Vulkan with a GLES fallback, the same setup the desktop app and the official-suite
+    // generated launchers use.
+    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     photocraft_ui_egui::gpu_canvas::use_adapter_limits(&mut options.wgpu_options.wgpu_setup);
-    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
+    let gpu_guard = gpu_fallback::configure_wgpu_vulkan(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
-        create.device_descriptor = std::sync::Arc::new(|adapter: &eframe::wgpu::Adapter| {
-            let supported = adapter.limits();
-            let base = if adapter.get_info().backend == eframe::wgpu::Backend::Gl {
-                eframe::wgpu::Limits::downlevel_webgl2_defaults()
-            } else {
-                eframe::wgpu::Limits::default()
-            };
-            let base = base.or_worse_values_from(&supported);
-            eframe::wgpu::DeviceDescriptor {
-                label: Some("wgpu device"),
-                required_limits: eframe::wgpu::Limits {
-                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
-                    max_buffer_size: supported.max_buffer_size,
-                    ..base
-                },
-                ..Default::default()
-            }
-        });
     }
     let app_bridge = bridge.clone_for_services();
     let app_picker = picker.clone();
@@ -1466,6 +1505,10 @@ fn android_main(android_app: AndroidApp) {
                 photocraft_ui_egui::theme::AppTheme::pro()
             };
             PhotocraftApp::setup_context(&cc.egui_ctx, initial_theme);
+            // The desktop main warms the installed-font scan off the UI thread at start-up.
+            // Without this the Type tool's first font picker paid for the scan and its scrolling
+            // stuttered/hung on Android (#283).
+            photocraft_ui_egui::type_tool::warm_fonts();
             // The app must run on eframe's context: `new` would give it a context of its own, and
             // every `app.ctx()` read (the tool host's gesture, pointer and frame services) would
             // then see an empty context — the Type tool lost its press on release, and with it no
@@ -1550,7 +1593,9 @@ fn android_main(android_app: AndroidApp) {
                 intent_warmup: 2,
                 staged_seen: Vec::new(),
                 staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+                staged_last: None,
                 persist_last: None,
+                persist_last_input: None,
                 focus_lost_flush: false,
                 system_theme: egui_winit::system_theme::system_theme(),
                 _mcp,

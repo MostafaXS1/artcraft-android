@@ -189,6 +189,41 @@ if "pub(crate) mod filepicker;" in ls:
     print("ui-egui lib.rs: filepicker module made pub for the adapter hook")
 PY
 
+# Insert › Picture / File / Printout (and the source view's Add File) send Android to NoteCraft's
+# own folder browser (browse.rs), which can only read shared storage with "All files access":
+# without it the dialog offers nothing but NoteCraft's own folder, and the app never shows a
+# normal picker (#271). The rfd stand-in above is backed by the SAF bridge, so let those
+# commands take the desktop path, which asks it: the system picker opens, the chosen document
+# is staged, and the page gets its copy. Guarded: a missing anchor leaves upstream as it is.
+python3 - "$SRC_ABS/crates/ui-egui/src/app.rs" <<'PY'
+from pathlib import Path
+import re, sys
+
+p = Path(sys.argv[1])
+if p.is_file():
+    s = p.read_text(encoding="utf-8")
+    marker = "/* artcraft-android: SAF picker (#271) */"
+    anchors = [
+        # Insert › Printout
+        r'if cfg!\(target_os = "android"\)( \{\s*let documents = \[)',
+        # Insert › Picture / File
+        r'if cfg!\(target_os = "android"\)( \{\s*let \(title, want\) = if matches!\(act, ribbon::Act::AddPicture\))',
+        # Source view › Add File
+        r'if cfg!\(target_os = "android"\)(\s*&& let Some\(dir\) = self\.editor\.as_ref\(\)\.map\(\|ed\| ed\.dir\.clone\(\)\)\s*\{\s*self\.browse\(crate::tl_id!\("ui\.add_file_to_this_page"\))',
+    ]
+    patched = 0
+    for anchor in anchors:
+        s, n = re.subn(anchor, "if false " + marker + r"\1", s, count=1)
+        patched += n
+    if patched:
+        p.write_text(s, encoding="utf-8")
+        print(f"app.rs: {patched} picker command(s) routed to the SAF picker (#271)")
+    elif marker in s:
+        print("app.rs: picker commands already routed to the SAF picker")
+    else:
+        print("app.rs: no Android browse branch found for Insert › Picture/File; left as is")
+PY
+
 mkdir -p "$DEST"
 cp -a "$ADAPTER/." "$DEST/"
 rm -f "$DEST/prepare.sh" "$DEST/README.md"

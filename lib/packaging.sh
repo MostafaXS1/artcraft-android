@@ -104,8 +104,31 @@ build_native_library() {
     fi
 
     export RUST_FONTCONFIG_DLOPEN=1
-    echo "  -> building the native library with cargo-ndk (arm64-v8a, API $MIN_SDK)"
+
+    # Universal APK by default when the CI requests both ABIs (see the workflow). Local
+    # builds stay arm64-v8a unless ARTCRAFT_ABIS asks for more. RSCode bundles prebuilt
+    # arm64-only programs and Termux packages (proot, Bun, git/ripgrep/fastfetch), so it
+    # keeps an arm64 APK until x86_64 builds of those external tools exist.
+    local abis="${ARTCRAFT_ABIS:-arm64-v8a}"
+    abis="${abis//,/ }"
+    abis="$(echo $abis)"
+    case "$APP" in
+        rscode)
+            local filtered="" requested_abi
+            for requested_abi in $abis; do
+                if [[ "$requested_abi" == "arm64-v8a" ]]; then
+                    filtered="${filtered:+$filtered }arm64-v8a"
+                fi
+            done
+            abis="$filtered"
+            if [[ -z "$abis" ]]; then
+                fail "$APP currently supports only arm64-v8a (its bundled native assets are arm64-only)."
+            fi
+            ;;
+    esac
+    echo "  -> building the native library with cargo-ndk ($abis, API $MIN_SDK)"
     rm -rf "$ANDROID_DIR/jniLibs"
+    : > "$ROOT/$LOG"
 
     # For apps using path dependencies from workspace root
     local ndk_jobs=""
@@ -116,43 +139,65 @@ build_native_library() {
         export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
         ndk_jobs="-j ${CARGO_BUILD_JOBS}"
     fi
-
+    local ndk_manifest_packages=0
     if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "ferrite" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
-        local ndk_package="$APP-android"
-        local ndk_manifest="$ROOT/$SRC/Cargo.toml"
-        if [[ "$MODE" == "release" ]]; then
-            if ! cargo ndk -t arm64-v8a -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" --manifest-path "$ndk_manifest" build --release $ndk_jobs -p "$ndk_package" 2>&1 | tee "$ROOT/$LOG"; then
-                fail "Release native build failed. Log: $ROOT/$LOG"
-            fi
-        else
-            if ! cargo ndk -t arm64-v8a -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" --manifest-path "$ndk_manifest" build $ndk_jobs -p "$ndk_package" 2>&1 | tee "$ROOT/$LOG"; then
-                fail "Debug native build failed. Log: $ROOT/$LOG"
-            fi
-        fi
-    else
-        if [[ "$MODE" == "release" ]]; then
-            if ! cargo ndk -t arm64-v8a -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" build --release $ndk_jobs 2>&1 | tee "$ROOT/$LOG"; then
-                fail "Release native build failed. Log: $ROOT/$LOG"
-            fi
-        else
-            if ! cargo ndk -t arm64-v8a -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" build $ndk_jobs 2>&1 | tee "$ROOT/$LOG"; then
-                fail "Debug native build failed. Log: $ROOT/$LOG"
-            fi
-        fi
+        ndk_manifest_packages=1
     fi
+    local ndk_package="$APP-android"
+    local ndk_manifest="$ROOT/$SRC/Cargo.toml"
+    local abi rust_target
+    for abi in $abis; do
+        case "$abi" in
+            arm64-v8a) rust_target="aarch64-linux-android" ;;
+            x86_64) rust_target="x86_64-linux-android" ;;
+            *) fail "Unsupported Android ABI: $abi (use arm64-v8a and/or x86_64)" ;;
+        esac
+        # Bindgen must target the ABI currently compiled; the value is per cargo-ndk call.
+        export BINDGEN_EXTRA_CLANG_ARGS="--target=${rust_target}${MIN_SDK}"
+        echo "  -> compiling for $abi ($rust_target)"
+        if [[ "$ndk_manifest_packages" -eq 1 ]]; then
+            if [[ "$MODE" == "release" ]]; then
+                if ! cargo ndk -t "$abi" -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" --manifest-path "$ndk_manifest" build --release $ndk_jobs -p "$ndk_package" 2>&1 | tee -a "$ROOT/$LOG"; then
+                    fail "Release native build failed for $abi. Log: $ROOT/$LOG"
+                fi
+            else
+                if ! cargo ndk -t "$abi" -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" --manifest-path "$ndk_manifest" build $ndk_jobs -p "$ndk_package" 2>&1 | tee -a "$ROOT/$LOG"; then
+                    fail "Debug native build failed for $abi. Log: $ROOT/$LOG"
+                fi
+            fi
+        else
+            if [[ "$MODE" == "release" ]]; then
+                if ! cargo ndk -t "$abi" -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" build --release $ndk_jobs 2>&1 | tee -a "$ROOT/$LOG"; then
+                    fail "Release native build failed for $abi. Log: $ROOT/$LOG"
+                fi
+            else
+                if ! cargo ndk -t "$abi" -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" build $ndk_jobs 2>&1 | tee -a "$ROOT/$LOG"; then
+                    fail "Debug native build failed for $abi. Log: $ROOT/$LOG"
+                fi
+            fi
+        fi
+    done
 
-    # Bundle libc++_shared.so if needed
+    # Bundle libc++_shared.so per ABI if any native library needs it.
     local needs_libcxx
     needs_libcxx="$(find "$ANDROID_DIR/jniLibs" -name "*.so" -exec readelf -d {} + 2>/dev/null | grep 'Shared library: \[libc++_shared\.so\]' || true)"
     if [[ -n "$needs_libcxx" ]]; then
         echo "  -> bundling libc++_shared.so from NDK..."
-        local libcxx="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
-        if [[ -f "$libcxx" ]]; then
-            mkdir -p "$ANDROID_DIR/jniLibs/arm64-v8a"
-            cp -f "$libcxx" "$ANDROID_DIR/jniLibs/arm64-v8a/libc++_shared.so"
-        else
-            echo "  -> WARNING: the NDK has no libc++_shared.so; the app will not start" >&2
-        fi
+        local libcxx
+        for abi in $abis; do
+            case "$abi" in
+                arm64-v8a) rust_target="aarch64-linux-android" ;;
+                x86_64) rust_target="x86_64-linux-android" ;;
+            esac
+            libcxx="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${rust_target}/libc++_shared.so"
+            if [[ -f "$libcxx" && -d "$ANDROID_DIR/jniLibs/$abi" ]]; then
+                cp -f "$libcxx" "$ANDROID_DIR/jniLibs/$abi/libc++_shared.so"
+            elif [[ -f "$libcxx" ]]; then
+                echo "  -> WARNING: no $abi native libraries were produced; skipping libc++_shared.so for $abi" >&2
+            else
+                echo "  -> WARNING: the NDK has no libc++_shared.so for $abi; that ABI may not start" >&2
+            fi
+        done
     fi
 }
 

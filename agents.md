@@ -65,7 +65,7 @@
 
 ## 1. Project Overview
 
-ArtCraft Android Builder produces locally-signed, 64-bit ARM (`arm64-v8a`) Android APKs from official upstream repositories of the ArtCraft suite. It uses a hybrid approach where desktop-native egui/eframe applications are wrapped with Android-specific launchers without modifying the upstream source (except for minor automated patches).
+ArtCraft Android Builder produces locally-signed 64-bit Android APKs (`arm64-v8a` and `x86_64`; universal APKs in CI where upstream supports it, with RSCode remaining arm64-only) from official upstream repositories of the ArtCraft suite. It uses a hybrid approach where desktop-native egui/eframe applications are wrapped with Android-specific launchers without modifying the upstream source (except for minor automated patches).
 
 **Core Principles:**
 - **Zero-touch app migration**: Upstream source remains desktop-agnostic
@@ -78,13 +78,14 @@ ArtCraft Android Builder produces locally-signed, 64-bit ARM (`arm64-v8a`) Andro
 
 From `lib/catalog.sh`, `lib/build-common.sh`, and `README.md`:
 ```text
-photocraft vectorcraft filmcraft lightcraft pdfcraft effectcraft
+subcraft photocraft vectorcraft filmcraft lightcraft pdfcraft effectcraft
 designcraft figcraft wordcraft soundcraft deckcraft cadcraft gridcraft
-subcraft solidcraft materialcraft texturecraft
-notecraft diagramcraft paintcraft bimcraft tracedraw picassosuite capsulecraft humanmotioncraft
-rustgis earthcraft mapcraft prowave transit anicraft coimanide pcbcraft fieldcraft papercraft ferrite pixelcraft clothcraft
+solidcraft materialcraft texturecraft notecraft diagramcraft paintcraft
+bimcraft tracedraw picassosuite capsulecraft humanmotioncraft rustgis
+earthcraft mapcraft prowave transit anicraft coiman-tablet coiman-mobile
+pcbcraft rscode fieldcraft papercraft ferrite pixelcraft clothcraft
 ```
-Total: 38 buildable applications + 1 ArtCraft Launcher = 39 built by repository; 7 external community applications tracked via launcher catalog; 46 applications across the ecosystem.
+Total: 40 buildable applications (16 official + 24 community) + 1 ArtCraft Launcher = 41 built by the repository; 7 external community applications tracked via the launcher catalog; 47 applications across the ecosystem (48 entries including the launcher).
 
 ## 3. Repository Structure
 
@@ -143,7 +144,7 @@ artcraft-android-builder/
 │   │   ├── touch_gestures.rs
 │   │   └── UpdateCheck.java
 │   └── gradle/             # Gradle wrapper template
-├── adapters/               # 25 per-app custom adapters
+├── adapters/               # 27 per-app custom adapters
 ├── vendor/                 # 17 vendored patched crates
 ├── .github/workflows/      # CI configuration
 ├── docs/                   # Documentation
@@ -174,7 +175,7 @@ The system uses a decentralized modular approach:
 BUILDER_VERSION="0.7.1"  # Set in lib/build-common.sh
 UPDATE_API_URL="https://api.github.com/repos/MostafaXS1/artcraft-android/releases/latest"
 UPDATE_PAGE_URL="https://github.com/MostafaXS1/artcraft-android/releases/latest"
-GENERATOR_VERSION="97"   # Set in lib/launcher_generator.py
+GENERATOR_VERSION="98"   # Set in lib/launcher_generator.py
 ```
 
 **Repository mappings (`lib/catalog.sh`):**
@@ -244,6 +245,8 @@ If missing:
    - `-stable` (default): resolve latest published release tag via GitHub releases redirect (`/releases/latest`) with `git ls-remote` semver fallback, checkout tag if found else default branch
    - `-main|-latest`: default branch
    - `-tag=<tag>` or `-branch=<branch>`: use specified ref
+   - Per-app overrides in `lib/catalog.sh` (forced `main`/`master` for tag-less repos, pinned versions for others) apply even under `-stable`
+   - This resolved ref is the only valid basis for patch anchors and decisions — see 35.7 (Build-Ref Policy)
 
 ### 7.3 Craft Fonts (Optional)
 For apps embedding shared fonts (WordCraft, PdfCraft):
@@ -255,7 +258,14 @@ For apps embedding shared fonts (WordCraft, PdfCraft):
 ## 8. Upstream Fixes and Patches
 
 ### 8.1 Upstream Compile Fixes (`lib/upstream_patches.py`)
-Guarded fixes applied only if broken text present and not already fixed:
+Guarded fixes applied only if broken text present and not already fixed.
+
+**Build-ref rule (35.7):** anchors and their verification target the ref the
+builder resolves for the app (stable tag by default, `lib/catalog.sh`
+overrides), never upstream `main` on spec. A patch change is only done when
+it applies with zero misses to a fresh checkout of that exact ref; where
+stable and main differ structurally, per-shape anchor variants are required
+rather than re-anchoring to one side.
 
 **PhotoCraft:**
 - Adds missing `export_presets: take(&mut m, "export_presets")` in `crates/engine/src/presets/mod.rs`
@@ -330,7 +340,7 @@ All other apps use the standalone Python generator in `lib/launcher_generator.py
 
 ### 10.1 Generator Constants and Flow
 ```python
-GENERATOR_VERSION = "97"
+GENERATOR_VERSION = "98"
 # Marker file: .artcraft-android-builder-generated contains version
 ```
 
@@ -372,8 +382,9 @@ SAF_APPS = {
     "figcraft", "subcraft", "solidcraft", "materialcraft", "texturecraft",
     "notecraft", "diagramcraft", "paintcraft", "bimcraft", "tracedraw",
     "picassosuite", "capsulecraft", "humanmotioncraft", "rustgis", "earthcraft",
-    "mapcraft", "prowave", "transit", "anicraft", "coimanide",
-    "pcbcraft", "fieldcraft", "papercraft", "ferrite"
+    "mapcraft", "prowave", "transit", "anicraft", "coiman-tablet",
+    "coiman-mobile", "rscode", "pcbcraft", "fieldcraft", "papercraft",
+    "ferrite", "pixelcraft", "clothcraft"
 }
 ```
 Note: PhotoCraft and VectorCraft use adapters (custom SAF), so not in SAF_APPS list.
@@ -721,8 +732,9 @@ SAF_APPS = {
     "figcraft", "subcraft", "solidcraft", "materialcraft", "texturecraft",
     "notecraft", "diagramcraft", "paintcraft", "bimcraft", "tracedraw",
     "picassosuite", "capsulecraft", "humanmotioncraft", "rustgis", "earthcraft",
-    "mapcraft", "prowave", "transit", "anicraft", "coimanide",
-    "pcbcraft", "fieldcraft", "papercraft", "ferrite"
+    "mapcraft", "prowave", "transit", "anicraft", "coiman-tablet",
+    "coiman-mobile", "rscode", "pcbcraft", "fieldcraft", "papercraft",
+    "ferrite", "pixelcraft", "clothcraft"
 }
 ```
 PhotoCraft and VectorCraft use custom adapters with similar SAF patterns.
@@ -1084,7 +1096,7 @@ ARTCRAFT_KEY_PASSWORD="$ARTCRAFT_KEYSTORE_PASSWORD"
 | `keys/artcraft-builder.jks` | Persistent signing keystore |
 
 **APK naming:** Version from app's Cargo.toml
-**Target:** `arm64-v8a` only
+**Target ABIs:** `arm64-v8a` and `x86_64` (universal APK; RSCode is arm64-only)
 
 **Note:** Keystore is for local builds only. Do not use for public distribution.
 
@@ -1166,7 +1178,7 @@ Located in `vendor/` with Android-specific patches:
 **File:** `.github/workflows/build.yml`
 
 ### 31.1 Triggers
-- **Push to branches/tags:** Defaults to building all 38 apps and launcher.
+- **Push to branches/tags:** Defaults to building all 40 apps and the launcher.
 - **Commit Message Directives:** Pushes can specify which apps to build via commit message or description tags:
   - `[build: wordcraft]` or `[ci: wordcraft]` — Builds only WordCraft.
   - `[build: wordcraft, filmcraft]` — Builds WordCraft and FilmCraft.
@@ -1272,7 +1284,7 @@ adb install -r output/soundcraft-0.12.1.apk
 - **Font links**: Must be in internal storage (external can't symlink)
 - **Intent pending**: Only adapters define it; generated launchers may need handling
 - **isHighDensityDevice naming**: Returns true for small screens (width < 600dp), not high DPI
-- **Docs drift**: older revisions said 13/14 apps; the builder and CI now agree on 38.
+- **Docs drift**: older revisions said 13/14 apps; the builder and CI now agree on 40.
 
 ### 33.3 Testing Permissions
 ```bash
@@ -1337,6 +1349,7 @@ adb shell appops set com.artcraft.<app> MANAGE_EXTERNAL_STORAGE allow
 ## 35. Agent Guidelines
 
 ### 35.1 General Principles
+- **Target the ref the builder builds**: Never write, review, or verify changes against upstream `main` on spec — anchor to the exact ref the builder resolves for that app (stable tag by default; see 35.7). CI builds that ref, and main-only anchors half-apply and break the APK.
 - **Read before modifying**: Always understand existing code patterns
 - **Preserve upstream**: Don't modify upstream source in `source/`, use patches/adapters
 - **Developer Privacy & Relative Paths**: NEVER include absolute local file paths (e.g., `/home/<user>/...`, `C:\Users\<user>\...`, `/Users/<user>/...`, or machine-specific user directory paths) in markdown files, documentation, commit messages, code comments, or PR descriptions. Always use workspace-relative paths (e.g., `lib/build-common.sh`, `agents.md`, `source/<app>/`) to protect developer privacy and prevent accidental exposure of local usernames and filesystem structure.
@@ -1406,10 +1419,53 @@ SubCraft uses external app-private storage via `install_persist_env()`:
 - **Always Use Relative Paths**: Always use workspace-relative paths (e.g., `lib/build-common.sh`, `adapters/photocraft/src/lib.rs`, `agents.md`).
 - **Privacy in Error Logs & Debugging**: When quoting local debug commands, stack traces, or error logs in markdown, documentation, or issue reports, sanitize and scrub personal usernames or local filesystem hierarchies, replacing them with generic relative paths or placeholders.
 
+### 35.7 Build-Ref Policy: anchor to the ref the builder builds, not `main`
+
+Upstream `main` branches change constantly and are **not** what this repo
+builds. Every change or decision that touches an app's upstream source —
+`lib/upstream_patches.py` anchors, `lib/*.sh` patch anchors, adapter code,
+generator templates — must be made and verified against the **exact ref the
+builder resolves for that app**, which is:
+
+1. `-stable` (the default, and what CI runs): the latest published release
+   tag, resolved by `resolve_latest_stable_tag` in `lib/source.sh` (GitHub
+   `/releases/latest` redirect, `git ls-remote` semver fallback), or the
+   default branch when the repo has no tags.
+2. Per-app overrides in `lib/catalog.sh`:
+   - `earthcraft`, `prowave`, `transit`, `rustgis`, `mapcraft`, `anicraft`,
+     `solidcraft`, `pcbcraft` → `main` (tag-less or Android support authored
+     against main)
+   - `ferrite` → `master` (no main branch)
+   - `fieldcraft` → `v0.10.1`, `papercraft` → `v0.4.0`, `pixelcraft` →
+     `v0.12.0`, `vectorcraft` → `v0.25.3` (pinned versions)
+
+**Rules:**
+
+- **Resolve before you write.** Determine the app's ref first (`lib/catalog.sh`
+  overrides, else `resolve_latest_stable_tag`), then fetch that exact ref:
+  `git clone --depth 1 --branch <ref> <repo> <tmp>` or reuse the existing
+  `source/<app>` checkout from a real build. Never assume `main`.
+- **Verify against the resolved ref.** After changing a patch or anchor, apply
+  `lib/upstream_patches.py` (or the relevant shell patch) to a fresh checkout
+  of that ref and require **zero misses** on stderr; for Rust-side changes,
+  back it with `cargo check` on the affected crates. Miss-reporting exists
+  precisely because drifted anchors fail silently.
+- **Shapes can differ between stable and main.** When the two refs structure
+  the code differently, add per-shape anchor variants (the
+  `record_miss=False` chain pattern with one miss recorded per chain) instead
+  of re-anchoring to one side and breaking the other.
+- **Precedent:** FilmCraft run 50333661355 (2026-12-18) — anchors verified
+  against upstream `main` half-applied against the v0.21.1 stable tag CI
+  actually built (call sites patched, definitions missed), failing the APK
+  with E0609/E0599. Dual-shape variants fixed it.
+
+`main` remains valid as *evidence* (what upstream intends next, where a fix
+belongs) but is never the basis for a builder change or a pass/fail decision.
+
 ---
 
-**Document Version:** 57  
-**Last Updated:** November 29, 2026  
+**Document Version:** 58  
+**Last Updated:** December 19, 2026  
 **Maintained by:** ArtCraft Android Builder Team
 
 
@@ -1442,7 +1498,7 @@ SubCraft uses external app-private storage via `install_persist_env()`:
 - Links JDK to `/opt/jdk/temurin-21` in CI
 
 ### 36.3 Cross-compilation Setup
-- Target: `aarch64-linux-android` (64-bit ARM only)
+- Targets: `aarch64-linux-android` and `x86_64-linux-android` (universal APKs in CI; RSCode arm64-only)
 - `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` set by cargo-ndk
 - `NDK_HOME`/`ANDROID_NDK_HOME` configured
 - `MIN_SDK_VERSION` written to `.artcraft-gradle.properties` for cargo-ndk
@@ -1972,7 +2028,7 @@ bash build.sh -app
 ## 51. Version History & Changelog Notes
 
 ### 51.1 Generator Version
-`GENERATOR_VERSION = "97"` in `lib/launcher_generator.py`
+`GENERATOR_VERSION = "98"` in `lib/launcher_generator.py`
 Bump when launcher template changes significantly.
 
 ### 51.2 Builder Version
@@ -2283,8 +2339,14 @@ An APK with no certificate cannot be installed at all ("The installation package
 contain any certificates"). The builder now:
 - validates the keystore with `keytool -list` before building and **fails** instead of emitting an
   unsigned APK (`lib/signing.sh`);
-- verifies the finished APK with `apksigner verify --print-certs` and fails if it has no
-  `Signer #1` (`verify_apk_signature` in `lib/toolchain.sh`, called from `lib/packaging.sh`);
+- verifies the finished APK with `apksigner verify --verbose --min-sdk-version 21 --print-certs`
+  (`verify_apk_signature` in `lib/toolchain.sh`, called from `lib/packaging.sh`) and fails if it
+  has no `Signer #1` or is missing v1/v2/v3 signing. The explicit `--min-sdk-version 21` matters:
+  apksigner otherwise verifies only the schemes applicable at the APK's own minSdk (28) and
+  reports v1/v2 as false even when the APK carries all three signatures;
+- enables all schemes explicitly in the generated Gradle (`enableV1Signing = true`,
+  `enableV2Signing = true`, `enableV3Signing = true`, `enableV4Signing = true` in
+  `lib/android_project.py` and the launcher `build.gradle`) using AGP 8.7's property names;
 - keeps the checked-in `keys/.keystore-password` in CI when no secret password is configured
   (writing `android` there used to break signing for every release).
 
@@ -2311,6 +2373,39 @@ in every staged shell, so apps that honour the XDG user dirs export where the us
   template cannot abort the process.
 - **Coiman IDE**: the generated Termux script defaults `HOME`/`PREFIX` (git, cargo and the language
   servers need them) and keeps `safe.directory=*` for shared-storage projects.
+
+### 62.6 System clipboard for craft-libs apps (issue #303)
+`craft-platform`'s `SystemClipboard` writes through `offer::write`, whose Android backend is
+injected by `patch_craft_libs` in `lib/cargo_patches.py`. It used to be a no-op returning
+`Ok(0)` with an empty `formats()`, so PDFCraft's Copy/Cut/Paste reported success without touching
+the clipboard. The Android offer now delegates `write` to the parent's `arboard_write` (and
+`formats` asks `arboard` whether the clipboard holds text/HTML), and `vendor/arboard`'s Android
+`set_html` writes the plain-text alternative so a rich-text copy still pastes as text.
+
+### 62.7 Incoming file staging (issue #294)
+`copyUriToFile` in `templates/android/SafActivity.java` and the adapter Activities streams the
+descriptor to end-of-file (`copyStreamBytes`) instead of trusting `FileChannel.size()` (cloud,
+browser-download and web-converter providers report 0/unknown sizes), accepts `file://` incoming
+URIs as well as `content://`, and deletes the staged file and throws when a provider returns
+0 bytes, so the app never opens an empty document.
+
+### 62.8 Upstream compatibility repairs (Dec 2026)
+- **Egui-winit / egui-wgpu drift**: `patch_wgpu_registry` patches crates.io `egui-winit` 0.38.x
+  for the vendored winit's `ImeResetCompleted` event (RustGIS, DiagramCraft). DesignCraft and
+  EffectCraft pin newer storytold/egui fork revisions whose eframe expects `Painter::has_surface`
+  and `Option<f32>` paint results, so `lib/vendoring.sh` leaves their upstream `egui-wgpu` pin
+  untouched; the vendored 0.37 `egui-winit` exposes `OwnerHandle`, `DisabledOwner`,
+  `apply_owner_to_window_attributes` and `RecreatedWindowBounds::from_info` shims for those
+  fork revisions.
+- **RSCode adapter**: `adapters/rscode/prepare.sh` follows current upstream refactors
+  (`editor_laid_out_inner`, `prepare_user_data`, `launch::socket_path`, `HostShutdown`,
+  `extension_host_restart`, `webview_url_parts`/`Resources::serve` scheme, `port/tools/build/build-exthost`,
+  and the top-level release-notes/immersive/zoom startup hook). Termux's `libtalloc` pin is 2.6.0.
+  Upstream's `vscode-webview://<hash>` host page is loaded in Android WebView as
+  `https://<hash>.vscode-webview.vscode-cdn.net` and mapped back to the `vscode-webview` scheme
+  in `adapters/rscode/webview/android.rs`.
+- **Signing verification**: `verify_apk_signature` runs `apksigner verify --verbose --min-sdk-version 21 --print-certs`
+  because apksigner otherwise reports v1/v2 false for minSdk 28 APKs; v1, v2 and v3 are required.
 
 ## 61. Android Font Import (File › Add Font File… / Add Font Folder…)
 

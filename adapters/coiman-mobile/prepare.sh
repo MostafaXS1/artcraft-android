@@ -1313,7 +1313,7 @@ winit = { version = "0.30.13", default-features = false, features = ["android-na
 [package.metadata.android]
 package = "com.artcraft.coimanmobile"
 apk_name = "coiman-mobile"
-build_targets = ["aarch64-linux-android"]
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "res"
 java_sources = "java"
 
