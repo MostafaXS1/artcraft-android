@@ -152,6 +152,34 @@ public final class RSCodeWebView {
     }
 
     /**
+     * Android WebView cannot navigate to a custom scheme (and does not call
+     * shouldInterceptRequest for one), so present upstream's
+     * {@code vscode-webview://<hash>/...} host page as an https URL on the
+     * {@code vscode-webview.vscode-cdn.net} host family. The Rust bridge maps that host
+     * back to {@code vscode-webview://} before calling {@code Resources::serve}.
+     */
+    private static String webViewLoadUrl(String url) {
+        if (url == null) {
+            return null;
+        }
+        android.net.Uri uri = android.net.Uri.parse(url);
+        if (uri == null) {
+            return url;
+        }
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (scheme != null && scheme.equalsIgnoreCase("vscode-webview")
+                && host != null && !host.isEmpty()) {
+            return uri.buildUpon()
+                    .scheme("https")
+                    .authority(host + ".vscode-webview.vscode-cdn.net")
+                    .build()
+                    .toString();
+        }
+        return url;
+    }
+
+    /**
      * Android may restore/request focus on the first focusable child of the panel window even while
      * the window is NOT_FOCUSABLE (for example when the activity handles a hardware key event).
      * That would make the host page report DOM focus, which RSCode's did-focus handler answers by
@@ -355,7 +383,7 @@ public final class RSCodeWebView {
                 }
                 if (!entry.loaded && entry.url != null && !entry.url.isEmpty()) {
                     entry.loaded = true;
-                    entry.webView.loadUrl(entry.url);
+                    entry.webView.loadUrl(webViewLoadUrl(entry.url));
                 }
             } catch (Throwable error) {
                 logWarn("webviewSetFrame failed", error);
@@ -606,7 +634,8 @@ public final class RSCodeWebView {
             }
             host = host.toLowerCase(Locale.US);
             scheme = scheme.toLowerCase(Locale.US);
-            // The hosted page family (https://<hash>.vscode-webview.vscode-cdn.net) is served by Rust.
+            // The WebView loads the vscode-webview://<hash> host page as
+            // https://<hash>.vscode-webview.vscode-cdn.net (see webViewLoadUrl).
             if (scheme.equals("https") && host.endsWith(".vscode-webview.vscode-cdn.net")) {
                 return true;
             }

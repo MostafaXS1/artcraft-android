@@ -74,7 +74,7 @@ class TestRSCodePrepare(unittest.TestCase):
         self.assertIn("fn editor_laid_out_inner", prep)
         self.assertIn("fn prepare_user_data(override_dir: Option<&str>)", prep)
         webview = read(ADAPTER / "webview" / "android.rs")
-        self.assertIn("let Some((scheme, host, path, query)) = super::webview_url_parts(url)", webview)
+        self.assertIn("let Some((scheme, host, path, query)) = webview_request_parts(url)", webview)
         self.assertIn("resources.serve(scheme, &host, &path, &query", webview)
         self.assertNotIn("https_url_parts", webview)
         self.assertNotIn("HOST_SITE", webview)
@@ -155,6 +155,19 @@ class TestRSCodeJava(unittest.TestCase):
         self.assertIn("setAllowUniversalAccessFromFileURLs(false)", webview)
         self.assertIn("setAllowFileAccess(false)", webview)
         self.assertIn("if (isOwnOrigin(handle, request.getUrl())) {", webview)
+
+    def test_webview_maps_vscode_webview_scheme_for_android(self):
+        """Upstream's vscode-webview:// host page cannot load in Android WebView directly."""
+        webview = read(JAVA / "RSCodeWebView.java")
+        self.assertIn("private static String webViewLoadUrl(String url)", webview)
+        self.assertIn('scheme.equalsIgnoreCase("vscode-webview")', webview)
+        self.assertIn('host + ".vscode-webview.vscode-cdn.net"', webview)
+        self.assertIn('entry.webView.loadUrl(webViewLoadUrl(entry.url));', webview)
+        rust = read(ADAPTER / "webview" / "android.rs")
+        self.assertIn('const ANDROID_WEBVIEW_HOST_SUFFIX: &str = ".vscode-webview.vscode-cdn.net";', rust)
+        self.assertIn("fn webview_request_parts(url: &str)", rust)
+        self.assertIn("return Some((super::HOST_SCHEME, hash.to_owned(), path, query));", rust)
+        self.assertIn("let Some((scheme, host, path, query)) = webview_request_parts(url) else {", rust)
 
     def test_http_redirects_and_buffer_cap(self):
         http = read(JAVA / "RSCodeHttp.java")

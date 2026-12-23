@@ -2401,6 +2401,9 @@ URIs as well as `content://`, and deletes the staged file and throws when a prov
   (`editor_laid_out_inner`, `prepare_user_data`, `launch::socket_path`, `HostShutdown`,
   `extension_host_restart`, `webview_url_parts`/`Resources::serve` scheme, `port/tools/build/build-exthost`,
   and the top-level release-notes/immersive/zoom startup hook). Termux's `libtalloc` pin is 2.6.0.
+  Upstream's `vscode-webview://<hash>` host page is loaded in Android WebView as
+  `https://<hash>.vscode-webview.vscode-cdn.net` and mapped back to the `vscode-webview` scheme
+  in `adapters/rscode/webview/android.rs`.
 - **Signing verification**: `verify_apk_signature` runs `apksigner verify --verbose --min-sdk-version 21 --print-certs`
   because apksigner otherwise reports v1/v2 false for minSdk 28 APKs; v1, v2 and v3 are required.
 

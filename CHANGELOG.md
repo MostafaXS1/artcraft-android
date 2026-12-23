@@ -7,6 +7,7 @@
 **Fixed**: File-open “0 B” documents — incoming `content://`/`file://` URIs are streamed to EOF instead of trusting `FileChannel.size()`, and zero-byte staged files are deleted and rejected (#294)
 **Fixed**: universal `arm64-v8a` + `x86_64` CI APKs (#272), WordCraft virtual trackpad (#285), FilmCraft/EffectCraft media browser shared-storage roots (#284), NoteCraft picture picker/storage JNI (#271), and the OpenGL ES default backend/font-picker sizing for Android GPU issues (#283, #275)
 **Fixed**: upstream drift for RSCode (current prepare anchors, `webview_url_parts`/`Resources::serve` scheme, Termux `libtalloc` 2.6.0), RustGIS/DiagramCraft (`egui-winit` 0.38.1 `ImeResetCompleted` registry patch), and DesignCraft/EffectCraft (upstream fork-pinned `egui-wgpu` preserved; vendored `egui-winit` `OwnerHandle`/`DisabledOwner`/`RecreatedWindowBounds::from_info` shims)
+**Fixed**: RSCode webviews — Android WebView now loads upstream's `vscode-webview://<hash>/index.html` host page through `https://<hash>.vscode-webview.vscode-cdn.net`, with the Rust bridge mapping that host family back to `vscode-webview` before `Resources::serve`
 
 ---
 

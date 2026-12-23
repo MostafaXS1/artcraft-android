@@ -99,13 +99,29 @@ fn drain_tasks() {
     }
 }
 
+/// Upstream loads the host page from `vscode-webview://<hash>/index.html`. Android WebView
+/// cannot navigate to a custom scheme, so RSCodeWebView maps it to
+/// `https://<hash>.vscode-webview.vscode-cdn.net/index.html`; map that host family back to
+/// the upstream `vscode-webview` scheme before asking `Resources::serve` (which also serves
+/// `https` `vscode-resource.vscode-cdn.net` URIs unchanged).
+const ANDROID_WEBVIEW_HOST_SUFFIX: &str = ".vscode-webview.vscode-cdn.net";
+
+fn webview_request_parts(url: &str) -> Option<(&'static str, String, String, String)> {
+    let (scheme, host, path, query) = super::webview_url_parts(url)?;
+    if scheme == "https" && host.ends_with(ANDROID_WEBVIEW_HOST_SUFFIX) {
+        let hash = &host[..host.len() - ANDROID_WEBVIEW_HOST_SUFFIX.len()];
+        return Some((super::HOST_SCHEME, hash.to_owned(), path, query));
+    }
+    Some((scheme, host, path, query))
+}
+
 fn serve_request(handle: i64, url: &str, range: Option<String>, response: &Arc<ResponseSlot>) {
     let resources = MAIN_WEBVIEWS.with(|webviews| webviews.borrow().get(&handle).cloned());
     let Some(resources) = resources else {
         set_outcome(response, ServeOutcome::Error("webview closed".into()));
         return;
     };
-    let Some((scheme, host, path, query)) = super::webview_url_parts(url) else {
+    let Some((scheme, host, path, query)) = webview_request_parts(url) else {
         set_outcome(response, ServeOutcome::Skip);
         return;
     };
