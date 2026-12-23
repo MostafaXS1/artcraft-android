@@ -890,10 +890,17 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             try:
                 server_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 text = server_rs.read_text()
-                old_boot = (
-                    "    // Inspection must work for the first request, before any connection has arrived.\n"
-                    "    host.keep_access_tree();\n"
-                )
+                old_boots = [
+                    (
+                        "    // Inspection must work for the first request, before any connection has arrived.\n"
+                        "    host.keep_access_tree();\n"
+                    ),
+                    (
+                        "    // `ui.inspect`, `ui.click {label}` and `ui.focus` read the kept tree of the last presented frame; it is kept\n"
+                        "    // from before the first connection, so the first request already finds it.\n"
+                        "    host.keep_access_tree();\n"
+                    ),
+                ]
                 new_boot = (
                     "    // Enable AccessKit lazily once an automation connection arrives.\n"
                 )
@@ -902,8 +909,9 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     "            host.keep_access_tree();\n"
                     "            let Some(permit) = limiter.try_acquire() else {\n"
                 )
-                if old_boot in text and old_accept in text:
-                    text = text.replace(old_boot, new_boot, 1).replace(old_accept, new_accept, 1)
+                matched_boot = next((b for b in old_boots if b in text), None)
+                if matched_boot and old_accept in text:
+                    text = text.replace(matched_boot, new_boot, 1).replace(old_accept, new_accept, 1)
                     server_rs.write_text(text)
                     print(f"  -> patched lazy AccessKit activation in {server_rs}")
                 elif new_boot not in text:
@@ -918,7 +926,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             try:
                 control_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 text = control_rs.read_text()
-                old_poll = (
+                old_poll_new = (
                     "    pub fn poll_input(&mut self, host: &WindowHost) {\n"
                     "        host.keep_access_trees();\n"
                     "        if self.held.is_none() {\n"
@@ -928,7 +936,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     "            host.repaint_in(egui::ViewportId::ROOT, -1.0);\n"
                     "        }"
                 )
-                new_poll = (
+                new_poll_new = (
                     "    pub fn poll_input(&mut self, host: &WindowHost) {\n"
                     "        if self.held.is_none() {\n"
                     "            self.held = self.rx.try_recv().ok();\n"
@@ -940,9 +948,22 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     "            host.repaint_in(egui::ViewportId::ROOT, -1.0);\n"
                     "        }"
                 )
-                if old_poll in text:
-                    control_rs.write_text(text.replace(old_poll, new_poll, 1))
+                old_poll_old = (
+                    "    pub fn poll_input(&mut self, host: &WindowHost) {\n"
+                    "        host.keep_access_trees();\n"
+                )
+                new_poll_old = (
+                    "    pub fn poll_input(&mut self, host: &WindowHost) {\n"
+                    "        if !self.tree_waiters.is_empty() || !self.input_waiters.is_empty() {\n"
+                    "            host.keep_access_trees();\n"
+                    "        }\n"
+                )
+                if old_poll_new in text:
+                    control_rs.write_text(text.replace(old_poll_new, new_poll_new, 1))
                     print(f"  -> patched lazy AccessKit poll_input in {control_rs}")
+                elif old_poll_old in text:
+                    control_rs.write_text(text.replace(old_poll_old, new_poll_old, 1))
+                    print(f"  -> patched lazy AccessKit poll_input (legacy) in {control_rs}")
                 elif "!self.tree_waiters.is_empty()" not in text:
                     print(
                         f"WARNING: craft-libs perf patch missed (lazy AccessKit poll_input): {control_rs}",
@@ -953,7 +974,8 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
 
         # 8. Move pass_state::hold(&ctx) to the start of begin_pass so FrameState and PerViewport
         #    reads run against HELD TLS without three extra IdTypeMap remove/insert + Mutex trips
-        #    on every pass.
+        #    on every pass. Covers both post-Nov-27 (begin_running) and pre-Nov-27 (8fa4db64a /
+        #    a4db79956 / b2d2a1e94) craft-libs pins.
         for frame_rs in base.glob("craft-libs-*/**/ui-contract/src/runtime/frame.rs"):
             try:
                 frame_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
@@ -969,17 +991,28 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     "    pass_state::hold(&ctx);\n"
                     "    // The pass this hook begins is not on the running stack yet."
                 )
-                old_later = (
+                old_later_new = (
                     "    pass_state::hold(&ctx);\n"
                     "    pass_state::begin_running(&ctx, PassFacts { viewport, pass_nr, frame_nr, now, elapsed });"
                 )
-                new_later = (
+                new_later_new = (
                     "    pass_state::begin_running(&ctx, PassFacts { viewport, pass_nr, frame_nr, now, elapsed });"
                 )
-                if old_top in text and old_later in text:
-                    text = text.replace(old_top, new_top, 1).replace(old_later, new_later, 1)
+                old_later_old = (
+                    "    pass_state::hold(&ctx);\n"
+                    "    if root_pass.is_some() && pass::first_of_frame(&ctx) {"
+                )
+                new_later_old = (
+                    "    if root_pass.is_some() && pass::first_of_frame(&ctx) {"
+                )
+                if old_top in text and old_later_new in text:
+                    text = text.replace(old_top, new_top, 1).replace(old_later_new, new_later_new, 1)
                     frame_rs.write_text(text)
                     print(f"  -> patched pass_state::hold hoist in {frame_rs}")
+                elif old_top in text and old_later_old in text:
+                    text = text.replace(old_top, new_top, 1).replace(old_later_old, new_later_old, 1)
+                    frame_rs.write_text(text)
+                    print(f"  -> patched pass_state::hold hoist (legacy frame.rs) in {frame_rs}")
                 elif new_top not in text:
                     print(
                         f"WARNING: craft-libs perf patch missed (pass_state::hold hoist): {frame_rs}",
@@ -991,26 +1024,106 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
         # 9. Android: skip the framework's hover/press/open animations and their per-frame
         #    repaint traces. On mobile GPUs rebuilding and compositing frames while dragging a
         #    dock divider or scrolling a popup reads as lag; the state changes still apply
-        #    instantly, and desktop keeps the full motion.
+        #    instantly, and desktop keeps the full motion. Matches both `let motion =` and
+        #    newer `let mut motion =` (craft-libs HEAD).
         for env_rs in base.glob("craft-libs-*/**/ui-contract/src/runtime/env.rs"):
             try:
                 env_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 text = env_rs.read_text()
-                old_motion = "        let motion = MotionPolicy::new(motion_mode(ctx, resolved.motion), tokens.tokens().motion);"
-                new_motion = (
-                    "        let motion = MotionPolicy::new(\n"
-                    "            if cfg!(target_os = \"android\") { MotionMode::Off } else { motion_mode(ctx, resolved.motion) },\n"
-                    "            tokens.tokens().motion,\n"
-                    "        );"
+                motion_re = re.compile(
+                    r"(?m)^([ \t]*let (?:mut )?motion = )MotionPolicy::new\(motion_mode\(ctx, resolved\.motion\), tokens\.tokens\(\)\.motion\);$"
                 )
-                if old_motion in text:
-                    env_rs.write_text(text.replace(old_motion, new_motion, 1))
+                if 'if cfg!(target_os = "android") { MotionMode::Off }' in text:
+                    pass
+                elif motion_re.search(text):
+                    text = motion_re.sub(
+                        r'\1MotionPolicy::new(\n'
+                        r'            if cfg!(target_os = "android") { MotionMode::Off } else { motion_mode(ctx, resolved.motion) },\n'
+                        r'            tokens.tokens().motion,\n'
+                        r'        );',
+                        text,
+                        count=1,
+                    )
+                    env_rs.write_text(text)
                     print(f"  -> patched Android motion-off in {env_rs}")
-                elif "MotionMode::Off" not in text:
+                else:
                     print(
                         f"WARNING: craft-libs perf patch missed (Android motion-off): {env_rs}",
                         file=sys.stderr,
                     )
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
+
+        # 11. Android: skip AccessKit bookkeeping and replay journaling while AccessKit is off
+        #     (photocraft#17147). Even with AccessKit disabled on Android, `access::emit`,
+        #     `note_written`, `note_clip`, `note_folded`, `offer_context_menu` and `create_node`
+        #     still inserted into per-pass HashMaps/IdSets and boxed ~780+ `Arc<dyn Noted>`
+        #     journal entries every single frame, re-running them on every MemoView replay.
+        #     `lazy.rs` already keys settled runs on `builds_nodes(ctx)`, so enabling AccessKit
+        #     later re-runs settled views with full nodes.
+        for access_rs in base.glob("craft-libs-*/**/ui-contract/src/runtime/egui/access.rs"):
+            try:
+                access_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = access_rs.read_text()
+                if "android_skip_accesskit_when_off" in text:
+                    continue
+                guard_void = '    if cfg!(target_os = "android") && !builds_nodes(ctx) {\n        return; // android_skip_accesskit_when_off\n    }\n'
+                guard_false = '    if cfg!(target_os = "android") && !builds_nodes(ctx) {\n        return false; // android_skip_accesskit_when_off\n    }\n'
+                repls = [
+                    ("pub(crate) fn create_node(ctx: &Context, id: Id) -> bool {\n", guard_false),
+                    ("fn emit(ctx: &Context, id: Id) {\n", guard_void),
+                    ("fn note_folded(ctx: &Context, widget: Id, owner: Id) {\n", guard_void),
+                    ("pub(crate) fn note_written(ctx: &Context, id: Id) {\n", guard_void),
+                    ("pub(crate) fn note_clip(ctx: &Context, id: Id, clip: egui::Rect) {\n", guard_void),
+                    ("pub(crate) fn hide(ctx: &Context, id: Id) {\n", guard_void),
+                    ("pub(crate) fn pass_through(ctx: &Context, id: Id) {\n", guard_void),
+                    ("pub(crate) fn offer_context_menu(ctx: &Context, id: Id) {\n", guard_void),
+                    ("pub(crate) fn offer_part_context_menu(ctx: &Context, owner: Id, node: Id) {\n", guard_void),
+                    ("pub(crate) fn offers_context_menu(ctx: &Context, id: Id) -> bool {\n", guard_false),
+                ]
+                applied = 0
+                for sig, guard in repls:
+                    if sig in text:
+                        text = text.replace(sig, sig + guard, 1)
+                        applied += 1
+                if applied > 0:
+                    access_rs.write_text(text)
+                    print(f"  -> patched Android skip-AccessKit-when-off ({applied} hooks) in {access_rs}")
+                else:
+                    print(
+                        f"WARNING: craft-libs perf patch missed (skip AccessKit when off): {access_rs}",
+                        file=sys.stderr,
+                    )
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
+
+        # 12. Backport craft-libs#4285: skip the unconditional CanvasTransform layer on settled
+        #     Ribbon rows (`lead == 0.0`). Older pinned craft-libs revs (DeckCraft, GridCraft,
+        #     SoundCraft, FilmCraft, LightCraft, PdfCraft) always attached a transform layer,
+        #     blocking enclosing MemoView replay and rebuilding the entire ribbon every frame
+        #     (~3.5-4.2 ms desktop, 15-40+ ms mobile ARM).
+        for ribbon_rs in base.glob("craft-libs-*/**/menu/src/ribbon.rs"):
+            try:
+                ribbon_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = ribbon_rs.read_text()
+                old_slide = (
+                    "    fn slide(lead: f32) -> Self {\n"
+                    "        let props = ContainerProps::new().sizing(Sizing::FillWidth).transform(CanvasTransform::new(1.0, vec2(lead, 0.0)));\n"
+                    "        Region { common: Common::new(), props, senses: false }\n"
+                    "    }"
+                )
+                new_slide = (
+                    "    fn slide(lead: f32) -> Self {\n"
+                    "        let mut props = ContainerProps::new().sizing(Sizing::FillWidth);\n"
+                    "        if lead != 0.0 {\n"
+                    "            props = props.transform(CanvasTransform::new(1.0, vec2(lead, 0.0)));\n"
+                    "        }\n"
+                    "        Region { common: Common::new(), props, senses: false }\n"
+                    "    }"
+                )
+                if old_slide in text:
+                    ribbon_rs.write_text(text.replace(old_slide, new_slide, 1))
+                    print(f"  -> patched craft-libs#4285 idle ribbon transform skip in {ribbon_rs}")
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 

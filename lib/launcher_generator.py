@@ -6191,15 +6191,6 @@ impl eframe::App for AndroidShell {{
         )
     gpu_descriptor_decl = "let mut descriptor" if gpu_device_adjust else "let descriptor"
 
-    # WordCraft keeps frame latency 1 for minimal typing latency; other generated shells use 2
-    # (matching the PhotoCraft/VectorCraft/AniCraft adapters) so CPU frame prep can pipeline
-    # instead of stalling on the swapchain fence every frame.
-    frame_latency_line = (
-        "    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);"
-        if app == "wordcraft"
-        else "    options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);"
-    )
-
     if saf:
         entry = f'''//! Generated Android launcher for {title}.
 //! Starts the app's egui UI with Android Storage Access Framework (SAF) file services plus the
@@ -6264,7 +6255,7 @@ fn android_main(android_app: android_activity::AndroidApp) {{
     // Backend selection via gpu_fallback below, and the adapter's own texture/buffer sizes:
     // do not re-impose egui's 8192 px default cap here, which sends documents wider or taller
     // than that to the CPU compositor (the desktop apps raise it in their gpu_canvas too).
-{gpu_backend_comment}{frame_latency_line}
+{gpu_backend_comment}    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let gpu_guard = {gpu_configure}(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {{
@@ -6361,7 +6352,7 @@ fn android_main(android_app: android_activity::AndroidApp) {{
     // Backend selection via gpu_fallback below, and the adapter's own texture/buffer sizes:
     // do not re-impose egui's 8192 px default cap here, which sends documents wider or taller
     // than that to the CPU compositor (the desktop apps raise it in their gpu_canvas too).
-{gpu_backend_comment}{frame_latency_line}
+{gpu_backend_comment}    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let gpu_guard = {gpu_configure}(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {{

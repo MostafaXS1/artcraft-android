@@ -298,12 +298,9 @@ class TestLauncherGenerator(unittest.TestCase):
             self.assertIn("system_fonts::refresh_font_links();", lib_rs)
 
     def test_generated_shell_frame_latency(self):
-        """WordCraft keeps frame latency 1 for typing; other generated shells use 2 for pipelining."""
+        """Generated shells keep frame latency 1 so CPU-bound UI frames do not add extra input lag."""
         gen = GENERATOR_SCRIPT.read_text(encoding="utf-8")
-        self.assertIn('if app == "wordcraft"', gen)
-        self.assertIn("desired_maximum_frame_latency = Some(1);", gen)
-        self.assertIn("desired_maximum_frame_latency = Some(2);", gen)
-        self.assertIn("{gpu_backend_comment}{frame_latency_line}", gen)
+        self.assertIn("options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);", gen)
 
 
 if __name__ == "__main__":

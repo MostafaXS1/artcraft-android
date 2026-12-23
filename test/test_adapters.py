@@ -643,7 +643,8 @@ class TestAdapters(unittest.TestCase):
             control_rs = checkout / "crates" / "automation" / "src" / "control.rs"
             frame_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "frame.rs"
             env_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "env.rs"
-            for p in (server_rs, control_rs, frame_rs, env_rs):
+            access_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "egui" / "access.rs"
+            for p in (server_rs, control_rs, frame_rs, env_rs, access_rs):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text("// drifted upstream file\n")
             stderr = io.StringIO()
@@ -654,6 +655,61 @@ class TestAdapters(unittest.TestCase):
             self.assertIn("lazy AccessKit poll_input", err)
             self.assertIn("pass_state::hold hoist", err)
             self.assertIn("Android motion-off", err)
+            self.assertIn("skip AccessKit when off", err)
+
+    def test_patch_craft_libs_accesskit_ribbon_motion_and_legacy_hold(self):
+        """Verify skip-AccessKit-when-off, idle ribbon transform skip (#4285), let mut motion, and legacy hold hoist."""
+        import cargo_patches
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            checkout = base / "git" / "checkouts" / "craft-libs-ghi" / "rev3"
+            access_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "egui" / "access.rs"
+            ribbon_rs = checkout / "crates" / "menu" / "src" / "ribbon.rs"
+            env_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "env.rs"
+            frame_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "frame.rs"
+            for p in (access_rs, ribbon_rs, env_rs, frame_rs):
+                p.parent.mkdir(parents=True, exist_ok=True)
+
+            access_rs.write_text(
+                "pub(crate) fn create_node(ctx: &Context, id: Id) -> bool {\n    emit(ctx, id);\n    true\n}\n"
+                "fn emit(ctx: &Context, id: Id) {\n}\n"
+                "pub(crate) fn note_written(ctx: &Context, id: Id) {\n}\n"
+                "pub(crate) fn note_clip(ctx: &Context, id: Id, clip: egui::Rect) {\n}\n"
+                "fn note_folded(ctx: &Context, widget: Id, owner: Id) {\n}\n"
+                "pub(crate) fn hide(ctx: &Context, id: Id) {\n}\n"
+                "pub(crate) fn pass_through(ctx: &Context, id: Id) {\n}\n"
+                "pub(crate) fn offer_context_menu(ctx: &Context, id: Id) {\n}\n"
+                "pub(crate) fn offer_part_context_menu(ctx: &Context, owner: Id, node: Id) {\n}\n"
+                "pub(crate) fn offers_context_menu(ctx: &Context, id: Id) -> bool {\n    false\n}\n"
+            )
+            ribbon_rs.write_text(
+                "    fn slide(lead: f32) -> Self {\n"
+                "        let props = ContainerProps::new().sizing(Sizing::FillWidth).transform(CanvasTransform::new(1.0, vec2(lead, 0.0)));\n"
+                "        Region { common: Common::new(), props, senses: false }\n"
+                "    }\n"
+            )
+            env_rs.write_text(
+                "        let mut motion = MotionPolicy::new(motion_mode(ctx, resolved.motion), tokens.tokens().motion);\n"
+                "        fn motion_mode(ctx: &Context, motion: MotionMode) -> MotionMode { motion.lowered_by(MotionMode::Off) }\n"
+            )
+            frame_rs.write_text(
+                "pub(crate) fn begin_pass(ui: &mut Ui) {\n"
+                "    let ctx = ui.ctx().clone();\n"
+                "    // The pass this hook begins is not on the running stack yet.\n"
+                "    pass_state::hold(&ctx);\n"
+                "    if root_pass.is_some() && pass::first_of_frame(&ctx) {\n"
+            )
+            cargo_patches.patch_craft_libs(cargo_home=base)
+            access_out = access_rs.read_text()
+            self.assertEqual(access_out.count("android_skip_accesskit_when_off"), 10)
+            self.assertIn("if lead != 0.0 {", ribbon_rs.read_text())
+            self.assertIn("let mut motion = MotionPolicy::new(", env_rs.read_text())
+            self.assertIn("MotionMode::Off", env_rs.read_text())
+            frame_out = frame_rs.read_text()
+            self.assertEqual(frame_out.count("pass_state::hold(&ctx);"), 1)
+            self.assertIn("let ctx = ui.ctx().clone();\n    pass_state::hold(&ctx);\n", frame_out)
     def test_photocraft_starts_gpu_compositor_and_checks_rw_permissions(self):
         """Ensure PhotoCraft starts the GPU compositor asynchronously and checks both R/W storage permissions."""
         lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
