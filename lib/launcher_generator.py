@@ -36,7 +36,29 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "97"
+GENERATOR_VERSION = "98"
+
+# Official Storytold suite apps use the fork's GPU canvas/compositor, GPU export and 3D renderers.
+# Those features need Vulkan capabilities the Android GLES backend lacks or never converges on
+# (GLES is kept as the per-app crash fallback). Community apps stay on the stable GLES backend.
+OFFICIAL_STORYTOLD_APPS = (
+    "photocraft",
+    "vectorcraft",
+    "filmcraft",
+    "lightcraft",
+    "pdfcraft",
+    "effectcraft",
+    "designcraft",
+    "figcraft",
+    "wordcraft",
+    "soundcraft",
+    "deckcraft",
+    "cadcraft",
+    "gridcraft",
+    "materialcraft",
+    "texturecraft",
+    "anicraft",
+)
 
 # A complete adapter supplied by the user wins over auto-detection. This folder is maintained
 # inside the builder, while its contents are copied into this source checkout.
@@ -6120,6 +6142,16 @@ impl eframe::App for AndroidShell {{
         outer_construct = f"{saf_setup}    {inner_decl} = {construct_expr};\n{post_construct}    {shell_decl} = AndroidShell::new(inner, android_app.clone(), saf_bridge, saf_state, saf_inbox);\n"
 
     soundcraft_mic = "    saf_bridge.request_microphone_permission();\n" if app == "soundcraft" else ""
+    official_app = app in OFFICIAL_STORYTOLD_APPS
+    gpu_configure = "gpu_fallback::configure_wgpu_vulkan" if official_app else "gpu_fallback::configure_wgpu"
+    gpu_backend_comment = (
+        "    // Official Storytold suite apps prefer Vulkan with an OpenGL ES fallback: their GPU\n"
+        "    // canvas, compositor, export and 3D renderers need capabilities the Android GLES\n"
+        "    // backend lacks or never converges on, while a failed Vulkan start falls back to GLES.\n"
+        if official_app
+        else "    // Community apps keep the stable OpenGL ES backend; the startup marker makes a\n"
+        "    // driver crash recoverable without pinning them to another backend.\n"
+    )
 
     if saf:
         entry = f'''//! Generated Android launcher for {title}.
@@ -6182,14 +6214,12 @@ fn android_main(android_app: android_activity::AndroidApp) {{
         }}).unwrap_or(false)
     }};
 
-    // GL-first backend selection via gpu_fallback::configure_wgpu below (Vulkan
-    // AHardwareBuffer interop hangs/crashes on several Adreno drivers), and the
-    // adapter's own texture/buffer sizes: do not re-impose egui's 8192 px default
-    // cap here, which sends documents wider or taller than that to the CPU
-    // compositor (the desktop apps raise it in their gpu_canvas too).
-    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
+    // Backend selection via gpu_fallback below, and the adapter's own texture/buffer sizes:
+    // do not re-impose egui's 8192 px default cap here, which sends documents wider or taller
+    // than that to the CPU compositor (the desktop apps raise it in their gpu_canvas too).
+{gpu_backend_comment}    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
-    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
+    let gpu_guard = {gpu_configure}(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {{
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
@@ -6280,14 +6310,12 @@ fn android_main(android_app: android_activity::AndroidApp) {{
         }}).unwrap_or(false)
     }};
 
-    // GL-first backend selection via gpu_fallback::configure_wgpu below (Vulkan
-    // AHardwareBuffer interop hangs/crashes on several Adreno drivers), and the
-    // adapter's own texture/buffer sizes: do not re-impose egui's 8192 px default
-    // cap here, which sends documents wider or taller than that to the CPU
-    // compositor (the desktop apps raise it in their gpu_canvas too).
-    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
+    // Backend selection via gpu_fallback below, and the adapter's own texture/buffer sizes:
+    // do not re-impose egui's 8192 px default cap here, which sends documents wider or taller
+    // than that to the CPU compositor (the desktop apps raise it in their gpu_canvas too).
+{gpu_backend_comment}    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));
-    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
+    let gpu_guard = {gpu_configure}(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {{
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;

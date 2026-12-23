@@ -3,7 +3,7 @@
 
 Handles vendored crate injection into [patch.crates-io], workspace dependency
 validation, winit/egui-wgpu platform adjustments, and wgpu Cargo registry
-hot-patching for Vulkan swapchain and Android hardware buffer support.
+hot-patching for Android Vulkan swapchain support.
 
 Extracted from lib/build-common.sh as part of modularization (issue #73).
 """
@@ -1069,22 +1069,27 @@ def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) 
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 
-        # 3. Patch wgpu-hal to enable VK_ANDROID_external_memory_android_hardware_buffer
+        # 3. Do NOT enable VK_ANDROID_external_memory_android_hardware_buffer. wgpu-hal 30/31
+        #    does not import AHardwareBuffer images itself, while asking Adreno Vulkan drivers
+        #    for that unused extension makes them probe 4x4 GraphicBuffers through gralloc
+        #    (rejected), which hangs or crashes device creation. Earlier builder versions
+        #    injected the extension into registry sources (and CI caches them), so remove that
+        #    injection wherever it is still present and leave the device extension list alone.
         for p in base.glob("**/wgpu-hal-*/src/vulkan/adapter.rs"):
             try:
                 p.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
                 txt = p.read_text()
-                old = "if self.supports_extension(ext::external_memory_dma_buf::NAME) {"
-                if old in txt and "VK_ANDROID_external_memory_android_hardware_buffer" not in txt:
-                    new = (
-                        'const ANDROID_HWB_EXT: &std::ffi::CStr = c"VK_ANDROID_external_memory_android_hardware_buffer";\n'
-                        "        if self.supports_extension(ANDROID_HWB_EXT) {\n"
-                        "            extensions.push(ANDROID_HWB_EXT);\n"
-                        "        }\n"
-                        "        if self.supports_extension(ext::external_memory_dma_buf::NAME) {"
-                    )
-                    p.write_text(txt.replace(old, new, 1))
-                    print(f"  -> patched wgpu-hal android_hardware_buffer extension in {p.name}")
+                cleaned = re.sub(
+                    r'(?m)^[ \t]*const ANDROID_HWB_EXT: &std::ffi::CStr = c"VK_ANDROID_external_memory_android_hardware_buffer";\n'
+                    r"[ \t]*if self\.supports_extension\(ANDROID_HWB_EXT\) \{\n"
+                    r"[ \t]*extensions\.push\(ANDROID_HWB_EXT\);\n"
+                    r"[ \t]*\}\n",
+                    "",
+                    txt,
+                )
+                if cleaned != txt:
+                    p.write_text(cleaned)
+                    print(f"  -> removed wgpu-hal android_hardware_buffer extension from {p.name}")
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 

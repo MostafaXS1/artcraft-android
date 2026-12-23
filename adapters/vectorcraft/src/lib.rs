@@ -1472,7 +1472,7 @@ fn android_main(android_app: AndroidApp) {
         ..Default::default()
     };
     options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
-    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
+    let gpu_guard = gpu_fallback::configure_wgpu_vulkan(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
@@ -1487,7 +1487,7 @@ fn android_main(android_app: AndroidApp) {
             eframe::wgpu::DeviceDescriptor {
                 label: Some("VectorCraft wgpu device"),
                 required_limits: eframe::wgpu::Limits {
-                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
+                    max_texture_dimension_2d: supported.max_texture_dimension_2d,
                     max_buffer_size: supported.max_buffer_size,
                     ..base
                 },

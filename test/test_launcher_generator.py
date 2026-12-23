@@ -42,6 +42,34 @@ class TestLauncherGenerator(unittest.TestCase):
         self.assertIn("max_texture_dimension_2d: supported.max_texture_dimension_2d,", text)
         self.assertIn("gpu_fallback::configure_wgpu", text)
 
+    def test_official_suite_apps_use_vulkan_with_gl_fallback(self):
+        # Official Storytold suite GPU features (canvas/compositor/export/3D) need Vulkan;
+        # community apps keep the working GLES path. Custom official adapters must match.
+        text = GENERATOR_SCRIPT.read_text(encoding="utf-8")
+        official = (
+            "photocraft", "vectorcraft", "filmcraft", "lightcraft", "pdfcraft", "effectcraft",
+            "designcraft", "figcraft", "wordcraft", "soundcraft", "deckcraft", "cadcraft",
+            "gridcraft", "materialcraft", "texturecraft", "anicraft",
+        )
+        for app in official:
+            self.assertIn(f'"{app}"', text)
+        self.assertIn('gpu_configure = "gpu_fallback::configure_wgpu_vulkan" if official_app else "gpu_fallback::configure_wgpu"', text)
+        self.assertIn("let gpu_guard = {gpu_configure}(&mut options, &gpu_state_dir);", text)
+        for adapter in ("photocraft", "vectorcraft", "anicraft"):
+            lib = (ROOT / "adapters" / adapter / "src" / "lib.rs").read_text(encoding="utf-8")
+            self.assertIn("gpu_fallback::configure_wgpu_vulkan", lib, adapter)
+            self.assertNotIn("max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192)", lib, adapter)
+
+    def test_gpu_fallback_has_vulkan_preference_and_bounded_gles_fallback(self):
+        fallback = (ROOT / "templates" / "android" / "gpu_fallback.rs").read_text(encoding="utf-8")
+        self.assertIn("pub fn configure_wgpu_vulkan(", fallback)
+        self.assertIn("eframe::wgpu::Backends::VULKAN | eframe::wgpu::Backends::GL", fallback)
+        self.assertIn("const GL_RETRY_AFTER_SECS: u64 = 7 * 24 * 60 * 60;", fallback)
+        self.assertIn("gl_fallback_fresh(&backend_pref)", fallback)
+        self.assertIn("gl:{}\\n", fallback)
+        self.assertIn("pub fn configure_wgpu(options: &mut eframe::NativeOptions, state_dir: &Path) -> StartupGuard", fallback)
+        self.assertIn("eframe::wgpu::Backends::GL", fallback)
+
     def test_launcher_generation_on_wordcraft(self):
         wordcraft_src = ROOT / "source" / "wordcraft"
         if not wordcraft_src.is_dir():

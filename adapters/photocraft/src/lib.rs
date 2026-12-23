@@ -1457,32 +1457,14 @@ fn android_main(android_app: AndroidApp) {
         ..Default::default()
     };
     // The adapter's real texture and buffer limits, so large documents stay on the GPU canvas;
-    // Vulkan first, GLES on devices without a usable Vulkan driver — the same setup the desktop
-    // app and the generated launchers use.
+    // Vulkan with a GLES fallback, the same setup the desktop app and the official-suite
+    // generated launchers use.
     options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
     photocraft_ui_egui::gpu_canvas::use_adapter_limits(&mut options.wgpu_options.wgpu_setup);
-    let gpu_guard = gpu_fallback::configure_wgpu(&mut options, &gpu_state_dir);
+    let gpu_guard = gpu_fallback::configure_wgpu_vulkan(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
         create.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
-        create.device_descriptor = std::sync::Arc::new(|adapter: &eframe::wgpu::Adapter| {
-            let supported = adapter.limits();
-            let base = if adapter.get_info().backend == eframe::wgpu::Backend::Gl {
-                eframe::wgpu::Limits::downlevel_webgl2_defaults()
-            } else {
-                eframe::wgpu::Limits::default()
-            };
-            let base = base.or_worse_values_from(&supported);
-            eframe::wgpu::DeviceDescriptor {
-                label: Some("wgpu device"),
-                required_limits: eframe::wgpu::Limits {
-                    max_texture_dimension_2d: supported.max_texture_dimension_2d.min(8192),
-                    max_buffer_size: supported.max_buffer_size,
-                    ..base
-                },
-                ..Default::default()
-            }
-        });
     }
     let app_bridge = bridge.clone_for_services();
     let app_picker = picker.clone();
