@@ -511,10 +511,10 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     drag_body = """        if let Some(view_rect) = self.last.view.map(|at| self.shown_view(scroll, rect_of(at))) {
             let frame_nr = ctx.cumulative_pass_nr();
             let cache_key = egui::Id::unique("craft_touch_scroll_cache");
-            let touches: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = match ctx.data(|d| d.get_temp::<(u64, Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)>)>(cache_key)) {
+            let touches: std::sync::Arc<[(egui::TouchId, egui::TouchPhase, egui::Pos2)]> = match ctx.data(|d| d.get_temp::<(u64, std::sync::Arc<[(egui::TouchId, egui::TouchPhase, egui::Pos2)]>)>(cache_key)) {
                 Some((f, v)) if f == frame_nr => v,
                 _ => {
-                    let v: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = ctx.input(|i| {
+                    let v: std::sync::Arc<[(egui::TouchId, egui::TouchPhase, egui::Pos2)]> = ctx.input(|i| {
                         i.events
                             .iter()
                             .filter_map(|ev| match ev {
@@ -523,7 +523,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                             })
                             .collect()
                     });
-                    ctx.data_mut(|d| d.insert_temp(cache_key, (frame_nr, v.clone())));
+                    ctx.data_mut(|d| d.insert_temp(cache_key, (frame_nr, std::sync::Arc::clone(&v))));
                     v
                 }
             };
@@ -531,12 +531,12 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 let thumb_pressed = core.part_if_declared(SCROLL_Y).is_some_and(|p| p.pressed())
                     || core.part_if_declared(SCROLL_X).is_some_and(|p| p.pressed());
                 let mut seen: Vec<egui::TouchId> = Vec::new();
-                for (id, phase, _) in &touches {
+                for (id, phase, _) in touches.iter() {
                     if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) && !seen.contains(id) {
                         seen.push(*id);
                     }
                 }
-                #[derive(Clone, Copy, Default)]
+                #[derive(Clone, Copy, Default, PartialEq)]
                 struct TouchScrollState {
                     id: Option<egui::TouchId>,
                     start: egui::Pos2,
@@ -548,14 +548,15 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 let claimed_by_child = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(claim_key))
                     .is_some_and(|(f, owner)| f == frame_nr && owner != core.id);
                 let multi = seen.len() > 1 || ctx.input(|i| i.multi_touch().is_some());
-                let mut st = ctx.data(|d| d.get_temp::<TouchScrollState>(key)).unwrap_or_default();
+                let prev_st = ctx.data(|d| d.get_temp::<TouchScrollState>(key)).unwrap_or_default();
+                let mut st = prev_st;
                 let view_size = view_rect.size();
                 let can_v = scroll.vertical_on() && self.last_extent.1 > view_size.y + 0.5;
                 let can_h = scroll.horizontal_on() && self.last_extent.0 > view_size.x + 0.5;
                 if multi || thumb_pressed || claimed_by_child {
                     st = TouchScrollState::default();
                 } else if can_v || can_h {
-                    for (id, phase, pos) in &touches {
+                    for (id, phase, pos) in touches.iter() {
                         let (id, phase, pos) = (*id, *phase, *pos);
                         match phase {
                             egui::TouchPhase::Start => {
@@ -603,7 +604,9 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                         }
                     }
                 }
-                ctx.data_mut(|d| d.insert_temp(key, st));
+                if st != prev_st {
+                    ctx.data_mut(|d| d.insert_temp(key, st));
+                }
             }
         }
 """
@@ -628,10 +631,10 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     hooks_patch = anchor + """    if scrolls && !core.memory.is_peek() && !crate::runtime::measure::active(&core.ctx) {
         let frame_nr = core.ctx.cumulative_pass_nr();
         let cache_key = egui::Id::unique("craft_touch_scroll_cache");
-        let touches: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = match core.ctx.data(|d| d.get_temp::<(u64, Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)>)>(cache_key)) {
+        let touches: std::sync::Arc<[(egui::TouchId, egui::TouchPhase, egui::Pos2)]> = match core.ctx.data(|d| d.get_temp::<(u64, std::sync::Arc<[(egui::TouchId, egui::TouchPhase, egui::Pos2)]>)>(cache_key)) {
             Some((f, v)) if f == frame_nr => v,
             _ => {
-                let v: Vec<(egui::TouchId, egui::TouchPhase, egui::Pos2)> = core.ctx.input(|i| {
+                let v: std::sync::Arc<[(egui::TouchId, egui::TouchPhase, egui::Pos2)]> = core.ctx.input(|i| {
                     i.events
                         .iter()
                         .filter_map(|ev| match ev {
@@ -640,12 +643,12 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                         })
                         .collect()
                 });
-                core.ctx.data_mut(|d| d.insert_temp(cache_key, (frame_nr, v.clone())));
+                core.ctx.data_mut(|d| d.insert_temp(cache_key, (frame_nr, std::sync::Arc::clone(&v))));
                 v
             }
         };
         if !touches.is_empty() {
-            #[derive(Clone, Copy, Default)]
+            #[derive(Clone, Copy, Default, PartialEq)]
             struct TouchScrollState {
                 id: Option<egui::TouchId>,
                 start: egui::Pos2,
@@ -657,17 +660,18 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             let claimed_by_child = core.ctx.data(|d| d.get_temp::<(u64, egui::Id)>(claim_key))
                 .is_some_and(|(f, owner)| f == frame_nr && owner != core.id);
             let mut seen: Vec<egui::TouchId> = Vec::new();
-            for (id, phase, _) in &touches {
+            for (id, phase, _) in touches.iter() {
                 if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) && !seen.contains(id) {
                     seen.push(*id);
                 }
             }
             let multi = seen.len() > 1 || core.ctx.input(|i| i.multi_touch().is_some());
-            let mut st = core.ctx.data(|d| d.get_temp::<TouchScrollState>(key)).unwrap_or_default();
+            let prev_st = core.ctx.data(|d| d.get_temp::<TouchScrollState>(key)).unwrap_or_default();
+            let mut st = prev_st;
             if multi || claimed_by_child {
                 st = TouchScrollState::default();
             } else {
-                for (id, phase, pos) in &touches {
+                for (id, phase, pos) in touches.iter() {
                     let (id, phase, pos) = (*id, *phase, *pos);
                     match phase {
                         egui::TouchPhase::Start => {
@@ -704,7 +708,9 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     }
                 }
             }
-            core.ctx.data_mut(|d| d.insert_temp(key, st));
+            if st != prev_st {
+                core.ctx.data_mut(|d| d.insert_temp(key, st));
+            }
         }
     }
 """
@@ -900,6 +906,11 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     text = text.replace(old_boot, new_boot, 1).replace(old_accept, new_accept, 1)
                     server_rs.write_text(text)
                     print(f"  -> patched lazy AccessKit activation in {server_rs}")
+                elif new_boot not in text:
+                    print(
+                        f"WARNING: craft-libs perf patch missed (lazy AccessKit server): {server_rs}",
+                        file=sys.stderr,
+                    )
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 
@@ -932,6 +943,11 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 if old_poll in text:
                     control_rs.write_text(text.replace(old_poll, new_poll, 1))
                     print(f"  -> patched lazy AccessKit poll_input in {control_rs}")
+                elif "!self.tree_waiters.is_empty()" not in text:
+                    print(
+                        f"WARNING: craft-libs perf patch missed (lazy AccessKit poll_input): {control_rs}",
+                        file=sys.stderr,
+                    )
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 
@@ -964,6 +980,11 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                     text = text.replace(old_top, new_top, 1).replace(old_later, new_later, 1)
                     frame_rs.write_text(text)
                     print(f"  -> patched pass_state::hold hoist in {frame_rs}")
+                elif new_top not in text:
+                    print(
+                        f"WARNING: craft-libs perf patch missed (pass_state::hold hoist): {frame_rs}",
+                        file=sys.stderr,
+                    )
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 
@@ -985,6 +1006,11 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 if old_motion in text:
                     env_rs.write_text(text.replace(old_motion, new_motion, 1))
                     print(f"  -> patched Android motion-off in {env_rs}")
+                elif "MotionMode::Off" not in text:
+                    print(
+                        f"WARNING: craft-libs perf patch missed (Android motion-off): {env_rs}",
+                        file=sys.stderr,
+                    )
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 

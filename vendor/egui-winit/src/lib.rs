@@ -1325,7 +1325,7 @@ impl State {
                     // looper for a single 500ms repaint_after, which would strand
                     // both the hold-to-right-click timer and craft's owed Release
                     // pass (text creation, long-press menus) until the next touch.
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(50));
                 }
             }
         }
@@ -1478,7 +1478,7 @@ impl State {
                             touch.location,
                             true,
                         ));
-                        self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                        self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(50));
                     } else {
                         // A single finger does not press the pointer straight away. The press
                         // waits until the gesture is known to be a drag (the finger moved) or a
@@ -1501,7 +1501,7 @@ impl State {
                             false,
                         ));
                         self.on_cursor_moved(window, touch.location);
-                        self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                        self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(50));
                     }
                 }
                 winit::event::TouchPhase::Moved => {

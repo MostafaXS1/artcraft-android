@@ -619,11 +619,41 @@ class TestAdapters(unittest.TestCase):
             self.assertIn(".scroll(Scroll::vertical())", popup_rs.read_text())
             self.assertNotIn(".strips()", popup_rs.read_text())
             self.assertIn("craft_touch_scroll", scroll_rs.read_text())
+            self.assertIn("std::sync::Arc<[(egui::TouchId, egui::TouchPhase, egui::Pos2)]>", scroll_rs.read_text())
+            self.assertIn("if st != prev_st", scroll_rs.read_text())
             self.assertIn("craft_touch_scroll", hooks_rs.read_text())
+            self.assertIn("std::sync::Arc<[(egui::TouchId, egui::TouchPhase, egui::Pos2)]>", hooks_rs.read_text())
+            self.assertIn("if st != prev_st", hooks_rs.read_text())
             self.assertIn("reach: size.hit.target.max(44.0),", targets_rs.read_text())
             self.assertIn("divider.bar = divider.bar.intersect(rect);", divider_rs.read_text())
             self.assertIn("column reach clamped", divider_rs.read_text())
             self.assertIn("PressPhase::DragStart", tool_host_rs.read_text())
+
+    def test_patch_craft_libs_warns_on_perf_anchor_drift(self):
+        """Ensure patch_craft_libs reports stderr warnings when critical perf anchors drift."""
+        import cargo_patches
+        import contextlib
+        import io
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            checkout = base / "git" / "checkouts" / "craft-libs-def" / "rev2"
+            server_rs = checkout / "crates" / "automation" / "src" / "server.rs"
+            control_rs = checkout / "crates" / "automation" / "src" / "control.rs"
+            frame_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "frame.rs"
+            env_rs = checkout / "crates" / "ui-contract" / "src" / "runtime" / "env.rs"
+            for p in (server_rs, control_rs, frame_rs, env_rs):
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("// drifted upstream file\n")
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                cargo_patches.patch_craft_libs(cargo_home=base)
+            err = stderr.getvalue()
+            self.assertIn("lazy AccessKit server", err)
+            self.assertIn("lazy AccessKit poll_input", err)
+            self.assertIn("pass_state::hold hoist", err)
+            self.assertIn("Android motion-off", err)
     def test_photocraft_starts_gpu_compositor_and_checks_rw_permissions(self):
         """Ensure PhotoCraft starts the GPU compositor asynchronously and checks both R/W storage permissions."""
         lib_rs = (ROOT / "adapters" / "photocraft" / "src" / "lib.rs").read_text()
