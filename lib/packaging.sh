@@ -135,11 +135,11 @@ build_native_library() {
     if [[ "$APP" == "solidcraft" ]]; then
         export CARGO_BUILD_JOBS=2
         ndk_jobs="-j 2"
-        # SolidCraft's heavy geometry crates OOM under ThinLTO/-O3 (exit 143 in v0.8.0 CI);
-        # match adapters/solidcraft/prepare.sh's safe profile instead of inheriting CI's env.
+        # SolidCraft's heavy geometry crates OOM under ThinLTO/-O3 or cgu=1 (exit 143);
+        # keep the opt-level=2, lto=off, cgu=16 profile that succeeded in run 51337170037.
         export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
         export CARGO_PROFILE_RELEASE_LTO=off
-        export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+        export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
     elif [[ "$APP" == "fieldcraft" ]]; then
         export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
         ndk_jobs="-j ${CARGO_BUILD_JOBS}"
