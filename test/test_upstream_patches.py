@@ -1234,6 +1234,16 @@ class TestUpstreamPatches(unittest.TestCase):
                 "    /// installed font stack.\n"
                 "    pub fn install_runtime() {}\n"
                 "}\n"
+                "impl MaterialCraftApp {\n"
+                "    pub fn new(cc: &eframe::CreationContext<'_>) {\n"
+                "        if let Some(display) = &cc.wgpu_render_state {\n"
+                "            let health = app.view3d.attach_gpu(display);\n"
+                "            app.view2d.attach_gpu(display, health.clone());\n"
+                "            app.session.install_blur_factory(move || materialcraft_render::presentation_executor());\n"
+                "        }\n"
+                "    }\n"
+                "    pub fn headless() {}\n"
+                "}\n"
             )
             cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "materialcraft", "MaterialCraft"]
             result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
@@ -1248,6 +1258,28 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
             self.assertEqual(target.read_text(), patched)
+
+    def test_materialcraft_attach_window_gpu_skips_cpu_only_release(self):
+        """MaterialCraft v0.5.0 (current stable tag) has no GPU viewport; the
+        attach patch must not be injected there (it would not compile)."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            target = tmp_src / "crates" / "ui-egui" / "src" / "material_craft_app.rs"
+            target.parent.mkdir(parents=True)
+            original = (
+                "impl MaterialCraftApp {\n"
+                "    /// Installs the framework runtime on `ctx`: the app's root environment, fonts and window frame. Returns the\n"
+                "    /// installed font stack.\n"
+                "    pub fn install_runtime() {}\n"
+                "    pub fn headless() {}\n"
+                "}\n"
+            )
+            target.write_text(original)
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "materialcraft", "MaterialCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
+            self.assertEqual(target.read_text(), original)
+            self.assertNotIn("attach_window_gpu", result.stdout)
 
     def test_lightcraft_android_meminfo_patch_applies(self):
         """Regression: the LightCraft meminfo fix sat in a second, unreachable
