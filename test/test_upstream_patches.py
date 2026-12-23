@@ -1223,6 +1223,32 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(result2.returncode, 0)
             self.assertEqual(result2.stdout.strip(), "")
 
+    def test_materialcraft_attach_window_gpu_patch(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            target = tmp_src / "crates" / "ui-egui" / "src" / "material_craft_app.rs"
+            target.parent.mkdir(parents=True)
+            target.write_text(
+                "impl MaterialCraftApp {\n"
+                "    /// Installs the framework runtime on `ctx`: the app's root environment, fonts and window frame. Returns the\n"
+                "    /// installed font stack.\n"
+                "    pub fn install_runtime() {}\n"
+                "}\n"
+            )
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "materialcraft", "MaterialCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
+            self.assertIn("material_craft_app.rs (attach_window_gpu for launcher)", result.stdout)
+            patched = target.read_text()
+            self.assertIn("pub fn attach_window_gpu(", patched)
+            self.assertIn("self.view3d.attach_gpu(display)", patched)
+            self.assertIn("self.view2d.attach_gpu(display, health.clone())", patched)
+            self.assertIn("materialcraft_render::presentation_executor", patched)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result2.returncode, 0)
+            self.assertEqual(result2.stdout.strip(), "")
+            self.assertEqual(target.read_text(), patched)
+
     def test_lightcraft_android_meminfo_patch_applies(self):
         """Regression: the LightCraft meminfo fix sat in a second, unreachable
         `elif app == "lightcraft"` branch, so `gpu_canvas` kept assuming

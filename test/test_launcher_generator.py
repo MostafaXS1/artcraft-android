@@ -55,6 +55,16 @@ class TestLauncherGenerator(unittest.TestCase):
             self.assertIn(f'"{app}"', text)
         self.assertIn('gpu_configure = "gpu_fallback::configure_wgpu_vulkan" if official_app else "gpu_fallback::configure_wgpu"', text)
         self.assertIn("let gpu_guard = {gpu_configure}(&mut options, &gpu_state_dir);", text)
+        # Official apps' desktop GPU wiring has to be replicated in generated shells:
+        # FilmCraft sets its compositor on eframe's device; MaterialCraft attaches its 3D/2D
+        # GPU views and blur executor; their device descriptors carry app-required setup.
+        self.assertIn("filmcraft_has_set_wgpu", text)
+        self.assertIn("materialcraft_has_gpu_attach", text)
+        self.assertIn('"        inner.set_wgpu(rs);\\n"', text)
+        self.assertIn('"        inner.attach_window_gpu(rs, &cc.egui_ctx);\\n"', text)
+        self.assertIn("filmcraft_gpu::optional_features(adapter)", text)
+        self.assertIn("materialcraft_ui_egui::configure_material_device(&mut descriptor, adapter)", text)
+        self.assertIn("texturecraft_ui_egui::gpu_memory::configure_device_memory(adapter, &mut descriptor)", text)
         for adapter in ("photocraft", "vectorcraft", "anicraft"):
             lib = (ROOT / "adapters" / adapter / "src" / "lib.rs").read_text(encoding="utf-8")
             self.assertIn("gpu_fallback::configure_wgpu_vulkan", lib, adapter)

@@ -4110,6 +4110,33 @@ elif app in ("coiman-tablet", "coiman-mobile"):
             fixed.append("crates/coiman-ide/src/app/views/app_window.rs (IMEOutput::new for the fork IMEOutput fields)")
 
 elif app == "materialcraft":
+    # Android's generated shell builds MaterialCraftApp::headless() with the shared headless
+    # craft runtime (no desktop window services); expose the window-device attach step from
+    # ::new so the launcher can attach the 3D/2D views and blur executor. Without it the 3D
+    # viewport never initializes on Vulkan and stays on the CPU ray tracer.
+    if fix(
+        "crates/ui-egui/src/material_craft_app.rs",
+        "impl MaterialCraftApp {\n"
+        "    /// Installs the framework runtime on `ctx`: the app's root environment, fonts and window frame. Returns the",
+        "impl MaterialCraftApp {\n"
+        "    /// Attach the window's wgpu device to the 3D/2D views and the filter executor (the GPU step of [`Self::new`]).\n"
+        "    pub fn attach_window_gpu(&mut self, display: &eframe::egui_wgpu::RenderState, ctx: &egui::Context) {\n"
+        "        #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "        {\n"
+        "            let health = self.view3d.attach_gpu(display);\n"
+        "            self.display_loss.watch(display, ctx, health.clone());\n"
+        "            if let Some(health) = health {\n"
+        "                self.view2d.attach_gpu(display, health.clone());\n"
+        "                let (device, queue, info) = (display.device.clone(), display.queue.clone(), display.adapter.get_info());\n"
+        "                self.session.install_blur_factory(move || materialcraft_render::presentation_executor(device.clone(), queue.clone(), info.clone(), health.clone()));\n"
+        "            }\n"
+        "        }\n"
+        "        #[cfg(target_arch = \"wasm32\")]\n"
+        "        let _ = (display, ctx);\n"
+        "    }\n\n"
+        "    /// Installs the framework runtime on `ctx`: the app's root environment, fonts and window frame. Returns the",
+    ):
+        fixed.append("crates/ui-egui/src/material_craft_app.rs (attach_window_gpu for launcher)")
     # Idle cook loop: the retained-thumbnail rebuild below re-dirties the session whenever a
     # pinned/visible port's cooked output is still flagged as a thumbnail. On the Android GL
     # path those outputs never graduate to full pictures, so the cook worker re-ran forever at

@@ -201,6 +201,14 @@ ui_root = (ui_src / "lib.rs").read_text(errors="replace")
 ui_text = "\n".join(p.read_text(errors="replace") for p in ui_src.rglob("*.rs"))
 wordcraft_v20 = app == "wordcraft" and bool(re.search(r"pub\s+fn\s+frame_input\b", ui_text))
 filmcraft_new_ctx = app == "filmcraft" and bool(re.search(r"pub\s+fn\s+new\s*\(\s*session\s*:\s*Session\s*,\s*ctx\s*:\s*&egui::Context", ui_text))
+filmcraft_has_set_wgpu = app == "filmcraft" and bool(re.search(r"pub\s+fn\s+set_wgpu\b", ui_text))
+_filmcraft_gpu_lib = src / "crates" / "gpu" / "src" / "lib.rs"
+filmcraft_has_optional_features = (
+    app == "filmcraft"
+    and _filmcraft_gpu_lib.is_file()
+    and bool(re.search(r"pub\s+fn\s+optional_features\b", _filmcraft_gpu_lib.read_text(errors="replace")))
+)
+materialcraft_has_gpu_attach = app == "materialcraft" and "pub fn attach_window_gpu" in ui_text
 deckcraft_platform_new = app == "deckcraft" and bool(
     re.search(r"pub\s+fn\s+new\s*\(\s*ctx\s*:\s*&egui::Context\s*,\s*platform\s*:\s*Platform\s*\)", ui_text)
 )
@@ -5536,6 +5544,22 @@ fn install_cadcraft_io() {
             intent_init = ""
         saf_setup = saf.get("setup", "")
         post_construct = saf.get("post_construct", "")
+        # The desktop apps' main.rs enables their GPU canvas/compositor on eframe's device; the
+        # generated shell has to do the same for official-suite GPU rendering to leave the CPU.
+        if filmcraft_has_set_wgpu and "inner.set_wgpu(" not in post_construct:
+            post_construct += (
+                "    if let Some(rs) = cc.wgpu_render_state.clone()\n"
+                "        && std::env::var_os(\"FILMCRAFT_CPU_COMPOSITE\").is_none()\n"
+                "    {\n"
+                "        inner.set_wgpu(rs);\n"
+                "    }\n"
+            )
+        if materialcraft_has_gpu_attach and "attach_window_gpu" not in post_construct:
+            post_construct += (
+                "    if let Some(rs) = cc.wgpu_render_state.as_ref() {\n"
+                "        inner.attach_window_gpu(rs, &cc.egui_ctx);\n"
+                "    }\n"
+            )
         if has_deckcraft_recovery and "recovery_dir" not in post_construct:
             post_construct += (
                 "    // Keep DeckCraft's AutoRecover folder on internal ext4/f2fs storage so its\n"
@@ -6152,6 +6176,20 @@ impl eframe::App for AndroidShell {{
         else "    // Community apps keep the stable OpenGL ES backend; the startup marker makes a\n"
         "    // driver crash recoverable without pinning them to another backend.\n"
     )
+    # App-specific device setup from the desktop entry points, so the shared window device
+    # carries the features/limits those GPU engines expect.
+    gpu_device_adjust = ""
+    if filmcraft_has_optional_features:
+        gpu_device_adjust += "            descriptor.required_features |= filmcraft_gpu::optional_features(adapter);\n"
+    if app == "materialcraft" and "configure_material_device" in ui_text:
+        gpu_device_adjust += "            materialcraft_ui_egui::configure_material_device(&mut descriptor, adapter);\n"
+    if app == "texturecraft" and "pub use texturecraft_render::gpu_memory" in ui_text:
+        gpu_device_adjust += (
+            "            texturecraft_ui_egui::gpu_memory::configure_device_memory(adapter, &mut descriptor);\n"
+            "            descriptor.required_limits = supported;\n"
+            "            descriptor.required_features |= adapter.features() & eframe::wgpu::Features::PIPELINE_CACHE;\n"
+        )
+    gpu_descriptor_decl = "let mut descriptor" if gpu_device_adjust else "let descriptor"
 
     if saf:
         entry = f'''//! Generated Android launcher for {title}.
@@ -6231,7 +6269,7 @@ fn android_main(android_app: android_activity::AndroidApp) {{
                 eframe::wgpu::Limits::default()
             }};
             let base = base.or_worse_values_from(&supported);
-            eframe::wgpu::DeviceDescriptor {{
+            {gpu_descriptor_decl} = eframe::wgpu::DeviceDescriptor {{
                 label: Some("{title} wgpu device"),
                 required_limits: eframe::wgpu::Limits {{
                     max_texture_dimension_2d: supported.max_texture_dimension_2d,
@@ -6239,7 +6277,8 @@ fn android_main(android_app: android_activity::AndroidApp) {{
                     ..base
                 }},
                 ..Default::default()
-            }}
+            }};
+{gpu_device_adjust}            descriptor
         }});
     }}
     let result = eframe::run_native(
@@ -6327,7 +6366,7 @@ fn android_main(android_app: android_activity::AndroidApp) {{
                 eframe::wgpu::Limits::default()
             }};
             let base = base.or_worse_values_from(&supported);
-            eframe::wgpu::DeviceDescriptor {{
+            {gpu_descriptor_decl} = eframe::wgpu::DeviceDescriptor {{
                 label: Some("{title} wgpu device"),
                 required_limits: eframe::wgpu::Limits {{
                     max_texture_dimension_2d: supported.max_texture_dimension_2d,
@@ -6335,7 +6374,8 @@ fn android_main(android_app: android_activity::AndroidApp) {{
                     ..base
                 }},
                 ..Default::default()
-            }}
+            }};
+{gpu_device_adjust}            descriptor
         }});
     }}
     let result = eframe::run_native(
