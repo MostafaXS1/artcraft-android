@@ -1485,7 +1485,7 @@ fn android_main(android_app: AndroidApp) {
     // The adapter's real texture and buffer limits, so large documents stay on the GPU canvas;
     // Vulkan with a GLES fallback, the same setup the desktop app and the official-suite
     // generated launchers use.
-    options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
+    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     photocraft_ui_egui::gpu_canvas::use_adapter_limits(&mut options.wgpu_options.wgpu_setup);
     let gpu_guard = gpu_fallback::configure_wgpu_vulkan(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {

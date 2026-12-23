@@ -378,11 +378,12 @@ init_toolchain() {
         done
     fi
     
-    # Compilation profile optimizations: fast builds, low memory consumption on 2-vCPU / 4GB RAM machines,
-    # and stripping leftover debug symbols to keep APK sizes minimal without slow link-time optimization (ThinLTO).
-    export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}"
-    export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-off}"
-    export CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-2}"
+    # Enable cross-crate inlining (ThinLTO, -O3, cgu=1) so craft-ui's generic runtime
+    # helpers across ~10 crates inline on ARM64; matches upstream PhotoCraft Cargo.toml.
+    # Callers on low-RAM machines can still override via env vars.
+    export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-1}"
+    export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}"
+    export CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-3}"
     export CARGO_PROFILE_RELEASE_STRIP="${CARGO_PROFILE_RELEASE_STRIP:-true}"
     export CARGO_PROFILE_RELEASE_DEBUG="${CARGO_PROFILE_RELEASE_DEBUG:-false}"
     

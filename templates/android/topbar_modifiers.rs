@@ -537,12 +537,15 @@ pub fn update_tight_measured(
     right_reserved_w: f32,
 ) -> bool {
     let w_key = egui::Id::new(("topbar_mod_left_w", id));
-    if let Some(lw) = measured_left_w.filter(|w| *w > 0.0) {
-        ctx.data_mut(|d| d.insert_temp(w_key, lw));
-    }
-    let left_w = ctx
-        .data(|d| d.get_temp::<f32>(w_key))
-        .unwrap_or_else(|| measured_left_w.unwrap_or(0.0));
+    let prev_lw = ctx.data(|d| d.get_temp::<f32>(w_key));
+    let left_w = if let Some(lw) = measured_left_w.filter(|w| *w > 0.0) {
+        if prev_lw.is_none_or(|p| (p - lw).abs() > 0.5) {
+            ctx.data_mut(|d| d.insert_temp(w_key, lw));
+        }
+        lw
+    } else {
+        prev_lw.unwrap_or(0.0)
+    };
     let mod_full = modifier_bar_width_full();
     // Hysteresis: enter tight when the full bar overflows, leave only with slack to
     // spare. Without it the form flips frame-to-frame near the threshold (the left

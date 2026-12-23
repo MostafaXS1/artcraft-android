@@ -1502,7 +1502,7 @@ fn android_main(android_app: AndroidApp) {
         android_app: Some(android_app),
         ..Default::default()
     };
-    options.wgpu_options.surface.desired_maximum_frame_latency = Some(2);
+    options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let gpu_guard = gpu_fallback::configure_wgpu_vulkan(&mut options, &gpu_state_dir);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
         create.instance_descriptor.flags = eframe::wgpu::InstanceFlags::empty();
