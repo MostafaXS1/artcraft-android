@@ -192,7 +192,7 @@ jobs:
     needs: [prepare]
     if: needs.prepare.outputs.has_apps == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       RUSTC_WRAPPER: "sccache"
       SCCACHE_DIR: "/home/runner/.cache/sccache"
