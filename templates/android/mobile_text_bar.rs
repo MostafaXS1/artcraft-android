@@ -20,6 +20,16 @@ pub enum Action {
 }
 
 static BAR_BUTTONS: std::sync::Mutex<Vec<(Rect, Action)>> = std::sync::Mutex::new(Vec::new());
+static HAS_BAR_BUTTONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn clear_bar_buttons() {
+    if !HAS_BAR_BUTTONS.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Ok(mut b) = BAR_BUTTONS.lock() {
+        b.clear();
+    }
+}
 
 /// Whether a hardware keyboard is attached.
 ///
@@ -72,9 +82,10 @@ pub fn process_raw_input(ctx: &Context, raw: &mut egui::RawInput) {
     }
     if hardware_keyboard_connected() {
         // Nothing to press: the hardware keyboard does it.
-        if let Ok(mut b) = BAR_BUTTONS.lock() {
-            b.clear();
-        }
+        clear_bar_buttons();
+        return;
+    }
+    if !HAS_BAR_BUTTONS.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     let buttons = {
@@ -202,23 +213,17 @@ pub fn show_text_bar(ctx: &Context) {
     if hardware_keyboard_connected() {
         // A hardware keyboard is attached: the soft keyboard is not needed, and neither is a bar
         // that stands in for it.
-        if let Ok(mut b) = BAR_BUTTONS.lock() {
-            b.clear();
-        }
+        clear_bar_buttons();
         return;
     }
     let Some(field_id) = ctx.memory(|m| m.focused()) else {
-        if let Ok(mut b) = BAR_BUTTONS.lock() {
-            b.clear();
-        }
+        clear_bar_buttons();
         return;
     };
 
     // Only display if the context actually wants keyboard input or is editing text
     if !ctx.egui_wants_keyboard_input() && ctx.output(|o| o.ime.is_none()) {
-        if let Ok(mut b) = BAR_BUTTONS.lock() {
-            b.clear();
-        }
+        clear_bar_buttons();
         return;
     }
 
@@ -229,9 +234,7 @@ pub fn show_text_bar(ctx: &Context) {
 
     // The context bar only appears when text is selected (Cut, Copy, Paste, Delete)
     if !has_selection {
-        if let Ok(mut b) = BAR_BUTTONS.lock() {
-            b.clear();
-        }
+        clear_bar_buttons();
         return;
     }
 
@@ -241,9 +244,7 @@ pub fn show_text_bar(ctx: &Context) {
         .or_else(|| ctx.read_response(field_id).map(|r| r.rect));
 
     let Some(field) = field_rect else {
-        if let Ok(mut b) = BAR_BUTTONS.lock() {
-            b.clear();
-        }
+        clear_bar_buttons();
         return;
     };
 
@@ -335,6 +336,7 @@ pub fn show_text_bar(ctx: &Context) {
         });
 
     if let Ok(mut b) = BAR_BUTTONS.lock() {
+        HAS_BAR_BUTTONS.store(!new_buttons.is_empty(), std::sync::atomic::Ordering::Release);
         *b = new_buttons;
     }
 }

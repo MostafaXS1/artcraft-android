@@ -1006,7 +1006,9 @@ struct PhotoCraftAndroidApp {
     // when the one-time orphan sweep of the directory is due.
     staged_seen: Vec<String>,
     staged_sweep_at: Option<std::time::Instant>,
+    staged_last: Option<std::time::Instant>,
     persist_last: Option<std::time::Instant>,
+    persist_last_input: Option<std::time::Instant>,
     focus_lost_flush: bool,
     system_theme: Option<egui::Theme>,
     _mcp: Option<mcp_http::Endpoint>,
@@ -1129,6 +1131,11 @@ impl PhotoCraftAndroidApp {
     /// sweep of the whole directory clears out copies this diff never saw (an older session, or a
     /// crash); it runs once, half a minute after start, to let session restore finish first.
     fn staged_prune_tick(&mut self) {
+        let now = std::time::Instant::now();
+        if self.staged_last.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        self.staged_last = Some(now);
         let current: Vec<String> = self.inner.ui.recent_files.to_vec();
         let open: Vec<String> = self
             .inner
@@ -1158,7 +1165,14 @@ impl PhotoCraftAndroidApp {
 
     fn persist_tick(&mut self) {
         let now = std::time::Instant::now();
-        if self.persist_last.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(2)) {
+        let since_last = self.persist_last.map(|last| now.duration_since(last));
+        if since_last.is_some_and(|elapsed| elapsed < std::time::Duration::from_secs(5)) {
+            return;
+        }
+        let active = self
+            .persist_last_input
+            .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(3));
+        if active && since_last.is_none_or(|elapsed| elapsed < std::time::Duration::from_secs(15)) {
             return;
         }
         self.persist_last = Some(now);
@@ -1301,6 +1315,18 @@ impl eframe::App for PhotoCraftAndroidApp {
         photocraft_ui_egui::topbar_modifiers::set_hardware_keyboard_connected(
             android_activity::hardware_keyboard_connected(),
         );
+        if raw.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key { pressed: true, .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Ime(_)
+                    | egui::Event::PointerMoved(_)
+                    | egui::Event::Touch { .. }
+            )
+        }) {
+            self.persist_last_input = Some(std::time::Instant::now());
+        }
         if raw.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
             photocraft_ui_egui::prefs_ui::autosave_now(&mut self.inner);
             self.focus_lost_flush = true;
@@ -1567,7 +1593,9 @@ fn android_main(android_app: AndroidApp) {
                 intent_warmup: 2,
                 staged_seen: Vec::new(),
                 staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+                staged_last: None,
                 persist_last: None,
+                persist_last_input: None,
                 focus_lost_flush: false,
                 system_theme: egui_winit::system_theme::system_theme(),
                 _mcp,

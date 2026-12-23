@@ -4164,6 +4164,11 @@ STAGED_SWEEP_METHODS = r'''
     /// sweep of the whole directory clears out copies this diff never saw (an older session, or a
     /// crash); it runs once, half a minute after start, to let session restore finish first.
     fn staged_prune_tick(&mut self) {
+        let now = std::time::Instant::now();
+        if self.staged_last.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        self.staged_last = Some(now);
         let current: Vec<String> = __RECENT__;
         let open: Vec<String> = __OPEN__;
         for stale in self.staged_seen.iter().filter(|path| !current.contains(*path) && !open.contains(*path)) {
@@ -4355,8 +4360,8 @@ if deckcraft_platform_new:
 # read their recent list and open documents; the others keep whatever is under `media/`.
 _staged = (saf or {}).get("recent_paths")
 if _staged:
-    staged_fields = "\n    staged_seen: Vec<String>,\n    staged_sweep_at: Option<std::time::Instant>,"
-    staged_new_init = ", staged_seen: Vec::new(), staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30))"
+    staged_fields = "\n    staged_seen: Vec<String>,\n    staged_sweep_at: Option<std::time::Instant>,\n    staged_last: Option<std::time::Instant>,"
+    staged_new_init = ", staged_seen: Vec::new(), staged_sweep_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)), staged_last: None"
     staged_methods = STAGED_SWEEP_METHODS.replace("__RECENT__", _staged).replace("__OPEN__", (saf or {}).get("open_paths") or "Vec::new()")
     staged_logic = "        self.staged_prune_tick();\n"
 else:
