@@ -45,7 +45,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
     def test_parse_badging_extracts_release_metadata(self):
         badging = "\n".join([
             "package: name='com.artcraft.launcher' versionCode='2000000' versionName='0.15.0' compileSdkVersion='37'",
-            "sdkVersion:'24'",
+            "minSdkVersion:'24'",
             "targetSdkVersion:'35'",
             "uses-permission: name='android.permission.INTERNET'",
             "uses-permission: name='android.permission.READ_MEDIA_IMAGES' maxSdkVersion='32'",

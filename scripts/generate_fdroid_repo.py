@@ -39,7 +39,7 @@ USER_AGENT = "ArtCraft-F-Droid-Repo-Generator/1.0"
 PACKAGE_RE = re.compile(
     r"package:\s+name='([^']+)'\s+versionCode='([^']+)'\s+versionName='([^']*)'"
 )
-SDK_RE = re.compile(r"^sdkVersion:'(\d+)'")
+SDK_RE = re.compile(r"^(?:minSdkVersion|sdkVersion):'(\d+)'")
 TARGET_SDK_RE = re.compile(r"^targetSdkVersion:'(\d+)'")
 MAX_SDK_RE = re.compile(r"^maxSdkVersion:'(\d+)'")
 NATIVE_CODE_RE = re.compile(r"^native-code:\s*(.*)$")
@@ -491,7 +491,6 @@ def write_index_jar(index_data: dict[str, Any], output_dir: Path, *, keystore: s
         "-keystore", keystore,
         "-storepass", storepass,
         "-keypass", keypass or storepass,
-        "-alias", alias,
         "-digestalg", "SHA-256",
         "-sigalg", "SHA256withRSA",
         "-signedjar", str(signed_jar),
@@ -499,7 +498,9 @@ def write_index_jar(index_data: dict[str, Any], output_dir: Path, *, keystore: s
         alias,
     ]
     run_tool(argv)
-    verify = run_tool([jarsigner, "-verify", "-strict", str(signed_jar)])
+    # A self-signed F-Droid repository certificate is expected; -strict would treat that
+    # warning as an error even though the JAR signature itself is valid.
+    verify = run_tool([jarsigner, "-verify", str(signed_jar)])
     if "jar verified" not in verify.lower():
         raise RuntimeError(f"Generated index-v1.jar failed signature verification: {verify}")
     unsigned_jar.unlink(missing_ok=True)
