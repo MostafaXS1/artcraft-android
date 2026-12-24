@@ -70,6 +70,27 @@ embed_craft_assets() {
     fi
 }
 
+artcraft_packaging_abis() {
+    local abis="${ARTCRAFT_ABIS:-arm64-v8a}"
+    abis="${abis//,/ }"
+    local abi filtered=""
+    for abi in $abis; do
+        [[ -n "$abi" ]] || continue
+        # RSCode bundles arm64-only tools (proot, Bun, git, ...), so it has no x86_64 build.
+        if [[ "$APP" == "rscode" && "$abi" != "arm64-v8a" ]]; then
+            continue
+        fi
+        filtered="${filtered:+$filtered }$abi"
+    done
+    if [[ -z "$filtered" ]]; then
+        if [[ "$APP" == "rscode" ]]; then
+            fail "$APP currently supports only arm64-v8a (its bundled native assets are arm64-only)."
+        fi
+        fail "ARTCRAFT_ABIS is empty"
+    fi
+    printf '%s\n' "$filtered"
+}
+
 build_native_library() {
     # Generate AndroidManifest.xml, themes.xml and Gradle project
     echo "  -> generating AndroidManifest.xml, the theme resource and the Gradle project"
@@ -105,27 +126,10 @@ build_native_library() {
 
     export RUST_FONTCONFIG_DLOPEN=1
 
-    # Universal APK by default when the CI requests both ABIs (see the workflow). Local
-    # builds stay arm64-v8a unless ARTCRAFT_ABIS asks for more. RSCode bundles prebuilt
-    # arm64-only programs and Termux packages (proot, Bun, git/ripgrep/fastfetch), so it
-    # keeps an arm64 APK until x86_64 builds of those external tools exist.
-    local abis="${ARTCRAFT_ABIS:-arm64-v8a}"
-    abis="${abis//,/ }"
-    abis="$(echo $abis)"
-    case "$APP" in
-        rscode)
-            local filtered="" requested_abi
-            for requested_abi in $abis; do
-                if [[ "$requested_abi" == "arm64-v8a" ]]; then
-                    filtered="${filtered:+$filtered }arm64-v8a"
-                fi
-            done
-            abis="$filtered"
-            if [[ -z "$abis" ]]; then
-                fail "$APP currently supports only arm64-v8a (its bundled native assets are arm64-only)."
-            fi
-            ;;
-    esac
+    # Each requested ABI is compiled and then packaged as its own APK (Gradle ABI splits,
+    # universalApk false). Local builds stay arm64-v8a unless ARTCRAFT_ABIS asks for more.
+    local abis
+    abis="$(artcraft_packaging_abis)"
     echo "  -> building the native library with cargo-ndk ($abis, API $MIN_SDK)"
     rm -rf "$ANDROID_DIR/jniLibs"
     : > "$ROOT/$LOG"
@@ -222,18 +226,19 @@ package_and_sign_apk() {
     fi
     echo "  -> Gradle JDK: $gradle_jdk"
 
-    local gradle_task gradle_variant final_apk
+    local abis
+    abis="$(artcraft_packaging_abis)"
+
+    local gradle_task gradle_variant
     if [[ "$MODE" == "release" ]]; then
         gradle_task="assembleRelease"
         gradle_variant="release"
-        final_apk="$ROOT/output/$APP-$APP_VERSION.apk"
     else
         gradle_task="assembleDebug"
         gradle_variant="debug"
-        final_apk="$ROOT/output/$APP-$APP_VERSION-debug.apk"
     fi
 
-    echo "  -> packaging and signing with Gradle ($gradle_task)"
+    echo "  -> packaging and signing with Gradle ($gradle_task; separate APKs for: $abis)"
     local gradle_status=0
     local gradle_attempt=1
     while (( gradle_attempt <= 5 )); do
@@ -261,26 +266,88 @@ package_and_sign_apk() {
     fi
 
     local apk_dir="$ANDROID_DIR/android/build/outputs/apk/$gradle_variant"
-    local built_apk
-    built_apk="$(find "$apk_dir" -maxdepth 1 -type f -name '*.apk' ! -name '*-unsigned.apk' 2>/dev/null | head -n1)"
-    [[ -n "$built_apk" && -f "$built_apk" ]] || {
-        echo "Expected a Gradle APK under $apk_dir" >&2
+    local built_apks=()
+    local found_apk
+    while IFS= read -r found_apk; do
+        [[ -n "$found_apk" ]] && built_apks+=("$found_apk")
+    done < <(find "$apk_dir" -maxdepth 1 -type f -name '*.apk' ! -name '*-unsigned.apk' 2>/dev/null | sort)
+    if (( ${#built_apks[@]} == 0 )); then
+        echo "Expected Gradle APKs under $apk_dir" >&2
         echo "Searching generated artifacts:" >&2
         find "$ANDROID_DIR/android/build/outputs" -type f -name '*.apk' -print >&2 || true
-        fail "Gradle reported success but the APK artifact was not found. Log: $ROOT/$LOG"
-    }
-    cp -f "$built_apk" "${final_apk}.tmp" && mv -f "${final_apk}.tmp" "$final_apk"
+        fail "Gradle reported success but no APK artifacts were found. Log: $ROOT/$LOG"
+    fi
 
-    say 7 "Verifying the Android file bridge and signature in the built APK..."
-    verify_apk_signature "$final_apk"
-    verify_android_bridge "$APP" "$built_apk"
+    local final_apks=()
+    local produced_abis=""
+    local built_apk detected final_apk apk_abis abi
+    for built_apk in "${built_apks[@]}"; do
+        detected=""
+        for abi in $abis; do
+            if [[ "$(basename "$built_apk")" == *"-$abi"* ]]; then
+                detected="$abi"
+                break
+            fi
+        done
+        apk_abis="$(python3 -c 'import re,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); print(" ".join(sorted({m.group(1) for n in z.namelist() for m in [re.match(r"lib/([^/]+)/", n)] if m})))' "$built_apk")"
+        if [[ "$apk_abis" == *" "* ]]; then
+            fail "APK $built_apk contains multiple ABIs ($apk_abis); universal APKs are not built."
+        fi
+        if [[ -z "$detected" ]]; then
+            detected="$apk_abis"
+        fi
+        if [[ -z "$detected" ]]; then
+            fail "Could not determine the ABI packaged in $built_apk."
+        fi
+        if [[ -n "$apk_abis" && "$apk_abis" != "$detected" ]]; then
+            fail "APK $built_apk filename ABI ($detected) does not match packaged native code ($apk_abis)."
+        fi
+        case " $abis " in
+            *" $detected "*) ;;
+            *) fail "Unexpected ABI '$detected' in $built_apk (requested: $abis)." ;;
+        esac
+        case " $produced_abis " in
+            *" $detected "*) fail "Gradle produced more than one APK for ABI $detected." ;;
+        esac
+        produced_abis="${produced_abis:+$produced_abis }$detected"
+        if [[ "$MODE" == "release" ]]; then
+            final_apk="$ROOT/output/$APP-$APP_VERSION-$detected.apk"
+        else
+            final_apk="$ROOT/output/$APP-$APP_VERSION-$detected-debug.apk"
+        fi
+        cp -f "$built_apk" "${final_apk}.tmp" && mv -f "${final_apk}.tmp" "$final_apk"
+        final_apks+=("$final_apk")
+        echo "  -> $detected APK: $final_apk"
+    done
+    for abi in $abis; do
+        case " $produced_abis " in
+            *" $abi "*) ;;
+            *) fail "Gradle did not produce an APK for requested ABI $abi (produced: ${produced_abis:-none})." ;;
+        esac
+    done
+
+    say 7 "Verifying the Android file bridge and signature in the built APKs..."
+    local index
+    for index in "${!final_apks[@]}"; do
+        verify_apk_signature "${final_apks[$index]}"
+        verify_android_bridge "$APP" "${built_apks[$index]}"
+    done
+
+    # Drop a legacy universal APK from an older local build for this version.
+    if [[ "$MODE" == "release" ]]; then
+        rm -f "$ROOT/output/$APP-$APP_VERSION.apk"
+    else
+        rm -f "$ROOT/output/$APP-$APP_VERSION-debug.apk"
+    fi
 
     say 8 "Build succeeded."
     echo "App: $TITLE"
     echo "Mode: $MODE"
-    echo "APK: $final_apk"
-    echo "Size: $(du -h "$final_apk" | awk '{print $1}')"
-    echo "SHA-256: $(sha256sum "$final_apk" | awk '{print $1}')"
+    for final_apk in "${final_apks[@]}"; do
+        echo "APK: $final_apk"
+        echo "Size: $(du -h "$final_apk" | awk '{print $1}')"
+        echo "SHA-256: $(sha256sum "$final_apk" | awk '{print $1}')"
+    done
     echo "Log: $ROOT/$LOG"
     echo
     echo "This is a locally signed build. Keep keys/artcraft-builder.jks for compatible future updates."

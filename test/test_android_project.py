@@ -154,6 +154,25 @@ class TestAndroidProject(unittest.TestCase):
         )
         self.assertIn("useLegacyPackaging = true", gradle_legacy)
 
+    def test_abi_splits_build_separate_apks_without_universal(self):
+        gradle = android_project.build_gradle(
+            namespace="com.artcraft.wordcraft",
+            min_sdk=26,
+            target_sdk=34,
+            code=33554945,
+            version="0.2.1",
+            legacy_packaging=False,
+            abis=["arm64-v8a", "x86_64"],
+        )
+        self.assertIn("splits {", gradle)
+        self.assertIn("abi {", gradle)
+        self.assertIn("enable true", gradle)
+        self.assertIn("include 'arm64-v8a', 'x86_64'", gradle)
+        self.assertIn("universalApk false", gradle)
+        self.assertEqual(android_project.target_abis("both"), ["arm64-v8a", "x86_64"])
+        self.assertEqual(android_project.target_abis("arm64-v8a,x86_64", "rscode"), ["arm64-v8a"])
+        self.assertEqual(android_project.target_abis("x86_64"), ["x86_64"])
+
     def test_settings_gradle_and_constants(self):
         settings = android_project.settings_gradle("wordcraft")
         self.assertIn("pluginManagement {", settings)

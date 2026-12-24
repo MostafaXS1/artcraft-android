@@ -118,6 +118,29 @@ class TestRSCodePrepare(unittest.TestCase):
         self.assertIn('"Droid Sans Mono", "Roboto Mono"', prep)
 
 
+class TestRSCodeResize(unittest.TestCase):
+    def test_window_resize_updates_display_and_requests_redraw(self):
+        window = read(GPUI_ANDROID / "window.rs")
+        self.assertIn("use crate::display::AndroidDisplay;", window)
+        self.assertIn("display.set_size(bounds.size);", window)
+        self.assertIn("self.display.set_size(logical);", window)
+        platform = read(GPUI_ANDROID / "platform.rs")
+        self.assertIn("window.update_size();\n                    window.request_frame(true);", platform)
+
+    def test_webview_render_scale_tracks_window_resize_scale(self):
+        rust = read(ADAPTER / "webview" / "android.rs")
+        self.assertIn("last_scale: Cell<f32>", rust)
+        self.assertIn("gpui_platform::android_webview::set_scale(self.handle, scale);", rust)
+        bridge = read(GPUI_ANDROID / "webview_bridge.rs")
+        self.assertIn("pub fn set_scale(handle: i64, gpui_scale: f32)", bridge)
+        webview = read(JAVA / "RSCodeWebView.java")
+        self.assertIn("public void setScale(final long handle, final float gpuiScale)", webview)
+        self.assertIn("entry.overlay.setRenderFactor(renderFactorFor(gpuiScale));", webview)
+        self.assertIn("private void applyGeometry()", webview)
+        prep = read(ADAPTER / "prepare.sh")
+        self.assertIn("public void webviewSetScale(final long handle, final float gpuiScale)", prep)
+
+
 class TestRSCodeInput(unittest.TestCase):
     def setUp(self):
         self.events = read(GPUI_ANDROID / "events.rs")

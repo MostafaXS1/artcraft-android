@@ -1,0 +1,125 @@
+name: Update F-Droid Repository
+
+on:
+  push:
+    branches:
+      - launcher-testing
+    paths:
+      - '.github/fdroid-repo-trigger'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to index (e.g. v0.8.1; empty = latest release)'
+        required: false
+        default: ''
+        type: string
+  release:
+    types: [published]
+
+concurrency:
+  group: update-fdroid-repository
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Publish F-Droid repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools build-tools;37.0.0'
+
+      - name: Restore F-Droid repository signing key
+        env:
+          FDROID_KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$FDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::FDROID_KEYSTORE_BASE64 is not configured. See launcher/FDROID_SETUP.md." >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/fdroid-signing"
+          echo "$FDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/fdroid-signing/repo.jks"
+          chmod 600 "$RUNNER_TEMP/fdroid-signing/repo.jks"
+          echo "FDROID_KEYSTORE=$RUNNER_TEMP/fdroid-signing/repo.jks" >> "$GITHUB_ENV"
+
+      - name: Generate F-Droid repository
+        env:
+          FDROID_KEYSTORE_PASSWORD: ${{ secrets.FDROID_KEYSTORE_PASSWORD }}
+          FDROID_KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+          FDROID_KEY_PASSWORD: ${{ secrets.FDROID_KEY_PASSWORD }}
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          RELEASE_EVENT_TAG: ${{ github.event.release.tag_name }}
+          REPO_URL: ${{ vars.ARTCRAFT_FDROID_REPO_URL || 'https://raw.githubusercontent.com/MostafaXS1/artcraft-android/fdroid-repo' }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$RELEASE_EVENT_TAG}"
+          python3 scripts/generate_fdroid_repo.py \
+            --repo-dir "$GITHUB_WORKSPACE/fdroid-repo-output" \
+            --tag "$TAG" \
+            --repo-url "$REPO_URL" \
+            --github-repo "$GITHUB_REPOSITORY"
+
+      - name: Upload repository metadata artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: artcraft-fdroid-repo
+          path: fdroid-repo-output/
+          retention-days: 14
+
+      - name: Publish to fdroid-repo branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          RELEASE_EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$RELEASE_EVENT_TAG}"
+          TAG="${TAG:-latest}"
+          PUBLISH_DIR="$(mktemp -d)"
+          git init -q "$PUBLISH_DIR"
+          cd "$PUBLISH_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan fdroid-repo
+          cp -a "$GITHUB_WORKSPACE/fdroid-repo-output/." .
+          git add -A
+          git commit -q -m "chore(fdroid-repo): publish ${TAG} [skip ci]"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" fdroid-repo
+
+      - name: Write job summary
+        if: always()
+        run: |
+          if [ -s "$GITHUB_WORKSPACE/fdroid-repo-output/fingerprint.txt" ]; then
+            FINGERPRINT="$(cat "$GITHUB_WORKSPACE/fdroid-repo-output/fingerprint.txt")"
+            {
+              echo "## ArtCraft F-Droid repository"
+              echo ""
+              echo "Published metadata to the \`fdroid-repo\` branch (APKs stay on GitHub Releases)."
+              echo ""
+              echo "Signing certificate SHA-256: \`$FINGERPRINT\`"
+              echo ""
+              echo "Set the repository variable \`ARTCRAFT_FDROID_REPO_FINGERPRINT\` to this value so new launcher builds trust the repository."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

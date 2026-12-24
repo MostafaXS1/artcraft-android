@@ -1,0 +1,43 @@
+@file:Suppress("NOTHING_TO_INLINE")
+
+package com.artcraft.launcher.data.model
+
+import com.artcraft.launcher.data.encryption.sha256
+import com.artcraft.launcher.sync.utils.certificateOrNull
+import com.artcraft.launcher.sync.utils.codeSignerOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.security.cert.Certificate
+import java.util.*
+import java.util.jar.JarEntry
+
+@JvmInline
+value class Fingerprint(val value: String) {
+
+    inline val isValid: Boolean
+        get() = value.isNotBlank() && value.length == Length
+
+    inline fun assert(other: Fingerprint): Boolean = other.value.equals(value, ignoreCase = true)
+
+    override fun toString(): String = value
+
+    companion object {
+        const val Length = 64
+    }
+}
+
+suspend inline fun JarEntry.fingerprint(): Fingerprint? = withContext(Dispatchers.IO) {
+    codeSignerOrNull?.certificateOrNull?.fingerprint()
+}
+
+inline fun Certificate.fingerprint(): Fingerprint? {
+    val bytes = this.encoded.takeIf { it.size >= 256 } ?: return null
+    return Fingerprint(sha256(bytes).hex().uppercase()).takeIf { it.isValid }
+}
+
+inline fun ByteArray.hex(): String = joinToString(separator = "") { byte ->
+    "%02x".format(Locale.US, byte.toInt() and 0xff)
+}
+
+inline fun Fingerprint.formattedString(): String = value.chunked(2)
+    .take(Fingerprint.Length / 2).joinToString(separator = " ") { it.uppercase(Locale.US) }

@@ -37,21 +37,18 @@ Thumbs.db
 .backups/
 
 # ArtCraft Launcher (Android) build artifacts
-artcraft-android-launcher/launcher/target/
-artcraft-android-launcher/launcher/apps/artcraft-launcher-android/android/app/build/
-artcraft-android-launcher/launcher/apps/artcraft-launcher-android/android/.gradle/
-artcraft-android-launcher/launcher/apps/artcraft-launcher-android/android/app/.cxx/
-artcraft-android-launcher/launcher/apps/artcraft-launcher-android/android/gradle.properties
-artcraft-android-launcher/launcher/apps/artcraft-launcher-android/android/local.properties
-artcraft-android-launcher/launcher/apps/artcraft-launcher-android/android/app/src/main/jniLibs/
+launcher/app/build/
+launcher/.gradle/
+launcher/build/
+launcher/local.properties
+fdroid-repo-output/
 
 # Gradle wrapper and cache
 **/gradle/wrapper/dists/
 **/.gradle/
 
-# Cargo vendor patches (generated)
-artcraft-android-launcher/launcher/vendor-egui-winit-*/
-artcraft-android-launcher/launcher/apps/artcraft-launcher-android/target/
+# Gradle build outputs inside launcher modules
+launcher/**/build/
 
 # Launcher output (built APKs)
 output/Artcraft-launcher.apk

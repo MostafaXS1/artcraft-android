@@ -185,7 +185,7 @@ flowchart TD
 Simple wrappers that call `lib/build-common.sh` with `MODE` ("release"/"debug") and pass arguments.
 
 ### `build-launcher.sh`
-Dedicated script that compiles the ArtCraft Launcher Android APK (`output/Artcraft-launcher.apk`) by building `launcher/apps/artcraft-launcher-android`.
+Dedicated script that compiles the native ArtCraft Launcher Android APK (`output/Artcraft-launcher.apk`) with Gradle from `launcher/`.
 
 ### `lib/build-common.sh`
 Modular coordinator script (~245 lines). It coordinates the 8 build stages by sourcing single-responsibility shell modules and invoking dedicated Python tools:

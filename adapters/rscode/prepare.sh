@@ -3453,6 +3453,12 @@ if "webviewCreate" not in t:
         }
     }
 
+    public void webviewSetScale(final long handle, final float gpuiScale) {
+        if (webviewHost != null) {
+            webviewHost.setScale(handle, gpuiScale);
+        }
+    }
+
     public void webviewSetVisible(final long handle, final boolean visible) {
         if (webviewHost != null) {
             webviewHost.setVisible(handle, visible);

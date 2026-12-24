@@ -1,0 +1,185 @@
+package com.artcraft.launcher.ui.appList
+
+import android.database.Cursor
+import android.os.Bundle
+import android.os.Parcelable
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.artcraft.launcher.database.CursorOwner
+import com.artcraft.launcher.databinding.RecyclerViewWithFabBinding
+import com.artcraft.launcher.model.ProductItem
+import com.artcraft.launcher.ui.tabsFragment.TabsFragment
+import com.artcraft.launcher.utility.common.Scroller
+import com.artcraft.launcher.utility.common.extension.dp
+import com.artcraft.launcher.utility.common.extension.systemBarsMargin
+import com.artcraft.launcher.utility.common.extension.systemBarsPadding
+import com.artcraft.launcher.utility.extension.mainActivity
+import com.artcraft.launcher.utility.getParcelableCompat
+import com.artcraft.launcher.widget.RecyclerFastScroller
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+import com.artcraft.launcher.R.string as stringRes
+
+@AndroidEntryPoint
+class AppListFragment() : Fragment(), CursorOwner.Callback {
+    companion object {
+        private const val STATE_LAYOUT_MANAGER = "layoutManager"
+
+        private const val EXTRA_SOURCE = "source"
+        private const val EXTRA_SEARCH_QUERY = "search_query"
+    }
+
+    enum class Source(
+        val titleResId: Int,
+        val sections: Boolean,
+        val updateAll: Boolean,
+    ) {
+        UPDATES(stringRes.updates, false, true),
+        INSTALLED(stringRes.installed, false, false),
+        OFFICIAL(stringRes.official, false, false),
+        COMMUNITY(stringRes.community, false, false),
+    }
+
+    constructor(source: Source) : this() {
+        arguments = Bundle().apply {
+            putString(EXTRA_SOURCE, source.name)
+        }
+    }
+
+    val source by lazy { Source.valueOf(requireArguments().getString(EXTRA_SOURCE)!!) }
+
+    private val viewModel: AppListViewModel by viewModels()
+
+    private var _binding: RecyclerViewWithFabBinding? = null
+    private val binding get() = _binding!!
+
+    private lateinit var recyclerView: RecyclerView
+    private lateinit var appListAdapter: AppListAdapter
+    private var scroller: Scroller? = null
+    private var shortAnimationDuration: Int = 0
+    private var layoutManagerState: Parcelable? = null
+
+    private var searchQuery: String = ""
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        _binding = RecyclerViewWithFabBinding.inflate(inflater, container, false)
+
+        shortAnimationDuration = resources.getInteger(android.R.integer.config_shortAnimTime)
+
+        searchQuery = savedInstanceState?.getString(EXTRA_SEARCH_QUERY).orEmpty()
+
+        val viewModel = viewModel
+
+        recyclerView = binding.recyclerView.apply {
+            layoutManager = LinearLayoutManager(context)
+            isMotionEventSplittingEnabled = false
+            setHasFixedSize(true)
+            recycledViewPool.setMaxRecycledViews(AppListAdapter.ViewType.PRODUCT.ordinal, 30)
+            appListAdapter = AppListAdapter(source, mainActivity::navigateProduct)
+            adapter = appListAdapter
+            systemBarsPadding()
+            RecyclerFastScroller(this)
+        }
+        with(binding.updateAll) {
+            if (source.updateAll) {
+                setOnClickListener { (parentFragment as? TabsFragment)?.updateAll() }
+                viewLifecycleOwner.lifecycleScope.launch {
+                    viewModel.showUpdateAllButton.collect {
+                        isVisible = it
+                    }
+                }
+                systemBarsMargin(16.dp)
+            }
+        }
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        layoutManagerState = savedInstanceState?.getParcelableCompat(STATE_LAYOUT_MANAGER)
+        mainActivity.cursorOwner.attach(
+            callback = this,
+            request = viewModel.state.value.toRequest(source, searchQuery),
+        )
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.reposStream.collect { repos ->
+                        appListAdapter.repositories = repos.associateBy { it.id }
+                    }
+                }
+                launch {
+                    viewModel.state.collect {
+                        mainActivity.cursorOwner.attach(
+                            callback = this@AppListFragment,
+                            request = it.toRequest(source, searchQuery),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val managerState = layoutManagerState ?: recyclerView.layoutManager?.onSaveInstanceState()
+        if (managerState != null) {
+            outState.putParcelable(STATE_LAYOUT_MANAGER, managerState)
+        }
+        outState.putString(EXTRA_SEARCH_QUERY, searchQuery)
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+        scroller = null
+        mainActivity.cursorOwner.detach(this)
+    }
+
+    override fun onCursorData(request: CursorOwner.Request, cursor: Cursor?) {
+        appListAdapter.cursor = cursor
+        appListAdapter.emptyText = when {
+            cursor == null -> ""
+            searchQuery.isNotEmpty() -> {
+                getString(stringRes.no_matching_applications_found)
+            }
+
+            else -> when (source) {
+                Source.OFFICIAL, Source.COMMUNITY -> getString(stringRes.no_applications_available)
+                Source.INSTALLED -> getString(stringRes.no_applications_installed)
+                Source.UPDATES -> getString(stringRes.all_applications_up_to_date)
+            }
+        }
+        layoutManagerState?.let {
+            layoutManagerState = null
+            recyclerView.layoutManager?.onRestoreInstanceState(it)
+        }
+    }
+
+    fun setSearchQuery(newSearchQuery: String) {
+        if (view != null) {
+            searchQuery = newSearchQuery
+            mainActivity.cursorOwner.attach(
+                callback = this,
+                request = viewModel.state.value.toRequest(source, searchQuery),
+            )
+        }
+    }
+
+    fun setSection(section: ProductItem.Section) {
+        viewModel.setSection(section)
+    }
+}

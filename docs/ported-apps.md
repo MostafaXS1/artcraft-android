@@ -80,7 +80,7 @@ These community applications have custom port adapters under `adapters/<app>/` a
 
 ## 3. Community Applications Distributed via Launcher Catalog
 
-These community applications are cataloged in the ArtCraft Android Launcher (`launcher/apps/artcraft-launcher-android/app-catalog.json`), with automated release indexing for on-device installation and updates.
+These community applications are cataloged in the ArtCraft Android Launcher (`fdroid/catalog.json`), with automated release indexing for on-device installation and updates.
 
 | Application Name | App ID | Category / Description | Upstream / Distribution GitHub Repository | Publisher |
 | :--- | :--- | :--- | :--- | :--- |

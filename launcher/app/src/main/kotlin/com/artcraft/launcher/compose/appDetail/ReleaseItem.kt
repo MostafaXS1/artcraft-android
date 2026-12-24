@@ -1,0 +1,261 @@
+package com.artcraft.launcher.compose.appDetail
+
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.artcraft.launcher.R
+import com.artcraft.launcher.data.local.model.Reproducible
+import com.artcraft.launcher.model.InstalledItem
+import com.artcraft.launcher.model.Release
+import com.artcraft.launcher.model.Repository
+import com.artcraft.launcher.network.DataSize
+import com.artcraft.launcher.utility.common.formatDate
+import com.artcraft.launcher.utility.common.sdkName
+import com.artcraft.launcher.utility.extension.android.Android
+import java.util.*
+
+@Composable
+fun ReleaseItem(
+    release: Release,
+    repository: Repository,
+    installedItem: InstalledItem?,
+    reproducible: Reproducible,
+    showSignature: Boolean,
+    suggested: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val incompatibility = remember(release) { release.incompatibilities.firstOrNull() }
+    val singlePlatform = remember(release) {
+        if (release.platforms.size == 1) release.platforms.first() else null
+    }
+    val installed = remember(release, installedItem) {
+        installedItem?.versionCode == release.versionCode &&
+            installedItem.signature == release.signature
+    }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+        colors = CardDefaults.cardColors(
+            containerColor = if (suggested) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // Version and Status Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.version_FORMAT, release.version).uppercase(),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    if (installed || suggested) {
+                        Surface(
+                            color = if (installed) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (installed) R.string.installed else R.string.suggested,
+                                ).uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (installed) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Date
+                val dateString = remember(release.added) { formatDate(release.added) }
+                Text(
+                    text = dateString,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                )
+            }
+
+            // Source
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                if (reproducible != Reproducible.NO_DATA) {
+                    Icon(
+                        painter = painterResource(
+                            when (reproducible) {
+                                Reproducible.TRUE -> R.drawable.ic_gpp_good
+                                Reproducible.FALSE -> R.drawable.ic_gpp_bad
+                                else -> R.drawable.ic_gpp_maybe // Reproducible.UNKNOWN
+                            },
+                        ),
+                        contentDescription = stringResource(id = R.string.rb_badge),
+                        tint = when (reproducible) {
+                            Reproducible.TRUE -> Color.Green
+                            Reproducible.FALSE -> Color.Red
+                            else -> Color.Yellow // Warning
+                        },
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.provided_by_FORMAT, repository.name),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+
+                Spacer(modifier = Modifier.width(16.dp))
+
+                Text(
+                    text = DataSize(release.size).toString(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                )
+            }
+
+            // Signature
+            if (showSignature && release.signature.isNotEmpty()) {
+                val signaturePrefix = stringResource(R.string.signature_FORMAT, "")
+                val signatureText = remember(release.signature, signaturePrefix) {
+                    val bytes = release.signature
+                        .uppercase(Locale.US)
+                        .windowed(2, 2, false)
+                        .take(8)
+                    val signature = bytes.joinToString(separator = " ")
+                    buildAnnotatedString {
+                        append(signaturePrefix)
+                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                            append(signature)
+                        }
+                    }
+                }
+                Text(
+                    text = signatureText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // (In)Compatibility
+            if (incompatibility != null || singlePlatform != null) {
+                val compatibilityText = when {
+                    incompatibility != null -> when (incompatibility) {
+                        is Release.Incompatibility.MinSdk,
+                        is Release.Incompatibility.MaxSdk,
+                        ->
+                            stringResource(R.string.incompatible_with_FORMAT, Android.name)
+
+                        is Release.Incompatibility.Platform ->
+                            stringResource(
+                                R.string.incompatible_with_FORMAT,
+                                Android.primaryPlatform ?: stringResource(R.string.unknown),
+                            )
+
+                        is Release.Incompatibility.Feature ->
+                            stringResource(R.string.requires_FORMAT, incompatibility.feature)
+                    }
+
+                    singlePlatform != null ->
+                        stringResource(R.string.only_compatible_with_FORMAT, singlePlatform)
+
+                    else -> ""
+                }
+                Text(
+                    text = compatibilityText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (incompatibility != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            val targetSDK = sdkName[release.targetSdkVersion] ?: stringResource(R.string.label_unknown_sdk, release.targetSdkVersion)
+            val minSDK = sdkName[release.minSdkVersion] ?: stringResource(R.string.label_unknown_sdk, release.minSdkVersion)
+            val sdkVersionText = stringResource(R.string.label_sdk_version, targetSDK, minSDK)
+            Text(
+                text = sdkVersionText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

@@ -1,3 +1,4 @@
+use crate::display::AndroidDisplay;
 use crate::events::ClickState;
 use android_activity::AndroidApp;
 use anyhow::Context as _;
@@ -104,7 +105,7 @@ pub(crate) struct AndroidWindowInner {
 
 pub struct AndroidWindow {
     pub(crate) inner: Rc<AndroidWindowInner>,
-    display: Rc<dyn PlatformDisplay>,
+    display: Rc<AndroidDisplay>,
     #[allow(dead_code)]
     handle: AnyWindowHandle,
 }
@@ -177,7 +178,7 @@ impl AndroidWindow {
         _params: WindowParams,
         app: AndroidApp,
         gpu_context: GpuContext,
-        display: Rc<dyn PlatformDisplay>,
+        display: Rc<AndroidDisplay>,
         appearance: WindowAppearance,
     ) -> anyhow::Result<Self> {
         let native_window = app
@@ -199,6 +200,7 @@ impl AndroidWindow {
             origin: Point::default(),
             size: logical_size(physical_size, scale),
         };
+        display.set_size(bounds.size);
 
         let state = AndroidWindowState {
             renderer,
@@ -313,6 +315,9 @@ impl AndroidWindowInner {
             state.scale_factor = scale;
             (physical_size, logical, changed)
         };
+        // GPUI's Display bounds are part of the window's public geometry; keep them in
+        // step with the resized window so layout/popup code never sees a stale size.
+        self.display.set_size(logical);
 
         if !changed {
             return;
@@ -452,7 +457,8 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
-        Some(self.display.clone())
+        let display: Rc<dyn PlatformDisplay> = self.display.clone();
+        Some(display)
     }
 
     fn mouse_position(&self) -> Point<Pixels> {

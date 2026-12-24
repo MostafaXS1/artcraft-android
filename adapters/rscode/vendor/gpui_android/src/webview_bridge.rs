@@ -134,6 +134,17 @@ pub fn set_frame(
     });
 }
 
+pub fn set_scale(handle: i64, gpui_scale: f32) {
+    with_activity!(|env, activity| {
+        let _ = env.call_method(
+            &*activity,
+            "webviewSetScale",
+            "(JF)V",
+            &[JValue::Long(handle), JValue::Float(gpui_scale)],
+        );
+    });
+}
+
 pub fn set_visible(handle: i64, visible: bool) {
     with_activity!(|env, activity| {
         let _ = env.call_method(
