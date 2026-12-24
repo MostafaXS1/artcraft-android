@@ -23,11 +23,15 @@ fun NavController.navigateToSettings() {
 
 fun NavGraphBuilder.settings(
     onBackClick: () -> Unit,
+    onNavigateToRepos: () -> Unit = {},
+    onNavigateToCredits: () -> Unit = {},
 ) {
     composable<Settings> {
         SettingsScreen(
             viewModel = hiltViewModel(),
             onBackClick = onBackClick,
+            onNavigateToRepos = onNavigateToRepos,
+            onNavigateToCredits = onNavigateToCredits,
         )
     }
 }

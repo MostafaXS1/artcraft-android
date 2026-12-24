@@ -186,7 +186,7 @@ class AppListAdapter(
                     setPadding(0, 0, 0, 0)
                     setTextColor(
                         if (productItem.canUpdate) {
-                            context.getColorFromAttr(MaterialR.attr.colorPrimary)
+                            context.getColorFromAttr(android.R.attr.colorPrimary)
                         } else {
                             context.getColorFromAttr(android.R.attr.textColorSecondary)
                         },
@@ -209,11 +209,12 @@ class AppListAdapter(
                 holder.builder.text = builderText
                 holder.builder.isVisible = builderText.isNotBlank()
                 val isInstalled = productItem.installedVersion.nullIfEmpty() != null
+                val viewContext = holder.itemView.context
                 (holder.action as? com.google.android.material.button.MaterialButton)?.text =
                     when {
-                        productItem.canUpdate -> context.getString(R.string.update)
-                        isInstalled -> context.getString(R.string.launch)
-                        else -> context.getString(R.string.install)
+                        productItem.canUpdate -> viewContext.getString(R.string.update)
+                        isInstalled -> viewContext.getString(R.string.launch)
+                        else -> viewContext.getString(R.string.install)
                     }
                 val enabled = productItem.compatible || productItem.installedVersion.isNotEmpty()
                 holder.name.isEnabled = enabled
