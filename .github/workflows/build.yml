@@ -38,11 +38,15 @@ on:
         options:
           - stable
           - main
-      abis:
-        description: 'Android ABIs to build (comma/space separated: arm64-v8a, x86_64)'
+      arch:
+        description: 'Build architecture: universal = arm64-v8a + x86_64 in one APK; or a single ABI'
         required: false
-        default: 'arm64-v8a,x86_64'
-        type: string
+        default: 'universal'
+        type: choice
+        options:
+          - universal
+          - arm64-v8a
+          - x86_64
       release_build:
         description: 'Android release build number (for repeat releases of same version)'
         required: false
@@ -66,12 +70,14 @@ jobs:
       build_launcher: ${{ steps.set-matrix.outputs.build_launcher }}
       apps_count: ${{ steps.set-matrix.outputs.apps_count }}
       is_release: ${{ steps.set-matrix.outputs.is_release }}
+      abis: ${{ steps.set-matrix.outputs.abis }}
     steps:
       - name: Compute target apps
         id: set-matrix
         env:
           INPUT_APPS: ${{ github.event.inputs.apps }}
           INPUT_LAUNCHER: ${{ github.event.inputs.build_launcher }}
+          INPUT_ARCH: ${{ github.event.inputs.arch }}
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF: ${{ github.ref }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
@@ -98,6 +104,37 @@ jobs:
           raw_launcher = (os.environ.get("INPUT_LAUNCHER") or "").strip().lower()
           commit_msg = (os.environ.get("COMMIT_MSG") or "").strip()
           is_release = ref.startswith("refs/tags/")
+
+          # Architecture selection: release tags always build universal
+          # (arm64-v8a + x86_64 in one APK); workflow_dispatch uses the `arch`
+          # dropdown; pushes may carry an independent [arch: ...] directive
+          # (e.g. [arch: arm64-v8a], [arch: x86_64], [arch: universal]).
+          UNIVERSAL_ABIS = ["arm64-v8a", "x86_64"]
+          ARM_ALIASES = {"arm64", "arm64-v8a", "aarch64", "arm", "arm64v8a"}
+
+          def parse_abis(raw):
+              found = []
+              for tok in re.split(r"[\s,;+]+", (raw or "").strip().lower()):
+                  tok = tok.strip()
+                  if not tok:
+                      continue
+                  if tok in ("universal", "all", "both"):
+                      return list(UNIVERSAL_ABIS)
+                  if "x86" in tok and "x86_64" not in found:
+                      found.append("x86_64")
+                  if (tok in ARM_ALIASES or tok.startswith("arm")) and "arm64-v8a" not in found:
+                      found.append("arm64-v8a")
+              if not found:
+                  return list(UNIVERSAL_ABIS)
+              return [abi for abi in UNIVERSAL_ABIS if abi in found]
+
+          if is_release:
+              selected_abis = list(UNIVERSAL_ABIS)
+          elif event == "workflow_dispatch":
+              selected_abis = parse_abis(os.environ.get("INPUT_ARCH", ""))
+          else:
+              arch_match = re.search(r"\[arch:\s*([^\]]+)\]", commit_msg, re.IGNORECASE)
+              selected_abis = parse_abis(arch_match.group(1)) if arch_match else list(UNIVERSAL_ABIS)
 
           # 1. Tag pushes (release tags) always build all 32 apps + launcher
           if ref.startswith("refs/tags/"):
@@ -172,6 +209,16 @@ jobs:
                       has_apps = True
                       build_launcher = True
 
+          # RSCode bundles arm64-only tools (proot, Bun, git, ...) and has no x86_64
+          # build; exclude it with a warning on x86_64-only runs instead of letting
+          # its matrix job fail in packaging. Universal/release runs are unaffected.
+          if selected_abis == ["x86_64"] and "rscode" in selected_apps:
+              print("::warning title=RSCode skipped::RSCode has no x86_64 build (arm64-only bundled tools); excluding it from this x86_64-only run")
+              selected_apps = [app for app in selected_apps if app != "rscode"]
+              if not selected_apps:
+                  selected_apps = ["none"]
+                  has_apps = False
+
           out_file = os.environ.get("GITHUB_OUTPUT", "")
           if out_file:
               with open(out_file, "a", encoding="utf-8") as f:
@@ -180,11 +227,13 @@ jobs:
                   f.write(f"build_launcher={'true' if build_launcher else 'false'}\n")
                   f.write(f"apps_count={len(selected_apps) if has_apps else 0}\n")
                   f.write(f"is_release={'true' if is_release else 'false'}\n")
+                  f.write(f"abis={','.join(selected_abis)}\n")
 
           print(f"Target apps ({len(selected_apps) if has_apps else 0}): {selected_apps if has_apps else []}")
           print(f"Has apps: {has_apps}")
           print(f"Build launcher: {build_launcher}")
           print(f"Is release: {is_release}")
+          print(f"Target ABIs: {selected_abis}")
           PY
 
   build:
@@ -253,15 +302,17 @@ jobs:
         with:
           version: "v0.9.0"
 
-      # zizmor: ignore[cache-poisoning] lookup-only cache probe in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
+      # zizmor: ignore[cache-poisoning] cache restored and saved in a push/dispatch-only workflow (no pull_request trigger)
+      # Shared across all apps (not per-app): most crates are common to every app, the cache is
+      # content-addressed by sccache, and one shared entry fits the 10GB repo cache quota whereas
+      # 40 per-app entries evicted each other. The sha in the key lets each run save a refreshed
+      # cache; restore-keys falls back to the most recent shared cache from an earlier run.
       - name: Cache sccache compiler artifacts
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          lookup-only: true
           path: ~/.cache/sccache
-          key: sccache-${{ runner.os }}-${{ matrix.app }}-${{ github.sha }}
+          key: sccache-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
-            sccache-${{ runner.os }}-${{ matrix.app }}-
             sccache-${{ runner.os }}-
 
       - name: Set up Java 21
@@ -275,17 +326,17 @@ jobs:
           sudo mkdir -p /opt/jdk
           sudo ln -s "$JAVA_HOME" /opt/jdk/temurin-21
 
-      # zizmor: ignore[cache-poisoning] lookup-only cache probe in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
+      # zizmor: ignore[cache-poisoning] cache restored and saved in a push/dispatch-only workflow (no pull_request trigger)
+      # Shared across all apps: the Gradle distribution and plugin/dependency caches are largely
+      # identical per app, and a stable shared key only saves on a miss instead of churning quota.
       - name: Cache Gradle wrapper & dependencies
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          lookup-only: true
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ matrix.app }}-${{ hashFiles('lib/build-common.sh') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('lib/build-common.sh') }}
           restore-keys: |
-            gradle-${{ runner.os }}-${{ matrix.app }}-
             gradle-${{ runner.os }}-
 
       - name: Set up Rust
@@ -296,18 +347,18 @@ jobs:
             aarch64-linux-android
             x86_64-linux-android
 
-      # zizmor: ignore[cache-poisoning] lookup-only cache probe in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
+      # zizmor: ignore[cache-poisoning] cache restored and saved in a push/dispatch-only workflow (no pull_request trigger)
+      # Shared across all apps: the registry/git caches are the union of the same upstream crates
+      # every app fetches, so one shared entry serves all matrix jobs within the 10GB quota.
       - name: Cache Cargo registry & Git dependencies
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          lookup-only: true
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-          key: cargo-registry-${{ runner.os }}-${{ matrix.app }}-${{ hashFiles('lib/build-common.sh') }}
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('lib/build-common.sh') }}
           restore-keys: |
-            cargo-registry-${{ runner.os }}-${{ matrix.app }}-
             cargo-registry-${{ runner.os }}-
 
       - name: Install cargo-ndk
@@ -321,7 +372,7 @@ jobs:
 
       - name: Configure Android SDK and NDK
         env:
-          INPUT_ABIS: ${{ github.event.inputs.abis }}
+          INPUT_ABIS: ${{ needs.prepare.outputs.abis }}
         run: |
           # libvpx needs nasm/yasm to assemble its x86_64 code (AniCraft ffmpeg, PicassoSuite).
           if ! command -v nasm >/dev/null 2>&1 && ! command -v yasm >/dev/null 2>&1; then
@@ -484,21 +535,19 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk
 
-      # zizmor: ignore[cache-poisoning] lookup-only cache probe in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
+      # zizmor: ignore[cache-poisoning] cache restored and saved in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
       - name: Cache cargo registry
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          lookup-only: true
           path: |
             ~/.cargo/registry
             ~/.cargo/git
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
-      # zizmor: ignore[cache-poisoning] lookup-only cache probe in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
+      # zizmor: ignore[cache-poisoning] cache restored and saved in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
       - name: Cache cargo target
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          lookup-only: true
           path: target
           key: ${{ runner.os }}-cargo-target-${{ hashFiles('**/Cargo.lock') }}
 
@@ -515,7 +564,7 @@ jobs:
 
       - name: Configure Android SDK and NDK
         env:
-          INPUT_ABIS: ${{ github.event.inputs.abis }}
+          INPUT_ABIS: ${{ needs.prepare.outputs.abis }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           NDK_27=$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -name "27.*" -type d 2>/dev/null | sort -V | tail -n 1)
