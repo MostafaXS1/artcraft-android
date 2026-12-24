@@ -212,15 +212,6 @@
         <item name="android:textColor">?android:attr/textColorPrimary</item>
     </style>
 
-    <style name="ToolbarSubtitle" parent="TextAppearance.Material3.LabelSmall">
-        <item name="android:fontFamily">@font/geist_mono_variable</item>
-        <item name="android:textStyle">normal</item>
-        <item name="android:textSize">9sp</item>
-        <item name="android:letterSpacing">0.09</item>
-        <item name="android:textAllCaps">true</item>
-        <item name="android:textColor">?attr/colorTertiary</item>
-    </style>
-
     <style name="Theme.AppBarLayout" parent="Widget.Material3.AppBarLayout">
         <item name="android:fitsSystemWindows">true</item>
     </style>

@@ -20,8 +20,6 @@
             android:layout_height="?actionBarSize"
             android:background="?colorSurfaceContainer"
             android:elevation="0dp"
-            app:subtitleTextAppearance="@style/ToolbarSubtitle"
-            app:subtitleTextColor="?attr/colorTertiary"
             app:titleTextAppearance="@style/ToolbarTitle"
             app:titleTextColor="?android:attr/textColorPrimary" />
 

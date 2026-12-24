@@ -158,7 +158,6 @@ class TabsFragment : ScreenFragment() {
 
         mainActivity.onToolbarCreated(toolbar)
         toolbar.title = getString(stringRes.application_name)
-        toolbar.subtitle = "someonebuild.it"
         // Move focus from SearchView to Toolbar
         toolbar.isFocusable = true
 
