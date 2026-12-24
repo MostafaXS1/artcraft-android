@@ -101,11 +101,11 @@ pub(crate) struct AndroidWindowInner {
     pub(crate) mouse_pressed: RefCell<Option<MouseButton>>,
     pub(crate) mouse_click_count: Cell<usize>,
     pub(crate) cursor_visible: Cell<bool>,
+    pub(crate) display: Rc<AndroidDisplay>,
 }
 
 pub struct AndroidWindow {
     pub(crate) inner: Rc<AndroidWindowInner>,
-    display: Rc<AndroidDisplay>,
     #[allow(dead_code)]
     handle: AnyWindowHandle,
 }
@@ -231,11 +231,11 @@ impl AndroidWindow {
             mouse_pressed: RefCell::new(None),
             mouse_click_count: Cell::new(1),
             cursor_visible: Cell::new(true),
+            display,
         });
 
         Ok(Self {
             inner,
-            display,
             handle,
         })
     }
@@ -457,7 +457,7 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
-        let display: Rc<dyn PlatformDisplay> = self.display.clone();
+        let display: Rc<dyn PlatformDisplay> = self.inner.display.clone();
         Some(display)
     }
 
