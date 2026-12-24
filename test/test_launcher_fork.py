@@ -18,8 +18,8 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn('namespace = "com.artcraft.launcher"', text)
         self.assertIn('applicationId = "com.artcraft.launcher"', text)
         self.assertIn('versionName = artcraftVersionName', text)
-        self.assertIn('val artcraftVersionName = "0.15.0"', text)
-        self.assertIn("versionCode = 2_000_000", text)
+        self.assertIn('val artcraftVersionName = "0.15.1"', text)
+        self.assertIn("versionCode = 2_000_001", text)
         for prop in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
             self.assertIn(prop, text)
         self.assertIn("FDROID_REPO_ADDRESS", text)
@@ -135,6 +135,17 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn("output/Artcraft-launcher.apk", text)
         self.assertNotIn("Cargo.toml", text)
         self.assertNotIn("cargo", text.lower())
+
+    def test_launcher_refreshes_placeholder_repository_fingerprint(self):
+        database = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/database/Database.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("syncDefaultRepository()", database)
+        self.assertIn("BuildConfig.FDROID_REPO_ADDRESS", database)
+        self.assertIn("BuildConfig.FDROID_REPO_FINGERPRINT", database)
+        self.assertIn("defaultFingerprint.all { it == '0' }", database)
+        self.assertIn('lastModified = ""', database)
+        self.assertIn('entityTag = ""', database)
 
     def test_absolute_github_release_download_urls_are_supported(self):
         release = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/model/Release.kt").read_text()

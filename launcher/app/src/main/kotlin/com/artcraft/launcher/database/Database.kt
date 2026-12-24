@@ -8,6 +8,7 @@ import android.os.CancellationSignal
 import androidx.core.database.sqlite.transaction
 import com.fasterxml.jackson.core.JsonGenerator
 import com.fasterxml.jackson.core.JsonParser
+import com.artcraft.launcher.BuildConfig
 import com.artcraft.launcher.data.local.model.DownloadStats
 import com.artcraft.launcher.data.local.model.RBLog
 import com.artcraft.launcher.database.table.DatabaseHelper
@@ -45,7 +46,8 @@ object Database {
         val helper = DatabaseHelper(context)
         db = helper.writableDatabase
         RepositoryAdapter.removeDuplicates()
-        return helper.created || helper.updated
+        val defaultRepositoryUpdated = RepositoryAdapter.syncDefaultRepository()
+        return helper.created || helper.updated || defaultRepositoryUpdated
     }
 
     private lateinit var db: SQLiteDatabase
@@ -318,6 +320,29 @@ object Database {
             val id = if (shouldReplace) repository.id else newId
             notifyChanged(Subject.Repositories, Subject.Repository(id), Subject.Products)
             return if (newId != repository.id) repository.copy(id = newId) else repository
+        }
+
+        /// Keeps an installed app's pre-seeded ArtCraft repository in sync with the build's
+        /// trusted repository URL/fingerprint (for example, an earlier test build with the
+        /// placeholder fingerprint upgrading to the live repository configuration).
+        fun syncDefaultRepository(): Boolean {
+            val defaultAddress = BuildConfig.FDROID_REPO_ADDRESS.trimEnd('/')
+            val defaultFingerprint = BuildConfig.FDROID_REPO_FINGERPRINT.replace(":", "").uppercase()
+            if (defaultAddress.isBlank() || defaultFingerprint.length != 64) return false
+            // Never replace a configured fingerprint with a placeholder build.
+            if (defaultFingerprint.all { it == '0' }) return false
+            val repository = getAll().firstOrNull {
+                it.address.trimEnd('/') == defaultAddress
+            } ?: return false
+            if (repository.fingerprint.equals(defaultFingerprint, ignoreCase = true)) return false
+            put(
+                repository.copy(
+                    fingerprint = defaultFingerprint,
+                    lastModified = "",
+                    entityTag = "",
+                ),
+            )
+            return true
         }
 
         fun removeDuplicates() {
