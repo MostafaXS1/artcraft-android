@@ -464,7 +464,7 @@ graph TD
 
 ## 5. Community Applications Distributed via Launcher Catalog (7 Apps)
 
-These standalone open-source applications are compiled and distributed from their respective project repositories and indexed directly within the ArtCraft Android Launcher (`launcher/apps/artcraft-launcher-android/app-catalog.json`).
+These standalone open-source applications are compiled and distributed from their respective project repositories and indexed directly within the ArtCraft Android Launcher (`fdroid/catalog.json`).
 
 ```mermaid
 graph LR
@@ -1072,7 +1072,7 @@ flowchart LR
 
 ### 8.2 Step 1: Register in `app-catalog.json`
 
-Add the application to the `"community_apps"` array in [`launcher/apps/artcraft-launcher-android/app-catalog.json`](launcher/apps/artcraft-launcher-android/app-catalog.json):
+Add the application to the `"community_apps"` array in [`fdroid/catalog.json`](fdroid/catalog.json):
 
 ```json
 {
@@ -1106,7 +1106,7 @@ Add the application to the `"community_apps"` array in [`launcher/apps/artcraft-
 
 1. Place a 128×128 pixel PNG icon at:
    ```
-   launcher/assets/app-icons/myapp.png
+   fdroid/icons/myapp.png
    ```
 2. Register the icon in [`launcher/crates/core/src/catalog.rs`](launcher/crates/core/src/catalog.rs) within `pub fn app_icon_png(id: &str)`:
    ```rust
@@ -1124,7 +1124,7 @@ Add the application to the `"community_apps"` array in [`launcher/apps/artcraft-
 
 ### 8.4 Step 3: Add Detail Page in `about.json`
 
-Add product information to [`launcher/apps/artcraft-launcher-android/about.json`](launcher/apps/artcraft-launcher-android/about.json) under `"about"`. This data powers the launcher's expanded product page:
+Add product information to [`fdroid/about.json`](fdroid/about.json) under `"about"`. This data powers the launcher's expanded product page:
 
 ```json
 {

@@ -103,6 +103,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertNotIn("cargo-ndk", job)
         self.assertNotIn("Install Rust toolchain", job)
         self.assertIn("apksigner", job)
+        self.assertIn("--min-sdk-version 21", job)
         self.assertIn("Verified using v1 scheme", job)
         self.assertIn("Verified using v2 scheme", job)
         self.assertIn("Verified using v3 scheme", job)
@@ -125,6 +126,15 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn("contents: write", text)
         self.assertIn("permissions:", text)
         self.assertFalse(re.search(r"uses:\s*actions/[\w-]+@v", text))
+
+
+    def test_build_launcher_script_is_gradle_only(self):
+        text = (ROOT / "build-launcher.sh").read_text(encoding="utf-8")
+        self.assertIn("./gradlew --no-daemon assembleRelease", text)
+        self.assertIn("app/build/outputs/apk/release", text)
+        self.assertIn("output/Artcraft-launcher.apk", text)
+        self.assertNotIn("Cargo.toml", text)
+        self.assertNotIn("cargo", text.lower())
 
     def test_absolute_github_release_download_urls_are_supported(self):
         release = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/model/Release.kt").read_text()

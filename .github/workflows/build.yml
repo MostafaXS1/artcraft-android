@@ -577,7 +577,9 @@ jobs:
           fi
 
           echo "=== APK signing verification ==="
-          "$APKSIGNER" verify --verbose --print-certs output/Artcraft-launcher.apk | tee /tmp/apksigner.txt
+          # --min-sdk-version 21 makes apksigner report the v1 scheme even though the APK's
+          # minSdk is 24; all three schemes must be present for the launcher contract.
+          "$APKSIGNER" verify --min-sdk-version 21 --verbose --print-certs output/Artcraft-launcher.apk | tee /tmp/apksigner.txt
           grep -Eq "Verified using v1 scheme \(JAR signing\): true" /tmp/apksigner.txt
           grep -Eq "Verified using v2 scheme \(APK Signature Scheme v2\): true" /tmp/apksigner.txt
           grep -Eq "Verified using v3 scheme \(APK Signature Scheme v3\): true" /tmp/apksigner.txt

@@ -722,7 +722,7 @@ flowchart LR
   1. A simple single-window editor (e.g. **Ferrite**).
   2. An infinite-canvas design app (e.g. **PaperCraft**).
   3. A 3D model visualizer (e.g. **SubCraft**).
-* Update `launcher/apps/artcraft-launcher-android/app-catalog.json` to track their upstream release tags.
+* Update `fdroid/catalog.json` to track their upstream release tags.
 
 ---
 
