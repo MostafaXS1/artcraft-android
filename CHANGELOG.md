@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.8.2 — 2026-12-24
+
+**Added**: Brand-new native **ArtCraft Launcher** (rebranded Droid-ify fork, GPL-3.0-or-later with upstream credit) featuring a clean editorial UI with navy/dark-blue accents, bundled icons, Official/Community tabs, and custom F-Droid repository support
+**Changed**: **Split ABI APKs** replace universal APKs — apps now build as separate `arm64-v8a` and `x86_64` APKs via Gradle ABI splits (`universalApk false`) so downloads are roughly half the size; **RSCode** remains `arm64-v8a`-only (**80** release APK assets: 39 apps × 2 ABIs + RSCode `arm64-v8a` + ArtCraft Launcher; **41** workflow artifacts)
+**Changed**: F-Droid repo generator groups both ABI assets under one app entry with per-ABI release records (`nativecode`, `apkName`, `hash`, `size`), and ArtCraft Launcher automatically downloads the APK matching the device’s detected ABI (`Android.platforms` / `primaryPlatform`)
+**Changed**: Updated builder version number to `0.8.2` (previously `0.7.45`) in `lib/build-common.sh` and SolidCraft's `UpdateCheck.java`
+**Fixed**: RSCode UI and WebView overlays now stay aligned and re-scale immediately on window resize or UI-scale changes
+
+---
+
 ## v0.8.1 — 2026-12-24
 
 **Added**: Virtual trackpad support expanded to PhotoCraft, VectorCraft, DesignCraft, GridCraft, and DeckCraft (joining WordCraft, #285)

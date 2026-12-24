@@ -54,7 +54,7 @@ public final class UpdateCheck {
     private static final String TAG = "ArtCraftUpdate";
 
     /** The builder version baked into this APK. */
-    private static final String BUILDER_VERSION = "0.7.45";
+    private static final String BUILDER_VERSION = "0.8.2";
 
     /** GitHub's "latest release" endpoint for the builder's repository. */
     private static final String RELEASE_ENDPOINT = "https://api.github.com/repos/MostafaXS1/artcraft-android/releases/latest";
