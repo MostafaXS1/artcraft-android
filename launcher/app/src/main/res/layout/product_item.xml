@@ -73,7 +73,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:gravity="end"
-                android:maxWidth="110dp"
+                android:maxWidth="164dp"
                 android:singleLine="true"
                 android:textColor="?android:attr/textColorSecondary"
                 android:textSize="11sp" />

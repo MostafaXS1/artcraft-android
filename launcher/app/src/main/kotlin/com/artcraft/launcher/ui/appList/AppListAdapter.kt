@@ -162,11 +162,16 @@ class AppListAdapter(
                 holder.summary.text = productItem.summary
                 holder.summary.isVisible = productItem.summary.isNotEmpty() &&
                     productItem.name != productItem.summary
-                val repository = repositories[productItem.repositoryId]
-                if (repository != null) {
-                    val iconUrl = productItem.icon(view = holder.icon, repository = repository)
-                    holder.icon.load(iconUrl) {
-                        authentication(repository.authentication)
+                val localIcon = AppIconResources.iconFor(productItem.packageName)
+                if (localIcon != 0) {
+                    holder.icon.load(localIcon)
+                } else {
+                    val repository = repositories[productItem.repositoryId]
+                    if (repository != null) {
+                        val iconUrl = productItem.icon(view = holder.icon, repository = repository)
+                        holder.icon.load(iconUrl) {
+                            authentication(repository.authentication)
+                        }
                     }
                 }
                 val versionText = if (source == AppListFragment.Source.UPDATES) {

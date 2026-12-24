@@ -67,6 +67,9 @@ class AppListViewModel
     }
 }
 
+private const val REQUEST_OFFICIAL = 5
+private const val REQUEST_COMMUNITY = 6
+
 data class AppListState(
     val sections: ProductItem.Section = All,
     val sortOrder: SortOrder = SortOrder.UPDATED,
@@ -78,6 +81,7 @@ data class AppListState(
             section = ProductItem.Section.Category("Official"),
             order = sortOrder,
             skipSignatureCheck = skipSignatureCheck,
+            requestId = REQUEST_OFFICIAL,
         )
 
         AppListFragment.Source.COMMUNITY -> Available(
@@ -85,6 +89,7 @@ data class AppListState(
             section = ProductItem.Section.Category("Community"),
             order = sortOrder,
             skipSignatureCheck = skipSignatureCheck,
+            requestId = REQUEST_COMMUNITY,
         )
 
         AppListFragment.Source.INSTALLED -> Installed(

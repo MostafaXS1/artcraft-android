@@ -18,7 +18,8 @@ class CursorOwner : Fragment(), LoaderManager.LoaderCallbacks<Cursor> {
             val section: ProductItem.Section,
             val order: SortOrder,
             val skipSignatureCheck: Boolean = false,
-        ) : Request(1)
+            val requestId: Int = 1,
+        ) : Request(requestId)
 
         data class Installed(
             val searchQuery: String,

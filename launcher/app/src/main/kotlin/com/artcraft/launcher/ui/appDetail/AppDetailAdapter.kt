@@ -46,6 +46,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.snackbar.Snackbar
 import com.artcraft.launcher.R
+import com.artcraft.launcher.ui.appList.AppIconResources
 import com.artcraft.launcher.content.ProductPreferences
 import com.artcraft.launcher.data.local.model.RBLog
 import com.artcraft.launcher.data.local.model.Reproducible
@@ -443,7 +444,7 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
         val version = itemView.findViewById<TextView>(R.id.version)!!
         val size = itemView.findViewById<TextView>(R.id.size)!!
         val downloadsBlockDividier =
-            itemView.findViewById<MaterialDivider>(R.id.downloads_block_divider)!!
+            itemView.findViewById<View>(R.id.downloads_block_divider)!!
         val downloadsBlock = itemView.findViewById<LinearLayout>(R.id.downloads_block)!!
         val downloads = itemView.findViewById<TextView>(R.id.downloads)!!
 
@@ -1363,10 +1364,15 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                 holder as AppInfoViewHolder
                 item as Item.AppInfoItem
                 var showAuthor = item.product.author.name.isNotEmpty()
-                val iconUrl =
-                    item.product.item().icon(view = holder.icon, repository = item.repository)
-                holder.icon.load(iconUrl) {
-                    authentication(item.repository.authentication)
+                val localIcon = AppIconResources.iconFor(item.product.packageName)
+                if (localIcon != 0) {
+                    holder.icon.load(localIcon)
+                } else {
+                    val iconUrl =
+                        item.product.item().icon(view = holder.icon, repository = item.repository)
+                    holder.icon.load(iconUrl) {
+                        authentication(item.repository.authentication)
+                    }
                 }
                 val authorText =
                     if (showAuthor) {

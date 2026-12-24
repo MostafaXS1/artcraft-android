@@ -18,8 +18,8 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn('namespace = "com.artcraft.launcher"', text)
         self.assertIn('applicationId = "com.artcraft.launcher"', text)
         self.assertIn('versionName = artcraftVersionName', text)
-        self.assertIn('val artcraftVersionName = "0.15.2"', text)
-        self.assertIn("versionCode = 2_000_002", text)
+        self.assertIn('val artcraftVersionName = "0.15.3"', text)
+        self.assertIn("versionCode = 2_000_003", text)
         for prop in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
             self.assertIn(prop, text)
         self.assertIn("FDROID_REPO_ADDRESS", text)
@@ -150,6 +150,51 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn("defaultFingerprint.all { it == '0' }", database)
         self.assertIn('lastModified = ""', database)
         self.assertIn('entityTag = ""', database)
+
+    def test_official_and_community_use_distinct_cursor_loaders(self):
+        # Both tabs are Available requests; sharing loader id 1 let whichever fragment attached
+        # last steal the cursor and left the Official tab stuck on its loading spinner.
+        owner = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/database/CursorOwner.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("data class Available(", owner)
+        self.assertIn("val requestId: Int = 1", owner)
+        self.assertIn(") : Request(requestId)", owner)
+        vm = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appList/AppListViewModel.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("private const val REQUEST_OFFICIAL = 5", vm)
+        self.assertIn("private const val REQUEST_COMMUNITY = 6", vm)
+        self.assertIn("requestId = REQUEST_OFFICIAL", vm)
+        self.assertIn("requestId = REQUEST_COMMUNITY", vm)
+
+    def test_app_detail_header_divider_matches_plain_view(self):
+        # layout uses a plain hairline View; casting it to MaterialDivider crashed every app page.
+        adapter = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appDetail/AppDetailAdapter.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("itemView.findViewById<View>(R.id.downloads_block_divider)!!", adapter)
+        self.assertNotIn("findViewById<MaterialDivider>(R.id.downloads_block_divider)", adapter)
+
+    def test_bundled_app_icons_cover_release_catalog(self):
+        resources = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appList/AppIconResources.kt"
+        ).read_text(encoding="utf-8")
+        entries = re.findall(r'"([^"]+)" -> R\.drawable\.([a-z0-9_]+)', resources)
+        self.assertEqual(len(entries), 41)
+        drawables = LAUNCHER / "app/src/main/res/drawable-nodpi"
+        for package_name, drawable in entries:
+            self.assertTrue(package_name)
+            self.assertTrue((drawables / f"{drawable}.png").is_file(), drawable)
+        list_adapter = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appList/AppListAdapter.kt"
+        ).read_text(encoding="utf-8")
+        detail_adapter = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appDetail/AppDetailAdapter.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("AppIconResources.iconFor(productItem.packageName)", list_adapter)
+        self.assertIn("AppIconResources.iconFor(item.product.packageName)", detail_adapter)
+        self.assertIn("android:maxWidth=\"164dp\"", (LAUNCHER / "app/src/main/res/layout/product_item.xml").read_text())
 
     def test_absolute_github_release_download_urls_are_supported(self):
         release = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/model/Release.kt").read_text()
