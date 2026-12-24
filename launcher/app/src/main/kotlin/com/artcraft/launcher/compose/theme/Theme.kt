@@ -103,7 +103,7 @@ private object ColorToken {
     val OnErrorDark = androidx.compose.ui.graphics.Color(0xFF601410)
     val ErrorContainerDark = androidx.compose.ui.graphics.Color(0xFF8C1D18)
     val OnErrorContainerDark = androidx.compose.ui.graphics.Color(0xFFF9DEDC)
-    val DarkOnPrimary = androidx.compose.ui.graphics.Color(0xFF1A0E06)
+    val DarkOnPrimary = androidx.compose.ui.graphics.Color(0xFF0E1B3A)
     val DarkPrimaryContainer = androidx.compose.ui.graphics.Color(0xFF1E2B4D)
     val DarkOnPrimaryContainer = androidx.compose.ui.graphics.Color(0xFFD9E4FF)
     val DarkOnSecondary = androidx.compose.ui.graphics.Color(0xFF0E1B3A)
