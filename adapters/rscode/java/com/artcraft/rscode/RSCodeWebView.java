@@ -260,11 +260,7 @@ public final class RSCodeWebView {
                     return;
                 }
                 enableDebuggingIfDebuggable();
-                float density = activity.getResources().getDisplayMetrics().density;
-                float renderFactor = (density > 0f && gpuiScale > 0f) ? gpuiScale / density : 1f;
-                if (!(renderFactor > 0f) || Math.abs(renderFactor - 1f) < 0.01f) {
-                    renderFactor = 1f;
-                }
+                float renderFactor = renderFactorFor(gpuiScale);
                 WebView webView = new FocusGuardedWebView(activity, handle);
                 webView.setBackgroundColor(Color.TRANSPARENT);
                 webView.setFocusable(true);
@@ -388,6 +384,25 @@ public final class RSCodeWebView {
             } catch (Throwable error) {
                 logWarn("webviewSetFrame failed", error);
             }
+        });
+    }
+
+    private float renderFactorFor(float gpuiScale) {
+        float density = activity.getResources().getDisplayMetrics().density;
+        float renderFactor = (density > 0f && gpuiScale > 0f) ? gpuiScale / density : 1f;
+        if (!(renderFactor > 0f) || Math.abs(renderFactor - 1f) < 0.01f) {
+            renderFactor = 1f;
+        }
+        return renderFactor;
+    }
+
+    public void setScale(final long handle, final float gpuiScale) {
+        mainHandler.post(() -> {
+            Entry entry = entries.get(handle);
+            if (entry == null) {
+                return;
+            }
+            entry.overlay.setRenderFactor(renderFactorFor(gpuiScale));
         });
     }
 
@@ -974,6 +989,9 @@ public final class RSCodeWebView {
         private int[] hitRects;
         private int[] hole;
         private float renderFactor = 1f;
+        private boolean hasGeometry = false;
+        private int clipLeft, clipTop, clipWidth, clipHeight;
+        private int frameLeft, frameTop, frameWidth, frameHeight;
 
         WebViewOverlay(Context context, long handle) {
             super(context);
@@ -986,7 +1004,12 @@ public final class RSCodeWebView {
         }
 
         void setRenderFactor(float factor) {
-            this.renderFactor = factor > 0f ? factor : 1f;
+            float next = factor > 0f ? factor : 1f;
+            if (Math.abs(next - this.renderFactor) < 0.0001f) {
+                return;
+            }
+            this.renderFactor = next;
+            applyGeometry();
         }
 
         void setHitRects(int[] rects, int[] hole) {
@@ -995,25 +1018,39 @@ public final class RSCodeWebView {
         }
 
         void setGeometry(int clipLeft, int clipTop, int clipWidth, int clipHeight, int frameLeft, int frameTop, int frameWidth, int frameHeight) {
-            if (getChildCount() > 0) {
-                View child = getChildAt(0);
-                int layoutWidth = Math.max(1, Math.round(frameWidth / renderFactor));
-                int layoutHeight = Math.max(1, Math.round(frameHeight / renderFactor));
-                FrameLayout.LayoutParams cp = (FrameLayout.LayoutParams) child.getLayoutParams();
-                if (cp == null) {
-                    cp = new FrameLayout.LayoutParams(layoutWidth, layoutHeight);
-                }
-                cp.width = layoutWidth;
-                cp.height = layoutHeight;
-                cp.leftMargin = frameLeft - clipLeft;
-                cp.topMargin = frameTop - clipTop;
-                cp.gravity = Gravity.TOP | Gravity.START;
-                child.setLayoutParams(cp);
-                child.setPivotX(0f);
-                child.setPivotY(0f);
-                child.setScaleX(renderFactor);
-                child.setScaleY(renderFactor);
+            this.clipLeft = clipLeft;
+            this.clipTop = clipTop;
+            this.clipWidth = clipWidth;
+            this.clipHeight = clipHeight;
+            this.frameLeft = frameLeft;
+            this.frameTop = frameTop;
+            this.frameWidth = frameWidth;
+            this.frameHeight = frameHeight;
+            this.hasGeometry = true;
+            applyGeometry();
+        }
+
+        private void applyGeometry() {
+            if (!hasGeometry || getChildCount() == 0) {
+                return;
             }
+            View child = getChildAt(0);
+            int layoutWidth = Math.max(1, Math.round(frameWidth / renderFactor));
+            int layoutHeight = Math.max(1, Math.round(frameHeight / renderFactor));
+            FrameLayout.LayoutParams cp = (FrameLayout.LayoutParams) child.getLayoutParams();
+            if (cp == null) {
+                cp = new FrameLayout.LayoutParams(layoutWidth, layoutHeight);
+            }
+            cp.width = layoutWidth;
+            cp.height = layoutHeight;
+            cp.leftMargin = frameLeft - clipLeft;
+            cp.topMargin = frameTop - clipTop;
+            cp.gravity = Gravity.TOP | Gravity.START;
+            child.setLayoutParams(cp);
+            child.setPivotX(0f);
+            child.setPivotY(0f);
+            child.setScaleX(renderFactor);
+            child.setScaleY(renderFactor);
         }
 
         @Override

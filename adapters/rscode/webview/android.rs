@@ -227,6 +227,7 @@ struct HostState {
 pub(crate) struct Host {
     handle: i64,
     state: RefCell<Option<HostState>>,
+    last_scale: Cell<f32>,
 }
 
 fn physical_rect(bounds: Bounds<Pixels>, scale: f32, safe_top: i32) -> (i32, i32, i32, i32) {
@@ -248,6 +249,13 @@ fn relative_physical_rect(rect: Bounds<Pixels>, scale: f32) -> (i32, i32, i32, i
 impl Host {
     fn show(&self, window: &Window, clip: Bounds<Pixels>, frame: Bounds<Pixels>, hit_rects: Vec<Bounds<Pixels>>, hole: Option<Bounds<Pixels>>) {
         let scale = window.scale_factor();
+        // The WebView is an Android overlay scaled by renderFactor. Resizing a freeform
+        // window across the <600dp breakpoint (or zooming the UI) changes GPUI's scale;
+        // without forwarding it the native view keeps the old factor and drifts out of
+        // alignment with the GPUI frame around it.
+        if self.last_scale.replace(scale) != scale {
+            gpui_platform::android_webview::set_scale(self.handle, scale);
+        }
         let safe_top = gpui_platform::safe_inset_top();
         let clip = physical_rect(clip, scale, safe_top);
         let frame = physical_rect(frame, scale, safe_top);
@@ -321,7 +329,13 @@ impl Native {
         });
         FOCUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(handle, FocusState::default());
         gpui_platform::android_webview::create(handle, &url, window.scale_factor());
-        Native { host: Rc::new(Host { handle, state: RefCell::new(None) }) }
+        Native {
+            host: Rc::new(Host {
+                handle,
+                state: RefCell::new(None),
+                last_scale: Cell::new(f32::NAN),
+            }),
+        }
     }
 
     pub(super) fn view(&self) -> View {

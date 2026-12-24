@@ -180,6 +180,7 @@ impl AndroidPlatform {
                 );
                 if let Some(window) = self.window() {
                     window.update_size();
+                    window.request_frame(true);
                 }
             }
             MainEvent::InsetsChanged { .. } => {
@@ -192,6 +193,7 @@ impl AndroidPlatform {
                 if let Some(window) = self.window() {
                     window.update_size();
                     window.set_appearance(self.window_appearance());
+                    window.request_frame(true);
                 }
             }
             MainEvent::RedrawNeeded { .. } => {
