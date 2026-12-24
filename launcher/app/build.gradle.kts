@@ -24,7 +24,7 @@ val artcraftFdroidRepoFingerprint: String =
         .getOrElse("0000000000000000000000000000000000000000000000000000000000000000")
 
 val artcraftReleaseBuild = (System.getenv("RELEASE_BUILD") ?: "0").toIntOrNull()?.coerceAtLeast(0) ?: 0
-val artcraftVersionName = "0.15.5" + if (artcraftReleaseBuild > 0) "-$artcraftReleaseBuild" else ""
+val artcraftVersionName = "0.15.6" + if (artcraftReleaseBuild > 0) "-$artcraftReleaseBuild" else ""
 
 android {
     namespace = "com.artcraft.launcher"
@@ -41,7 +41,7 @@ android {
         targetSdk = 35
         versionName = artcraftVersionName
         // Above the old Rust launcher's 200000 + major*10000 + minor*100 + patch*10 formula.
-        versionCode = 2_000_005 + artcraftReleaseBuild
+        versionCode = 2_000_006 + artcraftReleaseBuild
         buildConfigField("String", "FDROID_REPO_ADDRESS", artcraftFdroidRepoAddress.quoted())
         buildConfigField("String", "FDROID_REPO_FINGERPRINT", artcraftFdroidRepoFingerprint.quoted())
 

@@ -357,6 +357,25 @@ def safe_filename(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-") or "icon"
 
 
+ABI_SORT_ORDER = {"arm64-v8a": 0, "x86_64": 1}
+
+
+def group_entries_by_package(entries: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Group split ABI/version APK entries under one package, newest first."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        grouped.setdefault(entry["apk"].package_name, []).append(entry)
+    for group in grouped.values():
+        group.sort(
+            key=lambda entry: (
+                -entry["apk"].version_code,
+                min((ABI_SORT_ORDER.get(abi, 99) for abi in entry["apk"].native_code), default=99),
+                (entry.get("asset") or {}).get("name") or "",
+            )
+        )
+    return grouped
+
+
 def build_index_data(
     *,
     tag: str,
@@ -366,28 +385,33 @@ def build_index_data(
     entries: list[dict[str, Any]],
     timestamp_ms: int | None = None,
 ) -> dict[str, Any]:
-    """Build an F-Droid index-v1 document from already-inspected release entries."""
+    """Build an F-Droid index-v1 document from already-inspected release entries.
+
+    Multiple APK assets for one package (for example separate arm64-v8a and x86_64
+    builds of the same version) share one app record while each APK keeps its own
+    release record with its nativecode list, hash, size and download URL.
+    """
     timestamp_ms = timestamp_ms or int(time.time() * 1000)
     apps: list[dict[str, Any]] = []
     packages: dict[str, list[dict[str, Any]]] = {}
     release_body = (release.get("body") or "").strip()
     whats_new = release_body or f"ArtCraft Android release {tag}"
     published_at = parse_iso_timestamp(release.get("published_at"))
-    for entry in entries:
-        app: dict[str, Any] = entry["metadata"]
-        apk: ApkInfo = entry["apk"]
-        asset: dict[str, Any] = entry["asset"]
-        app_id: str = entry["id"]
-        package_name = apk.package_name
+    for package_name, group in group_entries_by_package(entries).items():
+        primary = group[0]
+        app: dict[str, Any] = primary["metadata"]
+        apk: ApkInfo = primary["apk"]
+        asset: dict[str, Any] = primary["asset"]
+        app_id: str = primary["id"]
         builder = app.get("builder") or app.get("publisher") or ""
         upstream = app.get("upstream") or f"https://github.com/{app.get('repo', '')}"
         categories = list(app.get("categories") or [])
         if not categories:
-            categories = ["Official" if "official" in str(entry.get("section", "")) else "Community"]
+            categories = ["Official" if "official" in str(primary.get("section", "")) else "Community"]
         added_ms = parse_iso_timestamp(asset.get("updated_at") or asset.get("created_at")) or published_at
         updated_ms = max(added_ms, published_at or added_ms)
-        description = app_description(app, entry.get("about"))
-        icon_name = entry.get("icon_name") or f"{safe_filename(app_id)}.png"
+        description = app_description(app, primary.get("about"))
+        icon_name = primary.get("icon_name") or f"{safe_filename(app_id)}.png"
         app_record = {
             "packageName": package_name,
             "name": app.get("name") or package_name,
@@ -416,30 +440,34 @@ def build_index_data(
             },
         }
         apps.append(app_record)
-        release_record: dict[str, Any] = {
-            "added": added_ms,
-            # ArtCraft Launcher handles absolute apkName URLs and fetches straight from the
-            # existing GitHub Release asset; the repo itself stores no APK files.
-            "apkName": asset.get("browser_download_url") or asset.get("url") or "",
-            "hash": entry["sha256"],
-            "hashType": "sha256",
-            "minSdkVersion": apk.min_sdk,
-            "packageName": package_name,
-            "signer": apk.signer,
-            "size": entry["size"],
-            "srcname": f"{github_repo}@{tag}",
-            "versionCode": apk.version_code,
-            "versionName": apk.version_name,
-        }
-        if apk.target_sdk:
-            release_record["targetSdkVersion"] = apk.target_sdk
-        if apk.max_sdk:
-            release_record["maxSdkVersion"] = apk.max_sdk
-        if apk.native_code:
-            release_record["nativecode"] = apk.native_code
-        if apk.permissions:
-            release_record["uses-permission"] = apk.permissions
-        packages.setdefault(package_name, []).append(release_record)
+        package_releases = packages.setdefault(package_name, [])
+        for entry in group:
+            entry_apk: ApkInfo = entry["apk"]
+            entry_asset: dict[str, Any] = entry["asset"]
+            release_record: dict[str, Any] = {
+                "added": added_ms,
+                # ArtCraft Launcher handles absolute apkName URLs and fetches straight from the
+                # existing GitHub Release asset; the repo itself stores no APK files.
+                "apkName": entry_asset.get("browser_download_url") or entry_asset.get("url") or "",
+                "hash": entry["sha256"],
+                "hashType": "sha256",
+                "minSdkVersion": entry_apk.min_sdk,
+                "packageName": package_name,
+                "signer": entry_apk.signer,
+                "size": entry["size"],
+                "srcname": f"{github_repo}@{tag}",
+                "versionCode": entry_apk.version_code,
+                "versionName": entry_apk.version_name,
+            }
+            if entry_apk.target_sdk:
+                release_record["targetSdkVersion"] = entry_apk.target_sdk
+            if entry_apk.max_sdk:
+                release_record["maxSdkVersion"] = entry_apk.max_sdk
+            if entry_apk.native_code:
+                release_record["nativecode"] = list(entry_apk.native_code)
+            if entry_apk.permissions:
+                release_record["uses-permission"] = entry_apk.permissions
+            package_releases.append(release_record)
 
     repo = {
         "timestamp": timestamp_ms,
@@ -461,7 +489,6 @@ def build_index_data(
         "apps": apps,
         "packages": packages,
     }
-
 
 def write_index_jar(index_data: dict[str, Any], output_dir: Path, *, keystore: str | None,
                     storepass: str | None, keypass: str | None, alias: str | None,
@@ -526,25 +553,35 @@ def write_landing_page(
     tag: str,
     entries: list[dict[str, Any]],
 ) -> None:
-    def row(entry: dict[str, Any]) -> str:
-        app = entry["metadata"]
-        apk: ApkInfo = entry["apk"]
-        app_id = entry["id"]
-        icon_path = entry.get("icon_rel_path") or f"icons/{safe_filename(app_id)}.png"
+    groups = group_entries_by_package(entries)
+
+    def row(group: list[dict[str, Any]]) -> str:
+        primary = group[0]
+        app = primary["metadata"]
+        apk: ApkInfo = primary["apk"]
+        app_id = primary["id"]
+        icon_path = primary.get("icon_rel_path") or f"icons/{safe_filename(app_id)}.png"
         name = html.escape(str(app.get("name") or apk.package_name))
         tagline = html.escape(str(app.get("tagline") or ""))
         builder = html.escape(str(app.get("builder") or app.get("publisher") or ""))
         license_name = html.escape(str(app.get("license") or "Other"))
         upstream = html.escape(str(app.get("upstream") or "#"))
-        abis = ", ".join(apk.native_code) or "universal"
-        size_mb = f"{entry['size'] / (1024 * 1024):.1f} MB"
+        abis = sorted({
+            abi
+            for entry in group
+            for abi in entry["apk"].native_code
+        })
+        abi_text = ", ".join(abis) or "universal"
+        sizes = " / ".join(
+            f"{entry['size'] / (1024 * 1024):.1f} MB" for entry in group
+        )
         return f"""
         <article class="app">
           <img src="{html.escape(icon_path)}" alt="" width="44" height="44" />
           <div class="app-main">
             <h2><a href="{upstream}">{name}</a></h2>
             <p>{tagline}</p>
-            <p class="meta">by {builder} · {license_name} · <code>{apk.version_name}</code> · <code>{size_mb}</code> · <code>{html.escape(abis)}</code></p>
+            <p class="meta">by {builder} · {license_name} · <code>{apk.version_name}</code> · <code>{sizes}</code> · <code>{html.escape(abi_text)}</code></p>
           </div>
         </article>"""
     deep_link = "fdroidrepos://" + re.sub(r"^https?://", "", repo_url.rstrip("/"))
@@ -553,7 +590,7 @@ def write_landing_page(
     formatted_fingerprint = " ".join(
         fingerprint[i:i + 2] for i in range(0, len(fingerprint), 2)
     ) if fingerprint else "Not configured yet"
-    rows = "\n".join(row(entry) for entry in entries)
+    rows = "\n".join(row(group) for group in groups.values())
     document = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -594,7 +631,7 @@ def write_landing_page(
       <a class="add" href="{html.escape(deep_link)}">Add to ArtCraft Launcher</a>
       <p class="mono" style="color:var(--muted);margin-top:10px">Deep link: <span style="overflow-wrap:anywhere">{html.escape(deep_link)}</span></p>
     </section>
-    <div class="label">Release {html.escape(tag)} · {len(entries)} apps</div>
+    <div class="label">Release {html.escape(tag)} · {len(groups)} apps</div>
     {rows}
     <footer>ArtCraft Launcher is a modified fork of Droid-ify (upstream base, GPL-3.0-or-later). App credits and upstream links are shown on each app page in the launcher.</footer>
   </main>
@@ -744,7 +781,7 @@ def generate(args: argparse.Namespace) -> int:
         entries=entries,
     )
     (repo_dir / "fingerprint.txt").write_text((fingerprint + "\n") if fingerprint else "", encoding="utf-8")
-    log(f"Generated F-Droid repo for {tag}: {len(entries)} apps -> {repo_dir}")
+    log(f"Generated F-Droid repo for {tag}: {len({e['apk'].package_name for e in entries})} apps ({len(entries)} APK assets) -> {repo_dir}")
     if fingerprint:
         log(f"Repository signing certificate SHA-256: {fingerprint}")
     return 0

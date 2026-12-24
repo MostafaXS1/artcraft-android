@@ -61,6 +61,13 @@ class TestSigning(unittest.TestCase):
         self.assertIn("verify_apk_signature()", toolchain)
         self.assertIn("apksigner verify", toolchain)
 
+    def test_packaging_builds_separate_abi_apks_without_universal(self):
+        packaging = (ROOT / "lib" / "packaging.sh").read_text()
+        self.assertIn("artcraft_packaging_abis()", packaging)
+        self.assertIn('final_apk="$ROOT/output/$APP-$APP_VERSION-$detected.apk"', packaging)
+        self.assertIn("universal APKs are not built", packaging)
+        self.assertIn("Gradle did not produce an APK for requested ABI", packaging)
+
     def test_ci_keeps_the_keystore_password_when_no_secret_is_set(self):
         workflow = (ROOT / ".github" / "workflows" / "build.yml").read_text()
         self.assertNotIn('echo "${ARTCRAFT_KEYSTORE_PASSWORD:-android}"', workflow)

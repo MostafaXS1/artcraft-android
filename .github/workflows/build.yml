@@ -39,12 +39,12 @@ on:
           - stable
           - main
       arch:
-        description: 'Build architecture: universal = arm64-v8a + x86_64 in one APK; or a single ABI'
+        description: 'Target ABIs (packaged as separate APKs, never universal): both, arm64-v8a, or x86_64'
         required: false
-        default: 'universal'
+        default: 'both'
         type: choice
         options:
-          - universal
+          - both
           - arm64-v8a
           - x86_64
       release_build:
@@ -71,6 +71,7 @@ jobs:
       apps_count: ${{ steps.set-matrix.outputs.apps_count }}
       is_release: ${{ steps.set-matrix.outputs.is_release }}
       abis: ${{ steps.set-matrix.outputs.abis }}
+      expected_apks: ${{ steps.set-matrix.outputs.expected_apks }}
     steps:
       - name: Compute target apps
         id: set-matrix
@@ -105,11 +106,11 @@ jobs:
           commit_msg = (os.environ.get("COMMIT_MSG") or "").strip()
           is_release = ref.startswith("refs/tags/")
 
-          # Architecture selection: release tags always build universal
-          # (arm64-v8a + x86_64 in one APK); workflow_dispatch uses the `arch`
-          # dropdown; pushes may carry an independent [arch: ...] directive
-          # (e.g. [arch: arm64-v8a], [arch: x86_64], [arch: universal]).
-          UNIVERSAL_ABIS = ["arm64-v8a", "x86_64"]
+          # Architecture selection: every ABI is built and packaged as its own APK;
+          # universal APKs are never produced. Release tags build both arm64-v8a
+          # and x86_64 separately; workflow_dispatch uses the `arch` dropdown;
+          # pushes may carry [arch: both|arm64-v8a|x86_64].
+          ALL_ABIS = ["arm64-v8a", "x86_64"]
           ARM_ALIASES = {"arm64", "arm64-v8a", "aarch64", "arm", "arm64v8a"}
 
           def parse_abis(raw):
@@ -118,25 +119,25 @@ jobs:
                   tok = tok.strip()
                   if not tok:
                       continue
-                  if tok in ("universal", "all", "both"):
-                      return list(UNIVERSAL_ABIS)
+                  if tok in ("both", "all", "universal"):
+                      return list(ALL_ABIS)
                   if "x86" in tok and "x86_64" not in found:
                       found.append("x86_64")
                   if (tok in ARM_ALIASES or tok.startswith("arm")) and "arm64-v8a" not in found:
                       found.append("arm64-v8a")
               if not found:
-                  return list(UNIVERSAL_ABIS)
-              return [abi for abi in UNIVERSAL_ABIS if abi in found]
+                  return list(ALL_ABIS)
+              return [abi for abi in ALL_ABIS if abi in found]
 
           if is_release:
-              selected_abis = list(UNIVERSAL_ABIS)
+              selected_abis = list(ALL_ABIS)
           elif event == "workflow_dispatch":
               selected_abis = parse_abis(os.environ.get("INPUT_ARCH", ""))
           else:
               arch_match = re.search(r"\[arch:\s*([^\]]+)\]", commit_msg, re.IGNORECASE)
-              selected_abis = parse_abis(arch_match.group(1)) if arch_match else list(UNIVERSAL_ABIS)
+              selected_abis = parse_abis(arch_match.group(1)) if arch_match else list(ALL_ABIS)
 
-          # 1. Tag pushes (release tags) always build all 32 apps + launcher
+          # 1. Tag pushes (release tags) always build all apps + launcher
           if ref.startswith("refs/tags/"):
               selected_apps = ALL_APPS
               has_apps = True
@@ -211,13 +212,24 @@ jobs:
 
           # RSCode bundles arm64-only tools (proot, Bun, git, ...) and has no x86_64
           # build; exclude it with a warning on x86_64-only runs instead of letting
-          # its matrix job fail in packaging. Universal/release runs are unaffected.
+          # its matrix job fail in packaging. When both ABIs are requested, its build
+          # is filtered to arm64-v8a and only that APK is produced.
           if selected_abis == ["x86_64"] and "rscode" in selected_apps:
               print("::warning title=RSCode skipped::RSCode has no x86_64 build (arm64-only bundled tools); excluding it from this x86_64-only run")
               selected_apps = [app for app in selected_apps if app != "rscode"]
               if not selected_apps:
                   selected_apps = ["none"]
                   has_apps = False
+
+          expected_apks = 0
+          if has_apps:
+              for selected_app in selected_apps:
+                  for abi in selected_abis:
+                      if selected_app == "rscode" and abi == "x86_64":
+                          continue
+                      expected_apks += 1
+          if build_launcher:
+              expected_apks += 1
 
           out_file = os.environ.get("GITHUB_OUTPUT", "")
           if out_file:
@@ -228,12 +240,14 @@ jobs:
                   f.write(f"apps_count={len(selected_apps) if has_apps else 0}\n")
                   f.write(f"is_release={'true' if is_release else 'false'}\n")
                   f.write(f"abis={','.join(selected_abis)}\n")
+                  f.write(f"expected_apks={expected_apks}\n")
 
           print(f"Target apps ({len(selected_apps) if has_apps else 0}): {selected_apps if has_apps else []}")
           print(f"Has apps: {has_apps}")
           print(f"Build launcher: {build_launcher}")
           print(f"Is release: {is_release}")
           print(f"Target ABIs: {selected_abis}")
+          print(f"Expected APK files: {expected_apks}")
           PY
 
   build:
@@ -425,6 +439,7 @@ jobs:
       - name: Verify built APK integrity
         env:
           APP_NAME: ${{ matrix.app }}
+          EXPECTED_ABIS: ${{ needs.prepare.outputs.abis }}
         run: |
           count=0
           for apk in output/*.apk; do
@@ -445,6 +460,15 @@ jobs:
             echo "::error::No APK found in output/" | tee -a "logs/$APP_NAME-build.log" >&2
             exit 1
           fi
+          for abi in ${EXPECTED_ABIS//,/ }; do
+            if [ "$APP_NAME" = "rscode" ] && [ "$abi" = "x86_64" ]; then
+              continue
+            fi
+            if ! find output -maxdepth 1 -type f -name "*-$abi*.apk" | grep -q .; then
+              echo "::error::No $abi APK produced for $APP_NAME" | tee -a "logs/$APP_NAME-build.log" >&2
+              exit 1
+            fi
+          done
 
       - name: Upload ${{ matrix.app }} APK artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -668,6 +692,7 @@ jobs:
           BUILD_LAUNCHER: ${{ needs.prepare.outputs.build_launcher }}
           VALID_COUNT: ${{ steps.check_apks.outputs.valid_count }}
           APPS_COUNT: ${{ needs.prepare.outputs.apps_count }}
+          EXPECTED_TOTAL: ${{ needs.prepare.outputs.expected_apks }}
         run: |
           echo "=== Release Zero-Failure Verification ==="
           FAILED=0
@@ -680,12 +705,7 @@ jobs:
             FAILED=1
           fi
 
-          EXPECTED_TOTAL=$APPS_COUNT
-          if [ "$BUILD_LAUNCHER" = "true" ]; then
-            EXPECTED_TOTAL=$((EXPECTED_TOTAL + 1))
-          fi
-
-          if [ "${VALID_COUNT:-0}" -lt "$EXPECTED_TOTAL" ]; then
+          if [ "${VALID_COUNT:-0}" -lt "${EXPECTED_TOTAL:-0}" ]; then
             echo "::error::Release build failed: Missing APKs! Expected $EXPECTED_TOTAL valid APKs, but only found ${VALID_COUNT:-0}."
             FAILED=1
           fi

@@ -40,6 +40,8 @@ class TestFdroidRepoGenerator(unittest.TestCase):
         self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "Artcraft-launcher.apk")[0], "launcher")
         self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "photocraft-0.24.1.apk")[0], "photocraft")
         self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "coiman-tablet-0.11.0.apk")[0], "coiman-tablet")
+        self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "photocraft-0.24.1-arm64-v8a.apk")[0], "photocraft")
+        self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "photocraft-0.24.1-x86_64.apk")[0], "photocraft")
         self.assertIsNone(gen.catalog_meta_for_asset(self.catalog, "not-in-catalog-1.0.apk"))
 
     def test_parse_badging_extracts_release_metadata(self):
@@ -135,6 +137,61 @@ class TestFdroidRepoGenerator(unittest.TestCase):
         self.assertEqual(pkg["nativecode"], ["arm64-v8a", "x86_64"])
         self.assertEqual(pkg["uses-permission"], [["android.permission.INTERNET", None]])
 
+    def test_split_abi_assets_group_under_one_app_with_separate_releases(self):
+        """arm64-v8a and x86_64 assets share one app record and carry distinct ABI releases."""
+        metadata = self.catalog["official_apps"][0]
+        entries = []
+        for abi, suffix, digest in (("arm64-v8a", "arm64", "11" * 32), ("x86_64", "x86", "22" * 32)):
+            entries.append({
+                "id": "photocraft",
+                "metadata": metadata,
+                "apk": gen.ApkInfo(
+                    package_name="com.artcraft.photocraft",
+                    version_name="0.24.1",
+                    version_code=241,
+                    min_sdk=24,
+                    target_sdk=35,
+                    max_sdk=0,
+                    native_code=[abi],
+                    permissions=[],
+                    signer="ab" * 32,
+                ),
+                "asset": {
+                    "name": f"photocraft-0.24.1-{abi}.apk",
+                    "browser_download_url": f"https://github.com/MostafaXS1/artcraft-android/releases/download/v0.8.1/photocraft-0.24.1-{abi}.apk",
+                    "updated_at": "2026-12-24T00:00:00Z",
+                },
+                "sha256": digest,
+                "size": 1000 + len(entries),
+                "section": "official",
+                "icon_name": "icon.png",
+                "icon_rel_path": "icons/photocraft.png",
+                "about": None,
+            })
+        release = {
+            "tag_name": "v0.8.1",
+            "published_at": "2026-12-24T00:00:00Z",
+            "body": "Release notes",
+            "assets": [entry["asset"] for entry in entries],
+        }
+        data = gen.build_index_data(
+            tag="v0.8.1",
+            repo_url="https://raw.githubusercontent.com/MostafaXS1/artcraft-android/fdroid-repo",
+            github_repo="MostafaXS1/artcraft-android",
+            release=release,
+            entries=entries,
+            timestamp_ms=1700000000000,
+        )
+        self.assertEqual(len(data["apps"]), 1)
+        packages = data["packages"]["com.artcraft.photocraft"]
+        self.assertEqual(len(packages), 2)
+        self.assertEqual([pkg["nativecode"] for pkg in packages], [["arm64-v8a"], ["x86_64"]])
+        self.assertEqual({pkg["versionCode"] for pkg in packages}, {241})
+        self.assertEqual({pkg["apkName"] for pkg in packages}, {
+            entry["asset"]["browser_download_url"] for entry in entries
+        })
+        self.assertEqual({pkg["hash"] for pkg in packages}, {"11" * 32, "22" * 32})
+
     def test_write_index_jar_and_landing_page(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -162,14 +219,24 @@ class TestFdroidRepoGenerator(unittest.TestCase):
                 "size": 10 * 1024 * 1024,
                 "icon_rel_path": "icons/photocraft.png",
             }
+            entry_x86 = {
+                **entry,
+                "apk": gen.ApkInfo("com.artcraft.photocraft", "0.24.1", 241, 24, 35, 0,
+                                   ["x86_64"], [], "ab" * 32),
+                "sha256": "ef" * 32,
+                "size": 11 * 1024 * 1024,
+            }
             gen.write_landing_page(
                 out,
                 repo_url="https://example.test/repo",
                 fingerprint="AB" * 32,
                 tag="v0.8.1",
-                entries=[entry],
+                entries=[entry, entry_x86],
             )
             html = (out / "index.html").read_text()
+            self.assertEqual(html.count('<article class="app">'), 1)
+            self.assertIn("arm64-v8a, x86_64", html)
+            self.assertIn("10.0 MB / 11.0 MB", html)
             self.assertIn("fdroidrepos://example.test/repo?fingerprint=" + "AB" * 32, html)
             self.assertIn("PhotoCraft", html)
             self.assertIn("Storytold", html)

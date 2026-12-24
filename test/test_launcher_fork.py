@@ -2,7 +2,12 @@
 """Static regression checks for the rebranded native ArtCraft Launcher fork."""
 
 from pathlib import Path
+import json
+import os
 import re
+import subprocess
+import tempfile
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,8 +23,8 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn('namespace = "com.artcraft.launcher"', text)
         self.assertIn('applicationId = "com.artcraft.launcher"', text)
         self.assertIn('versionName = artcraftVersionName', text)
-        self.assertIn('val artcraftVersionName = "0.15.5"', text)
-        self.assertIn("versionCode = 2_000_005", text)
+        self.assertIn('val artcraftVersionName = "0.15.6"', text)
+        self.assertIn("versionCode = 2_000_006", text)
         for prop in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
             self.assertIn(prop, text)
         self.assertIn("FDROID_REPO_ADDRESS", text)
@@ -95,6 +100,36 @@ class TestArtCraftLauncherFork(unittest.TestCase):
             self.assertIn(f"R.id.{field}", detail)
         self.assertIn("release.hash", detail)
         self.assertIn("product.releaseTag", detail)
+
+    def test_build_workflow_expected_apk_counts_for_split_abis(self):
+        workflow = BUILD_WORKFLOW.read_text(encoding="utf-8")
+        blocks = re.findall(r"python3 - <<'PY'\n(.*?)\n\s*PY", workflow, re.S)
+        prepare = textwrap.dedent(blocks[0])
+        cases = [
+            ("launcher-push", {
+                "EVENT_NAME": "push", "GITHUB_REF": "refs/heads/launcher-testing",
+                "COMMIT_MSG": "style(launcher): update [ci: launcher]",
+                "INPUT_APPS": "", "INPUT_LAUNCHER": "", "INPUT_ARCH": "both",
+            }, {"has_apps": "false", "build_launcher": "true", "expected_apks": "1", "abis": "arm64-v8a,x86_64"}),
+            ("release-tag", {
+                "EVENT_NAME": "push", "GITHUB_REF": "refs/tags/v1.0.0",
+                "COMMIT_MSG": "Release v1.0.0",
+                "INPUT_APPS": "", "INPUT_LAUNCHER": "", "INPUT_ARCH": "both",
+            }, {"has_apps": "true", "build_launcher": "true", "expected_apks": "80", "abis": "arm64-v8a,x86_64"}),
+        ]
+        for name, env_values, expected in cases:
+            with self.subTest(name=name), tempfile.NamedTemporaryFile("w+", delete=False) as out:
+                out_path = out.name
+            try:
+                env = dict(os.environ, GITHUB_OUTPUT=out_path, **env_values)
+                result = subprocess.run([os.sys.executable, "-c", prepare], env=env,
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                values = dict(line.split("=", 1) for line in Path(out_path).read_text().splitlines() if "=" in line)
+                for key, value in expected.items():
+                    self.assertEqual(values.get(key), value)
+            finally:
+                Path(out_path).unlink(missing_ok=True)
 
     def test_launcher_workflow_builds_only_gradle_launcher(self):
         text = BUILD_WORKFLOW.read_text(encoding="utf-8")
@@ -217,6 +252,36 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn("android:maxWidth=\"164dp\"", (LAUNCHER / "app/src/main/res/layout/product_item.xml").read_text())
         self.assertIn('android:layout_width="132dp"', (LAUNCHER / "app/src/main/res/layout/metadata_item.xml").read_text())
         self.assertIn("productItem.canUpdate) {\n                    productItem.version", list_adapter)
+
+    def test_launcher_selects_release_by_detected_architecture(self):
+        connection = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/utility/extension/Connection.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("fun Product.selectReleaseForDevice()", connection)
+        self.assertIn("fun Product.selectUpdateReleaseForDevice(installedSignature: String?)", connection)
+        self.assertIn("val deviceAbis = Android.platforms", connection)
+        self.assertIn("it.platforms.any { abi -> abi in deviceAbis }", connection)
+        self.assertIn("compatible.firstOrNull { primary != null && primary in it.platforms }", connection)
+        self.assertIn("product.selectUpdateReleaseForDevice(installedItem?.signature) ?: return", connection)
+        detail_fragment = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appDetail/AppDetailFragment.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("val selectedRelease = product?.selectReleaseForDevice()", detail_fragment)
+        self.assertIn("products.firstOrNull()?.first?.selectReleaseForDevice()", detail_fragment)
+
+    def test_workflows_split_abi_apks_for_releases(self):
+        build = BUILD_WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("Target ABIs (packaged as separate APKs, never universal)", build)
+        self.assertIn("default: 'both'", build)
+        self.assertIn("expected_apks", build)
+        self.assertIn("expected_apks={expected_apks}", build)
+        self.assertIn('for abi in ${EXPECTED_ABIS//,/ }; do', build)
+        self.assertIn('selected_app == "rscode" and abi == "x86_64"', build)
+        publish = (ROOT / ".github/workflows/publish-release.yml").read_text(encoding="utf-8")
+        self.assertIn("expected_artifacts", publish)
+        self.assertIn("default: '80'", publish)
+        self.assertIn("default: '41'", publish)
+        self.assertIn("expected_artifacts = int(os.environ.get", publish)
 
     def test_absolute_github_release_download_urls_are_supported(self):
         release = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/model/Release.kt").read_text()

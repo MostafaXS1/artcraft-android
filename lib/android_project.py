@@ -24,6 +24,7 @@ Updater keeps accepting upgrades from the cargo-apk era: ``((1 << 24) | major <<
 minor << 8 | patch)`` of the app's own semver core.
 """
 
+import os
 import re
 import shutil
 import stat
@@ -238,8 +239,37 @@ def manifest_xml(android_meta):
     return "\n".join(lines) + "\n"
 
 
-def build_gradle(namespace, min_sdk, target_sdk, code, version, legacy_packaging=False, root=None):
+ALL_ABIS = ("arm64-v8a", "x86_64")
+ARM_ABI_ALIASES = {"arm64", "arm64-v8a", "aarch64", "arm", "arm64v8a"}
+
+
+def target_abis(raw=None, app=None):
+    """Return the ordered ABI list to compile and package as separate APKs."""
+    if raw is None:
+        raw = os.environ.get("ARTCRAFT_ABIS", "arm64-v8a")
+    found = []
+    for token in re.split(r"[\s,;+]+", (raw or "").strip().lower()):
+        if not token:
+            continue
+        if token in ("both", "all", "universal"):
+            found = list(ALL_ABIS)
+            break
+        if "x86" in token and "x86_64" not in found:
+            found.append("x86_64")
+        if (token in ARM_ABI_ALIASES or token.startswith("arm")) and "arm64-v8a" not in found:
+            found.append("arm64-v8a")
+    if not found:
+        found = ["arm64-v8a"]
+    ordered = [abi for abi in ALL_ABIS if abi in found]
+    if app == "rscode":
+        ordered = [abi for abi in ordered if abi == "arm64-v8a"]
+    return ordered or ["arm64-v8a"]
+
+
+def build_gradle(namespace, min_sdk, target_sdk, code, version, legacy_packaging=False, root=None, abis=None):
     """The single-module root build.gradle (see the module docstring for the layout)."""
+    abis = list(abis) if abis is not None else list(ALL_ABIS)
+    abi_includes = ", ".join(f"'{abi}'" for abi in abis)
     packaging_note = (
         # The app bundles an executable next to its native library (an ffmpeg program, for
         # instance). The platform only extracts lib/<abi>/ when the native libraries are
@@ -278,6 +308,16 @@ android {{
         // builds: (1 << 24) | major << 16 | minor << 8 | patch.
         versionCode {code}
         versionName '{_groovy(version)}'
+    }}
+
+    // Separate APKs per ABI: never build one universal APK containing both.
+    splits {{
+        abi {{
+            enable true
+            reset()
+            include {abi_includes}
+            universalApk false
+        }}
     }}
 
     sourceSets {{
@@ -414,7 +454,7 @@ def main(argv):
     extra_jni = android_dir / "extra-jniLibs"
     legacy_packaging = extra_jni.is_dir() and any(extra_jni.rglob("*"))
     (gradle_dir / "build.gradle").write_text(
-        build_gradle(android_meta["package"], min_sdk, target_sdk, code, version, legacy_packaging, root=root)
+        build_gradle(android_meta["package"], min_sdk, target_sdk, code, version, legacy_packaging, root=root, abis=target_abis(app=app))
     )
     (gradle_dir / "gradle.properties").write_text(GRADLE_PROPERTIES)
 

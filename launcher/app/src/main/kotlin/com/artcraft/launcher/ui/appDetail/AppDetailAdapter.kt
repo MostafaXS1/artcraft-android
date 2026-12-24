@@ -1663,9 +1663,8 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                     }
                 holder.itemView.isEnabled = item.uri != null
                 holder.icon.setImageResource(item.iconResId)
-                holder.icon.imageTintList = ColorStateList.valueOf(
-                    context.getColorFromAttr(MaterialR.attr.colorSecondary),
-                )
+                holder.icon.imageTintList =
+                    context.getColorFromAttr(MaterialR.attr.colorSecondary)
                 holder.text.text = item.getTitle(context)
                 holder.link.isVisible = item.uri != null
                 holder.link.text = item.displayLink

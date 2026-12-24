@@ -112,7 +112,7 @@ The ArtCraft Launcher (originally created by ArtCraft / Storytold, and adapted b
 
 ## Build from Source
 
-Build locally signed 64-bit Android APKs (`arm64-v8a`, plus universal `x86_64` builds where the upstream app supports it) from the official Storytold repositories and supported community projects.
+Build locally signed Android APKs as separate `arm64-v8a` and `x86_64` files (never one universal APK; RSCode is `arm64-v8a` only) from the official Storytold repositories and supported community projects.
 
 ### Requirements
 

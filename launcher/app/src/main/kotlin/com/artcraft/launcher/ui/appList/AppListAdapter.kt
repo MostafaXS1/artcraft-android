@@ -228,8 +228,7 @@ class AppListAdapter(
                         isInstalled -> viewContext.getString(R.string.launch)
                         else -> viewContext.getString(R.string.install)
                     }
-                    actionButton.strokeColor =
-                        ColorStateList.valueOf(if (isAccentAction) accentColor else outlineColor)
+                    actionButton.strokeColor = if (isAccentAction) accentColor else outlineColor
                     actionButton.setTextColor(
                         if (isAccentAction) {
                             accentColor

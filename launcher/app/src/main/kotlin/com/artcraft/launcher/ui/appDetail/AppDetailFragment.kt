@@ -53,6 +53,7 @@ import com.artcraft.launcher.utility.common.shareUrl
 import com.artcraft.launcher.utility.extension.android.Android.name
 import com.artcraft.launcher.utility.extension.android.Android.primaryPlatform
 import com.artcraft.launcher.utility.extension.mainActivity
+import com.artcraft.launcher.utility.extension.selectReleaseForDevice
 import com.artcraft.launcher.utility.extension.startUpdate
 import com.artcraft.launcher.utility.getParcelableCompat
 import com.stfalcon.imageviewer.StfalconImageViewer
@@ -247,8 +248,8 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
     ) {
         val installed = installed
         val product = products.findSuggested(installed?.installedItem)?.first
-        val compatible = product != null && product.selectedReleases.firstOrNull()
-            .let { it != null && it.incompatibilities.isEmpty() }
+        val selectedRelease = product?.selectReleaseForDevice()
+        val compatible = selectedRelease != null && selectedRelease.incompatibilities.isEmpty()
         val canInstall = product != null && installed == null && compatible
         val canUpdate =
             product != null && compatible && product.canUpdate(installed?.installedItem) &&
@@ -258,8 +259,8 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
             product != null && installed != null && installed.launcherActivities.isNotEmpty()
 
         val incompatibilityReason = if (product != null) {
-            val selectedRelease = product.selectedReleases.firstOrNull()
-            val incompatibility = selectedRelease?.incompatibilities?.firstOrNull()
+            val incompatibleRelease = selectedRelease
+            val incompatibility = incompatibleRelease?.incompatibilities?.firstOrNull()
             val installedItem = installed?.installedItem
 
             when {
@@ -285,8 +286,8 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
                 }
 
                 installedItem != null
-                    && selectedRelease != null
-                    && installedItem.signature != selectedRelease.signature -> {
+                    && incompatibleRelease != null
+                    && installedItem.signature != incompatibleRelease.signature -> {
                     getString(stringRes.incompatible_signature_DESC)
                 }
 
@@ -409,7 +410,8 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
             AppDetailAdapter.Action.INSTALL,
             AppDetailAdapter.Action.UPDATE,
                 -> {
-                if (Cache.getEmptySpace(requireContext()) < products.first().first.releases.first().size) {
+                val release = products.firstOrNull()?.first?.selectReleaseForDevice() ?: return
+                if (Cache.getEmptySpace(requireContext()) < release.size) {
                     MessageDialog(Message.InsufficientStorage).show(childFragmentManager)
                     return
                 }

@@ -52,7 +52,10 @@ The workflow:
 
 1. Streams each release APK one at a time into a temporary file, computes its
    SHA-256, reads package/version/SDK/ABI/permissions with `aapt2`, and reads the
-   signing certificate with `apksigner`.
+   signing certificate with `apksigner`. The separate `arm64-v8a` and `x86_64`
+   assets for an app are grouped into one app record with one release record per
+   ABI (`nativecode` lists the single ABI, and each APK keeps its own URL, hash
+   and size).
 2. Writes `index-v1.json` and signs it into `index-v1.jar` with `jarsigner`.
 3. Exports app icons to `<packageName>/en-US/icon.png` and `icons/<id>.png`,
    writes the editorial `index.html` landing page and `fingerprint.txt`.
@@ -98,8 +101,10 @@ raw `fdroid-repo` branch URL works without it.)
    **ArtCraft**. Tabs show Updates, Installed, Official, Community.
 4. Open an app detail page and verify builder, upstream repo, license,
    version/versionCode, size, ABIs, release tag and SHA-256 metadata appear.
-5. Download/install one app and confirm the APK comes from
-   `https://github.com/MostafaXS1/artcraft-android/releases/download/<tag>/<asset>.apk`
+5. Download/install one app and confirm the launcher picked the
+   `arm64-v8a` or `x86_64` asset matching the device ABI (RSCode has only
+   `arm64-v8a`), the APK comes from
+   `https://github.com/MostafaXS1/artcraft-android/releases/download/<tag>/<asset>.apk`,
    and its SHA-256/signature match the index.
 
 ## Local development

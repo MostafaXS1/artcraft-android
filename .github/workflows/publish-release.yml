@@ -23,7 +23,12 @@ on:
         default: ''
         type: string
       expected_count:
-        description: 'Expected total number of APK assets on the release'
+        description: 'Expected total number of APK assets on the release (split ABIs: 80 for all current apps + launcher)'
+        required: false
+        default: '80'
+        type: string
+      expected_artifacts:
+        description: 'Expected number of *-apk workflow artifacts when using base_run_id (41: 40 apps + launcher; each app artifact contains its ABI APKs)'
         required: false
         default: '41'
         type: string
@@ -52,6 +57,7 @@ jobs:
           BASE_RELEASE_TAG: ${{ inputs.base_release_tag }}
           OVERRIDES: ${{ inputs.overrides }}
           EXPECTED_COUNT: ${{ inputs.expected_count }}
+          EXPECTED_ARTIFACTS: ${{ inputs.expected_artifacts }}
           PUBLISH: ${{ inputs.publish }}
         run: |
           python3 - <<'PY'
@@ -69,7 +75,8 @@ jobs:
           base_run_id = os.environ.get("BASE_RUN_ID", "").strip()
           base_release_tag = os.environ.get("BASE_RELEASE_TAG", "").strip()
           overrides_raw = os.environ.get("OVERRIDES", "").strip()
-          expected_count = int(os.environ.get("EXPECTED_COUNT", "41").strip())
+          expected_count = int(os.environ.get("EXPECTED_COUNT", "80").strip())
+          expected_artifacts = int(os.environ.get("EXPECTED_ARTIFACTS", "41").strip())
           publish = os.environ.get("PUBLISH", "true").strip().lower() == "true"
 
           if bool(base_run_id) == bool(base_release_tag):
@@ -156,9 +163,9 @@ jobs:
                   for name, rid in overrides.items():
                       plan[name] = rid
                   items = sorted(plan.items())
-                  print(f"Planned {len(items)} artifacts from run {base_run_id} + {len(overrides)} override(s) (expected {expected_count})")
-                  if len(items) != expected_count:
-                      raise SystemExit(f"Artifact count mismatch: planned {len(items)} != expected {expected_count}")
+                  print(f"Planned {len(items)} artifacts from run {base_run_id} + {len(overrides)} override(s) (expected {expected_artifacts} artifacts, {expected_count} APK assets)")
+                  if len(items) != expected_artifacts:
+                      raise SystemExit(f"Artifact count mismatch: planned {len(items)} != expected {expected_artifacts}")
                   for idx, (name, rid) in enumerate(items, 1):
                       upload_artifact(idx, len(items), name, rid)
               else:
@@ -177,9 +184,7 @@ jobs:
                           continue
                       keep_assets.append(aname)
                   total = len(keep_assets) + len(override_items)
-                  print(f"Planned {len(keep_assets)} carried assets from {base_release_tag} + {len(override_items)} override(s) = {total} (expected {expected_count})")
-                  if total != expected_count:
-                      raise SystemExit(f"Asset count mismatch: planned {total} != expected {expected_count}")
+                  print(f"Carrying {len(keep_assets)} assets from {base_release_tag} + {len(override_items)} override artifact(s) (expected final {expected_count} APK assets)")
 
                   for idx, aname in enumerate(keep_assets, 1):
                       for attempt in range(1, 4):

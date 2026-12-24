@@ -31,8 +31,10 @@ the custom F-Droid repository and signing key is in
 
 The launcher is pre-seeded with the **ArtCraft** F-Droid repository generated from
 GitHub Release APKs. Metadata/icons live on the `fdroid-repo` branch; APKs stay on
-GitHub Releases. Run the **Update F-Droid Repository** workflow or generate
-locally with:
+GitHub Releases. Each app publishes separate `arm64-v8a` and `x86_64` APK assets
+(RSCode is arm64-only); the repository index groups them under one app and the
+launcher downloads the asset matching the device's detected ABI. Run the
+**Update F-Droid Repository** workflow or generate locally with:
 
 ```sh
 python3 scripts/generate_fdroid_repo.py --repo-dir /tmp/artcraft-repo
