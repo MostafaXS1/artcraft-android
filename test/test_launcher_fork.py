@@ -18,8 +18,8 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn('namespace = "com.artcraft.launcher"', text)
         self.assertIn('applicationId = "com.artcraft.launcher"', text)
         self.assertIn('versionName = artcraftVersionName', text)
-        self.assertIn('val artcraftVersionName = "0.15.3"', text)
-        self.assertIn("versionCode = 2_000_003", text)
+        self.assertIn('val artcraftVersionName = "0.15.4"', text)
+        self.assertIn("versionCode = 2_000_004", text)
         for prop in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
             self.assertIn(prop, text)
         self.assertIn("FDROID_REPO_ADDRESS", text)
@@ -195,6 +195,8 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn("AppIconResources.iconFor(productItem.packageName)", list_adapter)
         self.assertIn("AppIconResources.iconFor(item.product.packageName)", detail_adapter)
         self.assertIn("android:maxWidth=\"164dp\"", (LAUNCHER / "app/src/main/res/layout/product_item.xml").read_text())
+        self.assertIn('android:layout_width="132dp"', (LAUNCHER / "app/src/main/res/layout/metadata_item.xml").read_text())
+        self.assertIn("productItem.canUpdate) {\n                    productItem.version", list_adapter)
 
     def test_absolute_github_release_download_urls_are_supported(self):
         release = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/model/Release.kt").read_text()

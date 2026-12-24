@@ -15,8 +15,9 @@
         android:orientation="horizontal">
 
         <TextView
-            android:layout_width="104dp"
+            android:layout_width="132dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
             android:fontFamily="monospace"
             android:text="@string/version"
             android:textColor="?android:attr/textColorSecondary"
@@ -40,8 +41,9 @@
         android:orientation="horizontal">
 
         <TextView
-            android:layout_width="104dp"
+            android:layout_width="132dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
             android:fontFamily="monospace"
             android:text="@string/size"
             android:textColor="?android:attr/textColorSecondary"
@@ -65,8 +67,9 @@
         android:orientation="horizontal">
 
         <TextView
-            android:layout_width="104dp"
+            android:layout_width="132dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
             android:fontFamily="monospace"
             android:text="@string/supported_abis"
             android:textColor="?android:attr/textColorSecondary"
@@ -90,8 +93,9 @@
         android:orientation="horizontal">
 
         <TextView
-            android:layout_width="104dp"
+            android:layout_width="132dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
             android:fontFamily="monospace"
             android:text="@string/release_tag"
             android:textColor="?android:attr/textColorSecondary"
@@ -115,8 +119,9 @@
         android:orientation="horizontal">
 
         <TextView
-            android:layout_width="104dp"
+            android:layout_width="132dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
             android:fontFamily="monospace"
             android:text="@string/builder"
             android:textColor="?android:attr/textColorSecondary"
@@ -140,8 +145,9 @@
         android:orientation="horizontal">
 
         <TextView
-            android:layout_width="104dp"
+            android:layout_width="132dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
             android:fontFamily="monospace"
             android:text="@string/upstream_repo"
             android:textColor="?android:attr/textColorSecondary"
@@ -165,8 +171,9 @@
         android:orientation="horizontal">
 
         <TextView
-            android:layout_width="104dp"
+            android:layout_width="132dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
             android:fontFamily="monospace"
             android:text="@string/license"
             android:textColor="?android:attr/textColorSecondary"

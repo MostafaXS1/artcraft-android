@@ -174,7 +174,7 @@ class AppListAdapter(
                         }
                     }
                 }
-                val versionText = if (source == AppListFragment.Source.UPDATES) {
+                val versionText = if (source == AppListFragment.Source.UPDATES || productItem.canUpdate) {
                     productItem.version
                 } else {
                     productItem.installedVersion.nullIfEmpty() ?: productItem.version
