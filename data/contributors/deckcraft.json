@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "85ace087ccebb890f10c6b44ef01f1c9b6a366ed",
-  "head_date": "2026-12-22T23:31:19Z",
-  "commits": 3430,
+  "head": "d188f9f875820488b7f6bf67b1f32e23b11fd184",
+  "head_date": "2026-12-24T00:15:53Z",
+  "commits": 3440,
   "unattributed_commits": 222,
   "contributors": [
     {
@@ -115,14 +115,27 @@
       "login": "Naseq",
       "people_entry": false,
       "github_name": null,
-      "prs": 22,
-      "commits": 86,
-      "lines_added": 3212,
-      "lines_deleted": 444,
+      "prs": 23,
+      "commits": 94,
+      "lines_added": 3360,
+      "lines_deleted": 462,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-27T12:42:07Z",
-      "last_commit": "2026-12-22T14:08:39Z"
+      "last_commit": "2026-12-23T06:41:37Z"
+    },
+    {
+      "login": "MarekSpodBiedry",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 45,
+      "commits": 62,
+      "lines_added": 2724,
+      "lines_deleted": 324,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-09T14:28:49Z",
+      "last_commit": "2026-12-24T00:15:53Z"
     },
     {
       "login": "dotCooCoo",
@@ -149,19 +162,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-28T11:11:12Z",
       "last_commit": "2026-12-13T15:19:36Z"
-    },
-    {
-      "login": "MarekSpodBiedry",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 44,
-      "commits": 60,
-      "lines_added": 2574,
-      "lines_deleted": 315,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-09T14:28:49Z",
-      "last_commit": "2026-12-22T23:31:19Z"
     },
     {
       "login": "zberry",

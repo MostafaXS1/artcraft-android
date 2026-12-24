@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/filmcraft",
   "branch": "main",
-  "head": "323d3456cd12bc3e4134421c413b636dd5064d9b",
-  "head_date": "2026-12-22T01:54:47Z",
-  "commits": 8281,
-  "unattributed_commits": 96,
+  "head": "5a1dcee991cd920338c7fa9eb81d4581a9d2da61",
+  "head_date": "2026-12-22T03:57:12Z",
+  "commits": 8290,
+  "unattributed_commits": 98,
   "contributors": [
     {
       "login": "dylanmtaylor",
       "people_entry": false,
       "github_name": null,
       "prs": 219,
-      "commits": 2127,
+      "commits": 2128,
       "lines_added": 132051,
       "lines_deleted": 251667,
       "binary_added": 9,
       "binary_deleted": 2,
       "first_commit": "2026-10-10T00:04:17Z",
-      "last_commit": "2026-12-22T01:54:47Z"
+      "last_commit": "2026-12-22T03:57:12Z"
     },
     {
       "login": "echelon",
@@ -528,6 +528,19 @@
       "last_commit": "2026-12-13T22:22:16Z"
     },
     {
+      "login": "jayzed80",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 6,
+      "commits": 19,
+      "lines_added": 880,
+      "lines_deleted": 118,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-12T21:28:33Z",
+      "last_commit": "2026-12-22T01:54:47Z"
+    },
+    {
       "login": "ossini",
       "people_entry": true,
       "github_name": "Oskar Sobania",
@@ -695,19 +708,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T16:50:23Z",
       "last_commit": "2026-10-25T19:03:09Z"
-    },
-    {
-      "login": "jayzed80",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 5,
-      "commits": 13,
-      "lines_added": 397,
-      "lines_deleted": 61,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-12T21:28:33Z",
-      "last_commit": "2026-12-22T01:54:47Z"
     },
     {
       "login": "MrCloudy2",
