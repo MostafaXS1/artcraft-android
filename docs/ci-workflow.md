@@ -52,6 +52,7 @@ flowchart TD
      - `[build: wordcraft, filmcraft]` — Builds WordCraft and FilmCraft.
      - `[build: launcher]` — Builds only the ArtCraft Launcher.
      - `[build: wordcraft, launcher]` — Builds WordCraft and the ArtCraft Launcher.
+     - `[arch: arm64-v8a]`, `[arch: x86_64]`, or `[arch: universal]` — Restricts the build to one ABI, or builds universal (arm64-v8a + x86_64 in one APK; the default). Independent of the app directive and combinable with it, e.g. `[build: wordcraft] [arch: arm64-v8a]`. Aliases: `arm`, `aarch64`, `x86-64`, `all`/`both`. Release tags always build universal. RSCode is arm64-only (no x86_64 builds of its bundled tools exist), so it is excluded with a warning from x86_64-only runs rather than failing them; in universal/release runs it ships as an arm64-only APK.
      - `[skip ci]`, `[ci skip]`, or `[build: none]` — Skips all build matrix and packaging jobs completely.
 2. **Push to Tags (`tags: ['**']`):**
    When pushing semantic release tags (e.g. `v1`, `v0.2.0`), triggers the full matrix build and publishes an official GitHub Release with all compiled APKs.
@@ -61,11 +62,12 @@ flowchart TD
    - `build_launcher`: Boolean checkbox to build the ArtCraft Launcher APK (default: `true`).
    - `mode`: `release` (default, optimized) or `debug` (faster build, larger binary).
    - `source_version`: `stable` (default, latest release tags) or `main` (bleeding-edge rolling upstream commits).
+   - `arch`: Build architecture — `universal` (default, arm64-v8a + x86_64 in one APK), `arm64-v8a` only, or `x86_64` only.
    - `release_build`: Android release build number for repeat builds of the same version.
 
 ### Execution Lifecycle
 A preliminary `prepare` job dynamically evaluates inputs and commit messages before spinning up build runners:
-1. `prepare`: Parses inputs or commit message directives, outputs a dynamic matrix JSON array (`apps`), `has_apps`, and `build_launcher`.
+1. `prepare`: Parses inputs or commit message directives, outputs a dynamic matrix JSON array (`apps`), `has_apps`, `build_launcher`, and `abis` (resolved from the `arch` dropdown, the `[arch: …]` commit directive, or universal for release tags).
 2. `build`: Matrix jobs run only for the target apps selected by `prepare`.
 3. `build-launcher`: Runs only if requested (`build_launcher == 'true'`).
 4. `bundle`: Downloads and bundles all built APKs into `artcraft-all-apks`.
