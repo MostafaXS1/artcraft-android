@@ -497,7 +497,7 @@ jobs:
     needs: [prepare]
     if: needs.prepare.outputs.build_launcher == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -524,96 +524,74 @@ jobs:
             chmod 600 keys/artcraft-builder.jks keys/.keystore-password
           fi
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-          targets: |
-            aarch64-linux-android
-            x86_64-linux-android
-
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk
-
-      # zizmor: ignore[cache-poisoning] cache restored and saved in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
-      - name: Cache cargo registry
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
-      # zizmor: ignore[cache-poisoning] cache restored and saved in a push/dispatch-only workflow (no pull_request trigger); keyed by lockfile hash
-      - name: Cache cargo target
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: target
-          key: ${{ runner.os }}-cargo-target-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
-          distribution: temurin
-          java-version: 17
+          distribution: jetbrains
+          java-version: '21'
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          packages: 'platform-tools platforms;android-37.1 build-tools;37.0.0'
 
-      - name: Configure Android SDK and NDK
-        env:
-          INPUT_ABIS: ${{ needs.prepare.outputs.abis }}
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          NDK_27=$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -name "27.*" -type d 2>/dev/null | sort -V | tail -n 1)
-          if [ -n "$NDK_27" ]; then
-            echo "ANDROID_NDK_HOME=$NDK_27" >> $GITHUB_ENV
-          else
-            LATEST_NDK=$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1)
-            if [ -z "$LATEST_NDK" ]; then
-              echo "No Android NDK found under $SDK_ROOT/ndk" >&2
-              exit 1
-            fi
-            echo "ANDROID_NDK_HOME=$LATEST_NDK" >> $GITHUB_ENV
-          fi
-          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
-          ABIS="${INPUT_ABIS:-arm64-v8a,x86_64}"
-          echo "ARTCRAFT_ABIS=$ABIS" >> $GITHUB_ENV
-          echo "ARTCRAFT_BUILD_TOOLS_VERSION=35.0.0" >> $GITHUB_ENV
+      # zizmor: ignore[cache-poisoning] cache restored and saved in a push/dispatch-only workflow (no pull_request trigger)
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Build Android Launcher
-        working-directory: ./launcher/apps/artcraft-launcher-android
+        working-directory: ./launcher
         env:
-          PROFILE: ${{ github.event.inputs.mode || 'release' }}
           RELEASE_BUILD: ${{ github.event.inputs.release_build || '0' }}
           ARTCRAFT_KEYSTORE: ${{ hashFiles('keys/artcraft-builder.jks') != '' && format('{0}/keys/artcraft-builder.jks', github.workspace) || '' }}
           ARTCRAFT_KEYSTORE_PASSWORD: ${{ secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
           ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
-          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          ARTCRAFT_FDROID_REPO_URL: ${{ vars.ARTCRAFT_FDROID_REPO_URL || 'https://raw.githubusercontent.com/MostafaXS1/artcraft-android/fdroid-repo' }}
+          ARTCRAFT_FDROID_REPO_FINGERPRINT: ${{ vars.ARTCRAFT_FDROID_REPO_FINGERPRINT || '0000000000000000000000000000000000000000000000000000000000000000' }}
         run: |
-          ./build.sh
+          ./gradlew --no-daemon assembleRelease
 
-      - name: Copy APK to output folder
-        env:
-          RELEASE_BUILD_INPUT: ${{ github.event.inputs.release_build || '0' }}
+      - name: Copy and verify APK
         run: |
-          VERSION=$(grep '^version' ./launcher/Cargo.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
-          RELEASE_BUILD="$RELEASE_BUILD_INPUT"
-          if [[ "$RELEASE_BUILD" -gt 0 ]]; then
-            APK_VERSION="${VERSION}-${RELEASE_BUILD}"
-          else
-            APK_VERSION="${VERSION}"
-          fi
-          BUILT_APK="$(find ./launcher/target/android -maxdepth 1 -type f -name "artcraft-launcher-${APK_VERSION}-*.apk" | head -n 1)"
-          if [[ -z "$BUILT_APK" || ! -f "$BUILT_APK" ]]; then
-            echo "error: ArtCraft Launcher APK not found under ./launcher/target/android" >&2
+          BUILT_APK="$(find launcher/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n 1)"
+          if [ -z "$BUILT_APK" ] || [ ! -f "$BUILT_APK" ]; then
+            echo "::error::ArtCraft Launcher APK was not produced under launcher/app/build/outputs/apk/release" >&2
             exit 1
           fi
-          mkdir -p ./output
-          cp "$BUILT_APK" ./output/Artcraft-launcher.apk
-          echo "APK_VERSION=${APK_VERSION}" >> $GITHUB_ENV
+          mkdir -p output
+          cp "$BUILT_APK" output/Artcraft-launcher.apk
+          size=$(stat -c%s output/Artcraft-launcher.apk)
+          if [ "$size" -lt 1000000 ]; then
+            echo "::error::ArtCraft Launcher APK is too small ($size bytes)" >&2
+            exit 1
+          fi
+          unzip -tq output/Artcraft-launcher.apk
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
+          AAPT2="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name aapt2 | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ -z "$AAPT2" ]; then
+            echo "::error::Android build-tools (apksigner/aapt2) not found under $SDK_ROOT" >&2
+            exit 1
+          fi
+
+          echo "=== APK signing verification ==="
+          "$APKSIGNER" verify --verbose --print-certs output/Artcraft-launcher.apk | tee /tmp/apksigner.txt
+          grep -Eq "Verified using v1 scheme \(JAR signing\): true" /tmp/apksigner.txt
+          grep -Eq "Verified using v2 scheme \(APK Signature Scheme v2\): true" /tmp/apksigner.txt
+          grep -Eq "Verified using v3 scheme \(APK Signature Scheme v3\): true" /tmp/apksigner.txt
+
+          echo "=== APK badging ==="
+          "$AAPT2" dump badging output/Artcraft-launcher.apk | tee /tmp/badging.txt | head -n 8
+          grep -q "package: name='com.artcraft.launcher'" /tmp/badging.txt
+          grep -q "application-label:'ArtCraft Launcher'" /tmp/badging.txt
+          VERSION_CODE="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" /tmp/badging.txt | head -n 1)"
+          if [ -z "$VERSION_CODE" ] || [ "$VERSION_CODE" -le 14003 ]; then
+            echo "::error::Unexpected ArtCraft Launcher versionCode: $VERSION_CODE" >&2
+            exit 1
+          fi
+          echo "ArtCraft Launcher versionCode=$VERSION_CODE size=$size bytes"
 
       - name: Upload Launcher APK artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

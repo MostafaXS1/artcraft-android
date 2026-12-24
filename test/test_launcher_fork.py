@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Static regression checks for the rebranded native ArtCraft Launcher fork."""
+
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+LAUNCHER = ROOT / "launcher"
+GRADLE = LAUNCHER / "app" / "build.gradle.kts"
+BUILD_WORKFLOW = ROOT / ".github" / "workflows" / "build.yml"
+REPO_WORKFLOW = ROOT / ".github" / "workflows" / "update-fdroid-repo.yml"
+
+
+class TestArtCraftLauncherFork(unittest.TestCase):
+    def test_gradle_is_rebranded_and_signed(self):
+        text = GRADLE.read_text(encoding="utf-8")
+        self.assertIn('namespace = "com.artcraft.launcher"', text)
+        self.assertIn('applicationId = "com.artcraft.launcher"', text)
+        self.assertIn('versionName = artcraftVersionName', text)
+        self.assertIn('val artcraftVersionName = "0.15.0"', text)
+        self.assertIn("versionCode = 2_000_000", text)
+        for prop in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
+            self.assertIn(prop, text)
+        self.assertIn("FDROID_REPO_ADDRESS", text)
+        self.assertIn("ARTCRAFT_KEYSTORE", text)
+        self.assertIn("Release build in CI requires a signing key", text)
+        # The old Rust/Cargo launcher is gone.
+        self.assertFalse((LAUNCHER / "Cargo.toml").exists())
+        self.assertFalse((LAUNCHER / "apps" / "artcraft-launcher-android").exists())
+
+    def test_default_repository_is_only_artcraft(self):
+        repo = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/model/Repository.kt").read_text(encoding="utf-8")
+        self.assertIn("BuildConfig.FDROID_REPO_ADDRESS", repo)
+        self.assertIn("BuildConfig.FDROID_REPO_FINGERPRINT", repo)
+        self.assertIn('name = "ArtCraft"', repo)
+        self.assertNotIn("f-droid.org", repo)
+        self.assertNotIn("izzysoft", repo.lower())
+        self.assertNotIn("guardianproject", repo.lower())
+        db_helper = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/database/table/DatabaseHelper.kt"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("db.addOemRepositories()", db_helper)
+
+    def test_upstream_branding_is_removed(self):
+        pattern = re.compile(r"droid-?ify|com\.looker\.droidify|izzyondroid|guardianproject", re.I)
+        allow = re.compile(
+            r"license|copying|notice|credits|upstream|acknowledg|attribution|based on|fork of", re.I
+        )
+        offenders = []
+        for path in LAUNCHER.rglob("*"):
+            if not path.is_file() or path.suffix.lower() in {".png", ".jar", ".keystore", ".ttf"}:
+                continue
+            if path.name in {"LICENSE", "GPL-3.0.txt"}:
+                continue
+            try:
+                content = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            for lineno, line in enumerate(content.splitlines(), 1):
+                rendered = f"{path.relative_to(ROOT)}:{lineno}:{line}"
+                if pattern.search(rendered) and not allow.search(rendered):
+                    offenders.append(rendered[:160])
+        self.assertEqual(offenders, [])
+
+    def test_launcher_exposes_editorial_navigation_and_credits(self):
+        app_list = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appList/AppListFragment.kt").read_text()
+        for source in ("UPDATES", "INSTALLED", "OFFICIAL", "COMMUNITY"):
+            self.assertIn(f"{source}(", app_list)
+        settings = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/compose/settings/SettingsScreen.kt"
+        ).read_text()
+        self.assertIn("onNavigateToRepos", settings)
+        self.assertIn("onNavigateToCredits", settings)
+        self.assertIn("manage_repositories", settings)
+        credits = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/compose/credits/CreditsScreen.kt").read_text()
+        self.assertIn("GPL-3.0-or-later", credits)
+        self.assertIn("GPL-3.0.txt", credits)
+        self.assertIn("credits_apps.txt", credits)
+        self.assertIn("ArtCraft Launcher", (LAUNCHER / "NOTICE").read_text())
+        self.assertIn("Droid-ify", (LAUNCHER / "LICENSE").read_text() + (LAUNCHER / "NOTICE").read_text())
+
+    def test_app_detail_shows_transparency_metadata(self):
+        detail = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appDetail/AppDetailAdapter.kt"
+        ).read_text()
+        layout = (LAUNCHER / "app/src/main/res/layout/metadata_item.xml").read_text()
+        for field in ("metadata_version", "metadata_size", "metadata_abis", "metadata_release",
+                      "metadata_builder", "metadata_source", "metadata_license", "metadata_hash"):
+            self.assertIn(f'@+id/{field}', layout)
+            self.assertIn(f"R.id.{field}", detail)
+        self.assertIn("release.hash", detail)
+        self.assertIn("product.releaseTag", detail)
+
+    def test_launcher_workflow_builds_only_gradle_launcher(self):
+        text = BUILD_WORKFLOW.read_text(encoding="utf-8")
+        start = text.index("  build-launcher:")
+        end = text.index("  bundle:", start)
+        job = text[start:end]
+        self.assertIn("timeout-minutes: 30", job)
+        self.assertIn("./gradlew --no-daemon assembleRelease", job)
+        self.assertIn("gradle/actions/setup-gradle@", job)
+        self.assertNotIn("cargo-ndk", job)
+        self.assertNotIn("Install Rust toolchain", job)
+        self.assertIn("apksigner", job)
+        self.assertIn("Verified using v1 scheme", job)
+        self.assertIn("Verified using v2 scheme", job)
+        self.assertIn("Verified using v3 scheme", job)
+        self.assertIn("name: artcraft-launcher-apk", job)
+        self.assertIn("path: ./output/Artcraft-launcher.apk", job)
+        self.assertNotIn("@v4\n", job)
+        # Existing launcher-only trigger parsing remains intact.
+        self.assertIn('"launcher", "artcraft-launcher", "artcraft_launcher"', text)
+
+    def test_fdroid_repo_workflow_contract(self):
+        text = REPO_WORKFLOW.read_text(encoding="utf-8")
+        for secret in ("FDROID_KEYSTORE_BASE64", "FDROID_KEYSTORE_PASSWORD", "FDROID_KEY_ALIAS", "FDROID_KEY_PASSWORD"):
+            self.assertIn(secret, text)
+        self.assertIn("scripts/generate_fdroid_repo.py", text)
+        self.assertIn("fdroid-repo", text)
+        self.assertIn("[skip ci]", text)
+        self.assertIn("types: [published]", text)
+        self.assertIn("workflow_dispatch", text)
+        self.assertIn("ARTCRAFT_FDROID_REPO_URL", text)
+        self.assertIn("contents: write", text)
+        self.assertIn("permissions:", text)
+        self.assertFalse(re.search(r"uses:\s*actions/[\w-]+@v", text))
+
+    def test_absolute_github_release_download_urls_are_supported(self):
+        release = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/model/Release.kt").read_text()
+        self.assertIn('release.startsWith("https://")', release)
+        self.assertIn('release.startsWith("http://")', release)
+        self.assertIn("return release", release)
+
+
+if __name__ == "__main__":
+    unittest.main()

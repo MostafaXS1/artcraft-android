@@ -1,0 +1,48 @@
+ArtCraft Launcher — ArtCraft (fork of Droid-ify upstream) — GPL-3.0-or-later — https://github.com/MostafaXS1/artcraft-android
+PhotoCraft — Storytold — Apache-2.0 — https://github.com/storytold/photocraft
+VectorCraft — Storytold — Apache-2.0 — https://github.com/storytold/vectorcraft
+FilmCraft — Storytold — Apache-2.0 — https://github.com/storytold/filmcraft
+LightCraft — Storytold — Apache-2.0 — https://github.com/storytold/lightcraft
+PdfCraft — Storytold — Apache-2.0 — https://github.com/storytold/pdfcraft
+EffectCraft — Storytold — Apache-2.0 — https://github.com/storytold/effectcraft
+DesignCraft — Storytold — Apache-2.0 — https://github.com/storytold/designcraft
+FigCraft — Storytold — Apache-2.0 — https://github.com/storytold/figcraft
+WordCraft — Storytold — Apache-2.0 — https://github.com/storytold/wordcraft
+SoundCraft — Storytold — Apache-2.0 — https://github.com/storytold/soundcraft
+DeckCraft — Storytold — Apache-2.0 — https://github.com/storytold/deckcraft
+CadCraft — Storytold — Apache-2.0 — https://github.com/storytold/cadcraft
+GridCraft — Storytold — Apache-2.0 — https://github.com/storytold/gridcraft
+MaterialCraft — Storytold — Apache-2.0 — https://github.com/storytold/materialcraft
+TextureCraft — Storytold — Apache-2.0 — https://github.com/storytold/texturecraft
+AniCraft — Storytold — Apache-2.0 — https://github.com/storytold/anicraft
+NoteCraft — AlienTechSoftware — Apache-2.0 — https://github.com/AlienTechSoftware/notecraft
+SubCraft — Aalzard — Apache-2.0 — https://github.com/Aalzard/subcraft
+SolidCraft — Tangency Labs — Apache-2.0 — https://github.com/tangency-labs/solidcraft
+BIMCraft — IPedrax — Apache-2.0 — https://github.com/IPedrax/BIMCraft
+CapsuleCraft — kostyk348 — Other — https://github.com/kostyk348/CapsuleCraft
+DiagramCraft — baradhili — Apache-2.0 — https://github.com/baradhili/DiagramCraft
+EarthCraft — therichronicles — MIT — https://github.com/therichronicles/EarthCraft
+HumanMotionCraft — YalKouassi — GPL-3.0 — https://github.com/YalKouassi/HumanMotionCraft
+MapCraft — bearlikelion — MIT — https://github.com/bearlikelion/MapCraft
+PaintCraft — replicraft — MIT — https://github.com/replicraft/PaintCraft
+PicassoSuite — fabox — GPL-3.0 — https://github.com/fabox-os/Picasso-Suite
+ProWave — fabox — GPL-3.0 — https://github.com/fabox-os/Pro-Wave
+RustGIS — opengeos — Apache-2.0 — https://github.com/opengeos/RustGIS
+TraceDraw — TraceDraw — Apache-2.0 — https://github.com/tracedraw/tracedraw
+Transit — transit-audio — Apache-2.0 — https://github.com/transit-audio/transit
+Coiman IDE Tablet — ManuelCoimbra — MIT — https://github.com/ManuelCoimbra/coiman-ide
+Coiman IDE Mobile — ManuelCoimbra — MIT — https://github.com/ManuelCoimbra/coiman-ide
+RSCode — rokartur — Apache-2.0 — https://github.com/rokartur/rscode
+Keydeck — Bramble Apps — GPL-3.0 — https://github.com/bramble-apps/bramble-office
+Values — Bramble Apps — GPL-3.0 — https://github.com/bramble-apps/bramble-office
+Letters — Bramble Apps — GPL-3.0 — https://github.com/bramble-apps/bramble-office
+ProCraft — Bearinmind — Apache-2.0 — https://github.com/bearcraft-studios/procraft
+CapCraft — Bearinmind — AGPL-3.0 — https://github.com/bearcraft-studios/capcraft-android
+Concat — jub0t — AGPL-3.0 — https://github.com/jub0t/Concat
+ShapeCraft — jackharvest — Apache-2.0 — https://github.com/jackharvest/shapecraft
+PCBCraft — Tangency Labs — Apache-2.0 — https://github.com/tangency-labs/pcbcraft
+FieldCraft — Tangency Labs — Apache-2.0 — https://github.com/tangency-labs/fieldcraft
+PaperCraft — slyim — MIT — https://github.com/slyim/papercraft
+Ferrite — OlaProeis — MIT — https://github.com/OlaProeis/Ferrite
+PixelCraft — Asad — MIT — https://github.com/asad-albadi/PixelCraft
+ClothCraft — erythrofr — MIT — https://github.com/erythrofr/ClothCraft

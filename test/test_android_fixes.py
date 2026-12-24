@@ -441,11 +441,21 @@ class TestBuildPatches(unittest.TestCase):
             self.assertIn(line, gen)
         self.assertNotIn("v1SigningEnabled true", gen)
         self.assertNotIn("enableV1Signing true", gen)
-        launcher = (ROOT / "launcher/apps/artcraft-launcher-android/android/app/build.gradle").read_text(encoding="utf-8")
-        for line in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
-            self.assertIn(line, launcher)
-        self.assertNotIn("v1SigningEnabled true", launcher)
-        self.assertNotIn("enableV1Signing true", launcher)
+        launcher_path = ROOT / "launcher/app/src/main/kotlin/com/artcraft/launcher/MainActivity.kt"
+        if launcher_path.exists():
+            # Native Android Droid-ify fork: the signing schemes live in the Kotlin Gradle DSL.
+            launcher = (ROOT / "launcher/app/build.gradle.kts").read_text(encoding="utf-8")
+            for line in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
+                self.assertIn(line, launcher)
+            self.assertIn('applicationId = "com.artcraft.launcher"', launcher)
+            self.assertNotIn("v1SigningEnabled true", launcher)
+            self.assertNotIn("enableV1Signing true", launcher)
+        else:
+            launcher = (ROOT / "launcher/apps/artcraft-launcher-android/android/app/build.gradle").read_text(encoding="utf-8")
+            for line in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
+                self.assertIn(line, launcher)
+            self.assertNotIn("v1SigningEnabled true", launcher)
+            self.assertNotIn("enableV1Signing true", launcher)
         toolchain = (ROOT / "lib/toolchain.sh").read_text(encoding="utf-8")
         self.assertIn("--min-sdk-version 21", toolchain)
         self.assertIn("missing_schemes", toolchain)
@@ -659,17 +669,30 @@ class TestSolidCraftAndSignatureFixes(unittest.TestCase):
         self.assertIn("--wrap={sym}", build_rs)
 
     def test_launcher_recovers_from_signature_mismatch(self):
-        updater = (
-            ROOT / "launcher" / "apps" / "artcraft-launcher-android"
-            / "android" / "app" / "src" / "main" / "java" / "com" / "artcraft" / "launcher" / "Updater.java"
+        legacy_root = ROOT / "launcher/apps/artcraft-launcher-android"
+        if legacy_root.is_dir():
+            updater = (
+                legacy_root / "android/app/src/main/java/com/artcraft/launcher/Updater.java"
+            ).read_text()
+            bridge = (legacy_root / "src/bridge.rs").read_text()
+            backend = (legacy_root / "src/backend.rs").read_text()
+            self.assertIn("signature_mismatch", updater)
+            self.assertIn("SIGNATURE_MISMATCH", bridge)
+            self.assertIn("SIGNATURE_MISMATCH", backend)
+            return
+        # Native Android fork: every downloaded APK is verified before it reaches the installer.
+        validator = (
+            ROOT / "launcher/app/src/main/kotlin/com/artcraft/launcher/service/ReleaseFileValidator.kt"
         ).read_text()
-        bridge = (ROOT / "launcher" / "apps" / "artcraft-launcher-android" / "src" / "bridge.rs").read_text()
-        backend = (ROOT / "launcher" / "apps" / "artcraft-launcher-android" / "src" / "backend.rs").read_text()
-        self.assertIn("signature_mismatch", updater)
-        self.assertIn("SIGNATURE_MISMATCH", bridge)
-        self.assertIn("SIGNATURE_MISMATCH", backend)
+        self.assertIn("integrity_check_error_DESC", validator)
+        self.assertIn("invalid_metadata_error_DESC", validator)
+        self.assertIn("invalid_signature_error_DESC", validator)
 
 
+@unittest.skipUnless(
+    (ROOT / "launcher/apps/artcraft-launcher-android/src/backend.rs").exists(),
+    "legacy Rust launcher replaced by the native Android fork",
+)
 class TestLauncherInstallJobs(unittest.TestCase):
     """Regression tests for the launcher being unable to install apps, or to download several
     at once. One worker thread used to run every download and installer prompt in series (a

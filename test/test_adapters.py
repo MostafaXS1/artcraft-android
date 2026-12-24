@@ -430,41 +430,20 @@ class TestAdapters(unittest.TestCase):
 
         self.assertEqual(checked_text_editors, 25, f"Expected exactly 25 activities checked, got {checked_text_editors}")
 
-        # ArtCraft Launcher input view & activity checks
-        launcher_input = (
-            ROOT
-            / "launcher"
-            / "apps"
-            / "artcraft-launcher-android"
-            / "android"
-            / "app"
-            / "src"
-            / "main"
-            / "java"
-            / "com"
-            / "artcraft"
-            / "launcher"
-            / "ArtCraftInputView.java"
-        ).read_text()
-        self.assertNotIn("isFocused() && getVisibility()", launcher_input)
-        self.assertIn("return getVisibility() == VISIBLE;", launcher_input)
-
-        launcher_activity = (
-            ROOT
-            / "launcher"
-            / "apps"
-            / "artcraft-launcher-android"
-            / "android"
-            / "app"
-            / "src"
-            / "main"
-            / "java"
-            / "com"
-            / "artcraft"
-            / "launcher"
-            / "ArtCraftLauncherActivity.java"
-        ).read_text()
-        self.assertIn("imm.showSoftInput(inputView, 0);", launcher_activity)
+        # The legacy Rust launcher was replaced by the native Android fork (launcher/), so its
+        # egui input view is no longer part of the build. Keep the checks only if that legacy
+        # tree exists (e.g. when running this suite on an older branch).
+        legacy_launcher = ROOT / "launcher/apps/artcraft-launcher-android"
+        if legacy_launcher.is_dir():
+            launcher_input = (
+                legacy_launcher / "android/app/src/main/java/com/artcraft/launcher/ArtCraftInputView.java"
+            ).read_text()
+            self.assertNotIn("isFocused() && getVisibility()", launcher_input)
+            self.assertIn("return getVisibility() == VISIBLE;", launcher_input)
+            launcher_activity = (
+                legacy_launcher / "android/app/src/main/java/com/artcraft/launcher/ArtCraftLauncherActivity.java"
+            ).read_text()
+            self.assertIn("imm.showSoftInput(inputView, 0);", launcher_activity)
 
     def test_ime_not_hidden_when_android_window_unfocused(self):
         """Ensure egui-winit and poll_ime do not call imeHide/set_ime_allowed(false) while window focus is lost."""
@@ -474,7 +453,12 @@ class TestAdapters(unittest.TestCase):
             "vendor/egui-winit-0.34/src/lib.rs",
             "launcher/vendor-egui-winit-0.37/src/lib.rs",
         ):
-            text = (ROOT / rel).read_text()
+            path = ROOT / rel
+            if not path.exists():
+                # The legacy Rust launcher (and its vendored egui-winit) was replaced by the
+                # native Android fork; the remaining app runtimes are still checked.
+                continue
+            text = path.read_text()
             self.assertIn(
                 "!self.egui_input.focused",
                 text,
