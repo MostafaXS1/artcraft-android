@@ -84,7 +84,7 @@ class AppListAdapter(
                 gravity = Gravity.CENTER
                 setPadding(20.dp, 20.dp, 20.dp, 20.dp)
                 typeface = TypefaceExtra.light
-                setTextColor(context.getColorFromAttr(android.R.attr.colorPrimary))
+                setTextColor(context.getColorFromAttr(MaterialR.attr.colorTertiary))
                 setTextSizeScaled(20)
                 layoutParams = RecyclerView.LayoutParams(
                     RecyclerView.LayoutParams.MATCH_PARENT,
@@ -191,7 +191,7 @@ class AppListAdapter(
                     setPadding(0, 0, 0, 0)
                     setTextColor(
                         if (productItem.canUpdate) {
-                            context.getColorFromAttr(android.R.attr.colorPrimary)
+                            context.getColorFromAttr(MaterialR.attr.colorTertiary)
                         } else {
                             context.getColorFromAttr(android.R.attr.textColorSecondary)
                         },
@@ -215,12 +215,31 @@ class AppListAdapter(
                 holder.builder.isVisible = builderText.isNotBlank()
                 val isInstalled = productItem.installedVersion.nullIfEmpty() != null
                 val viewContext = holder.itemView.context
-                (holder.action as? com.google.android.material.button.MaterialButton)?.text =
-                    when {
+                val actionButton =
+                    holder.action as? com.google.android.material.button.MaterialButton
+                if (actionButton != null) {
+                    val isAccentAction = productItem.canUpdate || !isInstalled
+                    val accentColor =
+                        viewContext.getColorFromAttr(MaterialR.attr.colorTertiary)
+                    val outlineColor =
+                        viewContext.getColorFromAttr(MaterialR.attr.colorOutline)
+                    actionButton.text = when {
                         productItem.canUpdate -> viewContext.getString(R.string.update)
                         isInstalled -> viewContext.getString(R.string.launch)
                         else -> viewContext.getString(R.string.install)
                     }
+                    actionButton.strokeColor =
+                        ColorStateList.valueOf(if (isAccentAction) accentColor else outlineColor)
+                    actionButton.setTextColor(
+                        if (isAccentAction) {
+                            accentColor
+                        } else {
+                            viewContext.getColorFromAttr(android.R.attr.textColorPrimary)
+                        },
+                    )
+                    actionButton.backgroundTintList =
+                        ColorStateList.valueOf(viewContext.getColor(android.R.color.transparent))
+                }
                 val enabled = productItem.compatible || productItem.installedVersion.isNotEmpty()
                 holder.name.isEnabled = enabled
                 holder.status.isEnabled = enabled

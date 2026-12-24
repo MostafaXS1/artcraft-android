@@ -12,7 +12,11 @@
         android:layout_height="52dp"
         android:background="@android:color/transparent"
         app:tabGravity="fill"
-        app:tabIndicator="@null"
+        app:tabIndicator="@drawable/tab_indicator"
+        app:tabIndicatorColor="?attr/colorPrimary"
+        app:tabIndicatorFullWidth="false"
+        app:tabIndicatorGravity="bottom"
+        app:tabIndicatorHeight="3dp"
         app:tabMode="fixed"
         app:tabRippleColor="@android:color/transparent"
         app:tabSelectedTextColor="?android:attr/textColorPrimary"
@@ -46,8 +50,10 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="20dp"
                 android:layout_weight="1"
+                android:fontFamily="@font/archivo_variable"
                 android:gravity="center_vertical"
-                android:textSize="16sp" />
+                android:textSize="15sp"
+                android:textStyle="bold" />
 
             <com.google.android.material.imageview.ShapeableImageView
                 android:id="@+id/section_icon"

@@ -19,7 +19,11 @@
             android:layout_width="match_parent"
             android:layout_height="?actionBarSize"
             android:background="?colorSurfaceContainer"
-            android:elevation="0dp" />
+            android:elevation="0dp"
+            app:subtitleTextAppearance="@style/ToolbarSubtitle"
+            app:subtitleTextColor="?attr/colorTertiary"
+            app:titleTextAppearance="@style/ToolbarTitle"
+            app:titleTextColor="?android:attr/textColorPrimary" />
 
         <FrameLayout
             android:id="@+id/toolbar_extra"

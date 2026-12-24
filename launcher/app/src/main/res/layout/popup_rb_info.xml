@@ -55,6 +55,6 @@
         android:background="?attr/selectableItemBackground"
         android:text="@string/rb_what_is"
         android:textAppearance="?attr/textAppearanceBodyMedium"
-        android:textColor="?attr/colorPrimary" />
+        android:textColor="?attr/colorTertiary" />
 
 </LinearLayout>

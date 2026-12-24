@@ -18,8 +18,8 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn('namespace = "com.artcraft.launcher"', text)
         self.assertIn('applicationId = "com.artcraft.launcher"', text)
         self.assertIn('versionName = artcraftVersionName', text)
-        self.assertIn('val artcraftVersionName = "0.15.4"', text)
-        self.assertIn("versionCode = 2_000_004", text)
+        self.assertIn('val artcraftVersionName = "0.15.5"', text)
+        self.assertIn("versionCode = 2_000_005", text)
         for prop in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
             self.assertIn(prop, text)
         self.assertIn("FDROID_REPO_ADDRESS", text)
@@ -167,6 +167,26 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn("private const val REQUEST_COMMUNITY = 6", vm)
         self.assertIn("requestId = REQUEST_OFFICIAL", vm)
         self.assertIn("requestId = REQUEST_COMMUNITY", vm)
+
+    def test_someonebuild_and_artcraft_visual_identity(self):
+        colors = (LAUNCHER / "app/src/main/res/values/colors.xml").read_text()
+        self.assertIn("#F6F3EE", colors)
+        self.assertIn("#121110", colors)
+        self.assertIn("#FF5A1F", colors)
+        self.assertIn("#FF8A45", colors)
+        self.assertIn("#2F5FD0", colors)
+        styles = (LAUNCHER / "app/src/main/res/values/styles.xml").read_text()
+        for font in ("@font/archivo_variable", "@font/geist_mono_variable"):
+            self.assertIn(font, styles)
+        self.assertTrue((LAUNCHER / "app/src/main/res/font/archivo_variable.ttf").is_file())
+        self.assertTrue((LAUNCHER / "app/src/main/res/font/geist_mono_variable.ttf").is_file())
+        tabs = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/tabsFragment/TabsFragment.kt").read_text()
+        self.assertIn('toolbar.subtitle = "someonebuild.it"', tabs)
+        tabs_layout = (LAUNCHER / "app/src/main/res/layout/tabs_toolbar.xml").read_text()
+        self.assertIn('app:tabIndicator="@drawable/tab_indicator"', tabs_layout)
+        self.assertIn('app:tabIndicatorColor="?attr/colorPrimary"', tabs_layout)
+        install_layout = (LAUNCHER / "app/src/main/res/layout/install_button.xml").read_text()
+        self.assertIn('style="@style/PrimaryActionButton"', install_layout)
 
     def test_app_detail_header_divider_matches_plain_view(self):
         # layout uses a plain hairline View; casting it to MaterialDivider crashed every app page.

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PermissionGroupInfo
 import android.content.pm.PermissionInfo
+import android.content.res.ColorStateList
 import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Color
@@ -29,6 +30,7 @@ import android.widget.TextView
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.core.graphics.createBitmap
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.net.toUri
 import androidx.core.text.bold
@@ -154,7 +156,7 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
 
     private enum class SectionType(
         val titleResId: Int,
-        val colorAttrResId: Int = android.R.attr.colorPrimary,
+        val colorAttrResId: Int = MaterialR.attr.colorTertiary,
     ) {
         ANTI_FEATURES(stringRes.anti_features, R.attr.colorError),
         CHANGES(stringRes.changes),
@@ -511,6 +513,7 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
         init {
             with(itemView as TextView) {
                 setTextIsSelectable(true)
+                typeface = ResourcesCompat.getFont(context, R.font.archivo_variable) ?: Typeface.DEFAULT
                 setTextSizeScaled(15)
                 16.dp.let { itemView.setPadding(it, it, it, it) }
                 movementMethod = LinkMovementMethod()
@@ -545,7 +548,8 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
         val link = itemView.findViewById<TextView>(R.id.link)!!
 
         init {
-            text.typeface = TypefaceExtra.medium
+            text.typeface =
+                ResourcesCompat.getFont(itemView.context, R.font.archivo_variable) ?: TypefaceExtra.medium
             val margin = measurement.invalidate(itemView.resources) {
                 @SuppressLint("SetTextI18n")
                 text.text = "measure"
@@ -640,15 +644,16 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                 val title = TextView(context)
                 with(title) {
                     gravity = Gravity.CENTER
-                    typeface = TypefaceExtra.medium
-                    setTextColor(context.getColorFromAttr(android.R.attr.colorPrimary))
+                    typeface = ResourcesCompat.getFont(context, R.font.archivo_variable)
+                        ?: TypefaceExtra.medium
+                    setTextColor(context.getColorFromAttr(MaterialR.attr.colorTertiary))
                     setTextSizeScaled(20)
                     setText(stringRes.application_not_found)
                     setPadding(0, 12.dp, 0, 12.dp)
                 }
                 with(packageName) {
                     gravity = Gravity.CENTER
-                    setTextColor(context.getColorFromAttr(MaterialR.attr.colorOutline))
+                    setTextColor(context.getColorFromAttr(MaterialR.attr.colorOnSurfaceVariant))
                     typeface = Typeface.DEFAULT_BOLD
                     setTextSizeScaled(16)
                     background = context.corneredBackground
@@ -679,14 +684,15 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                 imageView.load(bitmap)
                 with(repoTitle) {
                     gravity = Gravity.CENTER
-                    typeface = TypefaceExtra.medium
-                    setTextColor(context.getColorFromAttr(android.R.attr.colorPrimary))
+                    typeface = ResourcesCompat.getFont(context, R.font.archivo_variable)
+                        ?: TypefaceExtra.medium
+                    setTextColor(context.getColorFromAttr(MaterialR.attr.colorTertiary))
                     setTextSizeScaled(20)
                     setPadding(0, 0, 0, 12.dp)
                 }
                 with(repoAddress) {
                     gravity = Gravity.CENTER
-                    setTextColor(context.getColorFromAttr(MaterialR.attr.colorOutline))
+                    setTextColor(context.getColorFromAttr(MaterialR.attr.colorOnSurfaceVariant))
                     typeface = Typeface.DEFAULT_BOLD
                     setTextSizeScaled(16)
                     background = context.corneredBackground
@@ -696,8 +702,8 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                     icon = context.open
                     setText(stringRes.add_repository)
                     setBackgroundColor(context.getColor(android.R.color.transparent))
-                    setTextColor(context.getColorFromAttr(android.R.attr.colorPrimary))
-                    iconTint = context.getColorFromAttr(android.R.attr.colorPrimary)
+                    setTextColor(context.getColorFromAttr(MaterialR.attr.colorSecondary))
+                    iconTint = context.getColorFromAttr(MaterialR.attr.colorSecondary)
                 }
                 addView(
                     title,
@@ -1657,6 +1663,9 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                     }
                 holder.itemView.isEnabled = item.uri != null
                 holder.icon.setImageResource(item.iconResId)
+                holder.icon.imageTintList = ColorStateList.valueOf(
+                    context.getColorFromAttr(MaterialR.attr.colorSecondary),
+                )
                 holder.text.text = item.getTitle(context)
                 holder.link.isVisible = item.uri != null
                 holder.link.text = item.displayLink

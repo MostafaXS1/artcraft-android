@@ -24,7 +24,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:fontFamily="monospace"
+                android:fontFamily="@font/geist_mono_variable"
                 android:singleLine="true"
                 android:textColor="?android:attr/textColorPrimary"
                 android:textSize="13sp" />
@@ -43,7 +43,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:fontFamily="monospace"
+                android:fontFamily="@font/geist_mono_variable"
                 android:singleLine="true"
                 android:textSize="11sp" />
 
@@ -52,7 +52,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
-                android:fontFamily="monospace"
+                android:fontFamily="@font/geist_mono_variable"
                 android:singleLine="true"
                 android:textColor="?android:attr/textColorSecondary"
                 android:textSize="11sp" />
@@ -69,7 +69,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:fontFamily="monospace"
+                android:fontFamily="@font/geist_mono_variable"
                 android:singleLine="true"
                 android:textColor="?android:attr/textColorSecondary"
                 android:textSize="11sp" />
@@ -79,7 +79,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
-                android:fontFamily="monospace"
+                android:fontFamily="@font/geist_mono_variable"
                 android:singleLine="true"
                 android:textColor="?android:attr/textColorSecondary"
                 android:textSize="11sp" />
@@ -90,7 +90,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:fontFamily="monospace"
+            android:fontFamily="@font/geist_mono_variable"
             android:textColor="?android:attr/textColorSecondary"
             android:textSize="11sp" />
 
@@ -99,7 +99,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:fontFamily="monospace"
+            android:fontFamily="@font/geist_mono_variable"
             android:textColor="?android:attr/textColorSecondary"
             android:textSize="11sp" />
 
@@ -108,7 +108,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:fontFamily="monospace"
+            android:fontFamily="@font/geist_mono_variable"
             android:maxLines="3"
             android:textColor="?android:attr/textColorSecondary"
             android:textSize="10sp" />

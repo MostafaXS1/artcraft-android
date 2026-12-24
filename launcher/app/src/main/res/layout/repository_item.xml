@@ -29,8 +29,10 @@
             android:id="@+id/repository_name"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:fontFamily="@font/archivo_variable"
             android:singleLine="true"
             android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
+            android:textStyle="bold"
             tools:text="ArtCraft F-Droid repository" />
 
         <TextView
@@ -38,9 +40,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
+            android:fontFamily="@font/archivo_variable"
             android:maxLines="2"
             android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
-            android:textColor="?colorOutline"
+            android:textColor="?attr/colorOnSurfaceVariant"
             tools:text="This is a repository of apps to be used with your F-Droid client. Applications in this repository are official binaries built by the original application developers, taken from their resp. repositories (mostly Github, GitLab, Codeberg). Updates for the apps are usually fetched daily, and you can expect daily index updates." />
     </LinearLayout>
 

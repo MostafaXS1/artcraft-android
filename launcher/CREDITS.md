@@ -19,3 +19,10 @@ details. Modifications are released under the same GPL-3.0-or-later license.
 - Community apps: the upstream authors and contributors listed in each app's
   repository and in the ArtCraft catalog. App names and icons remain the property
   of their respective authors.
+
+
+## Typefaces
+
+- **Archivo** — Copyright 2020 The Archivo Project Authors, SIL Open Font License 1.1.
+- **Geist Mono** — Copyright 2024 The Geist Project Authors, SIL Open Font License 1.1.
+- Both font families are bundled in the app (`res/font/`) with their license texts in `app/src/main/assets/OFL-*.txt`.

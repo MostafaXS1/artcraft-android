@@ -87,6 +87,13 @@ fun CreditsScreen(onBackClick: () -> Unit) {
                     fontFamily = FontFamily.Monospace,
                 )
             }
+            Text(
+                text = "Typefaces: Archivo and Geist Mono (SIL Open Font License 1.1)",
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
 
             Spacer(Modifier.height(18.dp))
             Text(

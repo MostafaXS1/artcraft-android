@@ -18,7 +18,7 @@
             android:layout_height="72dp"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
-            app:shapeAppearanceOverlay="@style/Shape.Small" />
+            app:shapeAppearanceOverlay="@style/Shape.Medium" />
 
         <TextView
             android:id="@+id/app_name"
@@ -26,10 +26,11 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_marginEnd="8dp"
-            android:fontFamily="sans-serif-medium"
+            android:fontFamily="@font/archivo_variable"
+            android:letterSpacing="-0.02"
             android:maxLines="2"
             android:textColor="?android:attr/textColorPrimary"
-            android:textSize="24sp"
+            android:textSize="25sp"
             android:textStyle="bold"
             app:layout_constraintEnd_toStartOf="@id/favourite"
             app:layout_constraintStart_toEndOf="@id/app_icon"
@@ -49,17 +50,18 @@
                 android:id="@+id/author_name"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-medium"
+                android:fontFamily="@font/archivo_variable"
                 android:singleLine="true"
                 android:textColor="?android:attr/textColorSecondary"
                 android:textIsSelectable="true"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/package_name"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="@font/geist_mono_variable"
                 android:singleLine="true"
                 android:textColor="?android:attr/textColorSecondary"
                 android:textIsSelectable="true"
@@ -99,7 +101,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
+                    android:fontFamily="@font/geist_mono_variable"
                     android:letterSpacing="0.06"
                     android:text="@string/version"
                     android:textAllCaps="true"
@@ -111,7 +113,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:fontFamily="monospace"
+                    android:fontFamily="@font/geist_mono_variable"
                     android:singleLine="true"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -132,7 +134,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
+                    android:fontFamily="@font/geist_mono_variable"
                     android:letterSpacing="0.06"
                     android:text="@string/size"
                     android:textAllCaps="true"
@@ -144,7 +146,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:fontFamily="monospace"
+                    android:fontFamily="@font/geist_mono_variable"
                     android:singleLine="true"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -166,7 +168,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
+                    android:fontFamily="@font/geist_mono_variable"
                     android:letterSpacing="0.06"
                     android:text="DOWNLOADS"
                     android:textColor="?android:attr/textColorSecondary"
@@ -177,7 +179,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:fontFamily="monospace"
+                    android:fontFamily="@font/geist_mono_variable"
                     android:singleLine="true"
                     android:textSize="13sp" />
             </LinearLayout>

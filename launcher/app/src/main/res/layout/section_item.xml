@@ -13,7 +13,11 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:singleLine="true" />
+        android:fontFamily="@font/archivo_variable"
+        android:letterSpacing="0.01"
+        android:singleLine="true"
+        android:textSize="16sp"
+        android:textStyle="bold" />
 
     <com.google.android.material.imageview.ShapeableImageView
         android:id="@+id/help_icon"
