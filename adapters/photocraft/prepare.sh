@@ -314,6 +314,7 @@ PY
 cp -f "$ROOT/templates/android/system_fonts.rs" "$DEST/src/system_fonts.rs"
 cp -f "$ROOT/templates/android/mobile_text_bar.rs" "$DEST/src/mobile_text_bar.rs"
 cp -f "$ROOT/templates/android/touch_gestures.rs" "$DEST/src/touch_gestures.rs"
+cp -f "$ROOT/templates/android/virtual_trackpad.rs" "$DEST/src/virtual_trackpad.rs"
 # The soft keyboard uses android-activity's native IME (the launcher polls `text_input_state`);
 # there is no ime_bridge module to copy.
 # Launcher icons: density mipmaps plus the API 26+ adaptive layers, from the same shared module
