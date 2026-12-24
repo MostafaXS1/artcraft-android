@@ -1,0 +1,175 @@
+name: Publish Release from Existing Runs
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to populate and publish (e.g. v0.8.0)'
+        required: true
+        type: string
+      base_run_id:
+        description: 'Primary workflow run ID supplying most *-apk artifacts'
+        required: true
+        type: string
+      overrides:
+        description: 'Optional comma-separated artifact=run_id overrides (e.g. solidcraft-apk=123,vectorcraft-apk=456)'
+        required: false
+        default: ''
+        type: string
+      expected_count:
+        description: 'Expected total number of APK assets on the release'
+        required: false
+        default: '41'
+        type: string
+      publish:
+        description: 'Publish release as latest once all assets pass verification'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    name: Upload & Publish Release APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Stream, verify, and upload APKs to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          BASE_RUN_ID: ${{ inputs.base_run_id }}
+          OVERRIDES: ${{ inputs.overrides }}
+          EXPECTED_COUNT: ${{ inputs.expected_count }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+          import time
+
+          repo = os.environ["REPO"]
+          tag = os.environ["TAG"].strip()
+          base_run_id = os.environ["BASE_RUN_ID"].strip()
+          overrides_raw = os.environ.get("OVERRIDES", "").strip()
+          expected_count = int(os.environ.get("EXPECTED_COUNT", "41").strip())
+          publish = os.environ.get("PUBLISH", "true").strip().lower() == "true"
+
+          def run(cmd, check=True, capture=False):
+              return subprocess.run(
+                  cmd,
+                  check=check,
+                  text=True,
+                  stdout=subprocess.PIPE if capture else None,
+                  stderr=subprocess.PIPE if capture else None,
+              )
+
+          def fetch_artifact_names(run_id):
+              out = run(
+                  ["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100", "--jq", ".artifacts[] | select(.expired == false) | .name"],
+                  capture=True,
+              ).stdout
+              return sorted(set(line.strip() for line in out.splitlines() if line.strip()))
+
+          overrides = {}
+          if overrides_raw:
+              for pair in overrides_raw.split(","):
+                  pair = pair.strip()
+                  if not pair:
+                      continue
+                  if "=" not in pair:
+                      raise SystemExit(f"Invalid override entry (expected name=run_id): {pair}")
+                  name, rid = pair.split("=", 1)
+                  overrides[name.strip()] = rid.strip()
+
+          # Ensure release exists (draft or published) before uploading anything
+          rel_check = run(["gh", "release", "view", tag, "--repo", repo, "--json", "tagName,isDraft,assets"], capture=True)
+          rel_info = json.loads(rel_check.stdout)
+          print(f"Target release {tag}: isDraft={rel_info['isDraft']}, existing_assets={len(rel_info['assets'])}")
+
+          plan = {}
+          for name in fetch_artifact_names(base_run_id):
+              if name.endswith("-apk"):
+                  plan[name] = base_run_id
+          for name, rid in overrides.items():
+              plan[name] = rid
+
+          items = sorted(plan.items())
+          print(f"Planned {len(items)} artifacts (expected {expected_count})")
+          if len(items) != expected_count:
+              print(f"ERROR: Artifact count mismatch: planned {len(items)} != expected {expected_count}", file=sys.stderr)
+              for n, r in items:
+                  print(f"  {n} <- {r}", file=sys.stderr)
+              sys.exit(1)
+
+          # Verify every override artifact actually exists & is not expired in its target run
+          checked_runs = {}
+          for name, rid in items:
+              if rid not in checked_runs:
+                  checked_runs[rid] = set(fetch_artifact_names(rid))
+              if name not in checked_runs[rid]:
+                  raise SystemExit(f"Artifact {name} not found (or expired) in run {rid}")
+
+          # Upload one artifact at a time to keep runner disk usage small
+          with tempfile.TemporaryDirectory(prefix="apk-stage-") as stage:
+              stage_path = pathlib.Path(stage)
+              uploaded_files = set()
+              for idx, (name, rid) in enumerate(items, 1):
+                  ok = False
+                  for attempt in range(1, 4):
+                      adir = stage_path / name
+                      if adir.exists():
+                          shutil.rmtree(adir)
+                      adir.mkdir(parents=True)
+                      try:
+                          run(["gh", "run", "download", rid, "--repo", repo, "-n", name, "-D", str(adir)])
+                          apks = sorted(adir.glob("*.apk"))
+                          if not apks:
+                              raise RuntimeError(f"No .apk found in {name}")
+                          for apk in apks:
+                              sz = apk.stat().st_size
+                              if sz < 1_000_000:
+                                  raise RuntimeError(f"APK too small ({sz} bytes): {apk.name}")
+                              run(["unzip", "-tq", str(apk)], capture=True)
+                          run(["gh", "release", "upload", tag, "--repo", repo, "--clobber", *[str(a) for a in apks]])
+                          for apk in apks:
+                              uploaded_files.add(apk.name)
+                          names_str = ", ".join(f"{a.name} ({a.stat().st_size/1048576:.1f} MB)" for a in apks)
+                          print(f"[{idx}/{len(items)}] OK run={rid} {name} -> {names_str}")
+                          ok = True
+                          break
+                      except Exception as exc:
+                          print(f"[{idx}/{len(items)}] Attempt {attempt}/3 failed for {name} (run={rid}): {exc}", file=sys.stderr)
+                          time.sleep(5)
+                      finally:
+                          if adir.exists():
+                              shutil.rmtree(adir)
+                  if not ok:
+                      raise SystemExit(f"FAILED uploading {name} from run {rid}")
+
+          # Final release asset verification
+          final_out = run(["gh", "release", "view", tag, "--repo", repo, "--json", "url,tagName,isDraft,assets"], capture=True).stdout
+          final = json.loads(final_out)
+          assets = final["assets"]
+          bad = [a["name"] for a in assets if a["size"] < 1_000_000]
+          print(f"Release {tag} now has {len(assets)} assets (expected {expected_count}), {len(uploaded_files)} uploaded this run")
+          if len(assets) != expected_count or bad:
+              print(f"ERROR: Verification failed! count={len(assets)}, expected={expected_count}, small={bad}", file=sys.stderr)
+              sys.exit(1)
+
+          if publish:
+              run(["gh", "release", "edit", tag, "--repo", repo, "--draft=false", "--prerelease=false", "--latest"])
+              pub = json.loads(run(["gh", "release", "view", tag, "--repo", repo, "--json", "url,tagName,isDraft,assets"], capture=True).stdout)
+              print(f"PUBLISHED {pub['tagName']}: {pub['url']} (isDraft={pub['isDraft']}, assets={len(pub['assets'])})")
+          else:
+              print(f"Draft left unpublished: {final['url']}")
+          PY
