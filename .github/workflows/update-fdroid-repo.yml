@@ -1,6 +1,11 @@
 name: Update F-Droid Repository
 
 on:
+  push:
+    branches:
+      - launcher-testing
+    paths:
+      - '.github/fdroid-repo-trigger'
   workflow_dispatch:
     inputs:
       tag:
