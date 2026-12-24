@@ -18,8 +18,8 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn('namespace = "com.artcraft.launcher"', text)
         self.assertIn('applicationId = "com.artcraft.launcher"', text)
         self.assertIn('versionName = artcraftVersionName', text)
-        self.assertIn('val artcraftVersionName = "0.15.1"', text)
-        self.assertIn("versionCode = 2_000_001", text)
+        self.assertIn('val artcraftVersionName = "0.15.2"', text)
+        self.assertIn("versionCode = 2_000_002", text)
         for prop in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
             self.assertIn(prop, text)
         self.assertIn("FDROID_REPO_ADDRESS", text)
@@ -67,6 +67,10 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         app_list = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appList/AppListFragment.kt").read_text()
         for source in ("UPDATES", "INSTALLED", "OFFICIAL", "COMMUNITY"):
             self.assertIn(f"{source}(", app_list)
+        tabs = (
+            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/tabsFragment/TabsFragment.kt"
+        ).read_text()
+        self.assertIn("setCurrentItem(AppListFragment.Source.OFFICIAL.ordinal, false)", tabs)
         settings = (
             LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/compose/settings/SettingsScreen.kt"
         ).read_text()

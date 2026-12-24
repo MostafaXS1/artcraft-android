@@ -291,6 +291,12 @@ class TabsFragment : ScreenFragment() {
                 tab.text = getString(AppListFragment.Source.entries[position].titleResId)
             }.attach()
         }
+        // A fresh launch has no installed apps to show under Updates; open on Official so
+        // the available catalog is visible immediately (updates notifications still select
+        // the Updates tab through selectUpdates()).
+        if (savedInstanceState == null) {
+            viewPager?.setCurrentItem(AppListFragment.Source.OFFICIAL.ordinal, false)
+        }
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
