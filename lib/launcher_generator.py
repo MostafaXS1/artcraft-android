@@ -4731,7 +4731,8 @@ icon = "@mipmap/ic_launcher"
     imports.append("mod mobile_text_bar;")
     imports.append("mod touch_gestures;")
     imports.append("mod gpu_fallback;")
-    if app == "wordcraft":
+    virtual_trackpad_apps = ("wordcraft", "designcraft", "gridcraft", "deckcraft", "photocraft", "vectorcraft")
+    if app in virtual_trackpad_apps:
         imports.append("mod virtual_trackpad;")
     # The custom IME bridge is removed: reference Android apps use egui's native IME via
     # android-activity + eframe, without an EditText bridge. The custom bridge conflicts with
@@ -5653,9 +5654,20 @@ fn install_cadcraft_io() {
         )
 
     virtual_trackpad_hook = (
-        "        virtual_trackpad::process_raw_input(ctx, raw);\n" if app == "wordcraft" else ""
+        "        virtual_trackpad::process_raw_input(ctx, raw);\n"
+        if app in virtual_trackpad_apps
+        else ""
     )
-    virtual_trackpad_ui = "        virtual_trackpad::show(ui.ctx());\n" if app == "wordcraft" else ""
+    virtual_trackpad_ui = (
+        "        virtual_trackpad::show(ui.ctx());\n"
+        if app in virtual_trackpad_apps
+        else ""
+    )
+    virtual_trackpad_init = (
+        "        virtual_trackpad::init(mcp_dir.clone());\n"
+        if app in virtual_trackpad_apps
+        else ""
+    )
 
     app_clipboard_init = ""
     if app == "wordcraft" and not wordcraft_islahi_recipe:
@@ -5854,7 +5866,7 @@ static INTENT_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 impl AndroidShell {{
     fn new(mut inner: {app_type}, app: AndroidApp{saf_new_params}) -> Self {{
 {control_init}        let mcp_dir = {mcp_dir_expr};
-        let _mcp = mcp_http::start_mcp_service(
+{virtual_trackpad_init}        let _mcp = mcp_http::start_mcp_service(
             "{title}".to_string(),
             "{app_version}".to_string(),
             std::sync::Arc::new(|| ALIVE.load(std::sync::atomic::Ordering::Relaxed)),

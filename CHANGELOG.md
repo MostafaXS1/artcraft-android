@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.8.1 — 2026-12-24
+
+**Added**: Virtual trackpad support expanded to PhotoCraft, VectorCraft, DesignCraft, GridCraft, and DeckCraft (joining WordCraft, #285)
+**Changed**: The virtual trackpad (`TP` floating button) is now **off by default** across all six apps (WordCraft, PhotoCraft, VectorCraft, DesignCraft, GridCraft, and DeckCraft) and controlled by a persisted toggle inside each app's native Settings / Preferences dialog
+
+---
+
 ## v0.8.0 — 2026-12-23
 
 **Added**: **RSCode** on Android — VS Code rebuilt in Rust, with built-in Android shell backends, first-run Termux/proot setup and a Linux distro installer (Alpine, Arch, Debian, Fedora), Python support, settings search, WebView compatibility fixes, and improved keyboard, mouse, terminal and extension reliability

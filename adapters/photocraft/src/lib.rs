@@ -29,6 +29,7 @@ mod gpu_fallback;
 mod mcp_http;
 mod mobile_text_bar;
 mod touch_gestures;
+mod virtual_trackpad;
 mod control_server;
 
 pub static CONTROL_INFO: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
@@ -1297,6 +1298,7 @@ impl eframe::App for PhotoCraftAndroidApp {
         system_fonts::install_system_fonts(ui.ctx());
         self.inner.ui(ui, _frame);
         mobile_text_bar::show_text_bar(ui.ctx());
+        virtual_trackpad::show(ui.ctx());
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -1306,6 +1308,7 @@ impl eframe::App for PhotoCraftAndroidApp {
             self.system_theme = raw.system_theme;
             raw.events.extend(raw.system_theme.map(egui::Event::SystemTheme));
         }
+        virtual_trackpad::process_raw_input(ctx, raw);
         mobile_text_bar::process_raw_input(ctx, raw);
         touch_gestures::process_taps_only(ctx, raw);
         apply_android_modifiers(&mut self.modifiers, raw);
@@ -1571,11 +1574,17 @@ fn android_main(android_app: AndroidApp) {
                     app.watch_window_device(&rs.device);
                 }
             }
+            let data_dir = app_bridge
+                .app
+                .external_data_path()
+                .map(|p| std::path::PathBuf::from(p.to_string_lossy().replace("/Android/data/", "/Android/media/")))
+                .or_else(|| app_bridge.app.internal_data_path());
+            virtual_trackpad::init(data_dir.clone());
             let _mcp = mcp_http::start_mcp_service(
                 "PhotoCraft".to_string(),
                 "0.21.0".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
-                app_bridge.app.external_data_path().map(|p| std::path::PathBuf::from(p.to_string_lossy().replace("/Android/data/", "/Android/media/"))).or_else(|| app_bridge.app.internal_data_path()),
+                data_dir,
             );
             let app_clip = app_bridge.app.clone();
             mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));

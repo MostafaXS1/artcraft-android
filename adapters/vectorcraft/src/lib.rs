@@ -32,6 +32,7 @@ mod gpu_fallback;
 mod mcp_http;
 mod mobile_text_bar;
 mod touch_gestures;
+mod virtual_trackpad;
 
 pub static CONTROL_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<vectorcraft_ui_egui::ControlRequest>>> = std::sync::Mutex::new(None);
 pub static EGUI_CTX: std::sync::Mutex<Option<egui::Context>> = std::sync::Mutex::new(None);
@@ -1416,6 +1417,7 @@ impl eframe::App for VectorCraftAndroidApp {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        virtual_trackpad::process_raw_input(ctx, raw);
         mobile_text_bar::process_raw_input(ctx, raw);
         // VectorCraft handles native multi_touch & multi_tap via craft-libs.
         apply_android_modifiers(&mut self.modifiers, raw);
@@ -1453,6 +1455,7 @@ impl eframe::App for VectorCraftAndroidApp {
         system_fonts::install_system_fonts(ui.ctx());
         self.inner.ui(ui);
         mobile_text_bar::show_text_bar(ui.ctx());
+        virtual_trackpad::show(ui.ctx());
     }
 
     fn on_exit(&mut self) {
@@ -1578,11 +1581,13 @@ fn android_main(android_app: AndroidApp) {
                     persist_write(dir, "device_class", b"scaled");
                 }
             }
+            let data_dir = app_data_dir(&app_bridge.app);
+            virtual_trackpad::init(data_dir.clone());
             let _mcp = mcp_http::start_mcp_service(
                 "VectorCraft".to_string(),
                 "0.22.0".to_string(),
                 Arc::new(|| ALIVE.load(Ordering::Relaxed)),
-                app_data_dir(&app_bridge.app),
+                data_dir,
             );
             let app_clip = app_bridge.app.clone();
             mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));

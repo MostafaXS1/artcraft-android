@@ -1,6 +1,8 @@
 //! Optional on-screen virtual trackpad for precise pointer navigation and text selection.
 //!
-//! A tap on the floating `TP` button enables a translucent pad in the bottom-right corner:
+//! Disabled by default. Enable "Virtual trackpad" in the app's Settings / Preferences to show
+//! the floating `TP` button in the bottom-left corner. Tapping `TP` opens a translucent pad in
+//! the bottom-right corner:
 //! - drag on the pad moves a virtual pointer without pressing a button,
 //! - tap on the pad clicks at the pointer (placing the caret in a text editor),
 //! - hold for a moment and drag holds the primary button down (selecting text / dragging).
@@ -13,6 +15,8 @@ use egui::{
     pos2, vec2, Align2, Color32, Context, CornerRadius, Event, FontId, Id, LayerId, Order,
     PointerButton, Pos2, Rect, Stroke, TouchPhase,
 };
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -20,6 +24,86 @@ const TOGGLE_SIZE: f32 = 42.0;
 const POINTER_SPEED: f32 = 1.6;
 const HOLD_TO_SELECT: Duration = Duration::from_millis(420);
 const TAP_SLOP: f32 = 7.0;
+/// Shared `egui::Context` data key toggled by the app's native Settings / Preferences UI.
+pub const SETTING_ID_KEY: &str = "artcraft_virtual_trackpad_setting";
+const SETTING_FILE: &str = "virtual_trackpad.enabled";
+
+static SETTING_ENABLED: AtomicBool = AtomicBool::new(false);
+static NEEDS_CTX_SYNC: AtomicBool = AtomicBool::new(false);
+static PERSIST_PATH: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+fn persist_path() -> &'static Mutex<Option<PathBuf>> {
+    PERSIST_PATH.get_or_init(|| Mutex::new(None))
+}
+
+/// Initializes the virtual trackpad setting from `<data_dir>/virtual_trackpad.enabled` (default off).
+pub fn init(data_dir: Option<PathBuf>) {
+    let path = data_dir.map(|dir| dir.join(SETTING_FILE));
+    let enabled = path
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .is_some_and(|s| matches!(s.trim(), "1" | "true"));
+    if let Ok(mut slot) = persist_path().lock() {
+        *slot = path;
+    }
+    SETTING_ENABLED.store(enabled, Ordering::Relaxed);
+    NEEDS_CTX_SYNC.store(true, Ordering::Release);
+}
+
+fn save_setting(enabled: bool) {
+    let path = persist_path().lock().ok().and_then(|slot| slot.clone());
+    if let Some(path) = path {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, if enabled { b"1" } else { b"0" });
+    }
+}
+
+fn reset_pad_state(synthetic: &mut Vec<Event>) {
+    let Ok(mut state) = state().lock() else {
+        return;
+    };
+    if state.pad_button {
+        if let Some(cursor) = state.cursor {
+            synthetic.push(pointer_button(cursor, false));
+        }
+    }
+    state.enabled = false;
+    state.toggle_touch = None;
+    state.pad_touch = None;
+    state.pad_start = None;
+    state.pad_last = None;
+    state.pad_started = None;
+    state.pad_moved = false;
+    state.pad_button = false;
+}
+
+fn sync_setting(ctx: &Context, synthetic: &mut Vec<Event>) -> bool {
+    let id = Id::new(SETTING_ID_KEY);
+    if NEEDS_CTX_SYNC.load(Ordering::Relaxed) && NEEDS_CTX_SYNC.swap(false, Ordering::AcqRel) {
+        let enabled = SETTING_ENABLED.load(Ordering::Relaxed);
+        ctx.data_mut(|d| d.insert_temp(id, enabled));
+        return enabled;
+    }
+    let current = SETTING_ENABLED.load(Ordering::Relaxed);
+    match ctx.data(|d| d.get_temp::<bool>(id)) {
+        Some(val) if val != current => {
+            SETTING_ENABLED.store(val, Ordering::Relaxed);
+            save_setting(val);
+            if !val {
+                reset_pad_state(synthetic);
+            }
+            ctx.request_repaint();
+            val
+        }
+        Some(val) => val,
+        None => {
+            ctx.data_mut(|d| d.insert_temp(id, current));
+            current
+        }
+    }
+}
 
 fn pad_rect(screen: Rect) -> Rect {
     let w = (screen.width() * 0.42).clamp(150.0, 360.0);
@@ -149,7 +233,15 @@ fn handle_pad_touch(
 }
 
 /// Intercepts touches inside the virtual trackpad (and its `TP` toggle) before the app sees them.
+/// When disabled in Settings (the default), returns immediately with no input interception.
 pub fn process_raw_input(ctx: &Context, raw: &mut egui::RawInput) {
+    let mut release = Vec::new();
+    if !sync_setting(ctx, &mut release) {
+        if !release.is_empty() {
+            raw.events.extend(release);
+        }
+        return;
+    }
     let screen = ctx.content_rect();
     let pad = pad_rect(screen);
     let toggle = toggle_rect(screen);
@@ -221,8 +313,11 @@ pub fn process_raw_input(ctx: &Context, raw: &mut egui::RawInput) {
     raw.events = kept;
 }
 
-/// Draws the floating toggle (and the active pad) as a foreground overlay.
+/// Draws the floating toggle (and the active pad) as a foreground overlay when enabled in Settings.
 pub fn show(ctx: &Context) {
+    if !SETTING_ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
     let screen = ctx.content_rect();
     let pad = pad_rect(screen);
     let toggle = toggle_rect(screen);

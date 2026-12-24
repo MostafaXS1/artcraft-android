@@ -73,6 +73,25 @@ def fix_all(rel: str, old: str, new: str) -> bool:
     return True
 
 
+def virtual_trackpad_toggle_rs(indent: str = "    ") -> str:
+    """Self-contained Android-only off-by-default Settings toggle for the virtual trackpad."""
+    lines = [
+        '#[cfg(target_os = "android")]',
+        "{",
+        '    let vt_id = egui::Id::new("artcraft_virtual_trackpad_setting");',
+        "    let mut vt_enabled = ui.ctx().data(|d| d.get_temp::<bool>(vt_id).unwrap_or(false));",
+        "    if ui",
+        '        .checkbox(&mut vt_enabled, "Virtual trackpad (floating TP button)")',
+        '        .on_hover_text("Show a floating TP button for precise pointer control: drag moves, tap clicks, hold-drag selects.")',
+        "        .changed()",
+        "    {",
+        "        ui.ctx().data_mut(|d| d.insert_temp(vt_id, vt_enabled));",
+        "    }",
+        "}",
+    ]
+    return "\n".join(f"{indent}{line}" for line in lines)
+
+
 fixed = []
 if app == "photocraft":
     # Resizing a dock writes its section every pointer move. `remember` clones the shortcut
@@ -549,6 +568,23 @@ if app == "photocraft":
         "    }",
     ):
         fixed.append("crates/ui-egui/src/canvas/gpu_canvas/compositor_build.rs (single-thread GLES compositor init on Android)")
+    # Edit › Preferences › General: off-by-default toggle for the Android virtual trackpad.
+    if fix(
+        "crates/ui-egui/src/prefs/prefs_ui/custom_rows.rs",
+        "            RESET_WARNING_DIALOGS_ROW => {\n"
+        '                if Button::new(tl!("Reset All Warning Dialogs")).show(ui).clicked() {\n'
+        "                    ui.data_mut(|data| data.insert_temp(reset_warning_dialogs_id(), true));\n"
+        "                }\n"
+        "            }\n",
+        "            RESET_WARNING_DIALOGS_ROW => {\n"
+        '                if Button::new(tl!("Reset All Warning Dialogs")).show(ui).clicked() {\n'
+        "                    ui.data_mut(|data| data.insert_temp(reset_warning_dialogs_id(), true));\n"
+        "                }\n"
+        + virtual_trackpad_toggle_rs("                ")
+        + "\n"
+        "            }\n",
+    ):
+        fixed.append("crates/ui-egui/src/prefs/prefs_ui/custom_rows.rs (Android virtual trackpad toggle)")
 elif app == "cadcraft":
     # cadcraft's own crates/fonts/src/complex.rs was written against harfrust 0.14
     # (FontRef::from_index, ShaperData, UnicodeBuffer::push(u32, u32), shape()), but the
@@ -722,6 +758,21 @@ elif app == "gridcraft":
         '        }',
     ):
         fixed.append("crates/ui-egui/src/fonts.rs (Android system and user font directories)")
+    # File › Options › General: off-by-default toggle for the Android virtual trackpad.
+    if fix(
+        "crates/ui-egui/src/backstage/options.rs",
+        "    let mut highlight_row = app.ui.highlight_active_row;\n"
+        '    if ui.checkbox(&mut highlight_row, lang.tr("Highlight the active cell\'s row")).changed() {\n'
+        '        app.run_or_alert("options.highlightActiveRow", json!({"on": highlight_row}));\n'
+        "    }\n",
+        "    let mut highlight_row = app.ui.highlight_active_row;\n"
+        '    if ui.checkbox(&mut highlight_row, lang.tr("Highlight the active cell\'s row")).changed() {\n'
+        '        app.run_or_alert("options.highlightActiveRow", json!({"on": highlight_row}));\n'
+        "    }\n"
+        + virtual_trackpad_toggle_rs("    ")
+        + "\n",
+    ):
+        fixed.append("crates/ui-egui/src/backstage/options.rs (Android virtual trackpad toggle)")
 
 elif app == "diagramcraft":
     # DiagramCraft's system_dict_dirs() only defines branches for linux, macos, and windows.
@@ -1400,6 +1451,29 @@ elif app == "wordcraft":
         "fn hash_json_value(",
     ):
         fixed.append("crates/ui-egui/src/chrome.rs (line_spacing_bits helper)")
+    # File › Options › General: off-by-default toggle for the Android virtual trackpad (#285).
+    if fix(
+        "crates/ui-egui/src/options.rs",
+        "        let can_default = app.services.make_default_app.is_some() || cfg!(target_os = \"macos\");\n",
+        "        let can_default = app.services.make_default_app.is_some() || cfg!(target_os = \"macos\") || cfg!(target_os = \"android\");\n",
+    ):
+        fixed.append("crates/ui-egui/src/options.rs (show general.defaultApp row on Android)")
+    if fix(
+        "crates/ui-egui/src/options.rs",
+        '            .shade(Shade::Faint)\n'
+        "            .show(ui);\n"
+        "    }\n"
+        "    false\n"
+        "}\n",
+        '            .shade(Shade::Faint)\n'
+        "            .show(ui);\n"
+        "    }\n"
+        + virtual_trackpad_toggle_rs("    ")
+        + "\n"
+        "    false\n"
+        "}\n",
+    ):
+        fixed.append("crates/ui-egui/src/options.rs (Android virtual trackpad toggle)")
 
 elif app == "lightcraft":
     # Interactive slider / curve performance on Android:
@@ -1650,6 +1724,19 @@ elif app == "deckcraft":
         '                    if note_btn(ui, "A+").clicked() {',
     ):
         fixed.append("crates/ui-egui/src/show/presenter.rs (high-contrast A-/A+ notes buttons)")
+    # Preferences › General: off-by-default toggle for the Android virtual trackpad.
+    if fix(
+        "crates/ui-egui/src/dialogs/body.rs",
+        '        ui.radio_value(units, deckcraft_geom::Unit::Inches, "Inches");\n'
+        '        ui.radio_value(units, deckcraft_geom::Unit::Centimeters, "Centimeters");\n'
+        "    });\n",
+        '        ui.radio_value(units, deckcraft_geom::Unit::Inches, "Inches");\n'
+        '        ui.radio_value(units, deckcraft_geom::Unit::Centimeters, "Centimeters");\n'
+        "    });\n"
+        + virtual_trackpad_toggle_rs("    ")
+        + "\n",
+    ):
+        fixed.append("crates/ui-egui/src/dialogs/body.rs (Android virtual trackpad toggle)")
 
 elif app == "effectcraft":
     # The builder points HOME at app-private storage (fonts/config), so the Media Browser's
@@ -3661,6 +3748,18 @@ elif app == "vectorcraft":
         "    shown.inner",
     ):
         fixed.append("crates/ui-egui/src/dialogs/modal.rs (keep modal popups above modal dialog)")
+    # Edit › Preferences › User Interface: off-by-default toggle for the Android virtual trackpad.
+    if fix(
+        "crates/ui-egui/src/prefs_dialog/model.rs",
+        '            "uiScaling" => self.slider(ui, key, 0.75..=2.0, 0.05, Some(UnitKind::Times), |v| json!(v)),\n',
+        '            "uiScaling" => {\n'
+        "                let changed = self.slider(ui, key, 0.75..=2.0, 0.05, Some(UnitKind::Times), |v| json!(v));\n"
+        + virtual_trackpad_toggle_rs("                ")
+        + "\n"
+        "                changed\n"
+        "            }\n",
+    ):
+        fixed.append("crates/ui-egui/src/prefs_dialog/model.rs (Android virtual trackpad toggle)")
 elif app == "pdfcraft":
     if fix(
         "crates/ui-egui/src/chrome.rs",
@@ -4422,6 +4521,20 @@ elif app == "prowave":
         "            // Eddy: the loop's repeats, and the handle that drags them out of the region's right\n",
     ):
         fixed.append("crates/prowave-app/src/tracks_area.rs (close Marquee region skip)")
+
+elif app == "designcraft":
+    # Edit › Preferences › General: off-by-default toggle for the Android virtual trackpad.
+    if fix(
+        "crates/ui-egui/src/dialogs/preferences.rs",
+        '    group(ui, &tr("Page Numbering"), |ui| check(ui, d, "absolutePageNumbers", &tr("Absolute Numbering (instead of Section Numbering)")));\n',
+        '    group(ui, &tr("Page Numbering"), |ui| check(ui, d, "absolutePageNumbers", &tr("Absolute Numbering (instead of Section Numbering)")));\n'
+        '    #[cfg(target_os = "android")]\n'
+        '    group(ui, "Android", |ui| {\n'
+        + virtual_trackpad_toggle_rs("        ")
+        + "\n"
+        "    });\n",
+    ):
+        fixed.append("crates/ui-egui/src/dialogs/preferences.rs (Android virtual trackpad toggle)")
 
 
 if fixed:
