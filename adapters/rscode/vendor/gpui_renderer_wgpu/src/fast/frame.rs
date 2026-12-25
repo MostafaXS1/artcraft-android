@@ -760,6 +760,7 @@ fn collect_steps(
                 clips.push(crate::fast::rounded_clip::Clip::new(
                     &scene.polychrome_sprites[index],
                     child.scene,
+                    plan.viewport_origin,
                 ));
                 let child_binding = clip_sets.len();
                 clip_sets.push(clips.clone());

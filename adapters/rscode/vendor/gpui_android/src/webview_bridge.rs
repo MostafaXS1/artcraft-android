@@ -134,6 +134,39 @@ pub fn set_frame(
     });
 }
 
+pub fn set_frame_with_scale(
+    handle: i64,
+    clip_left: i32,
+    clip_top: i32,
+    clip_width: i32,
+    clip_height: i32,
+    frame_left: i32,
+    frame_top: i32,
+    frame_width: i32,
+    frame_height: i32,
+    gpui_scale: f32,
+) {
+    with_activity!(|env, activity| {
+        let _ = env.call_method(
+            &*activity,
+            "webviewSetFrameWithScale",
+            "(JIIIIIIIIF)V",
+            &[
+                JValue::Long(handle),
+                JValue::Int(clip_left),
+                JValue::Int(clip_top),
+                JValue::Int(clip_width),
+                JValue::Int(clip_height),
+                JValue::Int(frame_left),
+                JValue::Int(frame_top),
+                JValue::Int(frame_width),
+                JValue::Int(frame_height),
+                JValue::Float(gpui_scale),
+            ],
+        );
+    });
+}
+
 pub fn set_scale(handle: i64, gpui_scale: f32) {
     with_activity!(|env, activity| {
         let _ = env.call_method(

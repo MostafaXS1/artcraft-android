@@ -3324,6 +3324,14 @@ if "getImeInsetBottom" not in t:
         }
     }
 
+    public int getDensityDpi() {
+        try {
+            return getResources().getDisplayMetrics().densityDpi;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     public void setPointerIcon(final int type) {
         runOnUiThread(() -> {
             try {
@@ -3450,6 +3458,12 @@ if "webviewCreate" not in t:
     public void webviewSetFrame(final long handle, final int clipLeft, final int clipTop, final int clipWidth, final int clipHeight, final int frameLeft, final int frameTop, final int frameWidth, final int frameHeight) {
         if (webviewHost != null) {
             webviewHost.setFrame(handle, clipLeft, clipTop, clipWidth, clipHeight, frameLeft, frameTop, frameWidth, frameHeight);
+        }
+    }
+
+    public void webviewSetFrameWithScale(final long handle, final int clipLeft, final int clipTop, final int clipWidth, final int clipHeight, final int frameLeft, final int frameTop, final int frameWidth, final int frameHeight, final float gpuiScale) {
+        if (webviewHost != null) {
+            webviewHost.setFrameWithScale(handle, clipLeft, clipTop, clipWidth, clipHeight, frameLeft, frameTop, frameWidth, frameHeight, gpuiScale);
         }
     }
 

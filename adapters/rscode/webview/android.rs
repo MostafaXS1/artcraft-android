@@ -253,9 +253,7 @@ impl Host {
         // window across the <600dp breakpoint (or zooming the UI) changes GPUI's scale;
         // without forwarding it the native view keeps the old factor and drifts out of
         // alignment with the GPUI frame around it.
-        if self.last_scale.replace(scale) != scale {
-            gpui_platform::android_webview::set_scale(self.handle, scale);
-        }
+        let scale_changed = self.last_scale.replace(scale) != scale;
         let safe_top = gpui_platform::safe_inset_top();
         let clip = physical_rect(clip, scale, safe_top);
         let frame = physical_rect(frame, scale, safe_top);
@@ -263,11 +261,11 @@ impl Host {
         let hole = hole.map(|rect| relative_physical_rect(rect, scale));
         let next = HostState { clip, frame, hit_rects, hole };
         let mut state = self.state.borrow_mut();
-        if state.as_ref() == Some(&next) {
+        if !scale_changed && state.as_ref() == Some(&next) {
             return;
         }
         gpui_platform::android_webview::set_hit_rects(self.handle, &next.hit_rects, next.hole);
-        gpui_platform::android_webview::set_frame(
+        gpui_platform::android_webview::set_frame_with_scale(
             self.handle,
             next.clip.0,
             next.clip.1,
@@ -277,6 +275,7 @@ impl Host {
             next.frame.1,
             next.frame.2,
             next.frame.3,
+            scale,
         );
         *state = Some(next);
     }

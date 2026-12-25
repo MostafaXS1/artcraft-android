@@ -351,10 +351,27 @@ public final class RSCodeWebView {
             final int frameTop,
             final int frameWidth,
             final int frameHeight) {
+        setFrameWithScale(handle, clipLeft, clipTop, clipWidth, clipHeight, frameLeft, frameTop, frameWidth, frameHeight, Float.NaN);
+    }
+
+    public void setFrameWithScale(
+            final long handle,
+            final int clipLeft,
+            final int clipTop,
+            final int clipWidth,
+            final int clipHeight,
+            final int frameLeft,
+            final int frameTop,
+            final int frameWidth,
+            final int frameHeight,
+            final float gpuiScale) {
         mainHandler.post(() -> {
             Entry entry = entries.get(handle);
             if (entry == null) {
                 return;
+            }
+            if (gpuiScale > 0f && Float.isFinite(gpuiScale)) {
+                entry.overlay.setRenderFactor(renderFactorFor(gpuiScale));
             }
             int width = Math.max(1, clipWidth);
             int height = Math.max(1, clipHeight);

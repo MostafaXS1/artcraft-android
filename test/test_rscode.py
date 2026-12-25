@@ -130,15 +130,29 @@ class TestRSCodeResize(unittest.TestCase):
     def test_webview_render_scale_tracks_window_resize_scale(self):
         rust = read(ADAPTER / "webview" / "android.rs")
         self.assertIn("last_scale: Cell<f32>", rust)
-        self.assertIn("gpui_platform::android_webview::set_scale(self.handle, scale);", rust)
+        self.assertIn("gpui_platform::android_webview::set_frame_with_scale(", rust)
         bridge = read(GPUI_ANDROID / "webview_bridge.rs")
         self.assertIn("pub fn set_scale(handle: i64, gpui_scale: f32)", bridge)
+        self.assertIn("pub fn set_frame_with_scale(", bridge)
         webview = read(JAVA / "RSCodeWebView.java")
         self.assertIn("public void setScale(final long handle, final float gpuiScale)", webview)
+        self.assertIn("public void setFrameWithScale(", webview)
         self.assertIn("entry.overlay.setRenderFactor(renderFactorFor(gpuiScale));", webview)
         self.assertIn("private void applyGeometry()", webview)
         prep = read(ADAPTER / "prepare.sh")
         self.assertIn("public void webviewSetScale(final long handle, final float gpuiScale)", prep)
+        self.assertIn("public void webviewSetFrameWithScale(", prep)
+        self.assertIn("public int getDensityDpi()", prep)
+
+    def test_resize_syncs_surface_insets_and_rounded_clips(self):
+        window = read(GPUI_ANDROID / "window.rs")
+        self.assertIn("last_physical_size: Cell<Size<DevicePixels>>", window)
+        self.assertIn("crate::platform::display_density(app)", window)
+        platform = read(GPUI_ANDROID / "platform.rs")
+        self.assertIn("pub(crate) fn display_density(app: &AndroidApp)", platform)
+        self.assertIn("self.poll_insets_now();", platform)
+        clip = read(ADAPTER / "vendor" / "gpui_renderer_wgpu" / "src" / "fast" / "rounded_clip.rs")
+        self.assertIn("viewport_origin: (u32, u32)", clip)
 
 
 class TestRSCodeInput(unittest.TestCase):

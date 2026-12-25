@@ -91,6 +91,8 @@ pub(crate) struct AndroidWindowInner {
     /// show or hide the soft keyboard.
     pub(crate) pending_soft_input_tap: Cell<Option<Point<Pixels>>>,
     pending_physical_size: Cell<Option<Size<DevicePixels>>>,
+    /// Last physical surface size applied to `WgpuRenderer`.
+    last_physical_size: Cell<Size<DevicePixels>>,
     /// Visible soft-keyboard height in physical pixels; the GPUI layout height shrinks
     /// by this while the renderer surface stays full-size.
     pub(crate) ime_inset_bottom: Cell<i32>,
@@ -162,7 +164,11 @@ pub(crate) fn take_scale_dirty() -> bool {
 }
 
 pub(crate) fn scale_factor(app: &AndroidApp) -> f32 {
-    let density = app.config().density().map_or(2.0, |dpi| dpi as f32 / 160.0);
+    // Prefer the Activity's DisplayMetrics density so GPUI and native WebView overlays
+    // always agree (especially when an override density differs from ANativeConfiguration).
+    let density = crate::platform::display_density(app)
+        .or_else(|| app.config().density().map(|dpi| dpi as f32 / 160.0))
+        .unwrap_or(2.0);
     // Scale phone layouts (< 600dp smallestScreenWidthDp) so the shortest logical side is 600dp.
     let base = match crate::platform::smallest_screen_width_dp(app) {
         Some(sw) if sw < 600 => density * (sw as f32 / 600.0),
@@ -225,6 +231,7 @@ impl AndroidWindow {
             appearance: Cell::new(appearance),
             pending_soft_input_tap: Cell::new(None),
             pending_physical_size: Cell::new(None),
+            last_physical_size: Cell::new(physical_size),
             ime_inset_bottom: Cell::new(0),
             safe_inset_top: Cell::new(0),
             hovered: Cell::new(false),
@@ -281,6 +288,8 @@ impl AndroidWindowInner {
             }
             state.raw_window = raw_window;
         }
+        self.last_physical_size.set(physical_size);
+        self.pending_physical_size.set(None);
         self.surface_configured.set(true);
         self.update_size();
     }
@@ -294,9 +303,12 @@ impl AndroidWindowInner {
 
     pub(crate) fn update_size(&self) {
         let scale = scale_factor(&self.app);
-        let (physical_size, logical, changed) = {
+        let (physical_size, logical, changed, surface_changed) = {
             let mut state = self.state.borrow_mut();
             let physical_size = state.raw_window.physical_size();
+            if physical_size.width.0 <= 0 || physical_size.height.0 <= 0 {
+                return;
+            }
             let top = self
                 .safe_inset_top
                 .get()
@@ -311,13 +323,20 @@ impl AndroidWindowInner {
             };
             let logical = logical_size(visible_size, scale);
             let changed = state.bounds.size != logical || state.scale_factor != scale;
+            let surface_changed = self.last_physical_size.get() != physical_size;
             state.bounds.size = logical;
             state.scale_factor = scale;
-            (physical_size, logical, changed)
+            (physical_size, logical, changed, surface_changed)
         };
         // GPUI's Display bounds are part of the window's public geometry; keep them in
         // step with the resized window so layout/popup code never sees a stale size.
         self.display.set_size(logical);
+
+        // Always queue a swapchain resize when ANativeWindow dimensions changed, even if
+        // logical size stayed identical because an inset shifted in the opposite direction.
+        if surface_changed {
+            self.pending_physical_size.set(Some(physical_size));
+        }
 
         if !changed {
             return;
@@ -570,14 +589,54 @@ impl PlatformWindow for AndroidWindow {
         if !self.inner.surface_configured.get() {
             return;
         }
-        let mut state = self.inner.state.borrow_mut();
-        if let Some(physical_size) = self.inner.pending_physical_size.take() {
-            state.renderer.update_drawable_size(physical_size);
+        let mut pending_resize = None;
+        {
+            let mut state = self.inner.state.borrow_mut();
+            let current_physical = state.raw_window.physical_size();
+            let queued = self.inner.pending_physical_size.take();
+            if current_physical.width.0 > 0
+                && current_physical.height.0 > 0
+                && (queued.is_some() || current_physical != self.inner.last_physical_size.get())
+            {
+                state.renderer.update_drawable_size(current_physical);
+                self.inner.last_physical_size.set(current_physical);
+                let scale = scale_factor(&self.inner.app);
+                let top = self
+                    .inner
+                    .safe_inset_top
+                    .get()
+                    .clamp(0, (current_physical.height.0 - 1).max(0));
+                let ime_bottom = self
+                    .inner
+                    .ime_inset_bottom
+                    .get()
+                    .clamp(0, (current_physical.height.0 - 1 - top).max(0));
+                let visible_size = Size {
+                    width: current_physical.width,
+                    height: DevicePixels((current_physical.height.0 - top - ime_bottom).max(1)),
+                };
+                let logical = logical_size(visible_size, scale);
+                if state.bounds.size != logical || state.scale_factor != scale {
+                    state.bounds.size = logical;
+                    state.scale_factor = scale;
+                    self.inner.display.set_size(logical);
+                    pending_resize = Some((logical, scale));
+                }
+            } else if let Some(physical_size) = queued {
+                state.renderer.update_drawable_size(physical_size);
+                self.inner.last_physical_size.set(physical_size);
+            }
+            state
+                .renderer
+                .set_content_insets(self.inner.safe_inset_top.get(), self.inner.ime_inset_bottom.get());
+            state.renderer.draw(scene);
         }
-        state
-            .renderer
-            .set_content_insets(self.inner.safe_inset_top.get(), self.inner.ime_inset_bottom.get());
-        state.renderer.draw(scene);
+        if let Some((logical, scale)) = pending_resize {
+            let mut callbacks = self.inner.callbacks.borrow_mut();
+            if let Some(ref mut callback) = callbacks.resize {
+                callback(logical, scale);
+            }
+        }
     }
 
     fn visibility(&self) -> WindowVisibility {

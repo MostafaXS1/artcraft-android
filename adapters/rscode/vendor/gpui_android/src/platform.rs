@@ -178,6 +178,7 @@ impl AndroidPlatform {
                     "window/content-rect change: content_rect={:?}",
                     self.app.content_rect()
                 );
+                self.poll_insets_now();
                 if let Some(window) = self.window() {
                     window.update_size();
                     window.request_frame(true);
@@ -188,8 +189,14 @@ impl AndroidPlatform {
                     "insets changed: content_rect={:?}",
                     self.app.content_rect()
                 );
+                self.poll_insets_now();
+                if let Some(window) = self.window() {
+                    window.update_size();
+                    window.request_frame(true);
+                }
             }
             MainEvent::ConfigChanged { .. } => {
+                self.poll_insets_now();
                 if let Some(window) = self.window() {
                     window.update_size();
                     window.set_appearance(self.window_appearance());
@@ -334,6 +341,10 @@ impl AndroidPlatform {
         if self.last_ime_poll.get().elapsed() < Duration::from_millis(33) {
             return;
         }
+        self.poll_insets_now();
+    }
+
+    fn poll_insets_now(&self) {
         self.last_ime_poll.set(Instant::now());
         // Apply to the current window every poll: the window setters early-return when the
         // inset did not change, and a window recreated after a relaunch starts at zero.
@@ -378,6 +389,12 @@ fn query_safe_inset_top(app: &AndroidApp) -> Option<i32> {
 
 pub(crate) fn smallest_screen_width_dp(app: &AndroidApp) -> Option<i32> {
     call_activity_int(app, "getSmallestScreenWidthDp").filter(|&dp| dp > 0)
+}
+
+pub(crate) fn display_density(app: &AndroidApp) -> Option<f32> {
+    call_activity_int(app, "getDensityDpi")
+        .filter(|&dpi| dpi > 0)
+        .map(|dpi| dpi as f32 / 160.0)
 }
 
 fn clipboard_get_text(app: &AndroidApp) -> Option<String> {

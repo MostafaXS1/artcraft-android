@@ -15,9 +15,15 @@ pub(crate) struct Clip {
 }
 
 impl Clip {
-    pub(crate) fn new(sprite: &gpui::PolychromeSprite, child: &Scene) -> Self {
+    pub(crate) fn new(
+        sprite: &gpui::PolychromeSprite,
+        child: &Scene,
+        viewport_origin: (u32, u32),
+    ) -> Self {
         let b = sprite.bounds;
         let r = sprite.corner_radii;
+        let ox = viewport_origin.0 as f32;
+        let oy = viewport_origin.1 as f32;
         let v = child
             .layers
             .frames
@@ -26,7 +32,12 @@ impl Clip {
             .expect("rounded clip geometry")
             .background;
         Self {
-            bounds: [b.origin.x.0, b.origin.y.0, b.right().0, b.bottom().0],
+            bounds: [
+                b.origin.x.0 + ox,
+                b.origin.y.0 + oy,
+                b.right().0 + ox,
+                b.bottom().0 + oy,
+            ],
             horizontal: [
                 r.top_left.0,
                 r.top_right.0,

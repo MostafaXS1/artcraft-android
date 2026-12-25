@@ -3,13 +3,14 @@
 //! Disabled by default. Enable "Virtual trackpad" in the app's Settings / Preferences to show
 //! the floating `TP` button in the bottom-left corner. Tapping `TP` opens a translucent pad in
 //! the bottom-right corner:
-//! - drag on the pad moves a virtual pointer without pressing a button,
-//! - tap on the pad clicks at the pointer (placing the caret in a text editor),
-//! - hold for a moment and drag holds the primary button down (selecting text / dragging).
+//! - 1-finger drag moves the virtual pointer without pressing a button,
+//! - 1-finger tap left-clicks, 2-finger tap right-clicks, 3-finger tap middle-clicks,
+//! - 1-finger stationary hold (420 ms) or double-tap-and-drag holds the primary button down
+//!   to select text or drag objects,
+//! - 2-finger drag scrolls smoothly (`MouseWheel`).
 //!
 //! Touch events inside the pad are consumed and translated into egui pointer events, so the
-//! underlying app sees normal mouse input. This is especially useful on phones where a finger
-//! hides the caret and small text targets are hard to hit precisely.
+//! underlying app sees normal mouse input.
 
 use egui::{
     pos2, vec2, Align2, Color32, Context, CornerRadius, Event, FontId, Id, LayerId, Order,
@@ -22,8 +23,12 @@ use std::time::{Duration, Instant};
 
 const TOGGLE_SIZE: f32 = 42.0;
 const POINTER_SPEED: f32 = 1.6;
+const SCROLL_SPEED: f32 = 1.4;
 const HOLD_TO_SELECT: Duration = Duration::from_millis(420);
+const DOUBLE_TAP_WINDOW: Duration = Duration::from_millis(320);
+const FEEDBACK_DURATION: Duration = Duration::from_millis(650);
 const TAP_SLOP: f32 = 7.0;
+const MULTI_TAP_SLOP: f32 = 16.0;
 /// Shared `egui::Context` data key toggled by the app's native Settings / Preferences UI.
 pub const SETTING_ID_KEY: &str = "artcraft_virtual_trackpad_setting";
 const SETTING_FILE: &str = "virtual_trackpad.enabled";
@@ -60,23 +65,66 @@ fn save_setting(enabled: bool) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PadTouch {
+    id: egui::TouchId,
+    start: Pos2,
+    last: Pos2,
+}
+
+#[derive(Default)]
+struct State {
+    enabled: bool,
+    toggle_touch: Option<egui::TouchId>,
+    pad_touches: Vec<PadTouch>,
+    gesture_max_fingers: usize,
+    gesture_started: Option<Instant>,
+    gesture_moved: bool,
+    gesture_scrolling: bool,
+    pad_button: bool,
+    last_primary_tap: Option<Instant>,
+    feedback: Option<(&'static str, Instant)>,
+    cursor: Option<Pos2>,
+}
+
+static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+
+fn state() -> &'static Mutex<State> {
+    STATE.get_or_init(|| Mutex::new(State::default()))
+}
+
+fn pointer_button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+fn clear_gesture(state: &mut State, synthetic: &mut Vec<Event>) {
+    if state.pad_button {
+        if let Some(cursor) = state.cursor {
+            synthetic.push(pointer_button(cursor, PointerButton::Primary, false));
+        }
+    }
+    state.pad_touches.clear();
+    state.gesture_max_fingers = 0;
+    state.gesture_started = None;
+    state.gesture_moved = false;
+    state.gesture_scrolling = false;
+    state.pad_button = false;
+}
+
 fn reset_pad_state(synthetic: &mut Vec<Event>) {
     let Ok(mut state) = state().lock() else {
         return;
     };
-    if state.pad_button {
-        if let Some(cursor) = state.cursor {
-            synthetic.push(pointer_button(cursor, false));
-        }
-    }
+    clear_gesture(&mut state, synthetic);
     state.enabled = false;
     state.toggle_touch = None;
-    state.pad_touch = None;
-    state.pad_start = None;
-    state.pad_last = None;
-    state.pad_started = None;
-    state.pad_moved = false;
-    state.pad_button = false;
+    state.last_primary_tap = None;
+    state.feedback = None;
 }
 
 fn sync_setting(ctx: &Context, synthetic: &mut Vec<Event>) -> bool {
@@ -123,37 +171,14 @@ fn toggle_rect(screen: Rect) -> Rect {
     Rect::from_min_size(min, vec2(TOGGLE_SIZE, TOGGLE_SIZE))
 }
 
-#[derive(Default)]
-struct State {
-    enabled: bool,
-    toggle_touch: Option<egui::TouchId>,
-    pad_touch: Option<egui::TouchId>,
-    pad_start: Option<Pos2>,
-    pad_last: Option<Pos2>,
-    pad_started: Option<Instant>,
-    pad_moved: bool,
-    pad_button: bool,
-    cursor: Option<Pos2>,
-}
-
-static STATE: OnceLock<Mutex<State>> = OnceLock::new();
-
-fn state() -> &'static Mutex<State> {
-    STATE.get_or_init(|| Mutex::new(State::default()))
-}
-
-fn pointer_button(pos: Pos2, pressed: bool) -> Event {
-    Event::PointerButton {
-        pos,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    }
+fn set_feedback(state: &mut State, label: &'static str) {
+    state.feedback = Some((label, Instant::now() + FEEDBACK_DURATION));
 }
 
 fn handle_pad_touch(
     ctx: &Context,
     state: &mut State,
+    id: egui::TouchId,
     phase: TouchPhase,
     pos: Pos2,
     synthetic: &mut Vec<Event>,
@@ -161,32 +186,99 @@ fn handle_pad_touch(
     let screen = ctx.content_rect();
     let pad = pad_rect(screen);
     let cursor = *state.cursor.get_or_insert(pad.center());
+    let now = Instant::now();
+
     match phase {
         TouchPhase::Start => {
-            state.pad_start = Some(pos);
-            state.pad_last = Some(pos);
-            state.pad_started = Some(Instant::now());
-            state.pad_moved = false;
-            state.pad_button = false;
+            if let Some(existing) = state.pad_touches.iter_mut().find(|t| t.id == id) {
+                existing.start = pos;
+                existing.last = pos;
+                return;
+            }
+            let was_empty = state.pad_touches.is_empty();
+            state.pad_touches.push(PadTouch {
+                id,
+                start: pos,
+                last: pos,
+            });
+            let count = state.pad_touches.len();
+            if was_empty {
+                state.gesture_max_fingers = 1;
+                state.gesture_started = Some(now);
+                state.gesture_moved = false;
+                state.gesture_scrolling = false;
+                state.pad_button = false;
+                // Double-tap-and-drag: immediately hold primary down for smooth selection/dragging.
+                if state
+                    .last_primary_tap
+                    .is_some_and(|last| now.duration_since(last) <= DOUBLE_TAP_WINDOW)
+                {
+                    state.last_primary_tap = None;
+                    state.pad_button = true;
+                    synthetic.push(pointer_button(cursor, PointerButton::Primary, true));
+                } else {
+                    ctx.request_repaint_after(HOLD_TO_SELECT);
+                }
+            } else {
+                state.gesture_max_fingers = state.gesture_max_fingers.max(count);
+                // If a second/third finger joins a brief tap, cancel any pending drag-lock arm.
+                if state.pad_button && !state.gesture_moved {
+                    state.pad_button = false;
+                    synthetic.push(pointer_button(cursor, PointerButton::Primary, false));
+                }
+            }
+            ctx.request_repaint();
         }
         TouchPhase::Move => {
-            let Some(last) = state.pad_last else { return };
+            let Some(idx) = state.pad_touches.iter().position(|t| t.id == id) else {
+                return;
+            };
+            let last = state.pad_touches[idx].last;
+            let start = state.pad_touches[idx].start;
             let delta = pos - last;
-            state.pad_last = Some(pos);
-            if state
-                .pad_start
-                .is_some_and(|start| start.distance(pos) > TAP_SLOP)
+            state.pad_touches[idx].last = pos;
+
+            let finger_count = state.pad_touches.len();
+            let slop = if state.gesture_max_fingers >= 2 {
+                MULTI_TAP_SLOP
+            } else {
+                TAP_SLOP
+            };
+            if start.distance(pos) > slop {
+                state.gesture_moved = true;
+            }
+
+            if finger_count >= 2 && !state.pad_button {
+                // Two-finger drag scrolls smoothly instead of moving the pointer.
+                if state.gesture_moved && delta.length_sq() > 0.01 {
+                    state.gesture_scrolling = true;
+                    let scroll_delta = (delta * SCROLL_SPEED) / (finger_count as f32);
+                    synthetic.push(Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: scroll_delta,
+                        phase: TouchPhase::Move,
+                        source: egui::MouseWheelSource::Trackpad,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                    ctx.request_repaint();
+                }
+                return;
+            }
+
+            // Only stationary hold arms drag/select; normal 1-finger dragging NEVER forces button down.
+            if !state.pad_button
+                && !state.gesture_moved
+                && state.gesture_max_fingers == 1
+                && state
+                    .gesture_started
+                    .is_some_and(|started| now.duration_since(started) >= HOLD_TO_SELECT)
             {
-                state.pad_moved = true;
-            }
-            let held = state
-                .pad_started
-                .is_some_and(|started| started.elapsed() >= HOLD_TO_SELECT);
-            if held && !state.pad_button {
                 state.pad_button = true;
-                synthetic.push(pointer_button(cursor, true));
+                synthetic.push(pointer_button(cursor, PointerButton::Primary, true));
+                ctx.request_repaint();
             }
-            if delta.length_sq() > 0.01 {
+
+            if delta.length_sq() > 0.01 && !state.gesture_scrolling {
                 let next = pos2(
                     (cursor.x + delta.x * POINTER_SPEED)
                         .clamp(screen.left() + 6.0, screen.right() - 6.0),
@@ -199,34 +291,52 @@ fn handle_pad_touch(
             }
         }
         TouchPhase::End => {
+            state.pad_touches.retain(|t| t.id != id);
+            if !state.pad_touches.is_empty() {
+                return;
+            }
             if state.pad_button {
                 if let Some(cursor) = state.cursor {
-                    synthetic.push(pointer_button(cursor, false));
+                    synthetic.push(pointer_button(cursor, PointerButton::Primary, false));
                 }
-            } else if !state.pad_moved {
-                synthetic.push(pointer_button(cursor, true));
-                synthetic.push(pointer_button(cursor, false));
+                state.last_primary_tap = None;
+            } else if !state.gesture_moved && !state.gesture_scrolling {
+                match state.gesture_max_fingers {
+                    1 => {
+                        synthetic.push(pointer_button(cursor, PointerButton::Primary, true));
+                        synthetic.push(pointer_button(cursor, PointerButton::Primary, false));
+                        state.last_primary_tap = Some(now);
+                        set_feedback(state, "Left click");
+                    }
+                    2 => {
+                        synthetic.push(pointer_button(cursor, PointerButton::Secondary, true));
+                        synthetic.push(pointer_button(cursor, PointerButton::Secondary, false));
+                        state.last_primary_tap = None;
+                        set_feedback(state, "Right click");
+                    }
+                    3 => {
+                        synthetic.push(pointer_button(cursor, PointerButton::Middle, true));
+                        synthetic.push(pointer_button(cursor, PointerButton::Middle, false));
+                        state.last_primary_tap = None;
+                        set_feedback(state, "Middle click");
+                    }
+                    _ => {
+                        state.last_primary_tap = None;
+                    }
+                }
+            } else {
+                state.last_primary_tap = None;
             }
-            state.pad_touch = None;
-            state.pad_start = None;
-            state.pad_last = None;
-            state.pad_started = None;
-            state.pad_moved = false;
+            state.gesture_max_fingers = 0;
+            state.gesture_started = None;
+            state.gesture_moved = false;
+            state.gesture_scrolling = false;
             state.pad_button = false;
             ctx.request_repaint();
         }
         TouchPhase::Cancel => {
-            if state.pad_button {
-                if let Some(cursor) = state.cursor {
-                    synthetic.push(pointer_button(cursor, false));
-                }
-            }
-            state.pad_touch = None;
-            state.pad_start = None;
-            state.pad_last = None;
-            state.pad_started = None;
-            state.pad_moved = false;
-            state.pad_button = false;
+            clear_gesture(state, synthetic);
+            state.last_primary_tap = None;
             ctx.request_repaint();
         }
     }
@@ -248,9 +358,28 @@ pub fn process_raw_input(ctx: &Context, raw: &mut egui::RawInput) {
     let Ok(mut state) = state().lock() else {
         return;
     };
+
+    // Promote a stationary single-finger hold to drag/select once HOLD_TO_SELECT elapses,
+    // even before the user begins moving the finger.
+    let mut synthetic = Vec::new();
+    if !state.pad_button
+        && !state.gesture_moved
+        && state.pad_touches.len() == 1
+        && state.gesture_max_fingers == 1
+        && state
+            .gesture_started
+            .is_some_and(|started| started.elapsed() >= HOLD_TO_SELECT)
+    {
+        if let Some(cursor) = state.cursor.or(Some(pad.center())) {
+            state.cursor = Some(cursor);
+            state.pad_button = true;
+            synthetic.push(pointer_button(cursor, PointerButton::Primary, true));
+            ctx.request_repaint();
+        }
+    }
+
     let events = std::mem::take(&mut raw.events);
     let mut kept = Vec::with_capacity(events.len() + 8);
-    let mut synthetic = Vec::new();
 
     for event in events {
         if let Event::Touch { id, phase, pos, .. } = &event {
@@ -263,17 +392,9 @@ pub fn process_raw_input(ctx: &Context, raw: &mut egui::RawInput) {
                     if state.enabled {
                         state.cursor = Some(pad.center());
                     } else {
-                        if state.pad_button {
-                            if let Some(cursor) = state.cursor {
-                                synthetic.push(pointer_button(cursor, false));
-                            }
-                        }
-                        state.pad_touch = None;
-                        state.pad_button = false;
-                        state.pad_start = None;
-                        state.pad_last = None;
-                        state.pad_started = None;
-                        state.pad_moved = false;
+                        clear_gesture(&mut state, &mut synthetic);
+                        state.last_primary_tap = None;
+                        state.feedback = None;
                     }
                     ctx.request_repaint();
                 }
@@ -282,8 +403,9 @@ pub fn process_raw_input(ctx: &Context, raw: &mut egui::RawInput) {
                 }
                 continue;
             }
-            if state.pad_touch == Some(id) {
-                handle_pad_touch(ctx, &mut state, phase, pos, &mut synthetic);
+            let owned_by_pad = state.pad_touches.iter().any(|t| t.id == id);
+            if owned_by_pad {
+                handle_pad_touch(ctx, &mut state, id, phase, pos, &mut synthetic);
                 continue;
             }
             if phase == TouchPhase::Start {
@@ -292,8 +414,7 @@ pub fn process_raw_input(ctx: &Context, raw: &mut egui::RawInput) {
                     continue;
                 }
                 if state.enabled && pad.contains(pos) {
-                    state.pad_touch = Some(id);
-                    handle_pad_touch(ctx, &mut state, TouchPhase::Start, pos, &mut synthetic);
+                    handle_pad_touch(ctx, &mut state, id, TouchPhase::Start, pos, &mut synthetic);
                     continue;
                 }
             } else if state.enabled && pad.contains(pos) {
@@ -331,6 +452,19 @@ pub fn show(ctx: &Context) {
         None
     };
     let button_down = state.pad_button;
+    let scrolling = state.gesture_scrolling;
+    let now = Instant::now();
+    let feedback_label = match state.feedback {
+        Some((label, until)) if now < until => {
+            ctx.request_repaint_after(until.saturating_duration_since(now));
+            Some(label)
+        }
+        Some(_) => {
+            state.feedback = None;
+            None
+        }
+        None => None,
+    };
     drop(state);
 
     let painter = ctx.layer_painter(LayerId::new(
@@ -364,14 +498,21 @@ pub fn show(ctx: &Context) {
         pad,
         CornerRadius::same(12),
         Color32::from_rgba_unmultiplied(18, 19, 25, 210),
-        Stroke::new(1.5, accent),
+        Stroke::new(
+            1.5,
+            if button_down {
+                Color32::from_rgb(255, 210, 90)
+            } else {
+                accent
+            },
+        ),
         egui::StrokeKind::Inside,
     );
     painter.text(
         pos2(pad.left() + 10.0, pad.top() + 8.0),
         Align2::LEFT_TOP,
-        "Virtual Trackpad: drag moves · tap clicks · hold-drag selects",
-        FontId::proportional(10.5),
+        "Drag: move · 1/2/3-tap: L/R/M click · Hold-drag: select · 2-drag: scroll",
+        FontId::proportional(9.5),
         Color32::from_rgb(190, 195, 210),
     );
     if let Some(c) = cursor {
@@ -395,11 +536,24 @@ pub fn show(ctx: &Context) {
             Stroke::new(1.2, Color32::from_rgba_unmultiplied(0, 0, 0, 180)),
         );
     }
+    let status_text = if button_down {
+        "Selecting (release to drop)"
+    } else if scrolling {
+        "Scrolling"
+    } else if let Some(label) = feedback_label {
+        label
+    } else {
+        "TP"
+    };
     painter.text(
         pos2(pad.center().x, pad.bottom() - 8.0),
         Align2::CENTER_BOTTOM,
-        if button_down { "Selecting" } else { "TP" },
+        status_text,
         FontId::proportional(10.5),
-        accent,
+        if button_down {
+            Color32::from_rgb(255, 210, 90)
+        } else {
+            accent
+        },
     );
 }

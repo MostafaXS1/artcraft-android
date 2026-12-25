@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8.25 — 2026-12-25
+
+**Improved**: Virtual trackpad gestures across WordCraft, PhotoCraft, VectorCraft, DesignCraft, GridCraft, and DeckCraft:
+- Normal 1-finger dragging now moves the cursor freely without forcing the primary button down
+- 2-finger tap right-clicks, 3-finger tap middle-clicks, and 2-finger drag scrolls smoothly (`MouseWheel`)
+- Stationary 1-finger hold (420 ms) or double-tap-and-drag activates drag/select mode (`Selecting` indicator)
+- Brief on-pad click feedback (`Left click` / `Right click` / `Middle click`)
+**Changed**: Builder `versionCode` now encodes `BUILDER_VERSION` (`0.8.25` → `132,5xx,xxx`) ahead of the upstream app semver, so ArtCraft Launcher cleanly offers updates for all 40 apps even when upstream’s version number did not change
+**Changed**: ArtCraft Launcher updated to `0.15.9 (2000009)` — also displays the ArtCraft release tag (e.g. `(v0.8.25)`) beside app versions
+**Fixed**: RSCode Android UI resize alignment:
+- Always sync `WgpuRenderer` swapchain size whenever `ANativeWindow` dimensions change (both in `update_size()` and immediately in `draw()`)
+- Guard against zero-sized transient windows during freeform resize
+- Align GPUI and native WebView overlay density using Activity `DisplayMetrics.densityDpi`, eliminating override-density mismatches (e.g. `204 dpi` vs `240 dpi`)
+- Apply WebView frame, clip, and render scale atomically in a single UI-thread call (`webviewSetFrameWithScale`)
+- Poll safe/IME insets immediately on `InsetsChanged`, `WindowResized`, `ContentRectChanged`, and `ConfigChanged`
+- Offset rounded-clip mask bounds by `viewport_origin` so rounded clips stay aligned when `safe_inset_top > 0`
+
+---
+
 ## v0.8.2 — 2026-12-24
 
 **Added**: Brand-new native **ArtCraft Launcher** (rebranded Droid-ify fork, GPL-3.0-or-later with upstream credit) featuring a clean editorial UI with navy/dark-blue accents, bundled icons, Official/Community tabs, and custom F-Droid repository support
