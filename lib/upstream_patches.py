@@ -1490,18 +1490,45 @@ elif app == "lightcraft":
     # budgets) — the same OOM-on-import failure PhotoCraft patches. (This fix
     # previously sat in a second, unreachable `elif app == "lightcraft"` branch
     # near the pdfcraft section and never ran; it lives here now.)
-    if fix(
-        "crates/engine/src/memory.rs",
-        '#[cfg(target_os = "linux")]',
-        '#[cfg(any(target_os = "linux", target_os = "android"))]',
-    ):
-        fixed.append("crates/engine/src/memory.rs (Android meminfo)")
-    if fix(
-        "crates/engine/src/memory.rs",
-        '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]',
-        '#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]',
-    ):
-        fixed.append("crates/engine/src/memory.rs (Android meminfo fallback cfg)")
+    mem_path = src / "crates/engine/src/memory.rs"
+    if mem_path.is_file() and "pub(crate) fn total_ram() -> Option<usize>" in mem_path.read_text(encoding="utf-8", errors="ignore"):
+        mem_text = mem_path.read_text(encoding="utf-8")
+        mem_updated = (
+            mem_text
+            .replace('#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]')
+            .replace('#[cfg(not(target_os = "linux"))]', '#[cfg(not(any(target_os = "linux", target_os = "android")))]')
+            .replace(
+                '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]',
+                '#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]',
+            )
+        )
+        if mem_updated != mem_text:
+            mem_path.write_text(mem_updated, encoding="utf-8")
+            fixed.append("crates/engine/src/memory.rs (Android meminfo)")
+    else:
+        if fix(
+            "crates/engine/src/memory.rs",
+            '#[cfg(target_os = "linux")]',
+            '#[cfg(any(target_os = "linux", target_os = "android"))]',
+        ):
+            fixed.append("crates/engine/src/memory.rs (Android meminfo)")
+        if fix(
+            "crates/engine/src/memory.rs",
+            '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]',
+            '#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]',
+        ):
+            fixed.append("crates/engine/src/memory.rs (Android meminfo fallback cfg)")
+    sysmem_path = src / "crates/sysmem/src/limits.rs"
+    if sysmem_path.is_file():
+        sysmem_text = sysmem_path.read_text(encoding="utf-8")
+        sysmem_updated = (
+            sysmem_text
+            .replace('#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]')
+            .replace('#[cfg(not(target_os = "linux"))]', '#[cfg(not(any(target_os = "linux", target_os = "android")))]')
+        )
+        if sysmem_updated != sysmem_text:
+            sysmem_path.write_text(sysmem_updated, encoding="utf-8")
+            fixed.append("crates/sysmem/src/limits.rs (Android meminfo)")
     if fix(
         "crates/catalog/src/lock.rs",
         '            Err(TryLockError::WouldBlock) => {\n'

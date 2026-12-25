@@ -1309,6 +1309,60 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(result2.stdout.strip(), "")
             self.assertNotIn("WARNING", result2.stderr)
 
+    def test_lightcraft_android_meminfo_patch_handles_multi_cfg_and_sysmem(self):
+        """Regression: run 51745016874 failed E0308 in total_ram() because upstream
+        lightcraft now has multiple #[cfg(target_os = "linux")] arms in memory.rs
+        and reads /proc/meminfo inside crates/sysmem/src/limits.rs."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            mem_rs = tmp_src / "crates" / "engine" / "src" / "memory.rs"
+            mem_rs.parent.mkdir(parents=True, exist_ok=True)
+            mem_rs.write_text(
+                "pub(crate) fn total_ram() -> Option<usize> {\n"
+                '    #[cfg(target_os = "linux")]\n'
+                "    { lightcraft_sysmem::effective_total().map(|b| b as usize) }\n"
+                '    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]\n'
+                "    { None }\n"
+                "}\n"
+                "pub(crate) fn available_ram() -> Option<u64> {\n"
+                '    #[cfg(target_os = "linux")]\n'
+                "    { lightcraft_sysmem::available() }\n"
+                '    #[cfg(not(target_os = "linux"))]\n'
+                "    { None }\n"
+                "}\n"
+            )
+            sysmem_rs = tmp_src / "crates" / "sysmem" / "src" / "limits.rs"
+            sysmem_rs.parent.mkdir(parents=True, exist_ok=True)
+            sysmem_rs.write_text(
+                "pub fn effective_total() -> Option<u64> {\n"
+                '    #[cfg(target_os = "linux")]\n'
+                "    { Some(1) }\n"
+                '    #[cfg(not(target_os = "linux"))]\n'
+                "    { None }\n"
+                "}\n"
+            )
+
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "lightcraft", "LightCraft"]
+            result = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result.returncode, 0, f"STDOUT: {result.stdout}\nSTDERR: {result.stderr}")
+            self.assertIn("crates/engine/src/memory.rs (Android meminfo)", result.stdout)
+            self.assertIn("crates/sysmem/src/limits.rs (Android meminfo)", result.stdout)
+            self.assertNotIn("memory.rs", result.stderr)
+
+            mem_patched = mem_rs.read_text()
+            self.assertNotIn('#[cfg(target_os = "linux")]', mem_patched)
+            self.assertNotIn('#[cfg(not(target_os = "linux"))]', mem_patched)
+            self.assertIn('#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "freebsd")))]', mem_patched)
+
+            sysmem_patched = sysmem_rs.read_text()
+            self.assertNotIn('#[cfg(target_os = "linux")]', sysmem_patched)
+            self.assertNotIn('#[cfg(not(target_os = "linux"))]', sysmem_patched)
+
+            # Idempotent on re-run.
+            result2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(result2.returncode, 0)
+            self.assertNotIn("meminfo", result2.stdout)
+
     def test_patch_anchor_drift_is_reported_and_strict_mode_fails(self):
         """A patch whose anchor drifted upstream must be reported on stderr
         (previously fix() failed silently), and ARTCRAFT_PATCH_STRICT=1 must
