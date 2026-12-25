@@ -1522,7 +1522,7 @@ fn saf_services(bridge: saf::Bridge, state: Arc<SafState>, _inbox: SafInbox) -> 
             Ok(receiver)
         })),
         pick_files: Some(Box::new(move || saf_open_paths(&files_bridge, &files_state))),
-        pick_denoise_model: Some(Box::new(move || saf_open_paths(&denoise_bridge, &denoise_state))),
+        pick_denoise_model: Some(Box::new(move |_include_legacy: bool| saf_open_paths(&denoise_bridge, &denoise_state))),
         pick_model_file: Some(Box::new(move || saf_open_paths(&model_bridge, &model_state))),
         pick_preset_files: Some(Box::new(move || saf_open_paths(&presets_bridge, &presets_state))),
         pick_tracklog: Some(Box::new(move || saf_open_paths(&tracklog_bridge, &tracklog_state))),
