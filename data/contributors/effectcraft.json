@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "dfa38e9280a9ca421931f1f651d6f3b1c2763ef2",
-  "head_date": "2026-12-23T18:10:41Z",
-  "commits": 8058,
+  "head": "2a24a6de40d9b8b9e00ec6bcf0aec9dddbeb4dcd",
+  "head_date": "2026-12-24T19:15:41Z",
+  "commits": 8059,
   "unattributed_commits": 170,
   "contributors": [
     {
@@ -258,14 +258,14 @@
       "login": "skylartaylor",
       "people_entry": false,
       "github_name": null,
-      "prs": 19,
-      "commits": 50,
-      "lines_added": 8436,
-      "lines_deleted": 2189,
+      "prs": 20,
+      "commits": 51,
+      "lines_added": 8587,
+      "lines_deleted": 2340,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T23:14:12Z",
-      "last_commit": "2026-11-26T19:54:55Z"
+      "last_commit": "2026-12-24T19:15:41Z"
     },
     {
       "login": "JonRC",

@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/designcraft",
   "branch": "main",
-  "head": "d0e508ba117a85bc37c4b80c262e79424e8d7342",
-  "head_date": "2026-12-24T00:01:30Z",
-  "commits": 10304,
+  "head": "2031c067ee960a37fe4be591520506165d0ce23f",
+  "head_date": "2026-12-25T00:18:38Z",
+  "commits": 10340,
   "unattributed_commits": 599,
   "contributors": [
     {
       "login": "aiongg",
       "people_entry": false,
       "github_name": null,
-      "prs": 366,
-      "commits": 4193,
-      "lines_added": 384636,
-      "lines_deleted": 172666,
+      "prs": 367,
+      "commits": 4196,
+      "lines_added": 384782,
+      "lines_deleted": 172703,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-06T15:11:56Z",
-      "last_commit": "2026-12-23T16:03:08Z"
+      "last_commit": "2026-12-24T04:42:56Z"
     },
     {
       "login": "teaalltr",
@@ -89,14 +89,14 @@
       "login": "skylartaylor",
       "people_entry": true,
       "github_name": null,
-      "prs": 66,
-      "commits": 176,
-      "lines_added": 104357,
-      "lines_deleted": 34769,
+      "prs": 67,
+      "commits": 177,
+      "lines_added": 104359,
+      "lines_deleted": 34771,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-07T20:27:50Z",
-      "last_commit": "2026-12-16T17:17:44Z"
+      "last_commit": "2026-12-24T17:10:15Z"
     },
     {
       "login": "AlPaka1234",
@@ -141,14 +141,14 @@
       "login": "MarekSpodBiedry",
       "people_entry": false,
       "github_name": null,
-      "prs": 72,
-      "commits": 119,
-      "lines_added": 4006,
-      "lines_deleted": 607,
+      "prs": 74,
+      "commits": 127,
+      "lines_added": 4320,
+      "lines_deleted": 671,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T09:39:36Z",
-      "last_commit": "2026-12-23T23:44:09Z"
+      "last_commit": "2026-12-24T01:50:30Z"
     },
     {
       "login": "moppeeer",
@@ -180,14 +180,14 @@
       "login": "con3code",
       "people_entry": false,
       "github_name": null,
-      "prs": 25,
-      "commits": 85,
-      "lines_added": 2897,
-      "lines_deleted": 674,
+      "prs": 26,
+      "commits": 94,
+      "lines_added": 3149,
+      "lines_deleted": 706,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-09T14:15:00Z",
-      "last_commit": "2026-12-21T06:43:45Z"
+      "last_commit": "2026-12-24T04:25:03Z"
     },
     {
       "login": "jayzed80",
@@ -292,6 +292,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-12T11:37:45Z",
       "last_commit": "2026-10-30T02:08:39Z"
+    },
+    {
+      "login": "r31lin",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 8,
+      "commits": 36,
+      "lines_added": 1281,
+      "lines_deleted": 305,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-30T10:52:42Z",
+      "last_commit": "2026-12-25T00:18:38Z"
     },
     {
       "login": "aniketwaghh",
@@ -448,19 +461,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-26T10:44:59Z",
       "last_commit": "2026-12-16T09:55:19Z"
-    },
-    {
-      "login": "r31lin",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 7,
-      "commits": 21,
-      "lines_added": 746,
-      "lines_deleted": 231,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-30T10:52:42Z",
-      "last_commit": "2026-11-27T04:45:05Z"
     },
     {
       "login": "Terra854",
@@ -1623,7 +1623,7 @@
       "login": "answ-kaz",
       "people_entry": false,
       "github_name": null,
-      "prs": 6,
+      "prs": 7,
       "commits": 2,
       "lines_added": 80,
       "lines_deleted": 4,
@@ -2510,27 +2510,27 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1425,
-      "lines_added": 216876,
-      "lines_deleted": 25226
+      "commits": 1432,
+      "lines_added": 217154,
+      "lines_deleted": 25267
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 213,
-      "lines_added": 14725,
-      "lines_deleted": 2967
+      "commits": 220,
+      "lines_added": 14893,
+      "lines_deleted": 2979
     },
     {
       "id": "anthropic/claude",
       "company": "Anthropic",
       "model": "Claude",
       "version": "",
-      "commits": 142,
-      "lines_added": 7177,
-      "lines_deleted": 1085
+      "commits": 146,
+      "lines_added": 7329,
+      "lines_deleted": 1094
     },
     {
       "id": "anthropic/claude-haiku/5.5",
