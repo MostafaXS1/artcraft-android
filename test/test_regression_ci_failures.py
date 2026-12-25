@@ -94,10 +94,12 @@ class TestVendoringRegressions(unittest.TestCase):
         skip_line = next(line for line in vendoring.splitlines() if '"$APP" == "designcraft"' in line)
         self.assertIn('"$APP" == "effectcraft"', skip_line)
         self.assertIn('"$APP" == "anicraft"', skip_line)
-        # Both apps also skip the [patch.crates-io] egui-wgpu redirect.
+        self.assertIn('"$APP" == "lightcraft"', skip_line)
+        # All of these apps also skip the [patch.crates-io] egui-wgpu redirect.
         redirect_line = next(line for line in vendoring.splitlines() if '"$APP" != "solidcraft"' in line)
         self.assertIn('"$APP" != "designcraft"', redirect_line)
         self.assertIn('"$APP" != "effectcraft"', redirect_line)
+        self.assertIn('"$APP" != "lightcraft"', redirect_line)
 
     def test_vendored_egui_winit_exposes_owner_handle_and_recreated_bounds_shims(self):
         # DesignCraft v0.23.0 (eframe fork 327a96f) calls these; on Android they are no-ops.
