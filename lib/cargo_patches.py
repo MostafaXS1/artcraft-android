@@ -547,20 +547,33 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 let claim_key = egui::Id::unique("craft_touch_scroll_claim");
                 let claimed_by_child = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(claim_key))
                     .is_some_and(|(f, owner)| f == frame_nr && owner != core.id);
+                let drag_running = crate::runtime::drag::running(&ctx);
                 let multi = seen.len() > 1 || ctx.input(|i| i.multi_touch().is_some());
                 let prev_st = ctx.data(|d| d.get_temp::<TouchScrollState>(key)).unwrap_or_default();
                 let mut st = prev_st;
                 let view_size = view_rect.size();
                 let can_v = scroll.vertical_on() && self.last_extent.1 > view_size.y + 0.5;
                 let can_h = scroll.horizontal_on() && self.last_extent.0 > view_size.x + 0.5;
-                if multi || thumb_pressed || claimed_by_child {
+                if multi || thumb_pressed || claimed_by_child || drag_running {
                     st = TouchScrollState::default();
                 } else if can_v || can_h {
                     for (id, phase, pos) in touches.iter() {
                         let (id, phase, pos) = (*id, *phase, *pos);
                         match phase {
                             egui::TouchPhase::Start => {
-                                if view_rect.contains(pos) {
+                                let on_timeline_drag = crate::runtime::pointer::shapes_at(&ctx, pos)
+                                    .into_iter()
+                                    .any(|(_, part)| part.is_some_and(|p| matches!(
+                                        p.key.name(),
+                                        "clip" | "clipStart" | "clipEnd" | "clipCopy" | "throughEdit"
+                                            | "transition" | "transition.in" | "transition.out" | "transition.cut" | "transition.copy"
+                                            | "cut.a" | "cut.b" | "span.in" | "span.out"
+                                            | "scrub" | "workBar" | "workStart" | "workEnd" | "inEnd" | "outEnd"
+                                            | "marker" | "markerEnd" | "markerRange"
+                                            | "heightTop" | "heightBottom"
+                                            | "valueLine" | "valueLineBand" | "valueLineKey"
+                                    )));
+                                if view_rect.contains(pos) && !on_timeline_drag {
                                     st = TouchScrollState { id: Some(id), start: pos, last: pos, scrolling: false };
                                 }
                             }
@@ -659,6 +672,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             let claim_key = egui::Id::unique("craft_touch_scroll_claim");
             let claimed_by_child = core.ctx.data(|d| d.get_temp::<(u64, egui::Id)>(claim_key))
                 .is_some_and(|(f, owner)| f == frame_nr && owner != core.id);
+            let drag_running = crate::runtime::drag::running(&core.ctx);
             let mut seen: Vec<egui::TouchId> = Vec::new();
             for (id, phase, _) in touches.iter() {
                 if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) && !seen.contains(id) {
@@ -668,21 +682,35 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             let multi = seen.len() > 1 || core.ctx.input(|i| i.multi_touch().is_some());
             let prev_st = core.ctx.data(|d| d.get_temp::<TouchScrollState>(key)).unwrap_or_default();
             let mut st = prev_st;
-            if multi || claimed_by_child {
+            if multi || claimed_by_child || drag_running {
                 st = TouchScrollState::default();
             } else {
                 for (id, phase, pos) in touches.iter() {
                     let (id, phase, pos) = (*id, *phase, *pos);
                     match phase {
                         egui::TouchPhase::Start => {
-                            if rect.contains(pos) {
+                            let on_timeline_drag = crate::runtime::pointer::shapes_at(&core.ctx, pos)
+                                .into_iter()
+                                .any(|(_, part)| part.is_some_and(|p| matches!(
+                                    p.key.name(),
+                                    "clip" | "clipStart" | "clipEnd" | "clipCopy" | "throughEdit"
+                                        | "transition" | "transition.in" | "transition.out" | "transition.cut" | "transition.copy"
+                                        | "cut.a" | "cut.b" | "span.in" | "span.out"
+                                        | "scrub" | "workBar" | "workStart" | "workEnd" | "inEnd" | "outEnd"
+                                        | "marker" | "markerEnd" | "markerRange"
+                                        | "heightTop" | "heightBottom"
+                                        | "valueLine" | "valueLineBand" | "valueLineKey"
+                                )));
+                            if rect.contains(pos) && !on_timeline_drag {
                                 st = TouchScrollState { id: Some(id), start: pos, last: pos, scrolling: false };
                             }
                         }
                         egui::TouchPhase::Move => {
                             if st.id == Some(id) {
                                 let dy = pos.y - st.last.y;
-                                if !st.scrolling && (pos.y - st.start.y).abs() > 6.0 {
+                                let abs_x = (pos.x - st.start.x).abs();
+                                let abs_y = (pos.y - st.start.y).abs();
+                                if !st.scrolling && abs_y > 6.0 && abs_y >= abs_x {
                                     st.scrolling = true;
                                 }
                                 if st.scrolling {

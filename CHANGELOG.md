@@ -9,6 +9,7 @@
 - Brief on-pad click feedback (`Left click` / `Right click` / `Middle click`)
 **Changed**: Builder `versionCode` now encodes `BUILDER_VERSION` (`0.8.25` → `132,5xx,xxx`) ahead of the upstream app semver, so ArtCraft Launcher cleanly offers updates for all 40 apps even when upstream’s version number did not change
 **Changed**: ArtCraft Launcher updated to `0.15.9 (2000009)` — also displays the ArtCraft release tag (e.g. `(v0.8.25)`) beside app versions
+**Fixed**: Touch-dragging videos on/onto the timeline in FilmCraft — `craft_touch_scroll` no longer steals or cancels active drag sessions (`drag::running`), touches on timeline clips/trims/transitions/playhead/markers/value lines (`shapes_at`), or sideways/diagonal drags inside collections (MediaBin)
 **Fixed**: RSCode Android UI resize alignment:
 - Always sync `WgpuRenderer` swapchain size whenever `ANativeWindow` dimensions change (both in `update_size()` and immediately in `draw()`)
 - Guard against zero-sized transient windows during freeform resize
