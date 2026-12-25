@@ -21,6 +21,7 @@ data class ProductItem(
     var source: String = "",
     var size: Long = 0L,
     var versionCode: Long = 0L,
+    var releaseTag: String = "",
 ) {
     sealed interface Section : Parcelable {
 

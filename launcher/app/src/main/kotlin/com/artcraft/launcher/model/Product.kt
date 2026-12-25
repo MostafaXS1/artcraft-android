@@ -100,6 +100,7 @@ data class Product(
             source = source,
             size = displayRelease?.size ?: 0L,
             versionCode = versionCode,
+            releaseTag = releaseTag,
         )
     }
 

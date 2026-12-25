@@ -23,8 +23,8 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn('namespace = "com.artcraft.launcher"', text)
         self.assertIn('applicationId = "com.artcraft.launcher"', text)
         self.assertIn('versionName = artcraftVersionName', text)
-        self.assertIn('val artcraftVersionName = "0.15.7"', text)
-        self.assertIn("versionCode = 2_000_007", text)
+        self.assertIn('val artcraftVersionName = "0.15.8"', text)
+        self.assertIn("versionCode = 2_000_008", text)
         for prop in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
             self.assertIn(prop, text)
         self.assertIn("FDROID_REPO_ADDRESS", text)

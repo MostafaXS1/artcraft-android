@@ -19,9 +19,10 @@ used to read — out of ``<android_dir>/Cargo.toml`` and writes, on every build:
   level up at the java/res/jniLibs trees cargo-ndk and the launcher generator produced.
 * ``<android_dir>/.artcraft-gradle.properties`` — ``MIN_SDK`` for cargo-ndk's ``--platform``.
 
-The versionCode mirrors ndk-build2's ``VersionCode::from_semver(...).to_code(1)`` so the
-Updater keeps accepting upgrades from the cargo-apk era: ``((1 << 24) | major << 16 |
-minor << 8 | patch)`` of the app's own semver core.
+The versionCode encodes the ArtCraft builder version above the upstream app semver so every
+builder release cleanly supersedes older APKs even when upstream's version is unchanged:
+``50_000_000 + builder_seq * 100_000 + app_code`` (well above legacy ``(2 << 24)`` codes and
+below Android's 31-bit signed integer limit past builder ``v2.0.0``).
 """
 
 import os
@@ -107,25 +108,62 @@ def _as_list(value):
     return list(value)
 
 
-def version_code(version):
-    """ndk-build2's ``VersionCode::from_semver(version).to_code(1)``.
+BUILDER_VERSION_BASE = 50_000_000
+BUILDER_VERSION_STRIDE = 100_000
+MAX_ANDROID_VERSION_CODE = 2_147_483_647
 
-    ``from_semver`` splits on ``.``, ``-`` and ``+`` and parses the components as
-    integers; anything else is an error, as it was with cargo-apk2.
-    """
+
+def _parse_semver_core(version, label="version"):
     components = re.split(r"[.+-]", version)
     if len(components) < 3:
         raise SystemExit(
-            f"Cannot derive a versionCode from {version!r}: expected MAJOR.MINOR.PATCH."
+            f"Cannot derive a versionCode from {label} {version!r}: expected MAJOR.MINOR.PATCH."
         )
     try:
         major, minor, patch = (int(component) for component in components[:3])
         rev = int(components[3]) if len(components) > 3 and components[3].isdigit() else 0
     except ValueError:
         raise SystemExit(
-            f"Cannot derive a versionCode from {version!r}: components must be numbers."
+            f"Cannot derive a versionCode from {label} {version!r}: components must be numbers."
         ) from None
-    return (2 << 24) | (major << 16) | (minor << 8) | (patch + rev)
+    return major, minor, patch, rev
+
+
+def read_builder_version(root):
+    """Read ``BUILDER_VERSION`` from ``<root>/lib/build-common.sh``, or ``None`` if absent."""
+    build_common = Path(root) / "lib" / "build-common.sh"
+    if not build_common.is_file():
+        return None
+    match = re.search(r'^BUILDER_VERSION="([^"]+)"', build_common.read_text(encoding="utf-8"), re.M)
+    return match.group(1).strip() if match else None
+
+
+def version_code(version, builder_version=None):
+    """Compute a monotonically increasing Android ``versionCode``.
+
+    When ``builder_version`` is provided (all builder-driven APK builds), encodes the ArtCraft
+    builder release ahead of the upstream app semver so Android and the ArtCraft Launcher treat
+    rebuilds as updates even when upstream's version name did not change:
+
+        50_000_000 + (bmaj * 10_000 + bmin * 100 + bpat) * 100_000
+                   + min(major, 9) * 10_000 + min(minor, 99) * 100 + min(patch + rev, 99)
+
+    Without ``builder_version``, falls back to the legacy ``(2 << 24) | major<<16 | minor<<8 | patch``
+    formula for backwards compatibility.
+    """
+    major, minor, patch, rev = _parse_semver_core(version)
+    if not builder_version:
+        return (2 << 24) | (major << 16) | (minor << 8) | (patch + rev)
+    b_major, b_minor, b_patch, _ = _parse_semver_core(builder_version, label="builder_version")
+    builder_seq = b_major * 10_000 + b_minor * 100 + b_patch
+    app_code = min(major, 9) * 10_000 + min(minor, 99) * 100 + min(patch + rev, 99)
+    code = BUILDER_VERSION_BASE + builder_seq * BUILDER_VERSION_STRIDE + app_code
+    if code > MAX_ANDROID_VERSION_CODE:
+        raise SystemExit(
+            f"Derived versionCode {code} exceeds Android limit {MAX_ANDROID_VERSION_CODE} "
+            f"(builder={builder_version!r}, app={version!r})."
+        )
+    return code
 
 
 def manifest_xml(android_meta):
@@ -304,8 +342,7 @@ android {{
         applicationId '{_groovy(namespace)}'
         minSdk {min_sdk}
         targetSdk {target_sdk}
-        // Mirrors ndk-build2's VersionCode so the Updater accepts upgrades from cargo-apk
-        // builds: (1 << 24) | major << 16 | minor << 8 | patch.
+        // Encodes ArtCraft builder version ahead of upstream app semver so rebuilds update cleanly.
         versionCode {code}
         versionName '{_groovy(version)}'
     }}
@@ -437,7 +474,8 @@ def main(argv):
     sdk = android_meta.get("sdk") or {}
     min_sdk = int(sdk.get("min_sdk_version", 21))
     target_sdk = int(sdk.get("target_sdk_version", min_sdk))
-    code = version_code(version)
+    builder_version = os.environ.get("BUILDER_VERSION") or read_builder_version(root)
+    code = version_code(version, builder_version=builder_version)
 
     (android_dir / "AndroidManifest.xml").write_text(manifest_xml(android_meta))
 

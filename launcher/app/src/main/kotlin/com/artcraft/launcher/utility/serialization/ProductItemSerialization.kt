@@ -22,6 +22,7 @@ fun ProductItem.serialize(generator: JsonGenerator) {
     generator.writeStringField("source", source)
     generator.writeNumberField("size", size)
     generator.writeNumberField("versionCode", versionCode)
+    generator.writeStringField("releaseTag", releaseTag)
 }
 
 fun JsonParser.productItem(): ProductItem {
@@ -40,6 +41,7 @@ fun JsonParser.productItem(): ProductItem {
     var source = ""
     var size = 0L
     var versionCode = 0L
+    var releaseTag = ""
     forEachKey {
         when {
             it.number("repositoryId") -> repositoryId = valueAsLong
@@ -57,12 +59,13 @@ fun JsonParser.productItem(): ProductItem {
             it.string("source") -> source = valueAsString
             it.number("size") -> size = valueAsLong
             it.number("versionCode") -> versionCode = valueAsLong
+            it.string("releaseTag") -> releaseTag = valueAsString
             else -> skipChildren()
         }
     }
     return ProductItem(
         repositoryId, packageName, name, summary, icon, metadataIcon,
         version, installedVersion, compatible, canUpdate, matchRank,
-        builder, source, size, versionCode,
+        builder, source, size, versionCode, releaseTag,
     )
 }

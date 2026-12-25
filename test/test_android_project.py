@@ -42,6 +42,25 @@ class TestAndroidProject(unittest.TestCase):
         code_meta = android_project.version_code("2.12.5+build.101")
         self.assertEqual(code_meta, (2 << 24) | (2 << 16) | (12 << 8) | 5)
 
+    def test_version_code_with_builder_version(self):
+        legacy = android_project.version_code("0.24.6")
+        v082 = android_project.version_code("0.24.6", builder_version="0.8.2")
+        v083 = android_project.version_code("0.24.6", builder_version="0.8.3")
+        v082_next_app = android_project.version_code("0.24.7", builder_version="0.8.2")
+        v0899 = android_project.version_code("2.1.0", builder_version="0.8.99")
+        v090 = android_project.version_code("0.1.0", builder_version="0.9.0")
+        v200 = android_project.version_code("9.99.99", builder_version="2.0.0")
+
+        self.assertEqual(v082, 50_000_000 + 802 * 100_000 + 2_406)
+        self.assertGreater(v082, legacy)
+        self.assertGreater(v083, v082)
+        self.assertGreater(v082_next_app, v082)
+        self.assertGreater(v090, v0899)
+        self.assertLessEqual(v200, android_project.MAX_ANDROID_VERSION_CODE)
+
+    def test_read_builder_version(self):
+        self.assertIsNotNone(android_project.read_builder_version(ROOT))
+
     def test_version_code_invalid_format(self):
         with self.assertRaises(SystemExit):
             android_project.version_code("invalid")

@@ -182,6 +182,11 @@ class AppListAdapter(
                 with(holder.status) {
                     text = buildString {
                         append(versionText)
+                        if (productItem.releaseTag.isNotBlank()) {
+                            append(" (")
+                            append(productItem.releaseTag)
+                            append(')')
+                        }
                         if (productItem.size > 0) {
                             append(" · ")
                             append(DataSize(productItem.size))
