@@ -4933,7 +4933,7 @@ icon = "@mipmap/ic_launcher"
         )
     else:
         close_guard_code = ""
-        viewport_close_guard = ""
+        viewport_close_guard = "if self.close_asked { if ctx.input(|i| i.viewport().close_requested()) { self.close_pending_frames = self.close_pending_frames.saturating_add(1); if self.close_pending_frames >= 3 { self.closing = true; finish_activity(&self.app); } ctx.request_repaint(); } else if self.close_pending_frames > 0 { self.close_asked = false; self.close_pending_frames = 0; } }"  # issue #308: Android root viewport ignores Close; finish if app did not cancel (prompt) within a few frames
     if has_quit_flag:
         quit_check = (
             "        if !self.closing && self.inner.quit_requested {\n"
@@ -5859,7 +5859,7 @@ static INTENT_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
     bars_theme: Option<bool>,
     back_pending: bool,
     closing: bool,
-    close_asked: bool,
+    close_asked: bool,    close_pending_frames: u8,
     _mcp: Option<mcp_http::Endpoint>,{saf_fields}{intent_field}{persist_fields}{staged_fields}{frame_input_fields}{system_theme_field}
 }}
 
@@ -5876,7 +5876,7 @@ impl AndroidShell {{
         mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));
         let app_clip_set = app.clone();
         mobile_text_bar::set_clipboard_setter(move |text| android_clipboard_set(&app_clip_set, text));
-{app_clipboard_init}        {persist_new_body}Self {{ inner, app, modifiers: egui::Modifiers::default(), fullscreen_applied: false, probe: InputProbe::default(), bars_theme: None, back_pending: false, closing: false, close_asked: false, _mcp{saf_new_init}{intent_init}{persist_new_init}{staged_new_init}{frame_input_init}{system_theme_init} }}
+{app_clipboard_init}        {persist_new_body}Self {{ inner, app, modifiers: egui::Modifiers::default(), fullscreen_applied: false, probe: InputProbe::default(), bars_theme: None, back_pending: false, closing: false, close_asked: false, close_pending_frames: 0, _mcp{saf_new_init}{intent_init}{persist_new_init}{staged_new_init}{frame_input_init}{system_theme_init} }}
     }}
 {saf_poll_method}{intent_method}{persist_methods}{staged_methods}{frame_input_methods}
     /// Keep the system-bar icon contrast on the app's active theme: egui's light/dark choice is
