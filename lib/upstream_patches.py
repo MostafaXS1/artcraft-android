@@ -3787,6 +3787,159 @@ elif app == "vectorcraft":
         "            }\n",
     ):
         fixed.append("crates/ui-egui/src/prefs_dialog/model.rs (Android virtual trackpad toggle)")
+    # Android perf #1: raise CMYK ink-compose band size so interactive frames don't spawn
+    # fresh OS threads on every frame (write_bands uses std::thread::scope per call).
+    if fix(
+        "crates/render/src/ink.rs",
+        "const BAND_PIXELS: usize = 1 << 16;",
+        'const BAND_PIXELS: usize = if cfg!(target_os = "android") { 1 << 20 } else { 1 << 16 };',
+    ):
+        fixed.append("crates/render/src/ink.rs (avoid per-frame thread spawns on small Android CMYK frames)")
+    # Android perf #2: expose ink::compose_into so CMYK display frames write directly into
+    # the aligned Vec<u32> buffer instead of allocating Vec<u8> and copying 9+ MB word-by-word.
+    if fix(
+        "crates/render/src/ink.rs",
+        "pub(crate) fn compose(cmy: &[u8], k: &[u8], rich: &[u8], opts: &RenderOptions, threads: u16) -> (Vec<u8>, usize) {\n"
+        "    // With a proof that preserves the numbers, the inks show as the proof's device shows them,\n"
+        "    // and the background as it shows white paper.\n"
+        "    let lut = match crate::proof::preserving(opts) {\n"
+        "        Some(p) => proofed_lut(p),\n"
+        "        None => cached(&DISPLAY, InkLut::build).0,\n"
+        "    };\n"
+        "    // Match the premultiplied bytes written beneath an empty pixel on each plane.\n"
+        "    let premultiplied = |rgba| {\n"
+        "        let mut pixel = [0; 4];\n"
+        "        crate::renderer::over_background(&mut pixel, rgba);\n"
+        "        pixel\n"
+        "    };\n"
+        "    let bg = opts\n"
+        "        .background\n"
+        "        .map(|b| (premultiplied(Ink::Cmy.fixed8(b)), premultiplied(Ink::K.fixed8(b)), premultiplied(crate::proof::under_art(opts, b))));\n"
+        "    let mut out = vec![0; cmy.len().min(k.len()) / 4 * 4];\n"
+        "    let pixels = out.len() / 4;\n"
+        "    let bands = (pixels / BAND_PIXELS).clamp(1, usize::from(threads).max(1));\n"
+        "    // A proof shows its device's black, not Appearance of Black's rich black.\n"
+        "    let rich_black = needs_black_coverage(opts);\n"
+        "    let size = pixels.div_ceil(bands).max(1) * 4;\n"
+        "    let used = write_bands(&mut out, size, |at, part| {\n"
+        "        let end = at + part.len();\n"
+        "        let coverage = if rich_black { rich.get(at / 4..).unwrap_or_default() } else { &[] };\n"
+        "        compose_band(part, &cmy[at..end], &k[at..end], &lut, bg, coverage);\n"
+        "    });\n"
+        "    (out, used)\n"
+        "}",
+        "pub(crate) fn compose(cmy: &[u8], k: &[u8], rich: &[u8], opts: &RenderOptions, threads: u16) -> (Vec<u8>, usize) {\n"
+        "    let mut out = vec![0; cmy.len().min(k.len()) / 4 * 4];\n"
+        "    let used = compose_into(&mut out, cmy, k, rich, opts, threads);\n"
+        "    (out, used)\n"
+        "}\n"
+        "\n"
+        "pub(crate) fn compose_into(out: &mut [u8], cmy: &[u8], k: &[u8], rich: &[u8], opts: &RenderOptions, threads: u16) -> usize {\n"
+        "    // With a proof that preserves the numbers, the inks show as the proof's device shows them,\n"
+        "    // and the background as it shows white paper.\n"
+        "    let lut = match crate::proof::preserving(opts) {\n"
+        "        Some(p) => proofed_lut(p),\n"
+        "        None => cached(&DISPLAY, InkLut::build).0,\n"
+        "    };\n"
+        "    // Match the premultiplied bytes written beneath an empty pixel on each plane.\n"
+        "    let premultiplied = |rgba| {\n"
+        "        let mut pixel = [0; 4];\n"
+        "        crate::renderer::over_background(&mut pixel, rgba);\n"
+        "        pixel\n"
+        "    };\n"
+        "    let bg = opts\n"
+        "        .background\n"
+        "        .map(|b| (premultiplied(Ink::Cmy.fixed8(b)), premultiplied(Ink::K.fixed8(b)), premultiplied(crate::proof::under_art(opts, b))));\n"
+        "    let pixels = out.len() / 4;\n"
+        "    let bands = (pixels / BAND_PIXELS).clamp(1, usize::from(threads).max(1));\n"
+        "    // A proof shows its device's black, not Appearance of Black's rich black.\n"
+        "    let rich_black = needs_black_coverage(opts);\n"
+        "    let size = pixels.div_ceil(bands).max(1) * 4;\n"
+        "    write_bands(out, size, |at, part| {\n"
+        "        let end = at + part.len();\n"
+        "        let coverage = if rich_black { rich.get(at / 4..).unwrap_or_default() } else { &[] };\n"
+        "        compose_band(part, &cmy[at..end], &k[at..end], &lut, bg, coverage);\n"
+        "    })\n"
+        "}",
+    ):
+        fixed.append("crates/render/src/ink.rs (add zero-copy compose_into)")
+    if fix(
+        "crates/render/src/renderer.rs",
+        "            let pixels = if matches!(output, FrameOutput::Inks) {\n"
+        "                ink::amounts(&cmy, &k)\n"
+        "            } else {\n"
+        "                let rich = if ink::needs_black_coverage(opts) {\n"
+        "                    self.black_coverage(budgets, initial_band_work, banded, |r, ink| {\n"
+        "                        r.draw_frame(&Frame { ink, exact_pans: true, plates: None, ..frame }, w, h)\n"
+        "                    })\n"
+        "                } else {\n"
+        "                    Vec::new()\n"
+        "                };\n"
+        "                if let FrameOutput::Sample(extra) = output {\n"
+        "                    *extra.borrow_mut() = RegionPlanes { inks: Some(ink::amounts(&cmy, &k)), coverage: (!rich.is_empty()).then(|| rich.clone()) };\n"
+        "                }\n"
+        "                if matches!(output, FrameOutput::BlackCoverage) {\n"
+        "                    // Store coverage in four bytes per pixel for the same downsampling as the frame.\n"
+        "                    for (i, pixel) in cmy.as_chunks_mut::<4>().0.iter_mut().enumerate() {\n"
+        "                        *pixel = [rich.get(i).copied().unwrap_or(0); 4];\n"
+        "                    }\n"
+        "                    std::mem::take(&mut cmy)\n"
+        "                } else {\n"
+        "                    let (pixels, composed) = ink::compose(&cmy, &k, &rich, opts, threads);\n"
+        "                    self.stats.ink_threads = composed;\n"
+        "                    pixels\n"
+        "                }\n"
+        "            };\n"
+        "            drop((cmy, k));\n"
+        "            P::from_bytes(pixels)",
+        "            let pixels = if matches!(output, FrameOutput::Inks) {\n"
+        "                P::from_bytes(ink::amounts(&cmy, &k))\n"
+        "            } else {\n"
+        "                let rich = if ink::needs_black_coverage(opts) {\n"
+        "                    self.black_coverage(budgets, initial_band_work, banded, |r, ink| {\n"
+        "                        r.draw_frame(&Frame { ink, exact_pans: true, plates: None, ..frame }, w, h)\n"
+        "                    })\n"
+        "                } else {\n"
+        "                    Vec::new()\n"
+        "                };\n"
+        "                if let FrameOutput::Sample(extra) = output {\n"
+        "                    *extra.borrow_mut() = RegionPlanes { inks: Some(ink::amounts(&cmy, &k)), coverage: (!rich.is_empty()).then(|| rich.clone()) };\n"
+        "                }\n"
+        "                if matches!(output, FrameOutput::BlackCoverage) {\n"
+        "                    // Store coverage in four bytes per pixel for the same downsampling as the frame.\n"
+        "                    for (i, pixel) in cmy.as_chunks_mut::<4>().0.iter_mut().enumerate() {\n"
+        "                        *pixel = [rich.get(i).copied().unwrap_or(0); 4];\n"
+        "                    }\n"
+        "                    P::from_bytes(std::mem::take(&mut cmy))\n"
+        "                } else {\n"
+        "                    let mut out = P::blank(cmy.len().min(k.len()) / 4);\n"
+        "                    self.stats.ink_threads = ink::compose_into(out.bytes_mut(), &cmy, &k, &rich, opts, threads);\n"
+        "                    out\n"
+        "                }\n"
+        "            };\n"
+        "            drop((cmy, k));\n"
+        "            pixels",
+    ):
+        fixed.append("crates/render/src/renderer.rs (zero-copy CMYK display compose_into)")
+    # Android perf #3: render at 0.5x resolution (4x fewer pixels) while actively dragging
+    # or interacting on Android, then snap back to full 1.0x resolution on release.
+    if fix(
+        "crates/ui-egui/src/canvas/raster.rs",
+        "    let ppp = frame_ppp(rect.size(), device_ppp, max_side);\n"
+        "    let (w, h) = frame_size(rect.size(), ppp);\n"
+        "    // View › Pixel Preview: the art as it rasterizes, one pixel per point, while a document pixel\n"
+        "    // is bigger than a screen pixel (below that the screen render already shows it).\n"
+        "    let pixel = (app.ui.view.pixel_preview && view.zoom * device_ppp as f64 > 1.0).then(|| pixel_region(&view, max_side)).flatten();",
+        "    let mut ppp = frame_ppp(rect.size(), device_ppp, max_side);\n"
+        "    // View › Pixel Preview: the art as it rasterizes, one pixel per point, while a document pixel\n"
+        "    // is bigger than a screen pixel (below that the screen render already shows it).\n"
+        "    let pixel = (app.ui.view.pixel_preview && view.zoom * device_ppp as f64 > 1.0).then(|| pixel_region(&view, max_side)).flatten();\n"
+        '    if cfg!(target_os = "android") && pixel.is_none() && (st.interaction.is_some() || in_gesture(app, ui.ctx())) {\n'
+        "        ppp *= 0.5;\n"
+        "    }\n"
+        "    let (w, h) = frame_size(rect.size(), ppp);",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/raster.rs (0.5x interactive preview scale on Android)")
 elif app == "pdfcraft":
     if fix(
         "crates/ui-egui/src/chrome.rs",

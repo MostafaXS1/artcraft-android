@@ -85,6 +85,8 @@ struct GlobalParams {
     quad_count: u32,
     premultiplied_alpha: u32,
     pad: u32,
+    viewport_origin: vec2<f32>,
+    _pad2: vec2<u32>,
 }
 
 struct GammaParams {
@@ -635,12 +637,13 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     quad.background.colors[1].percentage = input.background_params.z;
     let prepared = PreparedBackground(input.background_color0, input.background_color1,
         input.background_tag);
-    let background = background_color(prepared, quad.background, quad.bounds, input.position.xy);
+    let frag_pos = input.position.xy - globals.viewport_origin;
+    let background = background_color(prepared, quad.background, quad.bounds, frag_pos);
     let unrounded = !has_rounded_corners(quad.corner_radii);
 
     let size = quad.bounds.size;
     let half_size = size / 2.0;
-    let point = input.position.xy - quad.bounds.origin;
+    let point = frag_pos - quad.bounds.origin;
     let center_to_point = point - half_size;
 
     // Signed distance field threshold for inclusion of pixels. 0.5 is the
@@ -1161,22 +1164,23 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
     shadow.shape_bounds = Bounds(input.shape_bounds.xy, input.shape_bounds.zw);
     shadow.shape_corner_radii = vec4_to_corners(input.shape_corner_radii);
 
+    let frag_pos = input.position.xy - globals.viewport_origin;
     var alpha: f32;
     if (shadow.blur_radius == 0.0) {
-        let distance = quad_sdf(input.position.xy, shadow.shape_bounds, shadow.shape_corner_radii);
+        let distance = quad_sdf(frag_pos, shadow.shape_bounds, shadow.shape_corner_radii);
         alpha = saturate(0.5 - distance);
     } else {
         let center = shadow.shape_bounds.origin + shadow.shape_bounds.size / 2.0;
         let blur = PreparedBlurredRoundedRect(input.blur_shape, input.blur_r1,
                                               input.blur_exponent, input.blur_scale);
-        alpha = blurred_rounded_rect(input.position.xy - center, blur);
+        alpha = blurred_rounded_rect(frag_pos - center, blur);
     }
 
     if (shadow.inset != 0u) {
         // The inset shadow is the complement of the (blurred) hole rect, clipped to the element.
         // `saturate(0.5 - d)` gives a 1-pixel antialiased edge: d <= -0.5 -> 1, d >= 0.5 -> 0.
         alpha = 1.0 - alpha;
-        let element_distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
+        let element_distance = quad_sdf(frag_pos, shadow.bounds, shadow.corner_radii);
         alpha *= saturate(0.5 - element_distance);
     }
 
@@ -1313,7 +1317,8 @@ fn correct_for_endpoint(endpoint: vec2<f32>, step: f32, reference: vec2<f32>, ce
 
 @fragment
 fn fs_path_tile(input: PathTileVarying) -> @location(0) vec4<f32> {
-    let center = floor(input.position.xy) + 0.5;
+    let frag_pos = input.position.xy - globals.viewport_origin;
+    let center = floor(frag_pos) + 0.5;
     if (input.background_tag == 0u
         && (any(center < input.curve_box.xy) || any(center > input.curve_box.zw))) {
         return blend_color(input.background_color0, 1.0);
@@ -1352,7 +1357,7 @@ fn fs_path_tile(input: PathTileVarying) -> @location(0) vec4<f32> {
 
     let prepared = PreparedBackground(input.background_color0, input.background_color1,
         input.background_tag);
-    let color = background_color(prepared, paint.color, paint.bounds, input.position.xy);
+    let color = background_color(prepared, paint.color, paint.bounds, frag_pos);
     return blend_color(color, coverage);
 }
 
@@ -1411,7 +1416,8 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     underline.wave_thickness = input.thicknesses.y;
     let half_thickness = underline.thickness * 0.5;
 
-    let st = (input.position.xy - underline.bounds.origin) / underline.bounds.size.y - vec2<f32>(0.0, 0.5);
+    let frag_pos = input.position.xy - globals.viewport_origin;
+    let st = (frag_pos - underline.bounds.origin) / underline.bounds.size.y - vec2<f32>(0.0, 0.5);
     let frequency = M_PI_F * WAVE_FREQUENCY * underline.wave_thickness / underline.bounds.size.y;
     let amplitude = (underline.wave_thickness * WAVE_HEIGHT_RATIO) / underline.bounds.size.y;
 
@@ -1546,7 +1552,8 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     if (input.grayscale != 0u) {
         color = vec4<f32>(vec3<f32>(dot(color.rgb, GRAYSCALE_FACTORS)), color.a);
     }
-    let distance = quad_sdf(input.position.xy, Bounds(input.bounds.xy, input.bounds.zw),
+    let frag_pos = input.position.xy - globals.viewport_origin;
+    let distance = quad_sdf(frag_pos, Bounds(input.bounds.xy, input.bounds.zw),
         vec4_to_corners(input.corner_radii));
     return blend_color(color, input.opacity * saturate(0.5 - distance));
 }

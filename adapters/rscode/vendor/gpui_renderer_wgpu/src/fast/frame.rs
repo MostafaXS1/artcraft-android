@@ -370,6 +370,11 @@ fn record_with(
                     premultiplied_alpha: target.premultiplied_alpha as u32,
                     // Read by `rounded_clip::shader`'s quad pass.
                     pad: plan.clipped as u32,
+                    viewport_origin: [
+                        plan.viewport_origin.0 as f32,
+                        plan.viewport_origin.1 as f32,
+                    ],
+                    _pad2: [0, 0],
                 }
             }));
             state.globals.write(&target, &globals);

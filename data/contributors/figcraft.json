@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/figcraft",
   "branch": "main",
-  "head": "d638eafe56339d7a38279635afb3f3821a433608",
-  "head_date": "2026-12-25T01:18:37Z",
-  "commits": 8071,
+  "head": "c728e39d7a57c876335f94334e0bd279ce1a8ba9",
+  "head_date": "2026-12-25T14:42:36Z",
+  "commits": 8072,
   "unattributed_commits": 18,
   "contributors": [
     {
@@ -37,14 +37,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 165,
-      "commits": 278,
-      "lines_added": 31543,
+      "prs": 166,
+      "commits": 279,
+      "lines_added": 31578,
       "lines_deleted": 17167,
       "binary_added": 11,
       "binary_deleted": 0,
       "first_commit": "2026-10-15T23:53:22Z",
-      "last_commit": "2026-12-22T18:00:03Z"
+      "last_commit": "2026-12-25T14:42:36Z"
     },
     {
       "login": "Silvertree2010",

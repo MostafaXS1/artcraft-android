@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/wordcraft",
   "branch": "main",
-  "head": "2ae361dd84300d75fabb785a965349631579abd2",
-  "head_date": "2026-12-24T20:49:00Z",
-  "commits": 7790,
+  "head": "03aa92e062aef3b340476a6aca43a7f24d775e37",
+  "head_date": "2026-12-26T00:04:56Z",
+  "commits": 7798,
   "unattributed_commits": 1243,
   "contributors": [
     {
@@ -24,27 +24,27 @@
       "login": "batistalucasv",
       "people_entry": false,
       "github_name": null,
-      "prs": 547,
-      "commits": 793,
-      "lines_added": 365105,
-      "lines_deleted": 51008,
+      "prs": 548,
+      "commits": 794,
+      "lines_added": 365113,
+      "lines_deleted": 51010,
       "binary_added": 26,
       "binary_deleted": 0,
       "first_commit": "2026-11-07T08:51:47Z",
-      "last_commit": "2026-12-24T16:15:20Z"
+      "last_commit": "2026-12-25T23:32:37Z"
     },
     {
       "login": "benandez",
       "people_entry": true,
       "github_name": "Martin Ball",
-      "prs": 221,
-      "commits": 633,
-      "lines_added": 118669,
-      "lines_deleted": 218396,
+      "prs": 222,
+      "commits": 637,
+      "lines_added": 119018,
+      "lines_deleted": 218454,
       "binary_added": 3,
       "binary_deleted": 1,
       "first_commit": "2026-10-14T17:43:24Z",
-      "last_commit": "2026-12-22T22:38:22Z"
+      "last_commit": "2026-12-26T00:04:56Z"
     },
     {
       "login": "aiongg",
@@ -141,7 +141,7 @@
       "login": "reubgr",
       "people_entry": true,
       "github_name": null,
-      "prs": 30,
+      "prs": 31,
       "commits": 161,
       "lines_added": 287671,
       "lines_deleted": 10683,
@@ -194,13 +194,13 @@
       "people_entry": true,
       "github_name": ".CooCoo",
       "prs": 42,
-      "commits": 103,
+      "commits": 104,
       "lines_added": 7185,
       "lines_deleted": 4883,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-14T22:01:13Z",
-      "last_commit": "2026-12-24T20:49:00Z"
+      "last_commit": "2026-12-25T12:32:07Z"
     },
     {
       "login": "finwarman",
@@ -2502,6 +2502,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-14T13:57:47Z",
       "last_commit": "2026-11-17T20:22:32Z"
+    },
+    {
+      "login": "newsbaba24x7",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 1,
+      "commits": 2,
+      "lines_added": 9,
+      "lines_deleted": 9,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-19T06:47:58Z",
+      "last_commit": "2026-12-25T02:50:59Z"
     },
     {
       "login": "odedigo",

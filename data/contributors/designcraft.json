@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/designcraft",
   "branch": "main",
-  "head": "2031c067ee960a37fe4be591520506165d0ce23f",
-  "head_date": "2026-12-25T00:18:38Z",
-  "commits": 10340,
-  "unattributed_commits": 599,
+  "head": "46eaf9aab22a8552765fd85d95a0581ff40efef9",
+  "head_date": "2026-12-26T00:56:19Z",
+  "commits": 10354,
+  "unattributed_commits": 602,
   "contributors": [
     {
       "login": "aiongg",
@@ -50,14 +50,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 157,
-      "commits": 432,
-      "lines_added": 32406,
-      "lines_deleted": 23614,
+      "prs": 158,
+      "commits": 436,
+      "lines_added": 32478,
+      "lines_deleted": 23669,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T05:51:30Z",
-      "last_commit": "2026-12-23T07:41:50Z"
+      "last_commit": "2026-12-26T00:56:19Z"
     },
     {
       "login": "dotCooCoo",
@@ -193,14 +193,14 @@
       "login": "jayzed80",
       "people_entry": false,
       "github_name": null,
-      "prs": 24,
-      "commits": 82,
-      "lines_added": 3488,
-      "lines_deleted": 230,
+      "prs": 25,
+      "commits": 89,
+      "lines_added": 4246,
+      "lines_deleted": 360,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-05T07:22:26Z",
-      "last_commit": "2026-12-22T02:15:15Z"
+      "last_commit": "2026-12-24T23:13:25Z"
     },
     {
       "login": "paaspaas00",
