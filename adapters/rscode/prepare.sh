@@ -4060,7 +4060,7 @@ fetch_deb() {
     fi
 }
 TERMUX_POOL="https://packages.termux.dev/apt/termux-main/pool/main"
-fetch_deb proot "$TERMUX_POOL/p/proot/proot_5.1.107.105_aarch64.deb" da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439
+fetch_deb proot "$TERMUX_POOL/p/proot/proot_5.1.107.106_aarch64.deb" 0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa
 fetch_deb libtalloc "$TERMUX_POOL/libt/libtalloc/libtalloc_2.6.0_aarch64.deb" 9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d
 fetch_deb libandroid-shmem "$TERMUX_POOL/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb" 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
 fetch_deb xz-utils "$TERMUX_POOL/x/xz-utils/xz-utils_5.8.5_aarch64.deb" a072317e6bfcd3924c4d308c74913fc09662cbdc3c4772fe8aaf2e6b67cfc354
