@@ -672,7 +672,7 @@ class TestRSCodeBuiltinBackend(unittest.TestCase):
         self.assertIn('call_activity_int(app, "getSafeInsetBottom")', platform)
         self.assertIn("ime_bottom.unwrap_or(0).max(safe_bottom.unwrap_or(0))", platform)
         self.assertIn("if pending_resize.is_none() {\n                state.renderer.draw(scene);\n            }", window)
-        self.assertIn("self.request_frame(true);", window)
+        self.assertIn("self.inner.request_frame(true);", window)
 
 
 if __name__ == "__main__":
