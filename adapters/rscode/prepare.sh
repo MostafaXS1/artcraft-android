@@ -3312,6 +3312,22 @@ echo "Building the extension host bundle from latest main sources..."
 BUILD_EXTHOST="port/tools/build/build-exthost"
 [[ -f "$SRC_ABS/$BUILD_EXTHOST" ]] || BUILD_EXTHOST="port/tools/build-exthost"
 [[ -f "$SRC_ABS/$BUILD_EXTHOST" ]] || { echo "ERROR: build-exthost script not found in $SRC_ABS" >&2; exit 1; }
+# Android CI does not install VS Code's pnpm node_modules; the packaged app root tarball
+# downloaded below provides the built-in extensions and their node_modules.
+python3 - "$SRC_ABS/$BUILD_EXTHOST" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+t = p.read_text()
+old = "for (const manifest of [...new Glob('extensions/builtin/*/package.json').scanSync()].sort()) {"
+new = "if (existsSync(join(vscodeSrc, 'node_modules/.pnpm'))) for (const manifest of [...new Glob('extensions/builtin/*/package.json').scanSync()].sort()) {"
+if new in t:
+    print("build-exthost: builtin pnpm link guard already applied")
+elif t.count(old) == 1:
+    p.write_text(t.replace(old, new, 1))
+    print("build-exthost: skipping builtin pnpm links when upstream node_modules/.pnpm is absent")
+PY
 ( cd "$SRC_ABS" && "$BUN_HOST" "$BUILD_EXTHOST" ) || { echo "ERROR: build-exthost failed" >&2; exit 1; }
 python3 - "$SRC_ABS/out-exthost/bootstrap-exthost.js" <<'PY'
 from pathlib import Path
