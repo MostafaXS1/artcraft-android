@@ -128,7 +128,9 @@ resolve_app_catalog() {
         APP_ORIGIN="https://github.com/erythrofr/ClothCraft"
     fi
 
-    # Repositories whose releases either lack tags or require specific branches
+    # Repositories whose releases lack tags or use a non-main default branch.
+    # All other apps track their latest upstream stable release tag dynamically
+    # via resolve_latest_stable_tag() in lib/source.sh.
     case "$app" in
         earthcraft|prowave|transit|rustgis|mapcraft|anicraft|solidcraft|pcbcraft)
             if [[ "$BUILD_SOURCE" == "stable" ]]; then
@@ -139,26 +141,6 @@ resolve_app_catalog() {
             # OlaProeis/Ferrite has no main branch; its default (and only release) branch is master.
             if [[ "$BUILD_SOURCE" == "stable" || "$BUILD_SOURCE" == "main" ]]; then
                 BUILD_SOURCE="master"
-            fi
-            ;;
-        fieldcraft)
-            if [[ "$BUILD_SOURCE" == "stable" ]]; then
-                BUILD_SOURCE="v0.10.1"
-            fi
-            ;;
-        papercraft)
-            if [[ "$BUILD_SOURCE" == "stable" ]]; then
-                BUILD_SOURCE="v0.4.0"
-            fi
-            ;;
-        pixelcraft)
-            if [[ "$BUILD_SOURCE" == "stable" ]]; then
-                BUILD_SOURCE="v0.12.0"
-            fi
-            ;;
-        vectorcraft)
-            if [[ "$BUILD_SOURCE" == "stable" ]]; then
-                BUILD_SOURCE="v0.25.3"
             fi
             ;;
     esac
