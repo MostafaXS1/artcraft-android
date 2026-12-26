@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-static STARTUP_MARKER: Mutex<Option<PathBuf>> = Mutex::new(None);
+static STARTUP_MARKER: Mutex<Option<(PathBuf, Option<PathBuf>)>> = Mutex::new(None);
 
 /// Tracks a pending startup so a native crash or `eframe::run_native` error
 /// before the first rendered frame falls back to OpenGL ES on the next launch.
@@ -18,18 +18,26 @@ impl StartupGuard {
     /// Clears the startup marker and persists GLES fallback if `eframe::run_native`
     /// returned an error while Vulkan was enabled.
     pub fn record_error(&self) {
-        mark_ok();
+        if let Ok(mut guard) = STARTUP_MARKER.lock() {
+            if let Some((marker, _)) = guard.take() {
+                let _ = fs::remove_file(marker);
+            }
+        }
         if self.vulkan_enabled {
             let _ = fs::write(self.state_dir.join("gpu-backend.txt"), format!("gl:{}\n", now_secs()));
         }
     }
 }
 
-/// Clears the startup marker once the first UI frame renders.
+/// Clears the startup marker once the first UI frame renders (and resets Vulkan
+/// startup strikes when Vulkan itself reached the first frame).
 pub fn mark_ok() {
     if let Ok(mut guard) = STARTUP_MARKER.lock() {
-        if let Some(marker) = guard.take() {
+        if let Some((marker, strikes_on_vulkan_ok)) = guard.take() {
             let _ = fs::remove_file(marker);
+            if let Some(strikes) = strikes_on_vulkan_ok {
+                let _ = fs::remove_file(strikes);
+            }
         }
     }
 }
@@ -147,6 +155,7 @@ fn configure_wgpu_for(options: &mut eframe::NativeOptions, state_dir: &Path, pre
     let _ = fs::create_dir_all(state_dir);
     let marker = state_dir.join("gpu-startup.lock");
     let backend_pref = state_dir.join("gpu-backend.txt");
+    let strikes_file = state_dir.join("gpu-vulkan-strikes.txt");
     let backends = if is_powervr_device() {
         log::info!("PowerVR GPU detected; using OpenGL ES backend for stability");
         eframe::wgpu::Backends::GL
@@ -157,8 +166,22 @@ fn configure_wgpu_for(options: &mut eframe::NativeOptions, state_dir: &Path, pre
         log::info!("Using persisted OpenGL ES fallback for this app (Vulkan retry is scheduled)");
         eframe::wgpu::Backends::GL
     } else if marker.exists() {
-        log::warn!("Previous startup did not finish; using OpenGL ES once and scheduling a Vulkan retry");
-        let _ = fs::write(&backend_pref, format!("gl:{}\n", now_secs()));
+        // A single killed startup (force-stop / OOM / swipe-away during load) falls back to
+        // OpenGL ES for one launch only; only two consecutive unfinished Vulkan startups
+        // persist the 7-day GLES fallback.
+        let prev = fs::read_to_string(&strikes_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        let strikes = prev.saturating_add(1);
+        if strikes >= 2 {
+            log::warn!("Two consecutive Vulkan startups did not finish; persisting OpenGL ES fallback for 7 days");
+            let _ = fs::write(&backend_pref, format!("gl:{}\n", now_secs()));
+            let _ = fs::remove_file(&strikes_file);
+        } else {
+            log::warn!("Previous startup did not finish; using OpenGL ES once and retrying Vulkan next launch");
+            let _ = fs::write(&strikes_file, format!("{strikes}\n"));
+        }
         eframe::wgpu::Backends::GL
     } else {
         log::info!("Using Vulkan with OpenGL ES fallback for this app's GPU features");
@@ -171,7 +194,7 @@ fn configure_wgpu_for(options: &mut eframe::NativeOptions, state_dir: &Path, pre
     }
     let _ = fs::write(&marker, b"starting\n");
     if let Ok(mut guard) = STARTUP_MARKER.lock() {
-        *guard = Some(marker);
+        *guard = Some((marker, vulkan_enabled.then_some(strikes_file)));
     }
     StartupGuard {
         state_dir: state_dir.to_path_buf(),

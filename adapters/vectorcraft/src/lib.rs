@@ -1469,6 +1469,17 @@ fn android_main(android_app: AndroidApp) {
     #[allow(unused_unsafe)]
     unsafe {
         std::env::set_var("RUST_BACKTRACE", "1");
+        // On Android big.LITTLE CPUs (e.g. 2x A78 + 6x A55), vello_cpu's default
+        // of spawning one worker per logical core causes barrier stalls across the
+        // little cores. Measured on SM_X216B (VectorCraft v0.27.0): auto (8) took
+        // 56.2 ms (40 shapes) / 40.9 ms (blank A4) vs 25.2 ms / 29.6 ms at 4 threads.
+        // Only sets the automatic default; explicit user prefs still override it.
+        if std::env::var_os("VECTORCRAFT_RENDER_THREADS").is_none() {
+            let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+            if cores > 4 {
+                std::env::set_var("VECTORCRAFT_RENDER_THREADS", "4");
+            }
+        }
         if let Some(path) = android_app.internal_data_path().or_else(|| android_app.external_data_path()) {
             let tmp = path.join("tmp");
             let _ = std::fs::create_dir_all(&tmp);
