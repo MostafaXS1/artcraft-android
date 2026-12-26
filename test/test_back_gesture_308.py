@@ -40,10 +40,10 @@ class TestBackGesture308(unittest.TestCase):
         self.assertIn("finish_activity(&self.app)", SRC)
 
     def test_back_marks_close_asked(self):
-        self.assertIn("self.close_asked = true; self.close_pending_frames = 0; ctx.send_viewport_cmd", SRC)
+        self.assertIn("self.close_asked = true; self.close_pending_frames = 0; ctx.send_viewport_cmd_to", SRC)
 
     def test_generator_version_bumped(self):
-        version = int(re.search(r"GENERATOR_VERSION = (\d+)", SRC).group(1))
+        version = int(re.search(r'GENERATOR_VERSION = "(\d+)"', SRC).group(1))
         self.assertGreaterEqual(version, 99)
 
     def test_clean_app_exits_on_back(self):
