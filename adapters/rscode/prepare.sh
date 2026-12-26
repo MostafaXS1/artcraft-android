@@ -562,21 +562,21 @@ patch('workbench/text_input.rs', [
         '        if let Some(id) = self.focused_input(window) {',
     ),
     (
-        '    fn bounds_for_range(&mut self, range: Range<usize>, _: Bounds<Pixels>, window: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {\n        if self.focused_input(window).is_some() {\n            return None;\n        }',
+        '    fn bounds_for_range(&mut self, range: Range<usize>, _: Bounds<Pixels>, window: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {\n        if let Some(id) = self.focused_input(window) {\n            return self.input_bounds_for_range(id, range);\n        }',
         '    fn bounds_for_range(&mut self, range: Range<usize>, element_bounds: Bounds<Pixels>, window: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {\n'
         '        #[cfg(target_os = "android")]\n'
         '        if self.terminal_view.focus.is_focused(window) {\n'
         '            return std::mem::take(&mut self.allow_terminal_soft_input).then_some(element_bounds);\n'
         '        }\n'
-        '        if self.focused_input(window).is_some() {\n'
+        '        if let Some(id) = self.focused_input(window) {\n'
         '            #[cfg(target_os = "android")]\n'
         '            {\n'
-        '                return Some(element_bounds);\n'
+        '                return self.input_bounds_for_range(id, range).or(Some(element_bounds));\n'
         '            }\n'
         '            #[cfg(not(target_os = "android"))]\n'
         '            {\n'
         '                let _ = &element_bounds;\n'
-        '                return None;\n'
+        '                return self.input_bounds_for_range(id, range);\n'
         '            }\n'
         '        }\n'
         '        #[cfg(target_os = "android")]\n'
@@ -607,58 +607,8 @@ patch('workbench.rs', [
         '            allow_terminal_soft_input: false,',
     ),
     (
-        '        let layout_control_enabled = self.setting("workbench.layoutControl.enabled") != Value::Bool(false);\n'
-        '        let disabled = self.color("disabledForeground");\n'
-        '        let command_center = div()\n'
-        '            .id("command-center-center")\n'
-        '            .debug_selector(|| "command-center-center".into())\n'
-        '            .flex()\n'
-        '            .items_center()\n'
-        '            // .command-center-center is 38vw wide, at most 600px, plus its border (titlebarpart.css); it shrinks\n'
-        '            // between the menu bar and the actions instead of overlapping them in a narrow window.\n'
-        '            .w(px((viewport_width * 0.38).min(600.) + 2.))',
-        '        let layout_control_enabled = self.setting("workbench.layoutControl.enabled") != Value::Bool(false);\n'
-        '        let disabled = self.color("disabledForeground");\n'
-        '        let right_pad = if OS == Os::Windows || linux_controls { 138. + 12. } else { 12. };\n'
-        '        let layout_buttons = if !auxiliary && layout_control_enabled {\n'
-        '            if self.title_bar_has_editor_actions() && self.editors.active_index().is_some() { 5 } else { 4 }\n'
-        '        } else {\n'
-        '            0\n'
-        '        };\n'
-        '        let right_reserve = right_pad + (layout_buttons as f32) * 26. + 12.;\n'
-        '        let nav_w = if contextkey::truthy(Some(&self.setting("workbench.navigationControl.enabled"))) { 58. } else { 0. };\n'
-        '        let cc_w = (viewport_width * 0.38).min(600.).min((viewport_width - 2. * right_reserve - nav_w - 6.).max(96.));\n'
-        '        let cc_debug = self.command_center_debug_actions(window, cx);\n'
-        '        let cc_extra = if cc_debug.is_some() { 24. } else { 0. };\n'
-        '        let center_left = ((viewport_width - (nav_w + cc_w + cc_extra + 6.)) / 2.).max(0.);\n'
-        '        let appicon_w = if !window.is_fullscreen() && !(cfg!(target_os = "linux") && self.native_title_bar) { 35. } else { 0. };\n'
-        '        let max_menubar_width = (if command_center_visible { center_left - appicon_w - 8. } else { viewport_width - right_reserve - appicon_w - 8. }).max(0.);\n'
-        '        let command_center = div()\n'
-        '            .id("command-center-center")\n'
-        '            .debug_selector(|| "command-center-center".into())\n'
-        '            .flex()\n'
-        '            .items_center()\n'
-        '            // .command-center-center is 38vw wide, at most 600px, plus its border (titlebarpart.css); it shrinks\n'
-        '            // between the menu bar and the actions instead of overlapping them in a narrow window.\n'
-        '            .w(px(cc_w))',
-    ),
-    (
-        '            .map(|center| match self.command_center_debug_actions(window, cx) {\n'
-        '                Some(actions) => center\n'
-        '                    .w(px((viewport_width * 0.38).min(600.) + 2. + 24.))',
-        '            .map(|center| match cc_debug {\n'
-        '                Some(actions) => center\n'
-        '                    .w(px(cc_w + 24.))',
-    ),
-    (
-        '            .map(|bar| match OS != Os::Macintosh {\n'
-        '                true => bar.child(self.title_bar_left(auxiliary, foreground, global_context, window, cx).flex_grow(1.).flex_basis(px(0.)).h_full().opacity(opacity)),\n'
-        '                false => bar.child(div().flex_grow(1.).flex_basis(px(0.))),\n'
-        '            })',
-        '            .map(|bar| match OS != Os::Macintosh {\n'
-        '                true => bar.child(self.title_bar_left_with_width(auxiliary, foreground, global_context, max_menubar_width, window, cx).flex_grow(1.).flex_basis(px(0.)).h_full().opacity(opacity)),\n'
-        '                false => bar.child(div().flex_grow(1.).flex_basis(px(0.))),\n'
-        '            })',
+        '        let left = if OS == Os::Windows && !auxiliary && command_center_visible {',
+        '        let left = if (OS == Os::Windows && command_center_visible || cfg!(target_os = "android")) && !auxiliary {',
     ),
 ])
 # Window close and "open a folder in this window" (relaunch): the window's extension host
@@ -785,20 +735,18 @@ patch('workbench/editor_view.rs', [
         '        let resized = self.editors.viewport != viewport;\n',
     ),
     (
-        '        // A reveal waits for the focused editor\'s layout, not one an unfocused editor drawn before it.\n'
-        '        let reveal = if self.editors.drawn.is_none() { self.editors.reveal_after_layout.take() } else { None };\n'
-        '        let mut rewrapped = self.configure_word_wrap();\n'
-        '        if let Some(line) = reveal {\n'
-        '            self.editors.active_mut().expect("laid out only with an editor open").reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
+        '        if let Some(editor) = self.editors.active_mut()\n'
+        '            && let Some(line) = editor.reveal_after_layout.take()\n'
+        '        {\n'
+        '            editor.reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
         '        }',
-        '        // A reveal waits for the focused editor\'s layout, not one an unfocused editor drawn before it.\n'
-        '        let focused_editor = self.editors.drawn.is_none();\n'
-        '        let reveal = if focused_editor { self.editors.reveal_after_layout.take() } else { None };\n'
-        '        let mut rewrapped = self.configure_word_wrap();\n'
-        '        if let Some(line) = reveal {\n'
-        '            self.editors.active_mut().expect("laid out only with an editor open").reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
-        '        } else if cfg!(target_os = "android") && focused_editor && prev_height > 0. && viewport.height < prev_height {\n'
-        '            let editor = self.editors.active_mut().expect("laid out only with an editor open");\n'
+        '        if let Some(editor) = self.editors.active_mut()\n'
+        '            && let Some(line) = editor.reveal_after_layout.take()\n'
+        '        {\n'
+        '            editor.reveal_range(line, line, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
+        '        } else if cfg!(target_os = "android") && prev_height > 0. && viewport.height < prev_height\n'
+        '            && let Some(editor) = self.editors.active_mut()\n'
+        '        {\n'
         '            let caret = editor.selection().head;\n'
         '            editor.reveal_range(caret, caret, VerticalReveal::CenterIfOutsideViewport, viewport);\n'
         '        }',
@@ -834,221 +782,8 @@ patch('terminal.rs', [
         '        }',
     ),
 ])
-patch('workbench/menubar/focus.rs', [
-    (
-        '    /// Where each title was drawn, for the menu below it and the pointer over it while a menu is open.\n    title_bounds: RefCell<Vec<Rc<Cell<Bounds<Pixels>>>>>,',
-        '    /// Where each title was drawn, for the menu below it and the pointer over it while a menu is open.\n    title_bounds: RefCell<Vec<Rc<Cell<Bounds<Pixels>>>>>,\n    /// Number of top-level menus shown inline before the `...` overflow menu.\n    pub(super) visible_count: Cell<Option<usize>>,',
-    ),
-    (
-        '    fn title_at(&self, position: Point<Pixels>) -> Option<usize> {\n'
-        '        self.title_bounds.borrow().iter().position(|bounds| bounds.get().contains(&position))\n'
-        '    }',
-        '    fn title_at(&self, position: Point<Pixels>) -> Option<usize> {\n'
-        '        let limit = self.visible_count.get().map_or(usize::MAX, |count| count + 1);\n'
-        '        self.title_bounds.borrow().iter().take(limit).position(|bounds| bounds.get().contains(&position))\n'
-        '    }',
-    ),
-    (
-        '        let menubar = self.menubar(window);\n'
-        '        let Some((_, actions)) = menubar.menus.get(index) else { return };\n'
-        '        let actions = custom_menu_actions(&menubar, actions);',
-        '        let menubar = self.menubar(window);\n'
-        '        let actions = if self.menubar_focus.visible_count.get().is_some_and(|visible| index == visible && visible < menubar.menus.len()) {\n'
-        '            menubar.menus[index..]\n'
-        '                .iter()\n'
-        '                .map(|(title, actions)| MenuAction::Submenu {\n'
-        '                    title: title.clone(),\n'
-        '                    actions: custom_menu_actions(&menubar, actions),\n'
-        '                    checked: false,\n'
-        '                })\n'
-        '                .collect()\n'
-        '        } else {\n'
-        '            let Some((_, actions)) = menubar.menus.get(index) else { return };\n'
-        '            custom_menu_actions(&menubar, actions)\n'
-        '        };',
-    ),
-    (
-        '        let count = self.menubar_titles(window).len();',
-        '        let total = self.menubar_titles(window).len();\n'
-        '        let count = self.menubar_focus.visible_count.get().map_or(total, |visible| if visible < total { visible + 1 } else { total });',
-    ),
-])
-patch('workbench/menubar.rs', [
-    (
-        '    pub(super) fn title_bar_left(&self, auxiliary: bool, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> Div {\n'
-        '        let close_on_double_click = self.setting("window.doubleClickIconToClose") == true;',
-        '    pub(super) fn title_bar_left(&self, auxiliary: bool, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> Div {\n'
-        '        self.title_bar_left_with_width(auxiliary, foreground, context, f32::INFINITY, window, cx)\n'
-        '    }\n\n'
-        '    pub(super) fn title_bar_left_with_width(&self, auxiliary: bool, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, max_menubar_width: f32, window: &Window, cx: &mut Context<Self>) -> Div {\n'
-        '        let close_on_double_click = self.setting("window.doubleClickIconToClose") == true;',
-    ),
-    (
-        '            .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar(foreground, context, window, cx)).flatten())',
-        '            .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar_with_max_width(foreground, context, max_menubar_width, window, cx)).flatten())',
-    ),
-    (
-        '    pub(super) fn custom_menubar(&self, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
-        '        let setting = self.setting("window.menuBarVisibility");',
-        '    pub(super) fn custom_menubar(&self, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
-        '        self.custom_menubar_with_max_width(foreground, context, f32::INFINITY, window, cx)\n'
-        '    }\n\n'
-        '    pub(super) fn custom_menubar_with_max_width(&self, foreground: Rgba, context: Option<&crate::contextkey::KeyContext>, max_width: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {\n'
-        '        let setting = self.setting("window.menuBarVisibility");',
-    ),
-    (
-        '        let focused_bar = self.menubar_focus.state == MenubarState::Focused;\n'
-        '        // A separate native menu row has no title bar context to reuse.\n'
-        '        let own_context;\n'
-        '        let context = match context {\n'
-        '            Some(context) => context,\n'
-        '            None => {\n'
-        '                own_context = self.key_context(window);\n'
-        '                &own_context\n'
-        '            }\n'
-        '        };\n'
-        '        let mut titles = Vec::new();\n'
-        '        let mut index = 0;\n'
-        '        for action in menu_actions(&self.menus, MenuId::MenubarMainMenu, context) {\n'
-        '            let MenuAction::Submenu { title, .. } = action else { continue };\n'
-        '            let group: SharedString = format!("menubar-{index}").into();\n'
-        '            let highlighted = self.menubar_focus.highlighted(index);\n'
-        '            let label = match self.menubar_focus.show_mnemonics {\n'
-        '                true => underlined_mnemonic(&title).into_any_element(),\n'
-        '                false => mnemonic_menu_label(&title).into_any_element(),\n'
-        '            };\n'
-        '            // menubarControl.css: `.open` and `:focus` titles take the selection colors, `:focus` with the focus\n'
-        '            // border; the pointer\'s hover only while the focus is not in the bar.\n'
-        '            let label = div()\n'
-        '                .px(px(8.))\n'
-        '                .rounded(px(5.))\n'
-        '                .line_height(px(22.))\n'
-        '                .when(!focused_bar, |label| label.group_hover(group.clone(), move |label| label.bg(selection)))\n'
-        '                .when(highlighted, |label| label.bg(selection).when_some(selection_foreground, |label, color| label.text_color(color)))\n'
-        '                .when(highlighted && focused_bar, |label| label.relative().child(div().absolute().inset_0().rounded(px(5.)).border_1().border_color(focus_border)))\n'
-        '                .child(label);\n'
-        '            let title_button = button(group.clone(), self.menubar_focus.title_bounds(index))\n'
-        '                .group(group)\n'
-        '                .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, _, window, cx| {\n'
-        '                    cx.stop_propagation();\n'
-        '                    workbench.menubar_title_mouse_down(index, window, cx)\n'
-        '                }))\n'
-        '                .on_hover(cx.listener(move |workbench, hovered: &bool, window, cx| {\n'
-        '                    if *hovered {\n'
-        '                        workbench.menubar_title_hover(index, window, cx);\n'
-        '                    }\n'
-        '                }))\n'
-        '                .child(label);\n'
-        '            titles.push(title_button);\n'
-        '            index += 1;\n'
-        '        }\n'
-        '        Some(menubar.children(titles).when_some(self.menubar_focus.handle().filter(|_| focused_bar), |menubar, handle| menubar.track_focus(handle)))',
-        '        let focused_bar = self.menubar_focus.state == MenubarState::Focused;\n'
-        '        let own_context;\n'
-        '        let context = match context {\n'
-        '            Some(context) => context,\n'
-        '            None => {\n'
-        '                own_context = self.key_context(window);\n'
-        '                &own_context\n'
-        '            }\n'
-        '        };\n'
-        '        let submenus: Vec<String> = menu_actions(&self.menus, MenuId::MenubarMainMenu, context)\n'
-        '            .into_iter()\n'
-        '            .filter_map(|action| match action {\n'
-        '                MenuAction::Submenu { title, .. } => Some(title),\n'
-        '                _ => None,\n'
-        '            })\n'
-        '            .collect();\n'
-        '        let visible_count = if max_width.is_finite() {\n'
-        '            let font = window.text_style().font();\n'
-        '            let widths: Vec<f32> = submenus.iter().map(|title| {\n'
-        '                let text = mnemonic_menu_label(title);\n'
-        '                let run = gpui::TextRun { len: text.len(), font: font.clone(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };\n'
-        '                f32::from(window.text_system().shape_line(text.into(), px(13.), &[run], None).width) + 16.\n'
-        '            }).collect();\n'
-        '            let total_w: f32 = widths.iter().sum();\n'
-        '            if total_w <= max_width {\n'
-        '                submenus.len()\n'
-        '            } else {\n'
-        '                let overflow_w = 34.;\n'
-        '                let mut used = 0.;\n'
-        '                let mut fit = 0;\n'
-        '                for w in &widths {\n'
-        '                    if used + *w + overflow_w <= max_width {\n'
-        '                        used += *w;\n'
-        '                        fit += 1;\n'
-        '                    } else {\n'
-        '                        break;\n'
-        '                    }\n'
-        '                }\n'
-        '                fit\n'
-        '            }\n'
-        '        } else {\n'
-        '            submenus.len()\n'
-        '        };\n'
-        '        self.menubar_focus.visible_count.set(Some(visible_count));\n'
-        '        let mut titles = Vec::new();\n'
-        '        for (index, title) in submenus.iter().take(visible_count).enumerate() {\n'
-        '            let group: SharedString = format!("menubar-{index}").into();\n'
-        '            let highlighted = self.menubar_focus.highlighted(index);\n'
-        '            let label = match self.menubar_focus.show_mnemonics {\n'
-        '                true => underlined_mnemonic(title).into_any_element(),\n'
-        '                false => mnemonic_menu_label(title).into_any_element(),\n'
-        '            };\n'
-        '            let label = div()\n'
-        '                .px(px(8.))\n'
-        '                .rounded(px(5.))\n'
-        '                .line_height(px(22.))\n'
-        '                .when(!focused_bar, |label| label.group_hover(group.clone(), move |label| label.bg(selection)))\n'
-        '                .when(highlighted, |label| label.bg(selection).when_some(selection_foreground, |label, color| label.text_color(color)))\n'
-        '                .when(highlighted && focused_bar, |label| label.relative().child(div().absolute().inset_0().rounded(px(5.)).border_1().border_color(focus_border)))\n'
-        '                .child(label);\n'
-        '            let title_button = button(group.clone(), self.menubar_focus.title_bounds(index))\n'
-        '                .group(group)\n'
-        '                .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, _, window, cx| {\n'
-        '                    cx.stop_propagation();\n'
-        '                    workbench.menubar_title_mouse_down(index, window, cx)\n'
-        '                }))\n'
-        '                .on_hover(cx.listener(move |workbench, hovered: &bool, window, cx| {\n'
-        '                    if *hovered {\n'
-        '                        workbench.menubar_title_hover(index, window, cx);\n'
-        '                    }\n'
-        '                }))\n'
-        '                .child(label);\n'
-        '            titles.push(title_button);\n'
-        '        }\n'
-        '        if visible_count < submenus.len() {\n'
-        '            let index = visible_count;\n'
-        '            let group: SharedString = "menubar-overflow".into();\n'
-        '            let highlighted = self.menubar_focus.highlighted(index);\n'
-        '            let more = div()\n'
-        '                .px(px(6.))\n'
-        '                .rounded(px(5.))\n'
-        '                .h(px(22.))\n'
-        '                .flex()\n'
-        '                .items_center()\n'
-        '                .justify_center()\n'
-        '                .when(!focused_bar, |label| label.group_hover(group.clone(), move |label| label.bg(selection)))\n'
-        '                .when(highlighted, |label| label.bg(selection).when_some(selection_foreground, |label, color| label.text_color(color)))\n'
-        '                .when(highlighted && focused_bar, |label| label.relative().child(div().absolute().inset_0().rounded(px(5.)).border_1().border_color(focus_border)))\n'
-        '                .child(self.icon("ellipsis", 22., 16., foreground));\n'
-        '            let overflow_button = button(group.clone(), self.menubar_focus.title_bounds(index))\n'
-        '                .group(group)\n'
-        '                .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, _, window, cx| {\n'
-        '                    cx.stop_propagation();\n'
-        '                    workbench.menubar_title_mouse_down(index, window, cx)\n'
-        '                }))\n'
-        '                .on_hover(cx.listener(move |workbench, hovered: &bool, window, cx| {\n'
-        '                    if *hovered {\n'
-        '                        workbench.menubar_title_hover(index, window, cx);\n'
-        '                    }\n'
-        '                }))\n'
-        '                .child(more);\n'
-        '            titles.push(overflow_button);\n'
-        '        }\n'
-        '        Some(menubar.children(titles).when_some(self.menubar_focus.handle().filter(|_| focused_bar), |menubar, handle| menubar.track_focus(handle)))',
-    ),
-])
+# Upstream v1.151.0.6 includes native responsive menubar overflow (overflow_start / container_query);
+# workbench.rs enables that branch on Android above.
 patch('workbench/context_menu.rs', [
     (
         '    pub(super) origin: Point<Pixels>,\n'
@@ -1771,14 +1506,16 @@ if True:
          "    #[cfg(target_os = \"android\")]\n"
          "    stage_log(\"storage ok\");\n"
          "    let cli_profile = CliProfile::from_args(&args, std::env::var(\"VSCODE_CLI\").is_ok_and(|cli| cli == \"1\"));"),
-        ("        if opens_startup && let Err(error) = open_window(startup, cx) {\n"
-         "            eprintln!(\"{error:#}\");\n"
-         "            std::process::exit(1);",
-         "        if opens_startup && let Err(error) = open_window(startup, cx) {\n"
-         "            eprintln!(\"{error:#}\");\n"
-         "            #[cfg(target_os = \"android\")]\n"
-         "            stage_log(&format!(\"open_window failed: {error:#}\"));\n"
-         "            std::process::exit(1);"),
+        ("        if opens_startup {\n"
+         "            let (opened, files_window) = open_startup_windows(startup.into_iter(), |request| open_window(request, cx));\n"
+         "            if opened == 0 && cx.windows().is_empty() {\n"
+         "                std::process::exit(1);",
+         "        if opens_startup {\n"
+         "            let (opened, files_window) = open_startup_windows(startup.into_iter(), |request| open_window(request, cx));\n"
+         "            if opened == 0 && cx.windows().is_empty() {\n"
+         "                #[cfg(target_os = \"android\")]\n"
+         "                stage_log(\"open_startup_windows opened 0 windows\");\n"
+         "                std::process::exit(1);"),
     ]
     for old, new in pairs:
         if old is None:
