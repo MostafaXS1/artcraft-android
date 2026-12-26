@@ -156,6 +156,15 @@ fn configure_wgpu_for(options: &mut eframe::NativeOptions, state_dir: &Path, pre
     let marker = state_dir.join("gpu-startup.lock");
     let backend_pref = state_dir.join("gpu-backend.txt");
     let strikes_file = state_dir.join("gpu-vulkan-strikes.txt");
+    let reset_v2 = state_dir.join("gpu-vulkan-reset-v2.done");
+    // Older builds persisted a 7-day GLES fallback after a single killed startup.
+    // Reset that stale lock once so upgraded official apps retry Vulkan immediately;
+    // the two-strike / error fallback still protects against real Vulkan failures.
+    if prefer_vulkan && !reset_v2.exists() {
+        let _ = fs::remove_file(&backend_pref);
+        let _ = fs::remove_file(&strikes_file);
+        let _ = fs::write(&reset_v2, b"1\n");
+    }
     let backends = if is_powervr_device() {
         log::info!("PowerVR GPU detected; using OpenGL ES backend for stability");
         eframe::wgpu::Backends::GL

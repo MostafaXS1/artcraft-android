@@ -109,9 +109,12 @@ jobs:
           # Architecture selection: every ABI is built and packaged as its own APK;
           # universal APKs are never produced. Release tags build both arm64-v8a
           # and x86_64 separately; workflow_dispatch uses the `arch` dropdown;
-          # pushes may carry [arch: both|arm64-v8a|x86_64].
+          # pushes may carry [arch: both|arm|amd] (or [abi: ...], or an ABI token
+          # inside [ci: ...]/[build: ...]).
           ALL_ABIS = ["arm64-v8a", "x86_64"]
           ARM_ALIASES = {"arm64", "arm64-v8a", "aarch64", "arm", "arm64v8a"}
+          AMD_ALIASES = {"amd", "amd64", "x86", "x86_64", "x86-64", "x8664", "x64"}
+          BOTH_ALIASES = {"both", "all", "universal"}
 
           def parse_abis(raw):
               found = []
@@ -119,9 +122,9 @@ jobs:
                   tok = tok.strip()
                   if not tok:
                       continue
-                  if tok in ("both", "all", "universal"):
+                  if tok in BOTH_ALIASES:
                       return list(ALL_ABIS)
-                  if "x86" in tok and "x86_64" not in found:
+                  if tok in AMD_ALIASES and "x86_64" not in found:
                       found.append("x86_64")
                   if (tok in ARM_ALIASES or tok.startswith("arm")) and "arm64-v8a" not in found:
                       found.append("arm64-v8a")
@@ -129,13 +132,18 @@ jobs:
                   return list(ALL_ABIS)
               return [abi for abi in ALL_ABIS if abi in found]
 
+          explicit_arch_override = None
           if is_release:
               selected_abis = list(ALL_ABIS)
           elif event == "workflow_dispatch":
               selected_abis = parse_abis(os.environ.get("INPUT_ARCH", ""))
           else:
-              arch_match = re.search(r"\[arch:\s*([^\]]+)\]", commit_msg, re.IGNORECASE)
-              selected_abis = parse_abis(arch_match.group(1)) if arch_match else list(ALL_ABIS)
+              arch_match = re.search(r"\[(?:arch|abi):\s*([^\]]+)\]", commit_msg, re.IGNORECASE)
+              if arch_match:
+                  explicit_arch_override = arch_match.group(1)
+                  selected_abis = parse_abis(explicit_arch_override)
+              else:
+                  selected_abis = list(ALL_ABIS)
 
           # 1. Tag pushes (release tags) always build all apps + launcher
           if ref.startswith("refs/tags/"):
@@ -183,6 +191,18 @@ jobs:
                   if match:
                       tokens = re.split(r"[\s,;]+", match.group(1).strip())
                       clean_tokens = [t.strip().lower().lstrip("-") for t in tokens if t.strip()]
+
+                      # Also allow inline ABI flags inside [ci: ...]/[build: ...] (e.g.
+                      # [ci: vectorcraft, arm] or [ci: vectorcraft amd]). Exclude "all"
+                      # here because in [ci: all] it means all apps, not both ABIs.
+                      if explicit_arch_override is None:
+                          inline_abi_tokens = [
+                              t for t in clean_tokens
+                              if t in ARM_ALIASES or t in AMD_ALIASES or t == "both"
+                          ]
+                          if inline_abi_tokens:
+                              selected_abis = parse_abis(" ".join(inline_abi_tokens))
+                              clean_tokens = [t for t in clean_tokens if t not in inline_abi_tokens]
 
                       if not clean_tokens or "all" in clean_tokens:
                           selected_apps = ALL_APPS
@@ -357,9 +377,7 @@ jobs:
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-          targets: |
-            aarch64-linux-android
-            x86_64-linux-android
+          targets: ${{ needs.prepare.outputs.abis == 'arm64-v8a' && 'aarch64-linux-android' || (needs.prepare.outputs.abis == 'x86_64' && 'x86_64-linux-android' || 'aarch64-linux-android,x86_64-linux-android') }}
 
       # zizmor: ignore[cache-poisoning] cache restored and saved in a push/dispatch-only workflow (no pull_request trigger)
       # Shared across all apps: the registry/git caches are the union of the same upstream crates
@@ -389,7 +407,8 @@ jobs:
           INPUT_ABIS: ${{ needs.prepare.outputs.abis }}
         run: |
           # libvpx needs nasm/yasm to assemble its x86_64 code (AniCraft ffmpeg, PicassoSuite).
-          if ! command -v nasm >/dev/null 2>&1 && ! command -v yasm >/dev/null 2>&1; then
+          ABIS="${INPUT_ABIS:-arm64-v8a,x86_64}"
+          if [[ "$ABIS" == *"x86_64"* ]] && ! command -v nasm >/dev/null 2>&1 && ! command -v yasm >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq nasm
           fi
           # Use pre-installed Android SDK and NDK on the runner (prefer NDK 27.x over NDK 30 preview)
@@ -404,7 +423,6 @@ jobs:
               echo "NDK_HOME=$LATEST_NDK" >> $GITHUB_ENV
             fi
           fi
-          ABIS="${INPUT_ABIS:-arm64-v8a,x86_64}"
           echo "ARTCRAFT_ABIS=$ABIS" >> $GITHUB_ENV
           echo "ARTCRAFT_BUILD_TOOLS_VERSION=35.0.0" >> $GITHUB_ENV
 
