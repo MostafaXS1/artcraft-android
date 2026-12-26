@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "98"
+GENERATOR_VERSION = "99"
 
 # Official Storytold suite apps use the fork's GPU canvas/compositor, GPU export and 3D renderers.
 # Those features need Vulkan capabilities the Android GLES backend lacks or never converges on
@@ -4910,7 +4910,7 @@ icon = "@mipmap/ic_launcher"
         "        self.closing = true;\n"
         "        finish_activity(&self.app);\n"
         if has_close_guard
-        else "        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);\n"
+        else "        self.close_asked = true; self.close_pending_frames = 0; ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close); ctx.request_repaint();\n"
     )
     if has_close_guard:
         close_guard_code = (
