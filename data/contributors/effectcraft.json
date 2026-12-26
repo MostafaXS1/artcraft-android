@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "2a24a6de40d9b8b9e00ec6bcf0aec9dddbeb4dcd",
-  "head_date": "2026-12-24T19:15:41Z",
-  "commits": 8059,
-  "unattributed_commits": 170,
+  "head": "7433b23e9f4ece53980562fef60f70aad2bc90f5",
+  "head_date": "2026-12-25T22:57:24Z",
+  "commits": 8361,
+  "unattributed_commits": 195,
   "contributors": [
     {
       "login": "arnav-hiwarkar",
       "people_entry": true,
       "github_name": null,
-      "prs": 188,
-      "commits": 1185,
-      "lines_added": 79370,
-      "lines_deleted": 33442,
+      "prs": 229,
+      "commits": 1462,
+      "lines_added": 90781,
+      "lines_deleted": 35719,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-13T07:57:09Z",
-      "last_commit": "2026-12-23T10:17:40Z"
+      "last_commit": "2026-12-25T22:57:24Z"
     },
     {
       "login": "bflatastic",
