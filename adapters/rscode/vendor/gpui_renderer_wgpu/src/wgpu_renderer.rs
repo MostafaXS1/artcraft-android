@@ -68,6 +68,12 @@ pub(crate) struct GlobalParams {
     pub(crate) quad_count: u32,
     pub(crate) premultiplied_alpha: u32,
     pub(crate) pad: u32,
+    /// Origin of the content viewport inside the framebuffer, in physical pixels.
+    /// Fragment shaders subtract this from `@builtin(position).xy` so SDFs, borders,
+    /// gradients, shadows, underlines and vector paths stay aligned when a top safe
+    /// inset (status bar / caption bar) shifts `pass.set_viewport`.
+    pub(crate) viewport_origin: [f32; 2],
+    pub(crate) _pad2: [u32; 2],
 }
 
 pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -1506,6 +1512,8 @@ impl WgpuRendererCore {
             quad_count: scene.quads.len() as u32,
             premultiplied_alpha: self.resources().pipelines.premultiplied_alpha as u32,
             pad: 0,
+            viewport_origin: [0.0, top_inset as f32],
+            _pad2: [0, 0],
         };
         self.resources().queue.write_buffer(
             &self.resources().globals_buffer,

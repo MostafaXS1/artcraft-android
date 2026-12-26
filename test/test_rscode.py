@@ -649,6 +649,31 @@ class TestRSCodeBuiltinBackend(unittest.TestCase):
         self.assertIn("for tool in rscode_termux_shell git rg fastfetch ", prep)
         self.assertIn('_ if backend.trim() == "android" => "Android shell".to_owned(),', prep)
 
+    def test_non_fullscreen_viewport_origin_and_resize_handling(self):
+        """Fragment shaders subtract viewport_origin, bottom nav inset is polled, and stale resize draws are skipped."""
+        wgpu_renderer = read(ADAPTER / "vendor" / "gpui_renderer_wgpu" / "src" / "wgpu_renderer.rs")
+        fast_frame = read(ADAPTER / "vendor" / "gpui_renderer_wgpu" / "src" / "fast" / "frame.rs")
+        shaders = read(ADAPTER / "vendor" / "gpui_renderer_wgpu" / "src" / "shaders.wgsl")
+        platform = read(ADAPTER / "vendor" / "gpui_android" / "src" / "platform.rs")
+        window = read(ADAPTER / "vendor" / "gpui_android" / "src" / "window.rs")
+
+        self.assertIn("pub(crate) viewport_origin: [f32; 2],", wgpu_renderer)
+        self.assertIn("viewport_origin: [0.0, top_inset as f32],", wgpu_renderer)
+        self.assertIn("plan.viewport_origin.1 as f32", fast_frame)
+        self.assertIn("viewport_origin: vec2<f32>,", shaders)
+        pos_lines = [line.strip() for line in shaders.splitlines() if "input.position" in line]
+        self.assertEqual(len(pos_lines), 5)
+        for line in pos_lines:
+            self.assertEqual(line, "let frag_pos = input.position.xy - globals.viewport_origin;")
+        # rounded_clip::shader continues to wrap returns with framebuffer coords.
+        rounded_clip = read(ADAPTER / "vendor" / "gpui_renderer_wgpu" / "src" / "fast" / "rounded_clip.rs")
+        self.assertIn("if (is_opaque_rectangle(quad)) {", shaders)
+        self.assertIn("globals.pad == 0u", rounded_clip)
+        self.assertIn('call_activity_int(app, "getSafeInsetBottom")', platform)
+        self.assertIn("ime_bottom.unwrap_or(0).max(safe_bottom.unwrap_or(0))", platform)
+        self.assertIn("if pending_resize.is_none() {\n                state.renderer.draw(scene);\n            }", window)
+        self.assertIn("self.request_frame(true);", window)
+
 
 if __name__ == "__main__":
     unittest.main()

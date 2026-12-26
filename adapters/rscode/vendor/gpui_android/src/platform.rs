@@ -349,7 +349,11 @@ impl AndroidPlatform {
         // Apply to the current window every poll: the window setters early-return when the
         // inset did not change, and a window recreated after a relaunch starts at zero.
         if let Some(window) = self.window() {
-            if let Some(bottom) = query_ime_inset(&self.app) {
+            let ime_bottom = query_ime_inset(&self.app);
+            let safe_bottom = query_safe_inset_bottom(&self.app);
+            if ime_bottom.is_some() || safe_bottom.is_some() {
+                // Non-immersive mode exposes a navigation bar inset even when the IME is hidden.
+                let bottom = ime_bottom.unwrap_or(0).max(safe_bottom.unwrap_or(0));
                 window.set_ime_inset_bottom(bottom);
             }
             if let Some(top) = query_safe_inset_top(&self.app) {
@@ -385,6 +389,10 @@ fn query_ime_inset(app: &AndroidApp) -> Option<i32> {
 
 fn query_safe_inset_top(app: &AndroidApp) -> Option<i32> {
     call_activity_int(app, "getSafeInsetTop")
+}
+
+fn query_safe_inset_bottom(app: &AndroidApp) -> Option<i32> {
+    call_activity_int(app, "getSafeInsetBottom")
 }
 
 pub(crate) fn smallest_screen_width_dp(app: &AndroidApp) -> Option<i32> {

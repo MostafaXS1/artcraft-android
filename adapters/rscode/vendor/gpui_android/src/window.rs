@@ -629,13 +629,20 @@ impl PlatformWindow for AndroidWindow {
             state
                 .renderer
                 .set_content_insets(self.inner.safe_inset_top.get(), self.inner.ime_inset_bottom.get());
-            state.renderer.draw(scene);
+            // When the surface resized and changed logical bounds/scale, the incoming scene was
+            // laid out for the old size; notify GPUI and request a fresh frame instead of drawing
+            // a stretched/clipped stale frame into the newly sized swapchain.
+            if pending_resize.is_none() {
+                state.renderer.draw(scene);
+            }
         }
         if let Some((logical, scale)) = pending_resize {
             let mut callbacks = self.inner.callbacks.borrow_mut();
             if let Some(ref mut callback) = callbacks.resize {
                 callback(logical, scale);
             }
+            drop(callbacks);
+            self.request_frame(true);
         }
     }
 
