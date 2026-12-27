@@ -134,6 +134,18 @@ class TestAnythingPackageScheme(unittest.TestCase):
         main_activity = (ROOT / "launcher/app/src/main/kotlin/com/anything/launcher/MainActivity.kt").read_text()
         self.assertIn("LegacyPackageConflict.showIfNeeded(this)", main_activity)
 
+    def test_fieldcraft_prepare_injects_android_egui_winit_bridge(self):
+        prepare = (ROOT / "adapters/fieldcraft/prepare.sh").read_text()
+        for snippet in (
+            "crates/egui-winit/src/android_activity.rs",
+            "crates/egui-winit/src/ime.rs",
+            r'jni = { version = \"0.22\", default-features = false }',
+            r'ndk-context = { version = \"0.1\", default-features = false }',
+            "patch_egui_winit_safe_area.py",
+            "$SRC_ABS/vendor/egui/crates/egui-winit",
+        ):
+            self.assertIn(snippet, prepare)
+
     def test_shared_keyboard_toggle_ui_and_wiring(self):
         module = (ROOT / "templates/android/android_fullscreen.rs").read_text()
         self.assertIn("Redraw screen when virtual keyboard is open", module)
