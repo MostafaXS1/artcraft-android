@@ -57,7 +57,7 @@ class TestAdapters(unittest.TestCase):
         self.assertGreater(checked, 15, "Expected at least 15 adapters with Cargo.toml")
 
     def test_all_adapter_cargo_package_ids(self):
-        """Verify [package.metadata.android] package ID follows com.artcraft.<app> or dev.tracedraw.app."""
+        """Verify [package.metadata.android] package ID follows com.anything.<app>."""
         for adapter in self.adapters:
             cargo = adapter / "Cargo.toml"
             if cargo.is_file():
@@ -67,7 +67,7 @@ class TestAdapters(unittest.TestCase):
                 package_id = meta.get("package", "")
                 if package_id:
                     self.assertTrue(
-                        package_id.startswith("com.artcraft.") or package_id == "dev.tracedraw.app",
+                        package_id.startswith("com.anything."),
                         f"Unexpected package ID in {cargo.relative_to(ROOT)}: {package_id}",
                     )
 
@@ -152,7 +152,7 @@ class TestAdapters(unittest.TestCase):
             / "photocraft"
             / "java"
             / "com"
-            / "artcraft"
+            / "anything"
             / "photocraft"
             / "PhotoCraftActivity.java"
         ).read_text()
@@ -364,7 +364,7 @@ class TestAdapters(unittest.TestCase):
             / "vectorcraft"
             / "java"
             / "com"
-            / "artcraft"
+            / "anything"
             / "vectorcraft"
             / "VectorCraftActivity.java"
         ).read_text()
@@ -760,7 +760,7 @@ class TestAdapters(unittest.TestCase):
         )
 
         activity_java = (
-            ROOT / "adapters" / "photocraft" / "java" / "com" / "artcraft" / "photocraft" / "PhotoCraftActivity.java"
+            ROOT / "adapters" / "photocraft" / "java" / "com" / "anything" / "photocraft" / "PhotoCraftActivity.java"
         ).read_text()
         self.assertIn("boolean hasRead = checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)", activity_java)
         self.assertIn("boolean hasWrite = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)", activity_java)

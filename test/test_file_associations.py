@@ -58,7 +58,7 @@ class TestFileAssociations(unittest.TestCase):
             'name = "wordcraft-android"\n'
             'version = "0.2.1"\n\n'
             '[package.metadata.android.application.activity]\n'
-            'name = "com.artcraft.wordcraft.WordCraftActivity"\n'
+            'name = "com.anything.wordcraft.WordCraftActivity"\n'
             'intent_filter = [{ actions = ["android.intent.action.MAIN"] }]\n'
         )
         with tempfile.TemporaryDirectory() as tmp_dir:

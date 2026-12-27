@@ -187,13 +187,13 @@ cp -f "$ROOT/templates/android/touch_gestures.rs" "$DEST/src/touch_gestures.rs"
 cp -f "$ROOT/templates/android/perf_profile.rs" "$DEST/src/perf_profile.rs"
 sed -i '/source: egui::MouseWheelSource::/d' "$DEST/src/touch_gestures.rs" 2>/dev/null || true
 # Ensure java directory and AniCraftActivity.java exist
-mkdir -p "$DEST/java/com/artcraft/anicraft"
-python3 - "$ROOT/templates/android/SafActivity.java" "$DEST/java/com/artcraft/anicraft/AniCraftActivity.java" <<'PY'
+mkdir -p "$DEST/java/com/anything/anicraft"
+python3 - "$ROOT/templates/android/SafActivity.java" "$DEST/java/com/anything/anicraft/AniCraftActivity.java" <<'PY'
 from pathlib import Path
 import sys
 src = Path(sys.argv[1]).read_text()
 dst = (
-    src.replace("__PACKAGE__", "com.artcraft.anicraft")
+    src.replace("__PACKAGE__", "com.anything.anicraft")
     .replace("__CLASS__", "AniCraftActivity")
     .replace("__TAG__", "AniCraftActivity")
 )

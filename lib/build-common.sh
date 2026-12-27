@@ -25,7 +25,7 @@ Options:
   -tag=<tag>          Build against a specific git tag
   -branch=<branch>    Build against a specific git branch
   -appname=<name>     Override the display name (default: app's built-in title)
-  -packagename=<pkg>  Override the Android package (default: com.artcraft.<app>)
+  -packagename=<pkg>  Override the Android package (default: com.anything.<app>)
   -appicon=<path>     Use a custom launcher icon PNG (default: app's own icon)
   --no-buttons        Build without virtual Shift/Ctrl/Alt and Cut/Copy/Paste/Delete buttons
   --noupdate          Skip checking for and downloading newer source
@@ -276,7 +276,7 @@ else
 fi
 
 # Install UpdateChecker and ArtCraftIme
-UPDATER_DIR="$ANDROID_DIR/java/com/artcraft/updater"
+UPDATER_DIR="$ANDROID_DIR/java/com/anything/updater"
 if [[ -d "$ANDROID_DIR/java" ]]; then
     mkdir -p "$UPDATER_DIR"
     python3 "$ROOT/lib/cargo_patches.py" install-updater "$ROOT/templates/android/UpdateCheck.java" "$UPDATER_DIR/UpdateCheck.java" \
@@ -284,7 +284,7 @@ if [[ -d "$ANDROID_DIR/java" ]]; then
     echo "  -> installed the update checker (builder version $BUILDER_VERSION)"
 fi
 
-IME_DIR="$ANDROID_DIR/java/com/artcraft/ime"
+IME_DIR="$ANDROID_DIR/java/com/anything/ime"
 if [[ -d "$ANDROID_DIR/java" ]]; then
     mkdir -p "$IME_DIR"
     cp "$ROOT/templates/android/ArtCraftIme.java" "$IME_DIR/ArtCraftIme.java"
@@ -293,6 +293,9 @@ fi
 [[ -f "$ANDROID_DIR/Cargo.toml" && -f "$ANDROID_DIR/src/lib.rs" ]] || fail "Android wrapper is incomplete at $ANDROID_DIR. See the build log and adapters/README.md."
 bash "$ROOT/lib/ime.sh" "$SRC" "$APP" "$TITLE"
 bash "$ROOT/lib/fullscreen_toggle.sh" --wire-launcher "$ROOT/$SRC" "$APP" "$ANDROID_DIR"
+# Stamp the com.anything package-migration and keyboard-redraw hooks into every Activity
+# (including custom-adapter snapshots that never go through fullscreen_toggle.sh's Java pass).
+python3 "$ROOT/lib/android_compat.py" "$ANDROID_DIR" "$APP"
 # Android font import: File > Add Font File… / Add Font Folder… (creative apps with a recipe).
 bash "$ROOT/lib/font_import.sh" "$ROOT/$SRC" "$APP" "$TITLE"
 # Default export locations: the shared Pictures/Movies/Documents folders.

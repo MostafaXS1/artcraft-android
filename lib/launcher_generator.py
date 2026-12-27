@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "100"
+GENERATOR_VERSION = "101"
 
 # Official Storytold suite apps use the fork's GPU canvas/compositor, GPU export and 3D renderers.
 # Those features need Vulkan capabilities the Android GLES backend lacks or never converges on
@@ -1028,7 +1028,7 @@ pub fn load_wordcraft_user_fonts(app: &AndroidApp) {
         }
     }
 
-    // 2. App-private external data fonts folder (/storage/emulated/0/Android/data/com.artcraft.wordcraft/files/fonts)
+    // 2. App-private external data fonts folder (/storage/emulated/0/Android/data/com.anything.wordcraft/files/fonts)
     if let Some(base) = app_data_dir(app) {
         let p = base.join("fonts");
         let _ = std::fs::create_dir_all(&p);
@@ -4619,7 +4619,7 @@ exported = true
 intent_filter = {intent_filter_value}
 '''
 
-    package_name = packagename if packagename else f"com.artcraft.{app}"
+    package_name = packagename if packagename else f"com.anything.{app}"
     # Read the app's version from the source workspace manifest so the APK is named photocraft-0.8.0.apk.
     try:
         app_version = ws["workspace"]["package"]["version"]
@@ -4713,7 +4713,7 @@ icon = "@mipmap/ic_launcher"
     (staging_dir / "Cargo.toml").write_text(manifest)
 
     if saf:
-        pkg = packagename if packagename else f"com.artcraft.{app}"
+        pkg = packagename if packagename else f"com.anything.{app}"
         java_src = (root / "templates" / "android" / "SafActivity.java").read_text()
         java_src = (
             java_src.replace("__PACKAGE__", pkg)

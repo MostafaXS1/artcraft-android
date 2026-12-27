@@ -46,7 +46,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
 
     def test_parse_badging_extracts_release_metadata(self):
         badging = "\n".join([
-            "package: name='com.artcraft.launcher' versionCode='2000000' versionName='0.15.0' compileSdkVersion='37'",
+            "package: name='com.anything.launcher' versionCode='2000000' versionName='0.15.0' compileSdkVersion='37'",
             "minSdkVersion:'24'",
             "targetSdkVersion:'35'",
             "uses-permission: name='android.permission.INTERNET'",
@@ -54,7 +54,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
             "native-code: 'arm64-v8a' 'x86_64'",
         ])
         parsed = gen.parse_badging(badging)
-        self.assertEqual(parsed["package_name"], "com.artcraft.launcher")
+        self.assertEqual(parsed["package_name"], "com.anything.launcher")
         self.assertEqual(parsed["version_code"], 2000000)
         self.assertEqual(parsed["version_name"], "0.15.0")
         self.assertEqual(parsed["min_sdk"], 24)
@@ -79,7 +79,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
             "id": "photocraft",
             "metadata": self.catalog["official_apps"][0],
             "apk": gen.ApkInfo(
-                package_name="com.artcraft.photocraft",
+                package_name="com.anything.photocraft",
                 version_name="0.24.1",
                 version_code=241,
                 min_sdk=24,
@@ -117,7 +117,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
         self.assertEqual(data["repo"]["version"], 20002)
         self.assertEqual(data["repo"]["address"], "https://raw.githubusercontent.com/MostafaXS1/artcraft-android/fdroid-repo")
         app = data["apps"][0]
-        self.assertEqual(app["packageName"], "com.artcraft.photocraft")
+        self.assertEqual(app["packageName"], "com.anything.photocraft")
         self.assertEqual(app["authorName"], "Storytold")
         self.assertEqual(app["sourceCode"], "https://github.com/storytold/photocraft")
         self.assertEqual(app["license"], "Apache-2.0")
@@ -126,7 +126,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
         self.assertIn("Official", app["categories"])
         self.assertEqual(app["localized"]["en-US"]["icon"], "icon.png")
         self.assertTrue(app["localized"]["en-US"]["description"])
-        pkg = data["packages"]["com.artcraft.photocraft"][0]
+        pkg = data["packages"]["com.anything.photocraft"][0]
         self.assertEqual(
             pkg["apkName"],
             "https://github.com/MostafaXS1/artcraft-android/releases/download/v0.8.1/photocraft-0.24.1.apk",
@@ -146,7 +146,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
                 "id": "photocraft",
                 "metadata": metadata,
                 "apk": gen.ApkInfo(
-                    package_name="com.artcraft.photocraft",
+                    package_name="com.anything.photocraft",
                     version_name="0.24.1",
                     version_code=241,
                     min_sdk=24,
@@ -183,7 +183,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
             timestamp_ms=1700000000000,
         )
         self.assertEqual(len(data["apps"]), 1)
-        packages = data["packages"]["com.artcraft.photocraft"]
+        packages = data["packages"]["com.anything.photocraft"]
         self.assertEqual(len(packages), 2)
         self.assertEqual([pkg["nativecode"] for pkg in packages], [["arm64-v8a"], ["x86_64"]])
         self.assertEqual({pkg["versionCode"] for pkg in packages}, {241})
@@ -213,7 +213,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
             entry = {
                 "id": "photocraft",
                 "metadata": self.catalog["official_apps"][0],
-                "apk": gen.ApkInfo("com.artcraft.photocraft", "0.24.1", 241, 24, 35, 0,
+                "apk": gen.ApkInfo("com.anything.photocraft", "0.24.1", 241, 24, 35, 0,
                                    ["arm64-v8a"], [], "ab" * 32),
                 "sha256": "cd" * 32,
                 "size": 10 * 1024 * 1024,
@@ -221,7 +221,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
             }
             entry_x86 = {
                 **entry,
-                "apk": gen.ApkInfo("com.artcraft.photocraft", "0.24.1", 241, 24, 35, 0,
+                "apk": gen.ApkInfo("com.anything.photocraft", "0.24.1", 241, 24, 35, 0,
                                    ["x86_64"], [], "ab" * 32),
                 "sha256": "ef" * 32,
                 "size": 11 * 1024 * 1024,

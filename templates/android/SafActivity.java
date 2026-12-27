@@ -172,7 +172,7 @@ public final class __CLASS__ extends NativeActivity {
 
     private void wakeNativeLoop() {
         try {
-            com.artcraft.ime.ArtCraftIme.wake();
+            com.anything.ime.ArtCraftIme.wake();
             return;
         } catch (Throwable ignored) {}
         Runnable r = () -> {
@@ -942,7 +942,25 @@ public final class __CLASS__ extends NativeActivity {
     }
 
     public int getSafeInsetBottom() {
-        return safeInsetBottom;
+        return com.anything.android.KeyboardRedraw.effectiveSafeBottom(this, safeInsetBottom);
+    }
+
+    /** IME inset in physical pixels, gated by the keyboard-redraw setting. */
+    public int getImeInsetBottom() {
+        return com.anything.android.KeyboardRedraw.imeInset(this);
+    }
+
+    public int imeInsetBottom() {
+        return getImeInsetBottom();
+    }
+
+    /** On-by-default toggle: redraw/layout for the soft keyboard when it opens. */
+    public boolean isKeyboardRedrawEnabled() {
+        return com.anything.android.KeyboardRedraw.isEnabled(this);
+    }
+
+    public void setKeyboardRedrawEnabled(final boolean enabled) {
+        com.anything.android.KeyboardRedraw.setEnabled(this, enabled);
     }
 
     public int getSafeInsetLeft() {
@@ -1108,6 +1126,8 @@ public final class __CLASS__ extends NativeActivity {
             if (content == null) {
                 return;
             }
+            com.anything.android.KeyboardRedraw.updateIme(
+                    this, insets != null ? insets : decor.getRootWindowInsets());
             int top = 0;
             int bottom = 0;
             int left = 0;
@@ -1390,6 +1410,8 @@ public final class __CLASS__ extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        com.anything.migration.LegacyPackageMigration.migrate(this);
+        com.anything.android.KeyboardRedraw.install(this);
         getWindow().getDecorView().setFilterTouchesWhenObscured(true);
         setupAudioRouting();
         extractAssetsIfNeeded();

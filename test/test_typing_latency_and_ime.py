@@ -20,7 +20,7 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
             # synthetic KEYCODE_UNKNOWN key events on every IME delta.
             wake_start = text.index("private void wakeNativeLoop()")
             wake_body = text[wake_start : wake_start + 350]
-            self.assertIn("com.artcraft.ime.ArtCraftIme.wake();\n            return;", wake_body, rel)
+            self.assertIn("com.anything.ime.ArtCraftIme.wake();\n            return;", wake_body, rel)
 
             # ObservableEditable.replace must diff by Unicode code-point boundaries and coalesce wakes.
             self.assertIn("Character.codePointAt(oldSeq, prefix)", text, rel)
@@ -60,10 +60,10 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
         # the old 16ms repaint-after poll into its vendored egui-winit (that
         # forced a continuous 60fps loop while IME was allowed). The
         # per-frame queue drain stays: wake-driven frames run it per commit.
-        activity = (ROOT / "adapters" / "solidcraft" / "java" / "com" / "artcraft" / "solidcraft" / "SolidCraftActivity.java").read_text(encoding="utf-8")
+        activity = (ROOT / "adapters" / "solidcraft" / "java" / "com" / "anything" / "solidcraft" / "SolidCraftActivity.java").read_text(encoding="utf-8")
         wake_start = activity.index("private void wakeNativeLoop()")
         wake_body = activity[wake_start : wake_start + 350]
-        self.assertIn("com.artcraft.ime.ArtCraftIme.wake();\n            return;", wake_body)
+        self.assertIn("com.anything.ime.ArtCraftIme.wake();\n            return;", wake_body)
 
         prepare = (ROOT / "adapters" / "solidcraft" / "prepare.sh").read_text(encoding="utf-8")
         self.assertNotIn("request_repaint_after(std::time::Duration::from_millis(16))", prepare)

@@ -293,7 +293,7 @@ fn android_main(android_app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("com.artcraft.clothcraft"),
+            .with_tag("com.anything.clothcraft"),
     );
     log::info!("{SAF_BRIDGE_MARKER} ready ({ANDROID_SHELL_MARKER})");
 

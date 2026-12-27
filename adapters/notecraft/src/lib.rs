@@ -397,7 +397,7 @@ fn android_main(android_app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("com.artcraft.notecraft"),
+            .with_tag("com.anything.notecraft"),
     );
     log::info!("{SAF_BRIDGE_MARKER} ready ({ANDROID_SHELL_MARKER})");
 
@@ -459,7 +459,7 @@ fn android_main(android_app: AndroidApp) {
                 cc.egui_ctx.set_zoom_factor(0.75);
             }
             if let Ok(mut g) = EGUI_CTX.lock() { *g = Some(cc.egui_ctx.clone()); }
-            let internal_dir = app_bridge.android_app().internal_data_path().unwrap_or_else(|| PathBuf::from("/data/data/com.artcraft.notecraft/files"));
+            let internal_dir = app_bridge.android_app().internal_data_path().unwrap_or_else(|| PathBuf::from("/data/data/com.anything.notecraft/files"));
             let notebooks = match std::env::var("NOTECRAFT_NOTEBOOKS") {
                 Ok(p) => PathBuf::from(p),
                 Err(_) => internal_dir.join("NoteCraft"),

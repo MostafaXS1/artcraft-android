@@ -369,9 +369,9 @@ class TestFontImport(unittest.TestCase):
             self.assertIn("pub fn poll_fonts(", text, rel)
 
         for rel in [
-            "adapters/photocraft/java/com/artcraft/photocraft/PhotoCraftActivity.java",
-            "adapters/vectorcraft/java/com/artcraft/vectorcraft/VectorCraftActivity.java",
-            "adapters/tracedraw/java/dev/tracedraw/app/TraceDrawActivity.java",
+            "adapters/photocraft/java/com/anything/photocraft/PhotoCraftActivity.java",
+            "adapters/vectorcraft/java/com/anything/vectorcraft/VectorCraftActivity.java",
+            "adapters/tracedraw/java/com/anything/tracedraw/TraceDrawActivity.java",
             "templates/android/SafActivity.java",
         ]:
             text = (ROOT / rel).read_text()

@@ -142,7 +142,7 @@ fn jni_download(
                 &[],
             )?
             .l()?;
-        let class_name = env.new_string("com.artcraft.rscode.RSCodeHttp")?;
+        let class_name = env.new_string("com.anything.rscode.RSCodeHttp")?;
         let class_object = env
             .call_method(
                 &loader,
@@ -255,7 +255,7 @@ fn jni_request(
                 &[],
             )?
             .l()?;
-        let class_name = env.new_string("com.artcraft.rscode.RSCodeHttp")?;
+        let class_name = env.new_string("com.anything.rscode.RSCodeHttp")?;
         let class_object = env
             .call_method(
                 &loader,

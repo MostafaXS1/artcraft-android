@@ -40,7 +40,7 @@ static IME_WAKE_REGISTERED: std::sync::atomic::AtomicBool = std::sync::atomic::A
 static IME_MAY_HAVE_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[no_mangle]
-pub extern "system" fn Java_com_artcraft_ime_ArtCraftIme_wake(
+pub extern "system" fn Java_com_anything_ime_ArtCraftIme_wake(
     _env: *mut libc::c_void,
     _class: *mut libc::c_void,
 ) {
@@ -51,7 +51,7 @@ pub extern "system" fn Java_com_artcraft_ime_ArtCraftIme_wake(
     }
 }
 
-/// Registers `com.artcraft.ime.ArtCraftIme.wake()` via the Activity's
+/// Registers `com.anything.ime.ArtCraftIme.wake()` via the Activity's
 /// ClassLoader because NativeActivity loads `lib<app>.so` under a different
 /// ClassLoader than the app's DEX classes.
 fn register_ime_natives(env: &mut jni::Env, activity: &JObject) {
@@ -71,7 +71,7 @@ fn register_ime_natives(env: &mut jni::Env, activity: &JObject) {
             return;
         }
     };
-    let name = match env.new_string("com.artcraft.ime.ArtCraftIme") {
+    let name = match env.new_string("com.anything.ime.ArtCraftIme") {
         Ok(s) => s,
         Err(_) => {
             let _ = env.exception_clear();
@@ -104,7 +104,7 @@ fn register_ime_natives(env: &mut jni::Env, activity: &JObject) {
         jni::NativeMethod::from_raw_parts(
             jni::jni_str!("wake"),
             jni::jni_str!("()V"),
-            Java_com_artcraft_ime_ArtCraftIme_wake as *mut c_void,
+            Java_com_anything_ime_ArtCraftIme_wake as *mut c_void,
         )
     };
     if let Err(err) = unsafe { env.register_native_methods(&cls, &[method]) } {

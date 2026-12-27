@@ -132,7 +132,7 @@ fn install_persist_env(app: &AndroidApp) -> Option<PathBuf> {
 
     let themes_src_base = app
         .internal_data_path()
-        .unwrap_or_else(|| PathBuf::from("/data/user/0/com.artcraft.coimantablet/files"));
+        .unwrap_or_else(|| PathBuf::from("/data/user/0/com.anything.coimantablet/files"));
     install_bundled_themes(&themes_src_base, &config.join("coiman-ide").join("themes"));
     Some(config)
 }
@@ -442,31 +442,15 @@ impl Keyboard {
     }
 }
 
-/// Keep the interface clear of the soft keyboard.
+/// Track the soft keyboard for Coiman's keyboard button.
 ///
-/// Android 15 and later do not resize the window for the keyboard: the keyboard is drawn on top
-/// of the app. Coiman keeps its terminal and its other panels at the bottom of the window, so
-/// without this the keyboard would cover the terminal — the one part of an IDE that is useless
-/// without a keyboard. The screen is shortened by the keyboard's height, and the whole layout
-/// (the editor above it) moves up with it.
-///
-/// The height is read every frame: while a field has the keyboard, egui-winit keeps the app
-/// repainting, so the frame that notices the keyboard is never late. The Activity also reports
-/// the height when the window's layout changes, which wakes the app for the repaint.
-fn keep_clear_of_the_keyboard(ctx: &egui::Context, raw: &mut egui::RawInput, bridge: &saf::Bridge) {
+/// The actual layout shrink now goes through the shared Android safe-area bridge: the Activity's
+/// `getSafeInsetBottom()` includes the IME inset when the on-by-default keyboard-redraw setting
+/// is enabled, and the builder's egui-winit subtracts it from `screen_rect`. Coiman keeps its own
+/// copy of the height for the keyboard button's On/Auto/Off state.
+fn keep_clear_of_the_keyboard(_ctx: &egui::Context, _raw: &mut egui::RawInput, bridge: &saf::Bridge) {
     let inset = bridge.ime_inset_bottom();
     IME_HEIGHT.store(inset, Ordering::Relaxed);
-    let covered = inset as f32 / ctx.pixels_per_point().max(0.1);
-    if covered <= 1.0 {
-        return;
-    }
-    let Some(rect) = raw.screen_rect else { return };
-    // Keep at least a third of the screen: a very tall keyboard must not leave nothing.
-    let height = (rect.height() - covered).max(rect.height() * 0.3);
-    raw.screen_rect = Some(egui::Rect::from_min_size(
-        rect.min,
-        egui::vec2(rect.width(), height),
-    ));
 }
 
 /// Reconstruct egui's modifier state on Android.
@@ -779,7 +763,7 @@ fn android_main(android_app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("com.artcraft.coimantablet"),
+            .with_tag("com.anything.coimantablet"),
     );
     log::info!("{ANDROID_SHELL_MARKER} ready ({})", saf::SAF_MARKER);
     egui_winit::android_activity::set_activity(android_app.activity_as_ptr());

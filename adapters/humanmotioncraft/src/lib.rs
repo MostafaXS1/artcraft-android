@@ -299,7 +299,7 @@ fn android_main(android_app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("com.artcraft.humanmotioncraft"),
+            .with_tag("com.anything.humanmotioncraft"),
     );
     log::info!("{SAF_BRIDGE_MARKER} ready ({ANDROID_SHELL_MARKER})");
 
@@ -314,7 +314,7 @@ fn android_main(android_app: AndroidApp) {
     let state = Arc::new(SafState::default());
     install_saf_launcher(bridge.clone_ref(), Arc::clone(&state));
 
-    let internal_dir = android_app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/data/com.artcraft.humanmotioncraft/files"));
+    let internal_dir = android_app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/data/com.anything.humanmotioncraft/files"));
     let assets_dir = internal_dir.join("assets");
     let library_dir = internal_dir.join("library");
     let _ = std::fs::create_dir_all(&library_dir);

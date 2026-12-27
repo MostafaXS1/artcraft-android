@@ -203,7 +203,7 @@ For external community applications distributed through the launcher catalog, se
 | `-tag=<tag>` | Build against a specific Git tag, for example `-tag=v0.12.1`. |
 | `-branch=<branch>` | Build against a specific Git branch. |
 | `-appname=<name>` | Override the Android display name. |
-| `-packagename=<pkg>` | Override the Android package name. The default is `com.artcraft.<app>`. |
+| `-packagename=<pkg>` | Override the Android package name. The default is `com.anything.<app>`. |
 | `-appicon=<path>` | Use a custom launcher icon PNG. |
 | `-h` or `--help` | Show command help. |
 
@@ -244,10 +244,10 @@ Install an APK and inspect its logs using Android Debug Bridge (ADB).
 adb install -r output/photocraft-*.apk
 
 # View application logs
-adb logcat -s com.artcraft.photocraft
+adb logcat -s com.anything.photocraft
 
 # Check requested permissions
-adb shell dumpsys package com.artcraft.photocraft | grep -A 15 "requested permissions"
+adb shell dumpsys package com.anything.photocraft | grep -A 15 "requested permissions"
 ```
 
 ### Signing and Source Checkouts

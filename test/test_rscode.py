@@ -21,7 +21,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 ADAPTER = ROOT / "adapters" / "rscode"
 GPUI_ANDROID = ADAPTER / "vendor" / "gpui_android" / "src"
-JAVA = ADAPTER / "java" / "com" / "artcraft" / "rscode"
+JAVA = ADAPTER / "java" / "com" / "anything" / "rscode"
 
 
 def read(path):

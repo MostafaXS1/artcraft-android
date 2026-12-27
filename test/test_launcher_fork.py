@@ -20,8 +20,8 @@ REPO_WORKFLOW = ROOT / ".github" / "workflows" / "update-fdroid-repo.yml"
 class TestArtCraftLauncherFork(unittest.TestCase):
     def test_gradle_is_rebranded_and_signed(self):
         text = GRADLE.read_text(encoding="utf-8")
-        self.assertIn('namespace = "com.artcraft.launcher"', text)
-        self.assertIn('applicationId = "com.artcraft.launcher"', text)
+        self.assertIn('namespace = "com.anything.launcher"', text)
+        self.assertIn('applicationId = "com.anything.launcher"', text)
         self.assertIn('versionName = artcraftVersionName', text)
         self.assertIn('val artcraftVersionName = "0.15.9"', text)
         self.assertIn("versionCode = 2_000_009", text)
@@ -35,15 +35,15 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertFalse((LAUNCHER / "apps" / "artcraft-launcher-android").exists())
 
     def test_default_repository_is_only_artcraft(self):
-        repo = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/model/Repository.kt").read_text(encoding="utf-8")
+        repo = (LAUNCHER / "app/src/main/kotlin/com/anything/launcher/model/Repository.kt").read_text(encoding="utf-8")
         self.assertIn("BuildConfig.FDROID_REPO_ADDRESS", repo)
         self.assertIn("BuildConfig.FDROID_REPO_FINGERPRINT", repo)
-        self.assertIn('name = "ArtCraft"', repo)
+        self.assertIn('name = "Android-Anything"', repo)
         self.assertNotIn("f-droid.org", repo)
         self.assertNotIn("izzysoft", repo.lower())
         self.assertNotIn("guardianproject", repo.lower())
         db_helper = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/database/table/DatabaseHelper.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/database/table/DatabaseHelper.kt"
         ).read_text(encoding="utf-8")
         self.assertNotIn("db.addOemRepositories()", db_helper)
 
@@ -69,20 +69,20 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_launcher_exposes_editorial_navigation_and_credits(self):
-        app_list = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appList/AppListFragment.kt").read_text()
-        for source in ("UPDATES", "INSTALLED", "OFFICIAL", "COMMUNITY"):
+        app_list = (LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/appList/AppListFragment.kt").read_text()
+        for source in ("APPS", "UPDATES", "INSTALLED"):
             self.assertIn(f"{source}(", app_list)
         tabs = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/tabsFragment/TabsFragment.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/tabsFragment/TabsFragment.kt"
         ).read_text()
-        self.assertIn("setCurrentItem(AppListFragment.Source.OFFICIAL.ordinal, false)", tabs)
+        self.assertIn("setCurrentItem(initialSource.ordinal, false)", tabs)
         settings = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/compose/settings/SettingsScreen.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/compose/settings/SettingsScreen.kt"
         ).read_text()
         self.assertIn("onNavigateToRepos", settings)
         self.assertIn("onNavigateToCredits", settings)
         self.assertIn("manage_repositories", settings)
-        credits = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/compose/credits/CreditsScreen.kt").read_text()
+        credits = (LAUNCHER / "app/src/main/kotlin/com/anything/launcher/compose/credits/CreditsScreen.kt").read_text()
         self.assertIn("GPL-3.0-or-later", credits)
         self.assertIn("GPL-3.0.txt", credits)
         self.assertIn("credits_apps.txt", credits)
@@ -91,7 +91,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
 
     def test_app_detail_shows_transparency_metadata(self):
         detail = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appDetail/AppDetailAdapter.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/appDetail/AppDetailAdapter.kt"
         ).read_text()
         layout = (LAUNCHER / "app/src/main/res/layout/metadata_item.xml").read_text()
         for field in ("metadata_version", "metadata_size", "metadata_abis", "metadata_release",
@@ -177,7 +177,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
 
     def test_launcher_refreshes_placeholder_repository_fingerprint(self):
         database = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/database/Database.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/database/Database.kt"
         ).read_text(encoding="utf-8")
         self.assertIn("syncDefaultRepository()", database)
         self.assertIn("BuildConfig.FDROID_REPO_ADDRESS", database)
@@ -190,23 +190,25 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         # Both tabs are Available requests; sharing loader id 1 let whichever fragment attached
         # last steal the cursor and left the Official tab stuck on its loading spinner.
         owner = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/database/CursorOwner.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/database/CursorOwner.kt"
         ).read_text(encoding="utf-8")
         self.assertIn("data class Available(", owner)
         self.assertIn("val requestId: Int = 1", owner)
         self.assertIn(") : Request(requestId)", owner)
         vm = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appList/AppListViewModel.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/appList/AppListViewModel.kt"
         ).read_text(encoding="utf-8")
-        self.assertIn("private const val REQUEST_OFFICIAL = 5", vm)
-        self.assertIn("private const val REQUEST_COMMUNITY = 6", vm)
-        self.assertIn("requestId = REQUEST_OFFICIAL", vm)
-        self.assertIn("requestId = REQUEST_COMMUNITY", vm)
+        self.assertIn("private const val REQUEST_APPS = 1", vm)
+        self.assertIn("requestId = REQUEST_APPS", vm)
+        self.assertIn("AppListFragment.Source.APPS -> Available(", vm)
+        self.assertIn("requestId = REQUEST_APPS", vm)
+        self.assertIn("data class Available(", owner)
+        self.assertIn("val requestId: Int = 1", owner)
 
     def test_artcraft_blue_visual_identity(self):
         colors = (LAUNCHER / "app/src/main/res/values/colors.xml").read_text()
-        self.assertIn("#F6F3EE", colors)
-        self.assertIn("#121110", colors)
+        self.assertIn("#F2F1EE", colors)
+        self.assertIn("#0B0B0C", colors)
         self.assertIn("#2F5FD0", colors)
         self.assertIn("#7FA2FF", colors)
         self.assertIn("#2450B5", colors)
@@ -221,27 +223,27 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertNotIn("ToolbarSubtitle", styles)
         self.assertTrue((LAUNCHER / "app/src/main/res/font/archivo_variable.ttf").is_file())
         self.assertTrue((LAUNCHER / "app/src/main/res/font/geist_mono_variable.ttf").is_file())
-        tabs = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/tabsFragment/TabsFragment.kt").read_text()
+        tabs = (LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/tabsFragment/TabsFragment.kt").read_text()
         self.assertNotIn("someonebuild.it", tabs)
         fragment_layout = (LAUNCHER / "app/src/main/res/layout/fragment.xml").read_text()
         self.assertNotIn("subtitleText", fragment_layout)
         tabs_layout = (LAUNCHER / "app/src/main/res/layout/tabs_toolbar.xml").read_text()
-        self.assertIn('app:tabIndicator="@drawable/tab_indicator"', tabs_layout)
-        self.assertIn('app:tabIndicatorColor="?attr/colorPrimary"', tabs_layout)
+        self.assertIn('android:id="@+id/filter_scroll"', tabs_layout)
+        self.assertIn('style="@style/PrimaryActionButton"', tabs_layout)
         install_layout = (LAUNCHER / "app/src/main/res/layout/install_button.xml").read_text()
         self.assertIn('style="@style/PrimaryActionButton"', install_layout)
 
     def test_app_detail_header_divider_matches_plain_view(self):
         # layout uses a plain hairline View; casting it to MaterialDivider crashed every app page.
         adapter = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appDetail/AppDetailAdapter.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/appDetail/AppDetailAdapter.kt"
         ).read_text(encoding="utf-8")
         self.assertIn("itemView.findViewById<View>(R.id.downloads_block_divider)!!", adapter)
         self.assertNotIn("findViewById<MaterialDivider>(R.id.downloads_block_divider)", adapter)
 
     def test_bundled_app_icons_cover_release_catalog(self):
         resources = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appList/AppIconResources.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/appList/AppIconResources.kt"
         ).read_text(encoding="utf-8")
         entries = re.findall(r'"([^"]+)" -> R\.drawable\.([a-z0-9_]+)', resources)
         self.assertEqual(len(entries), 41)
@@ -250,20 +252,20 @@ class TestArtCraftLauncherFork(unittest.TestCase):
             self.assertTrue(package_name)
             self.assertTrue((drawables / f"{drawable}.png").is_file(), drawable)
         list_adapter = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appList/AppListAdapter.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/appList/AppListAdapter.kt"
         ).read_text(encoding="utf-8")
         detail_adapter = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appDetail/AppDetailAdapter.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/appDetail/AppDetailAdapter.kt"
         ).read_text(encoding="utf-8")
         self.assertIn("AppIconResources.iconFor(productItem.packageName)", list_adapter)
         self.assertIn("AppIconResources.iconFor(item.product.packageName)", detail_adapter)
-        self.assertIn("android:maxWidth=\"164dp\"", (LAUNCHER / "app/src/main/res/layout/product_item.xml").read_text())
+        self.assertIn('android:layout_width="56dp"', (LAUNCHER / "app/src/main/res/layout/product_item.xml").read_text())
         self.assertIn('android:layout_width="132dp"', (LAUNCHER / "app/src/main/res/layout/metadata_item.xml").read_text())
         self.assertIn("productItem.canUpdate) {\n                    productItem.version", list_adapter)
 
     def test_launcher_selects_release_by_detected_architecture(self):
         connection = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/utility/extension/Connection.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/utility/extension/Connection.kt"
         ).read_text(encoding="utf-8")
         self.assertIn("fun Product.selectReleaseForDevice()", connection)
         self.assertIn("fun Product.selectUpdateReleaseForDevice(installedSignature: String?)", connection)
@@ -272,7 +274,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn("compatible.firstOrNull { primary != null && primary in it.platforms }", connection)
         self.assertIn("product.selectUpdateReleaseForDevice(installedItem?.signature) ?: return", connection)
         detail_fragment = (
-            LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/ui/appDetail/AppDetailFragment.kt"
+            LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/appDetail/AppDetailFragment.kt"
         ).read_text(encoding="utf-8")
         self.assertIn("val selectedRelease = product?.selectReleaseForDevice()", detail_fragment)
         self.assertIn("products.firstOrNull()?.first?.selectReleaseForDevice()", detail_fragment)
@@ -292,7 +294,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn("expected_artifacts = int(os.environ.get", publish)
 
     def test_absolute_github_release_download_urls_are_supported(self):
-        release = (LAUNCHER / "app/src/main/kotlin/com/artcraft/launcher/model/Release.kt").read_text()
+        release = (LAUNCHER / "app/src/main/kotlin/com/anything/launcher/model/Release.kt").read_text()
         self.assertIn('release.startsWith("https://")', release)
         self.assertIn('release.startsWith("http://")', release)
         self.assertIn("return release", release)

@@ -19,7 +19,7 @@ URLs so the launcher fetches the existing release assets without storing the
 
 ## Fork changes
 
-- Rebranded application id `com.artcraft.launcher`, app name **ArtCraft Launcher**,
+- Rebranded application id `com.anything.launcher`, app name **ArtCraft Launcher**,
   identifier/package names and resources; removed Droid-ify branding and default
   third-party repositories.
 - Paper/charcoal editorial Compose + XML theme, subjects in the classic XML screens,

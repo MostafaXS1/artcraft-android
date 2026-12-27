@@ -75,7 +75,7 @@ The test suite validates the decentralized modular architecture of the build sys
   - Runs `bash -n` syntax checks on every `adapters/*/prepare.sh`.
   - Validates `adapters/*/Cargo.toml` with `tomllib`.
   - Extracts and tests Python heredocs inside `prepare.sh` scripts for syntax and indentation errors.
-  - Verifies Android package ID conventions (`com.artcraft.<app>`).
+  - Verifies Android package ID conventions (`com.anything.<app>`).
 
 - **`test_android_project.py`**: Verifies `lib/android_project.py`.
   - Tests `versionCode` calculation formula: `(2 << 24) | (major << 16) | (minor << 8) | patch`.

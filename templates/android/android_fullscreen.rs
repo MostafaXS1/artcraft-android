@@ -14,6 +14,8 @@ pub const MAX_LONG_PRESS_MS: u64 = 4000;
 
 static FULLSCREEN: AtomicBool = AtomicBool::new(true);
 static HANDLER: Mutex<Option<Box<dyn Fn(bool) + Send + Sync>>> = Mutex::new(None);
+static KEYBOARD_REDRAW: AtomicBool = AtomicBool::new(true);
+static KEYBOARD_HANDLER: Mutex<Option<Box<dyn Fn(bool) + Send + Sync>>> = Mutex::new(None);
 static LONG_PRESS_MS: AtomicU64 = AtomicU64::new(DEFAULT_LONG_PRESS_MS);
 static LONG_PRESS_LOADED: AtomicBool = AtomicBool::new(false);
 static LONG_PRESS_TEXT: Mutex<Option<String>> = Mutex::new(None);
@@ -89,11 +91,46 @@ pub fn set_enabled(enabled: bool) {
     }
 }
 
+/// Whether the app should redraw/reflow when the virtual keyboard opens (on by default).
+pub fn keyboard_redraw_enabled() -> bool {
+    KEYBOARD_REDRAW.load(Ordering::Relaxed)
+}
+
+pub fn set_keyboard_redraw_initial(enabled: bool) {
+    KEYBOARD_REDRAW.store(enabled, Ordering::Relaxed);
+}
+
+pub fn set_keyboard_redraw_handler(handler: impl Fn(bool) + Send + Sync + 'static) {
+    if let Ok(mut guard) = KEYBOARD_HANDLER.lock() {
+        *guard = Some(Box::new(handler));
+    }
+}
+
+pub fn set_keyboard_redraw_enabled(enabled: bool) {
+    KEYBOARD_REDRAW.store(enabled, Ordering::Relaxed);
+    if let Ok(guard) = KEYBOARD_HANDLER.lock() {
+        if let Some(h) = guard.as_ref() {
+            h(enabled);
+        }
+    }
+}
+
 /// Renders the Android display and touch settings under Theme/Preferences settings.
 pub fn ui(ui: &mut egui::Ui) {
     let mut val = is_enabled();
     if ui.checkbox(&mut val, "Fullscreen (Immersive Mode)").changed() {
         set_enabled(val);
+    }
+    let mut keyboard_redraw = keyboard_redraw_enabled();
+    if ui
+        .checkbox(
+            &mut keyboard_redraw,
+            "Redraw screen when virtual keyboard is open",
+        )
+        .changed()
+    {
+        set_keyboard_redraw_enabled(keyboard_redraw);
+        ui.ctx().request_repaint();
     }
     ui.add_space(4.0);
     ui.horizontal(|ui| {

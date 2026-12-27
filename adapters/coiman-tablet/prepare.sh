@@ -1733,14 +1733,14 @@ cp -f "$ROOT/templates/android/touch_gestures.rs" "$DEST/src/touch_gestures.rs"
 cp -f "$ROOT/templates/android/mobile_text_bar_disabled.rs" "$DEST/src/coiman_text_bar.rs"
 
 # The Java Activity: the builder's SAF template plus the Termux broker.
-mkdir -p "$DEST/java/com/artcraft/coimantablet"
-python3 - "$ROOT/templates/android/SafActivity.java" "$DEST/java/com/artcraft/coimantablet/CoimanIdActivity.java" <<'PY'
+mkdir -p "$DEST/java/com/anything/coimantablet"
+python3 - "$ROOT/templates/android/SafActivity.java" "$DEST/java/com/anything/coimantablet/CoimanIdActivity.java" <<'PY'
 from pathlib import Path
 import sys
 
 src = Path(sys.argv[1]).read_text()
 text = (
-    src.replace("__PACKAGE__", "com.artcraft.coimantablet")
+    src.replace("__PACKAGE__", "com.anything.coimantablet")
     .replace("__CLASS__", "CoimanIdActivity")
     .replace("__TAG__", "CoimanIdActivity")
 )
@@ -1785,12 +1785,12 @@ if "termuxBroker = new TermuxBroker(this);" not in text:
         1,
     )
 
-if "watchKeyboardHeight();" not in text:
+if "extractThemes();" not in text:
     if "        installInputView();\n" not in text:
         raise SystemExit("the SAF Activity template no longer installs the input view")
     text = text.replace(
         "        installInputView();\n",
-        "        installInputView();\n        watchKeyboardHeight();\n        extractThemes();\n        loadTermuxMounts();\n",
+        "        installInputView();\n        extractThemes();\n        loadTermuxMounts();\n",
         1,
     )
 
@@ -2252,55 +2252,6 @@ if "public String termuxStatus()" not in text:
         }
     }
 
-    /**
-     * How much of the window the soft keyboard covers, in pixels (0 when it is hidden).
-     *
-     * The value is read on the UI thread by {@link #watchKeyboardHeight} and kept here: the
-     * shell asks for it from the render thread every frame, and window insets may only be read
-     * from the UI thread.
-     */
-    public int imeInsetBottom() {
-        return imeInset;
-    }
-
-    /** The keyboard inset the layout listener saw last, in pixels. */
-    private volatile int imeInset = 0;
-
-    /** The height reported last; -1 when it has never been reported. */
-    private int lastImeHeight = -1;
-
-    /** Reads the keyboard's inset; UI thread only. */
-    private int computeImeInset() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                android.view.WindowInsets insets =
-                        getWindow() == null ? null : getWindow().getDecorView().getRootWindowInsets();
-                if (insets != null) {
-                    return insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return 0;
-    }
-
-    /**
-     * Reports the keyboard's height whenever the window's layout changes (the keyboard opens or
-     * closes). The shell needs a repaint to draw the new layout, and nothing else would ask for
-     * one at that moment: {@link #wakeNativeLoop()} sends it an input event.
-     */
-    private void watchKeyboardHeight() {
-        android.view.View decor = getWindow() == null ? null : getWindow().getDecorView();
-        if (decor == null) return;
-        decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            int height = computeImeInset();
-            imeInset = height;
-            if (height == lastImeHeight) return;
-            lastImeHeight = height;
-            ALogger.i(TAG, "keyboard height: " + height + " px");
-            wakeNativeLoop();
-        });
-    }
 }
 """
 Path(sys.argv[2]).write_text(text)

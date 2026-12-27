@@ -296,22 +296,22 @@ fn ensure_native_methods() {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| {
         gpui_platform::android_webview::register_native_methods(
-            "com.artcraft.rscode.RSCodeWebView",
+            "com.anything.rscode.RSCodeWebView",
             &[
                 (
                     "nativeServe",
                     "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;)[B",
-                    Java_com_artcraft_rscode_RSCodeWebView_nativeServe as *const () as *mut std::ffi::c_void,
+                    Java_com_anything_rscode_RSCodeWebView_nativeServe as *const () as *mut std::ffi::c_void,
                 ),
                 (
                     "nativePostMessage",
                     "(JLjava/lang/String;)V",
-                    Java_com_artcraft_rscode_RSCodeWebView_nativePostMessage as *const () as *mut std::ffi::c_void,
+                    Java_com_anything_rscode_RSCodeWebView_nativePostMessage as *const () as *mut std::ffi::c_void,
                 ),
                 (
                     "nativeFocusChanged",
                     "(JZ)V",
-                    Java_com_artcraft_rscode_RSCodeWebView_nativeFocusChanged as *const () as *mut std::ffi::c_void,
+                    Java_com_anything_rscode_RSCodeWebView_nativeFocusChanged as *const () as *mut std::ffi::c_void,
                 ),
             ],
         );
@@ -446,7 +446,7 @@ fn set_result_string(env: &mut JNIEnv<'_>, result: &JObjectArray<'_>, index: i32
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_artcraft_rscode_RSCodeWebView_nativeServe<'local>(
+pub extern "system" fn Java_com_anything_rscode_RSCodeWebView_nativeServe<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jni::sys::jlong,
@@ -510,7 +510,7 @@ pub extern "system" fn Java_com_artcraft_rscode_RSCodeWebView_nativeServe<'local
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_artcraft_rscode_RSCodeWebView_nativePostMessage<'local>(
+pub extern "system" fn Java_com_anything_rscode_RSCodeWebView_nativePostMessage<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jni::sys::jlong,
@@ -521,7 +521,7 @@ pub extern "system" fn Java_com_artcraft_rscode_RSCodeWebView_nativePostMessage<
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_artcraft_rscode_RSCodeWebView_nativeFocusChanged<'local>(
+pub extern "system" fn Java_com_anything_rscode_RSCodeWebView_nativeFocusChanged<'local>(
     _env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jni::sys::jlong,

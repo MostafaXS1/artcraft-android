@@ -1625,7 +1625,7 @@ PY
 # --------------------------------------------------------------------------------------------------
 mkdir -p "$DEST"
 rm -rf "$DEST"
-mkdir -p "$DEST/src" "$DEST/java/com/artcraft/rscode" "$DEST/res"
+mkdir -p "$DEST/src" "$DEST/java/com/anything/rscode" "$DEST/res"
 cat > "$DEST/src/lib.rs" <<'EOF'
 //! Android entry for RSCode: HOME/XDG/TMPDIR into app storage (the desktop main
 //! resolves its data dir from them), GPUI's Android platform init, then the app's
@@ -1975,7 +1975,7 @@ jni = "0.21.1"
 log = "0.4"
 
 [package.metadata.android]
-package = "com.artcraft.rscode"
+package = "com.anything.rscode"
 apk_name = "rscode"
 build_targets = ["aarch64-linux-android"]
 resources = "res"
@@ -2114,12 +2114,12 @@ print("DEST Cargo.toml: native workspace [patch] sections mirrored")
 PY
 
 # Java Activity: the builder's NativeActivity template under this app's class/package.
-python3 - "$ROOT/templates/android/__CLASS__.java" "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+python3 - "$ROOT/templates/android/__CLASS__.java" "$DEST/java/com/anything/rscode/RSCodeActivity.java" <<'PY'
 from pathlib import Path
 import sys
 src = Path(sys.argv[1]).read_text()
 text = (
-    src.replace("__PACKAGE__", "com.artcraft.rscode")
+    src.replace("__PACKAGE__", "com.anything.rscode")
     .replace("__CLASS__", "RSCodeActivity")
     .replace("__TAG__", "RSCodeActivity")
 )
@@ -2129,14 +2129,14 @@ PY
 
 # The Termux broker (builder's, from the Coiman ports): forwards shim requests to
 # Termux's RUN_COMMAND service. Wired into the activity like the tablet variant does.
-cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxBroker.java" "$DEST/java/com/artcraft/rscode/TermuxBroker.java"
-cp -f "$ADAPTER/java/com/artcraft/rscode/TermuxSetup.java" "$DEST/java/com/artcraft/rscode/TermuxSetup.java"
+cp -f "$ADAPTER/java/com/anything/rscode/TermuxBroker.java" "$DEST/java/com/anything/rscode/TermuxBroker.java"
+cp -f "$ADAPTER/java/com/anything/rscode/TermuxSetup.java" "$DEST/java/com/anything/rscode/TermuxSetup.java"
 # In-process HTTP bridge for exthost requests (Open VSX search/download without curl).
-cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeHttp.java" "$DEST/java/com/artcraft/rscode/RSCodeHttp.java"
-cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeBackend.java" "$DEST/java/com/artcraft/rscode/RSCodeBackend.java"
-cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeProotInstaller.java" "$DEST/java/com/artcraft/rscode/RSCodeProotInstaller.java"
-cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeTarExtractor.java" "$DEST/java/com/artcraft/rscode/RSCodeTarExtractor.java"
-cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeRuntimeService.java" "$DEST/java/com/artcraft/rscode/RSCodeRuntimeService.java"
+cp -f "$ADAPTER/java/com/anything/rscode/RSCodeHttp.java" "$DEST/java/com/anything/rscode/RSCodeHttp.java"
+cp -f "$ADAPTER/java/com/anything/rscode/RSCodeBackend.java" "$DEST/java/com/anything/rscode/RSCodeBackend.java"
+cp -f "$ADAPTER/java/com/anything/rscode/RSCodeProotInstaller.java" "$DEST/java/com/anything/rscode/RSCodeProotInstaller.java"
+cp -f "$ADAPTER/java/com/anything/rscode/RSCodeTarExtractor.java" "$DEST/java/com/anything/rscode/RSCodeTarExtractor.java"
+cp -f "$ADAPTER/java/com/anything/rscode/RSCodeRuntimeService.java" "$DEST/java/com/anything/rscode/RSCodeRuntimeService.java"
 # Android has no native message-box implementation in dialog.rs (the cfg branches cover
 # macOS, Linux and Windows only), so window.dialogStyle == native (the default) made every
 # show_message_box silently do nothing: external-link confirmation prompts, confirmations,
@@ -2293,7 +2293,32 @@ main_path, log_levels_path = (Path(arg) for arg in sys.argv[1:3])
 
 t = main_path.read_text()
 if "ANDROID_USER_DATA_DIR" in t:
-    print("main.rs: Android user data directory already applied")
+    # Upgrade a checkout patched by an earlier builder revision with the new package directory.
+    if 'pub(crate) const ANDROID_USER_DATA_DIR: &str = "/storage/emulated/0/Android/media/com.anything.rscode";' not in t:
+        t = t.replace(
+            'pub(crate) const ANDROID_USER_DATA_DIR: &str = "/storage/emulated/0/Android/media/com.artcraft.rscode";',
+            'pub(crate) const ANDROID_USER_DATA_DIR: &str = "/storage/emulated/0/Android/media/com.anything.rscode";',
+            1,
+        )
+        old_legacy = 'pub(crate) const ANDROID_LEGACY_SHARED_DIR: &str = "/storage/emulated/0/Android/media/com.rscode";'
+        new_legacy = old_legacy + '\n\n/// The immediately previous builder package id before the Android-Anything rebrand.\n#[cfg(target_os = "android")]\npub(crate) const ANDROID_LEGACY_ARTCRAFT_DIR: &str = "/storage/emulated/0/Android/media/com.artcraft.rscode";'
+        t = t.replace(old_legacy, new_legacy, 1)
+        t = t.replace(
+            "            android_migrate_legacy_shared(Path::new(ANDROID_LEGACY_SHARED_DIR), &dir);",
+            "            android_migrate_legacy_shared(Path::new(ANDROID_LEGACY_ARTCRAFT_DIR), &dir);\n            android_migrate_legacy_shared(Path::new(ANDROID_LEGACY_SHARED_DIR), &dir);",
+            1,
+        )
+        t = t.replace(
+            "            let updated = text.replace(ANDROID_LEGACY_SHARED_DIR, ANDROID_USER_DATA_DIR);",
+            "            let updated = text\n                .replace(ANDROID_LEGACY_ARTCRAFT_DIR, ANDROID_USER_DATA_DIR)\n                .replace(ANDROID_LEGACY_SHARED_DIR, ANDROID_USER_DATA_DIR);",
+            1,
+        )
+        if "ANDROID_LEGACY_ARTCRAFT_DIR" not in t:
+            raise SystemExit("main.rs: could not upgrade legacy Android user data constants")
+        main_path.write_text(t)
+        print("main.rs: Android user data directory upgraded to com.anything.rscode")
+    else:
+        print("main.rs: Android user data directory already applied")
 else:
     anchor = '''fn prepare_user_data(override_dir: Option<&str>) -> anyhow::Result<PathBuf> {
     let dir = match (override_dir, portable::data()) {
@@ -2301,12 +2326,16 @@ else:
     replacement = '''/// RSCode's `~/.rscode` on Android: shared media storage, so settings and extensions can be
 /// edited outside the app, without the media scanner picking up its files.
 #[cfg(target_os = "android")]
-pub(crate) const ANDROID_USER_DATA_DIR: &str = "/storage/emulated/0/Android/media/com.artcraft.rscode";
+pub(crate) const ANDROID_USER_DATA_DIR: &str = "/storage/emulated/0/Android/media/com.anything.rscode";
 
 /// Earlier builds kept user data under the app id `com.rscode`; move it into the app's actual
-/// media directory so all RSCode data lives under `Android/media/com.artcraft.rscode`.
+/// media directory so all RSCode data lives under `Android/media/com.anything.rscode`.
 #[cfg(target_os = "android")]
 pub(crate) const ANDROID_LEGACY_SHARED_DIR: &str = "/storage/emulated/0/Android/media/com.rscode";
+
+/// The immediately previous builder package id before the Android-Anything rebrand.
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_LEGACY_ARTCRAFT_DIR: &str = "/storage/emulated/0/Android/media/com.artcraft.rscode";
 
 /// Moves one entry from the legacy shared directory into the target tree, merging
 /// directories and replacing files. A same-volume rename is fast (extensions and
@@ -2370,7 +2399,9 @@ fn android_rewrite_legacy_media_paths(target: &Path) {
     for relative in ["extensions/extensions.json", "languagepacks.json", "User/globalStorage/storage.json"] {
         let path = target.join(relative);
         if let Ok(text) = std::fs::read_to_string(&path) {
-            let updated = text.replace(ANDROID_LEGACY_SHARED_DIR, ANDROID_USER_DATA_DIR);
+            let updated = text
+                .replace(ANDROID_LEGACY_ARTCRAFT_DIR, ANDROID_USER_DATA_DIR)
+                .replace(ANDROID_LEGACY_SHARED_DIR, ANDROID_USER_DATA_DIR);
             if updated != text {
                 let _ = std::fs::write(&path, updated);
             }
@@ -2482,6 +2513,7 @@ fn prepare_user_data(override_dir: Option<&str>) -> anyhow::Result<PathBuf> {
         let home = home_dir();
         let dir = PathBuf::from(ANDROID_USER_DATA_DIR);
         if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(dir.join(".nomedia"), b"").is_ok() {
+            android_migrate_legacy_shared(Path::new(ANDROID_LEGACY_ARTCRAFT_DIR), &dir);
             android_migrate_legacy_shared(Path::new(ANDROID_LEGACY_SHARED_DIR), &dir);
             if let Some(home) = home.as_deref() {
                 android_migrate_user_data(&home.join(".rscode"), &dir);
@@ -2625,8 +2657,8 @@ else:
 PY
 
 # Android WebView host manager for platform/webview (panels, README, welcome media, notebooks).
-cp -f "$ADAPTER/java/com/artcraft/rscode/RSCodeWebView.java" "$DEST/java/com/artcraft/rscode/RSCodeWebView.java"
-python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+cp -f "$ADAPTER/java/com/anything/rscode/RSCodeWebView.java" "$DEST/java/com/anything/rscode/RSCodeWebView.java"
+python3 - "$DEST/java/com/anything/rscode/RSCodeActivity.java" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
@@ -2755,7 +2787,7 @@ PY
 
 # In-workbench Linux Backend Setup: GPUI's modal editor talks to the activity through these
 # small JNI-facing methods; the backend/installer stay in Java.
-python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'JAVA_PATCH'
+python3 - "$DEST/java/com/anything/rscode/RSCodeActivity.java" <<'JAVA_PATCH'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
@@ -2791,7 +2823,7 @@ JAVA_PATCH
 
 # rscodeRelaunch: android_main calls it when Android created a second Activity in a process
 # whose workbench already ran (its process-wide state cannot be set up twice).
-python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+python3 - "$DEST/java/com/anything/rscode/RSCodeActivity.java" <<'PY'
 from pathlib import Path
 import sys
 
@@ -2830,7 +2862,7 @@ PY
 # and files resolve to real paths the workbench can read only with MANAGE_EXTERNAL_STORAGE),
 # real-primary-path returns for open/save, folder picker starting at the storage root, and the
 # Termux package visibility + RUN_COMMAND declarations its broker needs.
-python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" "$DEST/Cargo.toml" <<'PY'
+python3 - "$DEST/java/com/anything/rscode/RSCodeActivity.java" "$DEST/Cargo.toml" <<'PY'
 from pathlib import Path
 import sys
 java = Path(sys.argv[1]); cargo_toml = Path(sys.argv[2])
@@ -3003,7 +3035,7 @@ PY
 # user turned on "Show on-screen keyboard while physical keyboard is active"). The template
 # re-showed it on every window focus with an explicit request, which ignores the hardware
 # keyboard, so it popped up after each app switch or dialog.
-python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+python3 - "$DEST/java/com/anything/rscode/RSCodeActivity.java" <<'PY'
 from pathlib import Path
 import sys
 
@@ -3048,7 +3080,7 @@ PY
 #   WindowInsets dispatch; gpui_android polls it and shrinks the GPUI layout height so
 #   the UI redraws above the keyboard even when edge-to-edge adjustResize is ignored.
 # - setClipboardText()/getClipboardText() back GPUI's clipboard API (editor copy/paste).
-python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+python3 - "$DEST/java/com/anything/rscode/RSCodeActivity.java" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
@@ -3076,20 +3108,16 @@ ime_update = '''            int imeBottom = 0;
                 } catch (Throwable ignored) {}
             }
 '''
-if ime_update not in t:
+if ime_update not in t and "KeyboardRedraw.updateIme" not in t:
     if t.count(hash_anchor) != 1:
         raise SystemExit(f"RSCodeActivity.java applyCaptionBarInsets anchor gone (count={t.count(hash_anchor)})")
     t = t.replace(hash_anchor, ime_update + hash_anchor, 1)
 
-if "getImeInsetBottom" not in t:
+if "getSmallestScreenWidthDp" not in t:
     method_anchor = "    public int getSafeInsetBottom() {"
     if method_anchor not in t:
         raise SystemExit("RSCodeActivity.java getSafeInsetBottom anchor gone")
-    methods = '''    public int getImeInsetBottom() {
-        return imeInsetBottom;
-    }
-
-    public int getSmallestScreenWidthDp() {
+    methods = '''    public int getSmallestScreenWidthDp() {
         try {
             return getResources().getConfiguration().smallestScreenWidthDp;
         } catch (Throwable ignored) {
@@ -3199,15 +3227,15 @@ PY
 
 # Android WebView host: delegates called from gpui_android's JNI bridge (webview_bridge.rs)
 # to the RSCodeWebView manager copied beside the activity.
-python3 - "$DEST/java/com/artcraft/rscode/RSCodeActivity.java" <<'PY'
+python3 - "$DEST/java/com/anything/rscode/RSCodeActivity.java" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
 t = p.read_text()
 if "webviewCreate" not in t:
-    field_anchor = "    private volatile int imeInsetBottom = 0;\n"
+    field_anchor = "    private int lastInsetsHash = -1;\n"
     if field_anchor not in t:
-        raise SystemExit("RSCodeActivity.java imeInsetBottom anchor gone")
+        raise SystemExit("RSCodeActivity.java lastInsetsHash anchor gone")
     t = t.replace(field_anchor, field_anchor + "    private RSCodeWebView webviewHost;\n", 1)
     init_anchor = "        termuxBroker.start();\n"
     if init_anchor not in t:
@@ -3781,8 +3809,17 @@ settings["window.androidLongPressMs"] = {
     "section": {"id": "window", "title": "Window", "order": 9},
     "restricted": False,
 }
+settings["window.androidKeyboardRedraw"] = {
+    "type": "boolean",
+    "default": True,
+    "scope": 4,
+    "description": "RSCode: redraw and lay out the window above the soft keyboard when it opens on Android.",
+    "keywords": ["keyboard", "soft keyboard", "virtual keyboard", "ime", "redraw", "inset", "android"],
+    "section": {"id": "window", "title": "Window", "order": 10},
+    "restricted": False,
+}
 path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
-print("port-settings.json: Android immersive fullscreen setting registered")
+print("port-settings.json: Android immersive fullscreen + keyboard redraw settings registered")
 IMMERSIVE_SETTING_PATCH
 
 python3 - "$SRC_ABS/native/crates/app/src/workbench.rs" "$SRC_ABS/native/crates/app/src/workbench/configuration.rs" "$SRC_ABS/native/crates/app/src/main.rs" <<'IMMERSIVE_WIRE_PATCH'
@@ -3804,6 +3841,14 @@ new = '''    /// Android: mirror `window.androidImmersiveFullscreen` into the ac
         self.sync_android_long_press_ms();
     }
 
+    /// Android: mirror `window.androidKeyboardRedraw` so the Activity and GPUI layout
+    /// shrink/redraw above the soft keyboard (on by default).
+    #[cfg(target_os = "android")]
+    pub(crate) fn sync_android_keyboard_redraw(&self) {
+        let enabled = self.setting("window.androidKeyboardRedraw").as_bool().unwrap_or(true);
+        gpui_platform::rscode_set_keyboard_redraw(enabled);
+    }
+
     /// Android: persist `window.androidLongPressMs` (135..=4000 ms, default 400 ms) so
     /// gpui_android's touch long-press right-click recognizer picks it up live (#309).
     #[cfg(target_os = "android")]
@@ -3817,8 +3862,23 @@ new = '''    /// Android: mirror `window.androidImmersiveFullscreen` into the ac
     }
 
 ''' + old
-if "sync_android_immersive_fullscreen" in workbench:
-    print("workbench.rs: immersive fullscreen sync already present")
+if "sync_android_keyboard_redraw" in workbench:
+    print("workbench.rs: Android immersive fullscreen + keyboard redraw sync already present")
+elif "sync_android_immersive_fullscreen" in workbench:
+    anchor = "    /// Android: persist `window.androidLongPressMs` (135..=4000 ms, default 400 ms) so\n"
+    addition = """    /// Android: mirror `window.androidKeyboardRedraw` so the Activity and GPUI layout
+    /// shrink/redraw above the soft keyboard (on by default).
+    #[cfg(target_os = "android")]
+    pub(crate) fn sync_android_keyboard_redraw(&self) {
+        let enabled = self.setting("window.androidKeyboardRedraw").as_bool().unwrap_or(true);
+        gpui_platform::rscode_set_keyboard_redraw(enabled);
+    }
+
+"""
+    if anchor not in workbench:
+        raise SystemExit("workbench.rs long press doc anchor gone")
+    workbench_path.write_text(workbench.replace(anchor, addition + anchor, 1))
+    print("workbench.rs: Android keyboard redraw sync added to existing immersive patch")
 elif workbench.count(old) != 1:
     raise SystemExit(f"workbench.rs color anchor gone (count={workbench.count(old)})")
 else:
@@ -3838,9 +3898,28 @@ new = old + '''        #[cfg(target_os = "android")]
         if affects(change, "window.androidLongPressMs") {
             self.sync_android_long_press_ms();
         }
+        #[cfg(target_os = "android")]
+        if affects(change, "window.androidKeyboardRedraw") {
+            self.sync_android_keyboard_redraw();
+        }
 '''
-if "window.androidImmersiveFullscreen" in configuration:
-    print("configuration.rs: immersive fullscreen listener already present")
+if "window.androidKeyboardRedraw" in configuration:
+    print("configuration.rs: immersive fullscreen + keyboard redraw listeners already present")
+elif "window.androidImmersiveFullscreen" in configuration:
+    anchor = """        #[cfg(target_os = "android")]
+        if affects(change, "window.androidImmersiveFullscreen") {
+            self.sync_android_immersive_fullscreen();
+        }
+"""
+    addition = """        #[cfg(target_os = "android")]
+        if affects(change, "window.androidKeyboardRedraw") {
+            self.sync_android_keyboard_redraw();
+        }
+"""
+    if anchor not in configuration:
+        raise SystemExit("configuration.rs immersive listener anchor gone")
+    configuration_path.write_text(configuration.replace(anchor, anchor + addition, 1))
+    print("configuration.rs: Android keyboard redraw listener added to existing patch")
 elif configuration.count(old) != 1:
     raise SystemExit(f"configuration.rs appIcon anchor gone (count={configuration.count(old)})")
 else:
@@ -3853,9 +3932,18 @@ old = '''    #[cfg(target_os = "android")]
 '''
 new = old + '''    #[cfg(target_os = "android")]
     workbench.sync_android_immersive_fullscreen();
+    #[cfg(target_os = "android")]
+    workbench.sync_android_keyboard_redraw();
 '''
-if "sync_android_immersive_fullscreen" in main:
-    print("main.rs: immersive fullscreen startup sync already present")
+if "sync_android_keyboard_redraw" in main:
+    print("main.rs: immersive fullscreen + keyboard redraw startup sync already present")
+elif "sync_android_immersive_fullscreen" in main:
+    anchor = "    workbench.sync_android_immersive_fullscreen();\n"
+    addition = "    #[cfg(target_os = \"android\")]\n    workbench.sync_android_keyboard_redraw();\n"
+    if anchor not in main:
+        raise SystemExit("main.rs immersive startup sync anchor gone")
+    main_path.write_text(main.replace(anchor, anchor + addition, 1))
+    print("main.rs: Android keyboard redraw startup sync added to existing patch")
 elif main.count(old) != 1:
     raise SystemExit(f"main.rs setup startup anchor gone (count={main.count(old)})")
 else:

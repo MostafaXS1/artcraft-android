@@ -5226,12 +5226,12 @@ elif app == "notecraft":
     ):
         fixed.append("crates/ui-egui/src/app.rs (import .one/.onetoc2/.onepkg in open_path)")
     # The upstream Java activity (android/java) is not built by the builder's generated shell.
-    # Point the Rust JNI helper at the builder's com.artcraft.notecraft.NoteCraftActivity, which
+    # Point the Rust JNI helper at the builder's com.anything.notecraft.NoteCraftActivity, which
     # implements the same static callbacks (notably All-files-access and storage roots; #271).
     if fix_all(
         "crates/ui-egui/src/java.android.rs",
         "com.alientechsoftware.notecraft.NoteCraftActivity",
-        "com.artcraft.notecraft.NoteCraftActivity",
+        "com.anything.notecraft.NoteCraftActivity",
     ):
         fixed.append("crates/ui-egui/src/java.android.rs (builder NoteCraftActivity JNI class)")
 

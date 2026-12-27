@@ -1793,7 +1793,7 @@ fn android_main(android_app: android_activity::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("com.artcraft.solidcraft"),
+            .with_tag("com.anything.solidcraft"),
     );
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

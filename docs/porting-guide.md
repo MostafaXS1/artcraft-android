@@ -445,7 +445,7 @@ graph TD
 ### 35. PaperCraft (`papercraft`)
 * **Upstream:** [slyim/papercraft](https://github.com/slyim/papercraft)
 * **Adapter:** `adapters/papercraft`
-* **Package:** `com.artcraft.papercraft`
+* **Package:** `com.anything.papercraft`
 * **Process:**
   - Local vector design and infinite canvas built in Rust and egui.
   - Integrates multi-touch gestures including two-finger pinch zoom, panning, and canvas rotation.
@@ -454,7 +454,7 @@ graph TD
 ### 36. Ferrite (`ferrite`)
 * **Upstream:** [OlaProeis/Ferrite](https://github.com/OlaProeis/Ferrite)
 * **Adapter:** `adapters/ferrite`
-* **Package:** `com.artcraft.ferrite`
+* **Package:** `com.anything.ferrite`
 * **Process:**
   - Fast, lightweight text editor optimized for Markdown and JSON editing.
   - Includes a custom `termios` shim (`vendor/termios`) to satisfy terminal I/O requirements in the mobile environment.
@@ -609,7 +609,7 @@ android-activity = { version = "0.6", default-features = false, features = ["nat
 android_logger = "0.15"
 
 [package.metadata.android]
-package = "com.artcraft.myapp"
+package = "com.anything.myapp"
 apk_name = "myapp-0.1.0"
 build_targets = ["aarch64-linux-android"]
 resources = "res"
@@ -665,7 +665,7 @@ value = "myapp_android"
 * **`android_logger`**: Redirects standard Rust logging macros (`log::info!`, `log::error!`) directly into the Android system log buffer (`logcat`).
 
 ##### 3. Android Package Metadata (`[package.metadata.android]`)
-* **`package = "com.artcraft.myapp"`**: The **Application ID** (reverse-domain notation). Uniquely identifies the app across the entire Android operating system and package manager.
+* **`package = "com.anything.myapp"`**: The **Application ID** (reverse-domain notation). Uniquely identifies the app across the entire Android operating system and package manager.
 * **`apk_name = "myapp-0.1.0"`**: The base filename stem of the generated APK (e.g. `output/myapp-0.1.0.apk`).
 * **`build_targets = ["aarch64-linux-android"]`**: CPU architectures to cross-compile for. `aarch64-linux-android` targets 64-bit ARM devices (standard for modern Android phones and tablets).
 * **`resources = "res"`**: Path to the folder containing Android resources (XML layout files, themes, colors, and mipmap icons in `res/`).
@@ -759,7 +759,7 @@ fn android_main(android_app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("com.artcraft.myapp"),
+            .with_tag("com.anything.myapp"),
     );
 
     // Initialize winit activity pointers and system fonts
@@ -830,7 +830,7 @@ Box::new(move |cc| {
 Ensure logging and window titles reflect your application:
 ```rust
 // In android_logger::init_once:
-.with_tag("com.artcraft.myapp") // Change to your package ID (e.g. "com.artcraft.papercraft")
+.with_tag("com.anything.myapp") // Change to your package ID (e.g. "com.anything.papercraft")
 
 // In eframe::NativeOptions:
 .with_title("MyApp")            // Change to your application title
@@ -1045,7 +1045,7 @@ unzip -tq output/myapp-*.apk
 
 # Install and inspect logs on-device
 adb install -r output/myapp-*.apk
-adb logcat | grep -E 'com.artcraft.myapp|system fallback font'
+adb logcat | grep -E 'com.anything.myapp|system fallback font'
 ```
 
 ---

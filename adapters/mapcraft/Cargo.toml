@@ -23,7 +23,7 @@ android-activity = { version = "0.6", default-features = false, features = ["nat
 android_logger = "0.15"
 
 [package.metadata.android]
-package = "com.artcraft.mapcraft"
+package = "com.anything.mapcraft"
 apk_name = "mapcraft"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "res"

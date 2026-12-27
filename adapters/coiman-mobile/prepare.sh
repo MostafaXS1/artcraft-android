@@ -1111,7 +1111,7 @@ mkdir -p "$DEST"
 # The staged launcher is rebuilt from scratch every time: a leftover file from an earlier build
 # (or from the builder's own generated launcher) must not survive into the APK.
 rm -rf "$DEST"
-mkdir -p "$DEST/src" "$DEST/java/com/artcraft/coimanmobile" "$DEST/res" "$DEST/assets"
+mkdir -p "$DEST/src" "$DEST/java/com/anything/coimanmobile" "$DEST/res" "$DEST/assets"
 cp -f "$SRC_ABS/crates/coiman-android/src/lib.rs" "$DEST/src/lib.rs"
 cp -f "$SRC_ABS/crates/coiman-android/src/outside.rs" "$DEST/src/outside.rs"
 cp -f "$ADAPTER/src/termux.rs" "$DEST/src/termux.rs"
@@ -1123,8 +1123,8 @@ import sys
 for arg in sys.argv[1:]:
     p = Path(arg)
     t = p.read_text()
-    t = t.replace("io.github.manuelcoimbra.coimanide", "com.artcraft.coimanmobile")
-    t = t.replace("io_github_manuelcoimbra_coimanide", "com_artcraft_coimanmobile")
+    t = t.replace("io.github.manuelcoimbra.coimanide", "com.anything.coimanmobile")
+    t = t.replace("io_github_manuelcoimbra_coimanide", "com_anything_coimanmobile")
     p.write_text(t)
 
 print("coiman-android: package renamed for JNI")
@@ -1183,19 +1183,79 @@ pub fn allow_storage(app: &AndroidApp) {
 print("coiman-android outside.rs: allow_storage added")
 PY
 
+# Wire the builder's on-by-default keyboard-redraw toggle into the upstream coiman-android
+# shell (jni 0.21 API) so the shared settings_ui checkbox controls the Activity pref.
+python3 - "$DEST/src/lib.rs" "$SRC_ABS/crates/coiman-ide/src/lib.rs" <<'PY'
+from pathlib import Path
+import sys
+
+lib_path, ui_lib_path = Path(sys.argv[1]), Path(sys.argv[2])
+t = lib_path.read_text()
+if "init_android_keyboard_redraw" not in t:
+    anchor = "    termux::install_env(&app);\n"
+    if anchor not in t:
+        raise SystemExit("coiman-android lib.rs termux env anchor gone")
+    t = t.replace(anchor, anchor + "    init_android_keyboard_redraw(&app);\n", 1)
+    helper = r"""
+#[cfg(target_os = "android")]
+fn init_android_keyboard_redraw(app: &winit::platform::android::activity::AndroidApp) {
+    use jni::{objects::{JObject, JValue}, JavaVM};
+    let read_enabled = || -> bool {
+        let Ok(jvm) = (unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }) else {
+            return true;
+        };
+        let Ok(mut env) = jvm.attach_current_thread() else { return true; };
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+        match env.call_method(&activity, "isKeyboardRedrawEnabled", "()Z", &[]) {
+            Ok(value) => value.z().unwrap_or(true),
+            Err(_) => {
+                let _ = env.exception_clear();
+                true
+            }
+        }
+    };
+    coiman_ide::android_fullscreen::set_keyboard_redraw_initial(read_enabled());
+    let app_for_cb = app.clone();
+    coiman_ide::android_fullscreen::set_keyboard_redraw_handler(move |enabled| {
+        let Ok(jvm) = (unsafe { JavaVM::from_raw(app_for_cb.vm_as_ptr() as *mut jni::sys::JavaVM) }) else {
+            return;
+        };
+        let Ok(mut env) = jvm.attach_current_thread() else { return; };
+        let activity = unsafe { JObject::from_raw(app_for_cb.activity_as_ptr() as jni::sys::jobject) };
+        let _ = env.call_method(
+            &activity,
+            "setKeyboardRedrawEnabled",
+            "(Z)V",
+            &[JValue::Bool(if enabled { 1 } else { 0 })],
+        );
+        let _ = env.exception_clear();
+    });
+}
+"""
+    t = t.rstrip() + "\n" + helper
+    lib_path.write_text(t)
+    print("coiman-android lib.rs: keyboard redraw JNI bridge wired")
+
+if ui_lib_path.is_file():
+    u = ui_lib_path.read_text()
+    if "pub mod android_fullscreen;" not in u:
+        ui_lib_path.write_text(u.rstrip() + "\npub mod android_fullscreen;\n")
+print("coiman-ide lib.rs: android_fullscreen module ensured")
+PY
+
 # Java side: upstream's CoimanActivity/Outside/JobsService/TypingView, renamed to this app's
 # package, plus the builder's TermuxBroker wired into the activity (same field + start()
 # injection the tablet variant does into its SAF Activity).
 for f in CoimanActivity.java Outside.java JobsService.java TypingView.java; do
-    cp -f "$SRC_ABS/android/java/io/github/manuelcoimbra/coimanide/$f" "$DEST/java/com/artcraft/coimanmobile/$f"
+    cp -f "$SRC_ABS/android/java/io/github/manuelcoimbra/coimanide/$f" "$DEST/java/com/anything/coimanmobile/$f"
 done
-cp -f "$ADAPTER/java/com/artcraft/coimanmobile/TermuxBroker.java" "$DEST/java/com/artcraft/coimanmobile/TermuxBroker.java"
-python3 - "$DEST/java/com/artcraft/coimanmobile/CoimanActivity.java" <<'PY'
+cp -f "$ADAPTER/java/com/anything/coimanmobile/TermuxBroker.java" "$DEST/java/com/anything/coimanmobile/TermuxBroker.java"
+python3 - "$DEST/java/com/anything/coimanmobile/CoimanActivity.java" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
 t = p.read_text()
-t = t.replace("io.github.manuelcoimbra.coimanide", "com.artcraft.coimanmobile")
+t = t.replace("io.github.manuelcoimbra.coimanide", "com.anything.coimanmobile")
 field_anchor = "    private TypingView typing;"
 if field_anchor not in t:
     raise SystemExit("CoimanActivity.java no longer has the typing field anchor")
@@ -1209,21 +1269,21 @@ if "termuxBroker = new TermuxBroker(this);" not in t:
 p.write_text(t)
 print("CoimanActivity.java: TermuxBroker wired in")
 PY
-python3 - "$DEST/java/com/artcraft/coimanmobile/Outside.java" "$DEST/java/com/artcraft/coimanmobile/JobsService.java" "$DEST/java/com/artcraft/coimanmobile/TypingView.java" "$DEST/java/com/artcraft/coimanmobile/TermuxBroker.java" <<'PY'
+python3 - "$DEST/java/com/anything/coimanmobile/Outside.java" "$DEST/java/com/anything/coimanmobile/JobsService.java" "$DEST/java/com/anything/coimanmobile/TypingView.java" "$DEST/java/com/anything/coimanmobile/TermuxBroker.java" <<'PY'
 from pathlib import Path
 import sys
 for arg in sys.argv[1:]:
     p = Path(arg)
     t = p.read_text()
-    t = t.replace("io.github.manuelcoimbra.coimanide", "com.artcraft.coimanmobile")
-    t = t.replace("com.artcraft.coimantablet", "com.artcraft.coimanmobile")
+    t = t.replace("io.github.manuelcoimbra.coimanide", "com.anything.coimanmobile")
+    t = t.replace("com.anything.coimantablet", "com.anything.coimanmobile")
     p.write_text(t)
-print("java: package renamed to com.artcraft.coimanmobile")
+print("java: package renamed to com.anything.coimanmobile")
 PY
 # Storage access on modern Android: the legacy WRITE_EXTERNAL_STORAGE check is never granted
 # on Android 11+ (manifest maxSdkVersion 29), so Outside must use the all-files toggle
 # (MANAGE_EXTERNAL_STORAGE) there, like the tablet shell's safRequestStoragePermission.
-python3 - "$DEST/java/com/artcraft/coimanmobile/Outside.java" <<'PY'
+python3 - "$DEST/java/com/anything/coimanmobile/Outside.java" <<'PY'
 from pathlib import Path
 import sys
 
@@ -1311,7 +1371,7 @@ jni = "0.21.1"
 winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
 
 [package.metadata.android]
-package = "com.artcraft.coimanmobile"
+package = "com.anything.coimanmobile"
 apk_name = "coiman-mobile"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "res"

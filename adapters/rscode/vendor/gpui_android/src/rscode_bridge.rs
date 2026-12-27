@@ -81,6 +81,30 @@ pub fn rscode_set_immersive_fullscreen(enabled: bool) {
     let _ = env.exception_clear();
 }
 
+/// Mirrors RSCode's on-by-default keyboard-redraw setting into the Activity's SharedPreferences
+/// and GPUI's platform flag, then wakes the window so it re-lays out above the soft keyboard.
+pub fn rscode_set_keyboard_redraw(enabled: bool) {
+    if let Some(app) = android_app() {
+        let vm_ptr = app.vm_as_ptr();
+        let act_ptr = app.activity_as_ptr();
+        if !vm_ptr.is_null() && !act_ptr.is_null() {
+            if let Ok(vm) = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) } {
+                if let Ok(mut env) = vm.attach_current_thread() {
+                    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+                    let _ = env.call_method(
+                        &*activity,
+                        "setKeyboardRedrawEnabled",
+                        "(Z)V",
+                        &[JValue::Bool(if enabled { 1 } else { 0 })],
+                    );
+                    let _ = env.exception_clear();
+                }
+            }
+        }
+    }
+    crate::platform::set_keyboard_redraw_enabled(enabled);
+}
+
 /// Adjusts GPUI's logical display scale multiplier on Android and wakes the event loop so the
 /// active window resizes and redraws immediately.
 pub fn rscode_set_ui_scale(scale: f32) {

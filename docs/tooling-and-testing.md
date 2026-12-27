@@ -157,7 +157,7 @@ python3 -m unittest discover -s test -p 'test_*.py'
   - Validates `bash -n` syntax on every adapter's `prepare.sh`.
   - Validates all `adapters/*/Cargo.toml` files with `tomllib`.
   - Extracts and compiles every embedded Python heredoc (`<<'PY'`) to catch syntax, escaping, and indentation errors before CI execution.
-  - Verifies Android package naming conventions (`com.artcraft.<app>`).
+  - Verifies Android package naming conventions (`com.anything.<app>`).
 
 #### 7. Android Gradle Project & Manifest Generation (`test/test_android_project.py`)
 - **Target:** `lib/android_project.py`

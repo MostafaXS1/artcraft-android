@@ -1,4 +1,4 @@
-package com.artcraft.updater;
+package com.anything.updater;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -62,7 +62,7 @@ public final class UpdateCheck {
     /** The page a user downloads the newer APK from. */
     private static final String DOWNLOAD_PAGE = "__UPDATE_DOWNLOAD_PAGE__";
 
-    private static final String PREFS = "com.artcraft.updater";
+    private static final String PREFS = "com.anything.updater";
     private static final String PREF_NOTIFIED_VERSION = "notified_version";
     private static final String PREF_SNOOZED_VERSION = "snoozed_version";
     private static final String PREF_SNOOZE_UNTIL_MS = "snooze_until_ms";

@@ -22,7 +22,7 @@ git commit --allow-empty -m "chore(ci): build launcher [ci: launcher]"
 ```
 
 The CI job restores the existing ArtCraft keystore from repository secrets, signs
-the APK with v1/v2/v3 schemes, validates `com.artcraft.launcher`, and uploads
+the APK with v1/v2/v3 schemes, validates `com.anything.launcher`, and uploads
 `Artcraft-launcher.apk` as the `artcraft-launcher-apk` artifact. Configuration for
 the custom F-Droid repository and signing key is in
 [FDROID_SETUP.md](FDROID_SETUP.md).

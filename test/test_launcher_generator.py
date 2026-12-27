@@ -104,7 +104,7 @@ class TestLauncherGenerator(unittest.TestCase):
                 "WordCraft",
                 "34",
                 "WordCraft",
-                "com.artcraft.wordcraft",
+                "com.anything.wordcraft",
                 "",
                 "false",
             ]
@@ -193,7 +193,7 @@ class TestLauncherGenerator(unittest.TestCase):
             "sys.argv = sys.argv[1:]\n"
             "runpy.run_path(sys.argv[0], run_name='__main__')\n"
         )
-        args = [str(ROOT), str(src), "wordcraft", "WordCraft", "34", "WordCraft", "com.artcraft.wordcraft", "", "false"]
+        args = [str(ROOT), str(src), "wordcraft", "WordCraft", "34", "WordCraft", "com.anything.wordcraft", "", "false"]
         result = subprocess.run(
             [sys.executable, "-c", runner, str(GENERATOR_SCRIPT), *args], capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
         if result.returncode != 0:
@@ -278,7 +278,7 @@ class TestLauncherGenerator(unittest.TestCase):
                 "FigCraft",
                 "34",
                 "FigCraft",
-                "com.artcraft.figcraft",
+                "com.anything.figcraft",
                 "",
                 "false",
             ]

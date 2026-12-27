@@ -8,7 +8,7 @@ The original Droid-ify license text is preserved in LICENSE. The full license
 text is also available inside the app under Settings -> Credits & licenses.
 
 ArtCraft changes: rebranded to ArtCraft Launcher (applicationId
-com.artcraft.launcher), paper/charcoal editorial interface, pre-seeded ArtCraft
+com.anything.launcher), paper/charcoal editorial interface, pre-seeded ArtCraft
 F-Droid repository, metadata transparency in app details, and a Gradle-only
 release build. See UPSTREAM.md and CREDITS.md for details.
 

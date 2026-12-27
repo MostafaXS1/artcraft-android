@@ -89,7 +89,7 @@ An **Activity** is the single focused task or screen a user interacts with. Acti
 
 ### 2.3 The Manifest (`AndroidManifest.xml`)
 Every application must declare its configuration in `AndroidManifest.xml`. Key elements include:
-* `<manifest package="...">`: The unique identifier (e.g. `com.artcraft.photocraft` or `app.concat.editor`).
+* `<manifest package="...">`: The unique identifier (e.g. `com.anything.photocraft` or `app.concat.editor`).
 * `<uses-permission android:name="...">`: Declares capabilities the app requests (e.g. `INTERNET`, `READ_EXTERNAL_STORAGE`).
 * `<application>`: Top-level configuration defining the app's display name (`android:label`), icon (`android:icon`), and theme (`android:theme`).
 * `<activity>`: Declares each window. Native Rust apps configure `android:name="android.app.NativeActivity"` or a custom Java subclass, along with `android:configChanges` to prevent the OS from restarting the app when rotating the screen or opening a keyboard.
@@ -98,7 +98,7 @@ Every application must declare its configuration in `AndroidManifest.xml`. Key e
 ### 2.4 Package Visibility & `<queries>`
 Starting in Android 11 (API level 30), Android restricts apps from seeing what other applications are installed on the device to protect user privacy.
 * If an app calls `PackageManager.getInstalledPackages()` or queries another app's package name without declaring it, Android returns an empty result or reports the app is not installed.
-* To allow the **ArtCraft Android Launcher** to check whether ported apps (e.g., `app.bramble.keydeck`, `com.artcraft.wordcraft`) are installed, the launcher's manifest must declare those package IDs inside a `<queries>` block.
+* To allow the **ArtCraft Android Launcher** to check whether ported apps (e.g., `app.bramble.keydeck`, `com.anything.wordcraft`) are installed, the launcher's manifest must declare those package IDs inside a `<queries>` block.
 
 ### Official Documentation
 * [Android App Architecture Fundamentals](https://developer.android.com/guide/components/fundamentals)

@@ -370,7 +370,7 @@ fn android_main(android_app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("com.artcraft.pcbcraft"),
+            .with_tag("com.anything.pcbcraft"),
     );
     log::info!("{ANDROID_SHELL_MARKER} ready ({})", saf::SAF_MARKER);
     apply_immersive_fullscreen(&android_app);

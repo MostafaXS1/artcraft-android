@@ -69,14 +69,14 @@ class TestAndroidProject(unittest.TestCase):
 
     def test_manifest_xml_generation(self):
         meta = {
-            "package": "com.artcraft.testapp",
+            "package": "com.anything.testapp",
             "uses_permission": [{"name": "android.permission.INTERNET"}],
             "application": {
                 "label": "Test App",
                 "theme": "@style/Theme.Artcraft",
                 "activity": [
                     {
-                        "name": "com.artcraft.testapp.MainActivity",
+                        "name": "com.anything.testapp.MainActivity",
                         "exported": True,
                         "intent_filter": [
                             {
@@ -93,14 +93,14 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn('<manifest xmlns:android="http://schemas.android.com/apk/res/android">', xml)
         self.assertIn('<uses-permission android:name="android.permission.INTERNET" />', xml)
         self.assertIn('android:label="Test App"', xml)
-        self.assertIn('android:name="com.artcraft.testapp.MainActivity"', xml)
+        self.assertIn('android:name="com.anything.testapp.MainActivity"', xml)
         self.assertIn('android:exported="true"', xml)
         self.assertIn('<action android:name="android.intent.action.MAIN" />', xml)
         self.assertIn('<category android:name="android.intent.category.LAUNCHER" />', xml)
 
     def test_manifest_xml_services(self):
         meta = {
-            "package": "com.artcraft.testapp",
+            "package": "com.anything.testapp",
             "application": {
                 "label": "Test App",
                 "service": [
@@ -147,14 +147,14 @@ class TestAndroidProject(unittest.TestCase):
 
     def test_build_gradle_generation(self):
         gradle = android_project.build_gradle(
-            namespace="com.artcraft.wordcraft",
+            namespace="com.anything.wordcraft",
             min_sdk=26,
             target_sdk=34,
             code=33554945,
             version="0.2.1",
             legacy_packaging=False,
         )
-        self.assertIn("namespace 'com.artcraft.wordcraft'", gradle)
+        self.assertIn("namespace 'com.anything.wordcraft'", gradle)
         self.assertIn("minSdk 26", gradle)
         self.assertIn("targetSdk 34", gradle)
         self.assertIn("versionCode 33554945", gradle)
@@ -164,7 +164,7 @@ class TestAndroidProject(unittest.TestCase):
 
         # Legacy packaging enabled
         gradle_legacy = android_project.build_gradle(
-            namespace="com.artcraft.ffmpegapp",
+            namespace="com.anything.ffmpegapp",
             min_sdk=26,
             target_sdk=34,
             code=1,
@@ -175,7 +175,7 @@ class TestAndroidProject(unittest.TestCase):
 
     def test_abi_splits_build_separate_apks_without_universal(self):
         gradle = android_project.build_gradle(
-            namespace="com.artcraft.wordcraft",
+            namespace="com.anything.wordcraft",
             min_sdk=26,
             target_sdk=34,
             code=33554945,

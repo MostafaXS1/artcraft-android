@@ -101,7 +101,7 @@ if app == "notecraft":
         "    ui.add_space(4.0);\n    let accent = crate::tl!(current.accent.label());",
         "    ui.add_space(4.0);\n    crate::android_fullscreen::ui(ui);\n    let accent = crate::tl!(current.accent.label());",
     )
-elif app == "coiman-tablet":
+elif app in ("coiman-tablet", "coiman-mobile"):
     try_replace(
         "crates/coiman-ide/src/app/shell/settings_ui.rs",
         "            if ui.button(label).clicked() {\n                *out = Some(Action::Theme);\n            }\n        }",
@@ -642,7 +642,7 @@ new_safe_insets_java = """    private int safeInsetBottom = 0;
     }
 
     public int getSafeInsetBottom() {
-        return safeInsetBottom;
+        return com.anything.android.KeyboardRedraw.effectiveSafeBottom(this, safeInsetBottom);
     }
 
     public int getSafeInsetLeft() {
@@ -651,6 +651,24 @@ new_safe_insets_java = """    private int safeInsetBottom = 0;
 
     public int getSafeInsetRight() {
         return safeInsetRight;
+    }
+
+    /** IME inset in physical pixels, gated by the keyboard-redraw setting. */
+    public int getImeInsetBottom() {
+        return com.anything.android.KeyboardRedraw.imeInset(this);
+    }
+
+    public int imeInsetBottom() {
+        return getImeInsetBottom();
+    }
+
+    /** On-by-default toggle: redraw/layout for the soft keyboard when it opens. */
+    public boolean isKeyboardRedrawEnabled() {
+        return com.anything.android.KeyboardRedraw.isEnabled(this);
+    }
+
+    public void setKeyboardRedrawEnabled(final boolean enabled) {
+        com.anything.android.KeyboardRedraw.setEnabled(this, enabled);
     }"""
 
 old_java_nodesktop = """    private void applyImmersiveFullscreen() {
@@ -936,6 +954,11 @@ fn init_fullscreen_toggle(app: &android_activity::AndroidApp) {{
     }}) {{
         {ui_ident}::android_fullscreen::set_initial(enabled);
     }}
+    let keyboard_redraw_default = jvm.attach_current_thread(|env| -> jni::errors::Result<bool> {{
+        let activity = unsafe {{ env.as_cast_raw::<JObject>(&activity_raw)? }};
+        env.call_method(&*activity, jni_str!("isKeyboardRedrawEnabled"), jni_sig!("()Z"), &[])?.z()
+    }}).unwrap_or(true);
+    {ui_ident}::android_fullscreen::set_keyboard_redraw_initial(keyboard_redraw_default);
     let app_for_cb = app.clone();
     {ui_ident}::android_fullscreen::set_handler(move |enabled| {{
         let jvm = unsafe {{ JavaVM::from_raw(app_for_cb.vm_as_ptr() as *mut _) }};
@@ -945,6 +968,21 @@ fn init_fullscreen_toggle(app: &android_activity::AndroidApp) {{
             env.call_method(
                 &*activity,
                 jni_str!("setImmersiveFullscreen"),
+                jni_sig!("(Z)V"),
+                &[JValue::Bool(enabled)],
+            )?;
+            Ok(())
+        }});
+    }});
+    let app_for_keyboard = app.clone();
+    {ui_ident}::android_fullscreen::set_keyboard_redraw_handler(move |enabled| {{
+        let jvm = unsafe {{ JavaVM::from_raw(app_for_keyboard.vm_as_ptr() as *mut _) }};
+        let activity_raw = app_for_keyboard.activity_as_ptr() as jni::sys::jobject;
+        let _ = jvm.attach_current_thread(|env| -> jni::errors::Result<()> {{
+            let activity = unsafe {{ env.as_cast_raw::<JObject>(&activity_raw)? }};
+            env.call_method(
+                &*activity,
+                jni_str!("setKeyboardRedrawEnabled"),
                 jni_sig!("(Z)V"),
                 &[JValue::Bool(enabled)],
             )?;

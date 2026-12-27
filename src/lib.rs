@@ -893,7 +893,7 @@ fn android_main(android_app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("com.artcraft.photocraft"),
+            .with_tag("com.anything.photocraft"),
     );
     log::info!("{ANDROID_SHELL_MARKER} ready; {}", ime_bridge::ime::IME_MARKER);
     egui_winit::android_activity::set_activity(android_app.activity_as_ptr());

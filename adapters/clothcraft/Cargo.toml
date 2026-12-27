@@ -23,7 +23,7 @@ android-activity = { version = "0.6", default-features = false, features = ["nat
 android_logger = "0.15"
 
 [package.metadata.android]
-package = "com.artcraft.clothcraft"
+package = "com.anything.clothcraft"
 apk_name = "clothcraft-0.1.0"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "res"

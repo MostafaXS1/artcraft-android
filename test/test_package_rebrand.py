@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Regression tests for the com.anything package rebrand, migration, and keyboard redraw toggle."""
+
+import json
+from pathlib import Path
+import re
+import shutil
+import tempfile
+import tomllib
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class TestAnythingPackageScheme(unittest.TestCase):
+    def test_adapters_use_com_anything_package_ids(self):
+        checked = 0
+        for cargo in sorted((ROOT / "adapters").glob("*/Cargo.toml")):
+            data = tomllib.loads(cargo.read_text())
+            package_id = (
+                data.get("package", {}).get("metadata", {}).get("android", {}).get("package", "")
+            )
+            if not package_id:
+                continue
+            checked += 1
+            self.assertTrue(
+                package_id.startswith("com.anything."),
+                f"{cargo.relative_to(ROOT)} has unexpected package id {package_id}",
+            )
+            expected_dir = ROOT / "adapters" / cargo.parent.name / "java" / Path(*package_id.split("."))
+            self.assertTrue(expected_dir.is_dir(), f"missing Java package tree {expected_dir}")
+        self.assertGreaterEqual(checked, 20)
+
+    def test_adapter_java_packages_match_com_anything(self):
+        checked = 0
+        for java in sorted((ROOT / "adapters").glob("*/java/com/anything/**/*.java")):
+            text = java.read_text(encoding="utf-8")
+            match = re.search(r"(?m)^package\s+([\w.]+);", text)
+            self.assertIsNotNone(match, str(java))
+            self.assertTrue(match.group(1).startswith("com.anything."), f"{java}: {match.group(1)}")
+            checked += 1
+        self.assertGreaterEqual(checked, 25)
+        self.assertFalse((ROOT / "adapters/tracedraw/java/dev/tracedraw").exists())
+
+    def test_launcher_package_and_package_migration(self):
+        gradle = (ROOT / "launcher/app/build.gradle.kts").read_text()
+        self.assertIn('namespace = "com.anything.launcher"', gradle)
+        self.assertIn('applicationId = "com.anything.launcher"', gradle)
+        manifest = (ROOT / "launcher/app/src/main/AndroidManifest.xml").read_text()
+        self.assertIn("com.anything.launcher.intent.action.COPY_ERROR", manifest)
+        migration = (
+            ROOT
+            / "launcher/app/src/main/kotlin/com/anything/launcher/migration/LegacyPackageNames.kt"
+        ).read_text()
+        for snippet in (
+            'LEGACY_PREFIX = "com.artcraft."',
+            'CURRENT_PREFIX = "com.anything."',
+            'LEGACY_TRACEDRAW = "dev.tracedraw.app"',
+            'CURRENT_TRACEDRAW = "com.anything.tracedraw"',
+            "fun migrate(packageName: String)",
+            "migrateLegacyDatabase",
+            "migrateLegacyRoomDatabase",
+            "LegacyLauncherDataMigration",
+        ):
+            self.assertIn(snippet, migration)
+        artcraft = (
+            ROOT / "launcher/app/src/main/kotlin/com/anything/launcher/Artcraft.kt"
+        ).read_text()
+        self.assertIn("LegacyLauncherDataMigration.migrate(this)", artcraft)
+        prefs = (
+            ROOT
+            / "launcher/app/src/main/kotlin/com/anything/launcher/content/ProductPreferences.kt"
+        ).read_text()
+        self.assertIn("LegacyPackageNames.migrate", prefs)
+        settings_repo = (
+            ROOT
+            / "launcher/app/src/main/kotlin/com/anything/launcher/datastore/PreferenceSettingsRepository.kt"
+        ).read_text()
+        self.assertIn("LegacyPackageNames.migrateAll", settings_repo)
+
+    def test_generator_defaults_to_com_anything(self):
+        gen = (ROOT / "lib/launcher_generator.py").read_text()
+        self.assertIn('f"com.anything.{app}"', gen)
+        self.assertNotIn('f"com.artcraft.{app}"', gen)
+        workflow = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn("package: name='com.anything.launcher'", workflow)
+        self.assertNotIn("package: name='com.artcraft.launcher'", workflow)
+        catalog = json.loads((ROOT / "fdroid/catalog.json").read_text())
+        packages = {a.get("id"): a for a in catalog["official_apps"] + catalog["community_apps"]}
+        self.assertEqual(packages["coiman-tablet"]["package"], "com.anything.coimantablet")
+        self.assertEqual(packages["coiman-mobile"]["package"], "com.anything.coimanmobile")
+        self.assertEqual(packages["rscode"]["package"], "com.anything.rscode")
+        self.assertEqual(packages["tracedraw"]["package"], "com.anything.tracedraw")
+
+    def test_activity_templates_migrate_old_package_and_have_keyboard_toggle(self):
+        for rel in ("templates/android/SafActivity.java", "templates/android/__CLASS__.java"):
+            text = (ROOT / rel).read_text()
+            self.assertIn("LegacyPackageMigration.migrate(this)", text, rel)
+            self.assertIn("KeyboardRedraw.install(this)", text, rel)
+            self.assertIn("KeyboardRedraw.updateIme(", text, rel)
+            self.assertIn("public int getSafeInsetBottom()", text, rel)
+            self.assertIn("KeyboardRedraw.effectiveSafeBottom", text, rel)
+            self.assertIn("isKeyboardRedrawEnabled()", text, rel)
+            self.assertIn("setKeyboardRedrawEnabled(", text, rel)
+            self.assertIn("getImeInsetBottom()", text, rel)
+        helper = (ROOT / "templates/android/KeyboardRedraw.java").read_text()
+        self.assertIn('getBoolean(PREF_KEY, true)', helper)
+        self.assertIn("ArtCraftIme.wake()", helper)
+        self.assertIn("WindowInsets.Type.ime()", helper)
+        migration = (ROOT / "templates/android/LegacyPackageMigration.java").read_text()
+        self.assertIn('return "com.artcraft." + current.substring', migration)
+        self.assertIn('return "dev.tracedraw.app"', migration)
+
+    def test_shared_keyboard_toggle_ui_and_wiring(self):
+        module = (ROOT / "templates/android/android_fullscreen.rs").read_text()
+        self.assertIn("Redraw screen when virtual keyboard is open", module)
+        self.assertIn("KEYBOARD_REDRAW: AtomicBool = AtomicBool::new(true)", module)
+        self.assertIn("set_keyboard_redraw_handler", module)
+        script = (ROOT / "lib/fullscreen_toggle.sh").read_text()
+        self.assertIn('elif app in ("coiman-tablet", "coiman-mobile"):', script)
+        self.assertIn('jni_str!("isKeyboardRedrawEnabled")', script)
+        self.assertIn('jni_str!("setKeyboardRedrawEnabled")', script)
+        self.assertIn("set_keyboard_redraw_handler", script)
+        rscode = (ROOT / "adapters/rscode/prepare.sh").read_text()
+        self.assertIn('settings["window.androidKeyboardRedraw"]', rscode)
+        self.assertIn('"default": True', rscode)
+        self.assertIn("sync_android_keyboard_redraw", rscode)
+        self.assertIn("rscode_set_keyboard_redraw", rscode)
+        coiman_mobile = (ROOT / "adapters/coiman-mobile/prepare.sh").read_text()
+        self.assertIn("init_android_keyboard_redraw", coiman_mobile)
+        self.assertIn("set_keyboard_redraw_handler", coiman_mobile)
+        build_common = (ROOT / "lib/build-common.sh").read_text()
+        self.assertIn("lib/android_compat.py", build_common)
+
+    def test_android_compat_is_idempotent_and_injects_hooks(self):
+        import sys
+
+        sys.path.insert(0, str(ROOT / "lib"))
+        import android_compat
+
+        src = ROOT / "adapters/anicraft/java"
+        with tempfile.TemporaryDirectory() as td:
+            android_dir = Path(td)
+            shutil.copytree(src, android_dir / "java")
+            first = android_compat.patch_android_dir(android_dir, "anicraft")
+            self.assertEqual(len(first), 1)
+            activity = next((android_dir / "java/com/anything/anicraft").glob("*Activity.java"))
+            text = activity.read_text()
+            for snippet in (
+                "LegacyPackageMigration.migrate(this)",
+                "KeyboardRedraw.install(this)",
+                "KeyboardRedraw.updateIme(",
+                "public boolean isKeyboardRedrawEnabled()",
+                "public void setKeyboardRedrawEnabled(",
+                "public int getImeInsetBottom()",
+                "public int imeInsetBottom()",
+            ):
+                self.assertIn(snippet, text)
+                self.assertEqual(text.count(snippet), 1, snippet)
+            self.assertEqual(text.count("{"), text.count("}"))
+            # Safe-bottom rewrite (the fullscreen wire adds this method before compat runs in builds).
+            fake = android_dir / "java/com/anything/fake/FakeActivity.java"
+            fake.parent.mkdir(parents=True, exist_ok=True)
+            fake.write_text(
+                "package com.anything.fake;\n"
+                "import android.app.Activity;\n"
+                "public final class FakeActivity extends Activity {\n"
+                "    private int safeInsetBottom = 0;\n"
+                "    protected void onCreate(android.os.Bundle b) {\n"
+                "        super.onCreate(b);\n"
+                "    }\n"
+                "    public int getSafeInsetBottom() {\n"
+                "        return safeInsetBottom;\n"
+                "    }\n"
+                "}\n"
+            )
+            android_compat.patch_android_dir(android_dir, "anicraft")
+            fake_text = fake.read_text()
+            self.assertIn("KeyboardRedraw.effectiveSafeBottom(this, safeInsetBottom)", fake_text)
+            self.assertIn("LegacyPackageMigration.migrate(this)", fake_text)
+            self.assertIn("KeyboardRedraw.install(this)", fake_text)
+            fake.unlink()
+            # The helper classes are installed too.
+            self.assertTrue((android_dir / "java/com/anything/migration/LegacyPackageMigration.java").is_file())
+            self.assertTrue((android_dir / "java/com/anything/android/KeyboardRedraw.java").is_file())
+            second = android_compat.patch_android_dir(android_dir, "anicraft")
+            self.assertEqual(second, [])
+            self.assertEqual(activity.read_text(), text)
+
+    def test_rscode_keyboard_redraw_setting_flows_to_gpui(self):
+        platform = (ROOT / "adapters/rscode/vendor/gpui_android/src/platform.rs").read_text()
+        self.assertIn("KEYBOARD_REDRAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true)", platform)
+        self.assertIn("pub(crate) fn keyboard_redraw_enabled()", platform)
+        self.assertIn("set_keyboard_redraw_enabled", platform)
+        bridge = (ROOT / "adapters/rscode/vendor/gpui_android/src/rscode_bridge.rs").read_text()
+        self.assertIn("pub fn rscode_set_keyboard_redraw(enabled: bool)", bridge)
+        self.assertIn('"setKeyboardRedrawEnabled"', bridge)
+        gpui_platform = (ROOT / "adapters/rscode/vendor/gpui_platform/src/gpui_platform.rs").read_text()
+        self.assertIn("rscode_set_keyboard_redraw", gpui_platform)
+        prepare = (ROOT / "adapters/rscode/prepare.sh").read_text()
+        self.assertIn("ANDROID_LEGACY_ARTCRAFT_DIR", prepare)
+        self.assertIn("com.artcraft.rscode", prepare)
+
+
+if __name__ == "__main__":
+    unittest.main()

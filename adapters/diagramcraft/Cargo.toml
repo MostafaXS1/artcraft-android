@@ -29,7 +29,7 @@ android_logger = "0.15"
 # crates; a member manifest must not repeat them.
 
 [package.metadata.android]
-package = "com.artcraft.diagramcraft"
+package = "com.anything.diagramcraft"
 apk_name = "diagramcraft"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "res"

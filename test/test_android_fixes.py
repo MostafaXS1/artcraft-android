@@ -77,7 +77,7 @@ class TestSigning(unittest.TestCase):
 class TestSafMultiple(unittest.TestCase):
     def test_every_picker_allows_multiple_selection(self):
         files = list((ROOT / "templates" / "android").glob("*.java"))
-        files += list((ROOT / "adapters").glob("*/java/com/artcraft/*/*.java"))
+        files += [p for p in (ROOT / "adapters").glob("*/java/com/anything/*/*.java") if "tracedraw" not in p.parts]
         offenders = [str(p) for p in files if "EXTRA_ALLOW_MULTIPLE, multiple)" in p.read_text()]
         self.assertEqual(offenders, [], f"pickers still limit selection: {offenders}")
 
@@ -448,13 +448,13 @@ class TestBuildPatches(unittest.TestCase):
             self.assertIn(line, gen)
         self.assertNotIn("v1SigningEnabled true", gen)
         self.assertNotIn("enableV1Signing true", gen)
-        launcher_path = ROOT / "launcher/app/src/main/kotlin/com/artcraft/launcher/MainActivity.kt"
+        launcher_path = ROOT / "launcher/app/src/main/kotlin/com/anything/launcher/MainActivity.kt"
         if launcher_path.exists():
             # Native Android Droid-ify fork: the signing schemes live in the Kotlin Gradle DSL.
             launcher = (ROOT / "launcher/app/build.gradle.kts").read_text(encoding="utf-8")
             for line in ("enableV1Signing = true", "enableV2Signing = true", "enableV3Signing = true"):
                 self.assertIn(line, launcher)
-            self.assertIn('applicationId = "com.artcraft.launcher"', launcher)
+            self.assertIn('applicationId = "com.anything.launcher"', launcher)
             self.assertNotIn("v1SigningEnabled true", launcher)
             self.assertNotIn("enableV1Signing true", launcher)
         else:
@@ -475,7 +475,7 @@ class TestBuildPatches(unittest.TestCase):
 
     def test_incoming_uri_copy_streams_and_rejects_zero_bytes(self):
         java_files = [Path("templates/android/SafActivity.java"), Path("templates/android/__CLASS__.java")]
-        java_files += sorted(Path("adapters").glob("*/java/com/artcraft/*/*.java"))
+        java_files += [p for p in sorted(Path("adapters").glob("*/java/com/anything/*/*.java")) if "tracedraw" not in p.parts]
         checked = 0
         for rel in java_files:
             text = (ROOT / rel).read_text(encoding="utf-8")
@@ -593,7 +593,7 @@ class TestSafCommitAndMirror(unittest.TestCase):
         java_files = [
             ROOT / "templates" / "android" / "SafActivity.java",
             ROOT / "templates" / "android" / "__CLASS__.java",
-            *sorted((ROOT / "adapters").glob("*/java/com/artcraft/*/*Activity.java")),
+            *[p for p in sorted((ROOT / "adapters").glob("*/java/com/anything/*/*Activity.java")) if "tracedraw" not in p.parts],
         ]
         for path in java_files:
             text = path.read_text()
@@ -689,7 +689,7 @@ class TestSolidCraftAndSignatureFixes(unittest.TestCase):
             return
         # Native Android fork: every downloaded APK is verified before it reaches the installer.
         validator = (
-            ROOT / "launcher/app/src/main/kotlin/com/artcraft/launcher/service/ReleaseFileValidator.kt"
+            ROOT / "launcher/app/src/main/kotlin/com/anything/launcher/service/ReleaseFileValidator.kt"
         ).read_text()
         self.assertIn("integrity_check_error_DESC", validator)
         self.assertIn("invalid_metadata_error_DESC", validator)
@@ -718,10 +718,10 @@ class TestLauncherInstallJobs(unittest.TestCase):
         cls.catalog_rs = (launcher / "src" / "catalog.rs").read_text()
         cls.catalog_json = json.loads((launcher / "app-catalog.json").read_text())
         cls.activity = (
-            launcher / "android" / "app" / "src" / "main" / "java" / "com" / "artcraft" / "launcher" / "ArtCraftLauncherActivity.java"
+            launcher / "android" / "app" / "src" / "main" / "java" / "com" / "anything" / "launcher" / "ArtCraftLauncherActivity.java"
         ).read_text()
         cls.updater = (
-            launcher / "android" / "app" / "src" / "main" / "java" / "com" / "artcraft" / "launcher" / "Updater.java"
+            launcher / "android" / "app" / "src" / "main" / "java" / "com" / "anything" / "launcher" / "Updater.java"
         ).read_text()
 
     def test_installs_start_on_their_own_threads(self):

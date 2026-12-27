@@ -126,7 +126,7 @@
             android:name=".receivers.CopyErrorReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="com.artcraft.launcher.intent.action.COPY_ERROR" />
+                <action android:name="com.anything.launcher.intent.action.COPY_ERROR" />
             </intent-filter>
         </receiver>
 

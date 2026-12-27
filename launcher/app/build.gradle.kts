@@ -27,7 +27,7 @@ val artcraftReleaseBuild = (System.getenv("RELEASE_BUILD") ?: "0").toIntOrNull()
 val artcraftVersionName = "0.15.9" + if (artcraftReleaseBuild > 0) "-$artcraftReleaseBuild" else ""
 
 android {
-    namespace = "com.artcraft.launcher"
+    namespace = "com.anything.launcher"
     compileSdk {
         version = release(37) {
             minorApiLevel = 1
@@ -36,7 +36,7 @@ android {
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "com.artcraft.launcher"
+        applicationId = "com.anything.launcher"
         minSdk = 24
         targetSdk = 35
         versionName = artcraftVersionName
@@ -45,7 +45,7 @@ android {
         buildConfigField("String", "FDROID_REPO_ADDRESS", artcraftFdroidRepoAddress.quoted())
         buildConfigField("String", "FDROID_REPO_FINGERPRINT", artcraftFdroidRepoFingerprint.quoted())
 
-        testInstrumentationRunner = "com.artcraft.launcher.TestRunner"
+        testInstrumentationRunner = "com.anything.launcher.TestRunner"
     }
 
     signingConfigs {

@@ -54,7 +54,7 @@ static ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// `XDG_DATA_HOME` are set by [`system_fonts::install_font_env`] to the *internal* directory (it
 /// needs it for the font symlinks); the external app directory is preferred for the settings and
 /// caches so they stay reachable over USB. This also ensures autosave and crash recovery files are
-/// stored under Android/data/com.artcraft.subcraft/files, where the user can access them via MTP.
+/// stored under Android/data/com.anything.subcraft/files, where the user can access them via MTP.
 fn migrate_dir_contents(src: &Path, dst: &Path) {
     if !src.is_dir() {
         return;
@@ -565,7 +565,7 @@ fn android_main(android_app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("com.artcraft.subcraft"),
+            .with_tag("com.anything.subcraft"),
     );
     log::info!(
         "{SAF_BRIDGE_MARKER} ready ({}; {ANDROID_SHELL_MARKER}; ARTCRAFT_ANDROID_NATIVE_IME_V1)",

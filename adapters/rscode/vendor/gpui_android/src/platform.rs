@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
 static MAIN_LOOP_WAKER: OnceLock<android_activity::AndroidAppWaker> = OnceLock::new();
 static SAFE_INSET_TOP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static KEYBOARD_REDRAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 thread_local! {
     static MAIN_LOOP_TICK: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
@@ -63,6 +64,17 @@ pub(crate) fn run_main_loop_tick() {
 
 pub fn safe_inset_top() -> i32 {
     SAFE_INSET_TOP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the on-by-default Android keyboard redraw setting is enabled.
+pub(crate) fn keyboard_redraw_enabled() -> bool {
+    KEYBOARD_REDRAW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Applies the keyboard redraw setting and wakes the loop so the window relayouts at once.
+pub(crate) fn set_keyboard_redraw_enabled(enabled: bool) {
+    KEYBOARD_REDRAW.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    wake_main_loop();
 }
 
 pub(crate) fn record_safe_inset_top(top: i32) {
@@ -414,7 +426,11 @@ impl AndroidPlatform {
         // Apply to the current window every poll: the window setters early-return when the
         // inset did not change, and a window recreated after a relaunch starts at zero.
         if let Some(window) = self.window() {
-            let ime_bottom = query_ime_inset(&self.app);
+            let ime_bottom = if keyboard_redraw_enabled() {
+                query_ime_inset(&self.app)
+            } else {
+                Some(0)
+            };
             let safe_bottom = query_safe_inset_bottom(&self.app);
             if ime_bottom.is_some() || safe_bottom.is_some() {
                 // Non-immersive mode exposes a navigation bar inset even when the IME is hidden.

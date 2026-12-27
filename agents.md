@@ -464,11 +464,11 @@ plugins {
 }
 
 android {
-    namespace 'com.artcraft.<app>'
+    namespace 'com.anything.<app>'
     compileSdk 35
     
     defaultConfig {
-        applicationId 'com.artcraft.<app>'
+        applicationId 'com.anything.<app>'
         minSdk <from min_sdk_version>
         targetSdk 35
         versionCode <calculated>
@@ -1241,10 +1241,10 @@ For verification:
 ### 32.4 Debugging Tips
 ```bash
 # View logcat
-adb logcat -s com.artcraft.soundcraft
+adb logcat -s com.anything.soundcraft
 
 # Check installed permissions
-adb shell dumpsys package com.artcraft.soundcraft | grep -A 5 "requested permissions"
+adb shell dumpsys package com.anything.soundcraft | grep -A 5 "requested permissions"
 
 # Check APK contents
 aapt dump badging output/soundcraft-0.12.1.apk | grep package
@@ -1292,14 +1292,14 @@ adb install -r output/soundcraft-0.12.1.apk
 adb install -r output/<app>-<version>.apk
 
 # Check requested permissions
-adb shell dumpsys package com.artcraft.<app> | grep -A 10 "requested permissions"
+adb shell dumpsys package com.anything.<app> | grep -A 10 "requested permissions"
 
 # Grant permissions manually if needed
-adb shell pm grant com.artcraft.<app> android.permission.RECORD_AUDIO
-adb shell pm grant com.artcraft.<app> android.permission.READ_EXTERNAL_STORAGE
+adb shell pm grant com.anything.<app> android.permission.RECORD_AUDIO
+adb shell pm grant com.anything.<app> android.permission.READ_EXTERNAL_STORAGE
 
 # For MANAGE_EXTERNAL_STORAGE
-adb shell appops set com.artcraft.<app> MANAGE_EXTERNAL_STORAGE allow
+adb shell appops set com.anything.<app> MANAGE_EXTERNAL_STORAGE allow
 ```
 
 ## 34. Key Files Reference
@@ -1379,10 +1379,10 @@ bash build.sh -<app>
 adb install -r output/<app>-<version>.apk
 
 # Check permissions
-adb shell dumpsys package com.artcraft.<app> | grep -A 15 "requested permissions"
+adb shell dumpsys package com.anything.<app> | grep -A 15 "requested permissions"
 
 # Monitor logs
-adb logcat -s com.artcraft.<app> | tail -50
+adb logcat -s com.anything.<app> | tail -50
 ```
 
 **Regenerating launcher:**
@@ -1405,7 +1405,7 @@ SubCraft uses external app-private storage via `install_persist_env()`:
 - Sets `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` to `files/config`, `files/cache`
 - Creates `files/autosave/`, `files/recovery/` directories
 - `eframe::App::save()` forwards to `inner.save()`
-- Files stored in `/storage/emulated/0/Android/data/com.artcraft.subcraft/files/`
+- Files stored in `/storage/emulated/0/Android/data/com.anything.subcraft/files/`
 
 ### 35.5 SoundCraft Specifics
 - Uses workspace `soundcraft-playback` crate via cpal
@@ -1559,7 +1559,7 @@ Each vendor crate is copied from `ROOT/vendor/` to `SRC/vendor/` during build. `
 In `Cargo.toml` `[package.metadata.android]`:
 ```toml
 [package.metadata.android]
-package = "com.artcraft.app"
+package = "com.anything.app"
 apk_name = "app-1.0.0"
 build_targets = ["aarch64-linux-android"]
 resources = "res"
@@ -1921,13 +1921,13 @@ Supported apps: WordCraft, GridCraft
 ### 48.1 Logcat
 ```bash
 # All logs for app
-adb logcat -s com.artcraft.soundcraft
+adb logcat -s com.anything.soundcraft
 
 # With timestamps
-adb logcat -v time -s com.artcraft.soundcraft
+adb logcat -v time -s com.anything.soundcraft
 
 # Clear and watch
-adb logcat -c && adb logcat -s com.artcraft.soundcraft
+adb logcat -c && adb logcat -s com.anything.soundcraft
 ```
 
 ### 48.2 APK Inspection
@@ -1948,20 +1948,20 @@ unzip -l output/app.apk | grep "\.so"
 ### 48.3 Common Debug Commands
 ```bash
 # Check installed version
-adb shell dumpsys package com.artcraft.app | grep versionName
+adb shell dumpsys package com.anything.app | grep versionName
 
 # Grant all permissions
-adb shell pm grant com.artcraft.app android.permission.RECORD_AUDIO
-adb shell pm grant com.artcraft.app android.permission.READ_EXTERNAL_STORAGE
+adb shell pm grant com.anything.app android.permission.RECORD_AUDIO
+adb shell pm grant com.anything.app android.permission.READ_EXTERNAL_STORAGE
 
 # MANAGE_EXTERNAL_STORAGE
-adb shell appops set com.artcraft.app MANAGE_EXTERNAL_STORAGE allow
+adb shell appops set com.anything.app MANAGE_EXTERNAL_STORAGE allow
 
 # Check storage
-adb shell ls -la /storage/emulated/0/Android/data/com.artcraft.app/files/
+adb shell ls -la /storage/emulated/0/Android/data/com.anything.app/files/
 
 # Force stop
-adb shell am force-stop com.artcraft.app
+adb shell am force-stop com.anything.app
 ```
 
 ### 48.4 Build Debugging
@@ -2097,15 +2097,15 @@ adb devices
 adb install -r output/<app>-*.apk
 
 # Logcat
-adb logcat -s com.artcraft.<app>
+adb logcat -s com.anything.<app>
 
 # Uninstall
-adb uninstall com.artcraft.<app>
+adb uninstall com.anything.<app>
 ```
 
 ### 53.3 File Patterns
 - App names: lowercase (photocraft, soundcraft, etc.)
-- Package names: com.artcraft.<app>
+- Package names: com.anything.<app>
 - Activity names: <AppName>Activity or .<AppName>Activity
 - APK names: <app>-<version>.apk
 

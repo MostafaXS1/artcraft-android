@@ -1,4 +1,4 @@
-package com.artcraft.ime;
+package com.anything.ime;
 
 /**
  * Direct native JNI bridge to wake the Android event loop instantly when a key is typed or deleted.
