@@ -114,7 +114,7 @@ impl HoldToRightClick {
     /// Configurable via `<HOME>/long_press_ms.txt` (135..=4000 ms, default 500 ms; #309).
     fn duration_ms() -> u64 {
         static CACHED: std::sync::atomic::AtomicU64 =
-            std::sync::atomic::AtomicU64::new(Self::DEFAULT_HOLD_DURATION_MS);
+            std::sync::atomic::AtomicU64::new(HoldToRightClick::DEFAULT_HOLD_DURATION_MS);
         static LAST_READ_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         static EPOCH: std::sync::OnceLock<web_time::Instant> = std::sync::OnceLock::new();
         let now_ms = EPOCH
