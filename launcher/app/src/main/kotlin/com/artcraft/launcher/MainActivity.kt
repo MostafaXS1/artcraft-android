@@ -258,10 +258,10 @@ class MainActivity : AppCompatActivity() {
                 id = R.id.main_nav_rail
             }
             navContainer = rail
-            root.addView(rail, LinearLayout.LayoutParams(76.dp, ViewGroup.LayoutParams.MATCH_PARENT))
+            root.addView(rail, LinearLayout.LayoutParams(StudioThemeUtils.dpPx(this, 76), ViewGroup.LayoutParams.MATCH_PARENT))
             root.addView(
                 View(this).apply { setBackgroundColor(border) },
-                LinearLayout.LayoutParams(1.dp, ViewGroup.LayoutParams.MATCH_PARENT),
+                LinearLayout.LayoutParams(StudioThemeUtils.dpPx(this, 1), ViewGroup.LayoutParams.MATCH_PARENT),
             )
             root.addView(
                 contentFrame,
@@ -271,7 +271,7 @@ class MainActivity : AppCompatActivity() {
             if (useDualPane) {
                 val divider = View(this).apply { setBackgroundColor(border) }
                 detailDivider = divider
-                root.addView(divider, LinearLayout.LayoutParams(1.dp, ViewGroup.LayoutParams.MATCH_PARENT))
+                root.addView(divider, LinearLayout.LayoutParams(StudioThemeUtils.dpPx(this, 1), ViewGroup.LayoutParams.MATCH_PARENT))
 
                 val paneContainer = FrameLayout(this).apply {
                     id = R.id.main_content_container
@@ -300,13 +300,14 @@ class MainActivity : AppCompatActivity() {
                 )
                 root.addView(
                     paneContainer,
-                    LinearLayout.LayoutParams(380.dp, ViewGroup.LayoutParams.MATCH_PARENT),
+                    LinearLayout.LayoutParams(StudioThemeUtils.dpPx(this, 380), ViewGroup.LayoutParams.MATCH_PARENT),
                 )
             }
 
             ViewCompat.setOnApplyWindowInsetsListener(rail) { view, insets ->
                 val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-                view.setPadding(bars.left, bars.top + 10.dp, 0, bars.bottom + 10.dp)
+                val padV = StudioThemeUtils.dpPx(this, 10)
+                view.setPadding(bars.left, bars.top + padV, 0, bars.bottom + padV)
                 insets
             }
         } else {
@@ -316,7 +317,7 @@ class MainActivity : AppCompatActivity() {
             )
             root.addView(
                 View(this).apply { setBackgroundColor(border) },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1.dp),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, StudioThemeUtils.dpPx(this, 1)),
             )
             val bottomBar = buildNavBar(isVertical = false).apply {
                 id = R.id.main_bottom_nav

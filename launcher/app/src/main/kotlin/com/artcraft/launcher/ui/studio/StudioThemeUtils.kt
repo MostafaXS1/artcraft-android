@@ -28,7 +28,10 @@ object StudioThemeUtils {
     }
 
     fun accentColor(context: Context): Int =
-        context.getColorFromAttr(MaterialR.attr.colorPrimary).defaultColor
+        context.getColorFromAttr(android.R.attr.colorPrimary).defaultColor
+
+    fun dpPx(context: Context, dp: Int): Int =
+        (dp * context.resources.displayMetrics.density).toInt()
 
     fun onAccentColor(context: Context): Int =
         context.getColorFromAttr(MaterialR.attr.colorOnPrimary).defaultColor

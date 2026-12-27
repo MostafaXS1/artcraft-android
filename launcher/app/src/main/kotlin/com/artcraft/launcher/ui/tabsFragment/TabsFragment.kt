@@ -397,7 +397,7 @@ class TabsFragment : ScreenFragment() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                if (index > 0) marginStart = 6.dp
+                if (index > 0) marginStart = StudioThemeUtils.dpPx(ctx, 6)
             }
             row.addView(tv, lp)
         }
