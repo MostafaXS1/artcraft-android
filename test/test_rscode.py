@@ -676,6 +676,10 @@ class TestRSCodeBuiltinBackend(unittest.TestCase):
         self.assertIn("self.inner.request_frame(true);", window)
         self.assertIn("in_request_frame", window)
         self.assertIn("pending_redraw", window)
+        # Android soft-input hit testing requires full input box bounds, not the 1px caret rect.
+        prep = read(ADAPTER / "prepare.sh")
+        self.assertNotIn("self.input_bounds_for_range(id, range).or(Some(element_bounds))", prep)
+        self.assertIn("let _ = (id, &range);\\n'\n        '                return Some(element_bounds);", prep)
 
 
 if __name__ == "__main__":
