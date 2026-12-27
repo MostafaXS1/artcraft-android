@@ -92,8 +92,8 @@ data class Repository(
         val defaultRepositories = listOf(
             defaultRepository(
                 address = BuildConfig.FDROID_REPO_ADDRESS,
-                name = "ArtCraft",
-                description = "Official ArtCraft Android apps and community ports, published directly from the ArtCraft GitHub releases.",
+                name = "Android-Anything",
+                description = "Official ArtCraft suite apps and community Rust ports for Android, published directly from GitHub releases.",
                 enabled = true,
                 fingerprint = BuildConfig.FDROID_REPO_FINGERPRINT,
             ),

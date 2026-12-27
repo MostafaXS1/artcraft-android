@@ -12,9 +12,12 @@ import com.artcraft.launcher.ui.tabsFragment.TabsFragment.BackAction
 import com.artcraft.launcher.utility.common.extension.asStateFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -22,6 +25,12 @@ class TabsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+
+    data class FilterChip(
+        val label: String,
+        val section: ProductItem.Section,
+        val isArtCraft: Boolean = false,
+    )
 
     val currentSection =
         savedStateHandle.getStateFlow<ProductItem.Section>(STATE_SECTION, ProductItem.Section.All)
@@ -34,32 +43,59 @@ class TabsViewModel @Inject constructor(
         .get { homeScreenSwiping }
         .asStateFlow(false)
 
-    val sections = combine(
-        Database.CategoryAdapter.getAllStream(),
-        Database.RepositoryAdapter.getEnabledStream(),
-    ) { categories, repos ->
-        if (repos.isEmpty()) setSection(ProductItem.Section.All)
-        buildList {
-            add(ProductItem.Section.All)
-            categories.sorted().mapTo(this, ProductItem.Section::Category)
-            repos.mapTo(this) { ProductItem.Section.Repository(it.id, it.name) }
-        }
+    private val skipSignatureStream = settingsRepository
+        .get { ignoreSignature }
+        .asStateFlow(false)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val updatesCount = skipSignatureStream.flatMapLatest { skip ->
+        Database.ProductAdapter
+            .getUpdatesStream(skip)
+            .map { it.size }
     }.catch { it.printStackTrace() }
-        .asStateFlow(emptyList())
+        .asStateFlow(0)
+
+    val filterChips = Database.CategoryAdapter.getAllStream()
+        .map { categories ->
+            buildList {
+                add(FilterChip(label = "All", section = ProductItem.Section.All))
+                add(
+                    FilterChip(
+                        label = "ArtCraft",
+                        section = ProductItem.Section.Category("Official"),
+                        isArtCraft = true,
+                    ),
+                )
+                categories
+                    .filter { it != "Official" && it != "Community" && it.isNotBlank() }
+                    .distinct()
+                    .sorted()
+                    .forEach { cat ->
+                        add(FilterChip(label = cat, section = ProductItem.Section.Category(cat)))
+                    }
+            }
+        }
+        .catch { it.printStackTrace() }
+        .asStateFlow(
+            listOf(
+                FilterChip(label = "All", section = ProductItem.Section.All),
+                FilterChip(
+                    label = "ArtCraft",
+                    section = ProductItem.Section.Category("Official"),
+                    isArtCraft = true,
+                ),
+            ),
+        )
 
     val isSearchActionItemExpanded = MutableStateFlow(false)
-
-    val showSections = MutableStateFlow(false)
 
     val backAction = combine(
         currentSection,
         isSearchActionItemExpanded,
-        showSections,
-    ) { currentSection, isSearchActionItemExpanded, showSections ->
+    ) { currentSection, isSearchActionItemExpanded ->
         when {
             currentSection != ProductItem.Section.All -> BackAction.ProductAll
             isSearchActionItemExpanded -> BackAction.CollapseSearchView
-            showSections -> BackAction.HideSections
             else -> BackAction.None
         }
     }.asStateFlow(BackAction.None)

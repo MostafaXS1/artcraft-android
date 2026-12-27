@@ -1,49 +1,84 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/detail_header_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
+    <!-- 3dp per-app accent bar -->
+    <View
+        android:id="@+id/detail_accent_bar"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:background="?attr/colorPrimary" />
+
     <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/detail_header_body"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingHorizontal="20dp"
-        android:paddingTop="16dp"
-        android:paddingBottom="12dp">
+        android:paddingTop="14dp"
+        android:paddingBottom="16dp">
 
-        <com.google.android.material.imageview.ShapeableImageView
-            android:id="@+id/app_icon"
-            android:layout_width="72dp"
-            android:layout_height="72dp"
+        <TextView
+            android:id="@+id/detail_eyebrow"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:fontFamily="@font/geist_mono_variable"
+            android:letterSpacing="0.12"
+            android:singleLine="true"
+            android:textAllCaps="true"
+            android:textColor="?attr/colorPrimary"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            app:layout_constraintEnd_toStartOf="@id/favourite"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent"
-            app:shapeAppearanceOverlay="@style/Shape.Medium" />
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <FrameLayout
+            android:id="@+id/app_icon_ring"
+            android:layout_width="76dp"
+            android:layout_height="76dp"
+            android:layout_marginTop="8dp"
+            android:padding="3dp"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/detail_eyebrow">
+
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/app_icon"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="centerCrop"
+                app:shapeAppearanceOverlay="@style/Shape.Medium" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/app_name"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
+            android:layout_marginStart="14dp"
             android:layout_marginEnd="8dp"
             android:fontFamily="@font/archivo_variable"
-            android:letterSpacing="-0.02"
+            android:letterSpacing="-0.025"
             android:maxLines="2"
             android:textColor="?android:attr/textColorPrimary"
-            android:textSize="25sp"
+            android:textSize="23sp"
             android:textStyle="bold"
             app:layout_constraintEnd_toStartOf="@id/favourite"
-            app:layout_constraintStart_toEndOf="@id/app_icon"
-            app:layout_constraintTop_toTopOf="@id/app_icon" />
+            app:layout_constraintStart_toEndOf="@id/app_icon_ring"
+            app:layout_constraintTop_toTopOf="@id/app_icon_ring" />
 
         <TextSwitcher
             android:id="@+id/author_package_name"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
+            android:layout_marginStart="14dp"
+            android:layout_marginTop="2dp"
             android:layout_marginEnd="8dp"
             app:layout_constraintEnd_toStartOf="@id/favourite"
-            app:layout_constraintStart_toEndOf="@id/app_icon"
+            app:layout_constraintStart_toEndOf="@id/app_icon_ring"
             app:layout_constraintTop_toBottomOf="@id/app_name">
 
             <TextView
@@ -84,11 +119,13 @@
             android:id="@+id/release_info"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginTop="16dp"
             android:gravity="center"
             android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="10dp"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/app_icon">
+            app:layout_constraintTop_toBottomOf="@id/app_icon_ring">
 
             <LinearLayout
                 android:id="@+id/version_block"
@@ -102,11 +139,11 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="@font/geist_mono_variable"
-                    android:letterSpacing="0.06"
+                    android:letterSpacing="0.08"
                     android:text="@string/version"
                     android:textAllCaps="true"
                     android:textColor="?android:attr/textColorSecondary"
-                    android:textSize="10sp" />
+                    android:textSize="9.5sp" />
 
                 <TextView
                     android:id="@+id/version"
@@ -115,12 +152,15 @@
                     android:layout_marginTop="2dp"
                     android:fontFamily="@font/geist_mono_variable"
                     android:singleLine="true"
-                    android:textSize="13sp" />
+                    android:textColor="?android:attr/textColorPrimary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <View
                 android:layout_width="1dp"
                 android:layout_height="28dp"
+                android:layout_marginHorizontal="8dp"
                 android:background="?attr/colorOutline" />
 
             <LinearLayout
@@ -135,11 +175,11 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="@font/geist_mono_variable"
-                    android:letterSpacing="0.06"
+                    android:letterSpacing="0.08"
                     android:text="@string/size"
                     android:textAllCaps="true"
                     android:textColor="?android:attr/textColorSecondary"
-                    android:textSize="10sp" />
+                    android:textSize="9.5sp" />
 
                 <TextView
                     android:id="@+id/size"
@@ -148,13 +188,16 @@
                     android:layout_marginTop="2dp"
                     android:fontFamily="@font/geist_mono_variable"
                     android:singleLine="true"
-                    android:textSize="13sp" />
+                    android:textColor="?android:attr/textColorPrimary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <View
                 android:id="@+id/downloads_block_divider"
                 android:layout_width="1dp"
                 android:layout_height="28dp"
+                android:layout_marginHorizontal="8dp"
                 android:background="?attr/colorOutline" />
 
             <LinearLayout
@@ -169,10 +212,10 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="@font/geist_mono_variable"
-                    android:letterSpacing="0.06"
+                    android:letterSpacing="0.08"
                     android:text="DOWNLOADS"
                     android:textColor="?android:attr/textColorSecondary"
-                    android:textSize="10sp" />
+                    android:textSize="9.5sp" />
 
                 <TextView
                     android:id="@+id/downloads"
@@ -181,7 +224,9 @@
                     android:layout_marginTop="2dp"
                     android:fontFamily="@font/geist_mono_variable"
                     android:singleLine="true"
-                    android:textSize="13sp" />
+                    android:textColor="?android:attr/textColorPrimary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
     </androidx.constraintlayout.widget.ConstraintLayout>
@@ -189,6 +234,5 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:layout_marginHorizontal="20dp"
         android:background="?attr/colorOutline" />
 </LinearLayout>

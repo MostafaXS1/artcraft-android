@@ -25,7 +25,7 @@ private val lightScheme = lightColorScheme(
     onErrorContainer = ColorToken.OnErrorContainerLight,
     background = Paper,
     onBackground = Ink,
-    surface = Paper,
+    surface = androidx.compose.ui.graphics.Color(0xFFFBFAF7),
     onSurface = Ink,
     surfaceVariant = PaperRaised,
     onSurfaceVariant = MutedInk,
@@ -63,7 +63,7 @@ private val darkScheme = darkColorScheme(
     onErrorContainer = ColorToken.OnErrorContainerDark,
     background = Charcoal,
     onBackground = WarmWhite,
-    surface = Charcoal,
+    surface = CharcoalSurface,
     onSurface = WarmWhite,
     surfaceVariant = CharcoalSurface,
     onSurfaceVariant = MutedWarm,
@@ -91,11 +91,11 @@ private object ColorToken {
     val LightOnSecondaryContainer = androidx.compose.ui.graphics.Color(0xFF10275A)
     val LightTertiaryContainer = androidx.compose.ui.graphics.Color(0xFFE3EBFF)
     val LightOnTertiaryContainer = androidx.compose.ui.graphics.Color(0xFF0A1D44)
-    val LightSurfaceDim = androidx.compose.ui.graphics.Color(0xFFEAE4DA)
-    val LightContainerLowest = androidx.compose.ui.graphics.Color(0xFFFFFEFB)
-    val LightContainerLow = androidx.compose.ui.graphics.Color(0xFFFBF8F3)
-    val LightContainerHigh = androidx.compose.ui.graphics.Color(0xFFEBE5DB)
-    val LightContainerHighest = androidx.compose.ui.graphics.Color(0xFFE4DDD1)
+    val LightSurfaceDim = androidx.compose.ui.graphics.Color(0xFFE4E1DA)
+    val LightContainerLowest = androidx.compose.ui.graphics.Color(0xFFFFFFFF)
+    val LightContainerLow = androidx.compose.ui.graphics.Color(0xFFFBFAF7)
+    val LightContainerHigh = androidx.compose.ui.graphics.Color(0xFFEAE7E0)
+    val LightContainerHighest = androidx.compose.ui.graphics.Color(0xFFE2DFD7)
     val ErrorLight = androidx.compose.ui.graphics.Color(0xFFB3261E)
     val ErrorContainerLight = androidx.compose.ui.graphics.Color(0xFFF9DEDC)
     val OnErrorContainerLight = androidx.compose.ui.graphics.Color(0xFF410E0B)
@@ -110,10 +110,10 @@ private object ColorToken {
     val DarkSecondaryContainer = androidx.compose.ui.graphics.Color(0xFF1E2B4D)
     val DarkOnSecondaryContainer = androidx.compose.ui.graphics.Color(0xFFD9E4FF)
     val DarkOnTertiary = androidx.compose.ui.graphics.Color(0xFF0A1D44)
-    val DarkDim = androidx.compose.ui.graphics.Color(0xFF0E0D0C)
-    val DarkLowest = androidx.compose.ui.graphics.Color(0xFF0D0C0B)
-    val DarkLow = androidx.compose.ui.graphics.Color(0xFF161514)
-    val DarkHighest = androidx.compose.ui.graphics.Color(0xFF2C2925)
+    val DarkDim = androidx.compose.ui.graphics.Color(0xFF080809)
+    val DarkLowest = androidx.compose.ui.graphics.Color(0xFF080809)
+    val DarkLow = androidx.compose.ui.graphics.Color(0xFF0F1013)
+    val DarkHighest = androidx.compose.ui.graphics.Color(0xFF23252D)
 }
 
 @Composable

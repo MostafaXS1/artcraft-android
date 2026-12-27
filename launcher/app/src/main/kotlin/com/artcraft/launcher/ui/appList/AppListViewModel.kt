@@ -67,8 +67,7 @@ class AppListViewModel
     }
 }
 
-private const val REQUEST_OFFICIAL = 5
-private const val REQUEST_COMMUNITY = 6
+private const val REQUEST_APPS = 1
 
 data class AppListState(
     val sections: ProductItem.Section = All,
@@ -76,20 +75,12 @@ data class AppListState(
     val skipSignatureCheck: Boolean = false,
 ) {
     fun toRequest(source: AppListFragment.Source, searchQuery: String) = when (source) {
-        AppListFragment.Source.OFFICIAL -> Available(
+        AppListFragment.Source.APPS -> Available(
             searchQuery = searchQuery,
-            section = ProductItem.Section.Category("Official"),
+            section = sections,
             order = sortOrder,
             skipSignatureCheck = skipSignatureCheck,
-            requestId = REQUEST_OFFICIAL,
-        )
-
-        AppListFragment.Source.COMMUNITY -> Available(
-            searchQuery = searchQuery,
-            section = ProductItem.Section.Category("Community"),
-            order = sortOrder,
-            skipSignatureCheck = skipSignatureCheck,
-            requestId = REQUEST_COMMUNITY,
+            requestId = REQUEST_APPS,
         )
 
         AppListFragment.Source.INSTALLED -> Installed(

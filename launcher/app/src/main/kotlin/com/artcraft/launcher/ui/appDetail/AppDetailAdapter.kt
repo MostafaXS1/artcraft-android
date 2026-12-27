@@ -48,7 +48,9 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.snackbar.Snackbar
 import com.artcraft.launcher.R
+import com.artcraft.launcher.ui.appList.AppAccentColors
 import com.artcraft.launcher.ui.appList.AppIconResources
+import com.artcraft.launcher.ui.studio.StudioThemeUtils
 import com.artcraft.launcher.content.ProductPreferences
 import com.artcraft.launcher.data.local.model.RBLog
 import com.artcraft.launcher.data.local.model.Reproducible
@@ -432,6 +434,11 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
     private var isFavourite: Boolean = false
 
     private class AppInfoViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        val accentBar = itemView.findViewById<View>(R.id.detail_accent_bar)!!
+        val headerBody = itemView.findViewById<View>(R.id.detail_header_body)!!
+        val eyebrow = itemView.findViewById<TextView>(R.id.detail_eyebrow)!!
+        val iconRing = itemView.findViewById<View>(R.id.app_icon_ring)!!
+        val releaseInfo = itemView.findViewById<View>(R.id.release_info)!!
         val icon = itemView.findViewById<ShapeableImageView>(R.id.app_icon)!!
         val name = itemView.findViewById<TextView>(R.id.app_name)!!
         val authorName = itemView.findViewById<TextView>(R.id.author_name)!!
@@ -1407,24 +1414,56 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                 }
                 holder.name.text = item.product.name
 
+                // Style 06 per-app accent header bar, tint, eyebrow, icon ring, and metadata box.
+                val isDark = StudioThemeUtils.isDarkSurface(context)
+                val fallbackAccent = StudioThemeUtils.accentColor(context)
+                val rawAccent = AppAccentColors.colorFor(item.product.packageName, fallbackAccent)
+                val appAccent = AppAccentColors.readableAccent(rawAccent, isDark)
+                val surface = StudioThemeUtils.surfaceColor(context)
+                holder.accentBar.setBackgroundColor(appAccent)
+                holder.headerBody.setBackgroundColor(
+                    AppAccentColors.blend(surface, appAccent, if (isDark) 0.12f else 0.06f),
+                )
+                holder.eyebrow.text = if (AppAccentColors.isArtCraft(item.product.packageName)) {
+                    context.getString(R.string.artcraft_suite_eyebrow)
+                } else {
+                    item.product.categories.firstOrNull { it != "Community" && it != "Official" }
+                        ?.uppercase()
+                        ?: item.product.packageName
+                }
+                holder.eyebrow.setTextColor(appAccent)
+                holder.iconRing.background = StudioThemeUtils.makeSharpRect(
+                    context = context,
+                    fillColor = surface,
+                    strokeColor = appAccent,
+                    strokeWidthDp = 1.5f,
+                    radiusDp = 8f,
+                )
+                holder.releaseInfo.background = StudioThemeUtils.makeSharpRect(
+                    context = context,
+                    fillColor = surface,
+                    strokeColor = StudioThemeUtils.outlineColor(context),
+                    strokeWidthDp = 1f,
+                    radiusDp = 4f,
+                )
+
                 holder.version.apply {
                     text = installedItem?.version ?: product?.version
                     if (product?.canUpdate(installedItem) == true) {
-                        if (background == null) {
-                            background = context.corneredBackground
-                            setPadding(8.dp, 4.dp, 8.dp, 4.dp)
-                            backgroundTintList =
-                                context.getColorFromAttr(MaterialR.attr.colorTertiaryContainer)
-                            setTextColor(context.getColorFromAttr(MaterialR.attr.colorOnTertiaryContainer))
-                        }
+                        val updColor = StudioThemeUtils.statusUpdateColor(context)
+                        background = StudioThemeUtils.makeSharpRect(
+                            context = context,
+                            fillColor = AppAccentColors.withAlpha(updColor, if (isDark) 42 else 28),
+                            strokeColor = AppAccentColors.withAlpha(updColor, if (isDark) 130 else 110),
+                            strokeWidthDp = 1f,
+                            radiusDp = 2f,
+                        )
+                        setPadding(6.dp, 2.dp, 6.dp, 2.dp)
+                        setTextColor(updColor)
                     } else {
-                        if (background != null) {
-                            setPadding(0, 0, 0, 0)
-                            setTextColor(
-                                context.getColorFromAttr(android.R.attr.colorControlNormal),
-                            )
-                            background = null
-                        }
+                        background = null
+                        setPadding(0, 0, 0, 0)
+                        setTextColor(StudioThemeUtils.textPrimaryColor(context))
                     }
                 }
                 holder.size.text = DataSize(product?.displayRelease?.size ?: 0).toString()

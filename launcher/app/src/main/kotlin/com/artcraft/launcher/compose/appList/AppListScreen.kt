@@ -86,7 +86,7 @@ fun AppListScreen(
                 onNavigateToRepos = onNavigateToRepos,
                 onNavigateToSettings = onNavigateToSettings,
                 title = {
-                    Text("ArtCraft")
+                    Text("Android-Anything")
                 },
             )
         },

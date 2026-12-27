@@ -1,20 +1,20 @@
 package com.artcraft.launcher.ui.tabsFragment
 
-import android.animation.ValueAnimator
-import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MenuItem
 import android.view.View
-import android.view.ViewGroup
-import android.view.animation.DecelerateInterpolator
-import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.widget.SearchView
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
@@ -22,15 +22,10 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.adapter.FragmentStateAdapter
 import androidx.viewpager2.widget.ViewPager2
-import com.google.android.material.elevation.SurfaceColors
-import com.google.android.material.shape.MaterialShapeDrawable
-import com.google.android.material.shape.ShapeAppearanceModel
-import com.google.android.material.tabs.TabLayoutMediator
 import com.artcraft.launcher.R
+import com.artcraft.launcher.R.string as stringRes
 import com.artcraft.launcher.database.Database
 import com.artcraft.launcher.databinding.TabsToolbarBinding
 import com.artcraft.launcher.datastore.extension.sortOrderName
@@ -40,24 +35,17 @@ import com.artcraft.launcher.model.ProductItem
 import com.artcraft.launcher.service.Connection
 import com.artcraft.launcher.service.SyncService
 import com.artcraft.launcher.ui.ScreenFragment
+import com.artcraft.launcher.ui.appList.AppAccentColors
 import com.artcraft.launcher.ui.appList.AppListFragment
+import com.artcraft.launcher.ui.studio.StudioThemeUtils
 import com.artcraft.launcher.utility.common.device.Huawei
 import com.artcraft.launcher.utility.common.extension.dp
 import com.artcraft.launcher.utility.common.extension.getMutatedIcon
-import com.artcraft.launcher.utility.common.extension.selectableBackground
-import com.artcraft.launcher.utility.common.extension.systemBarsPadding
 import com.artcraft.launcher.utility.common.sdkAbove
 import com.artcraft.launcher.utility.extension.mainActivity
-import com.artcraft.launcher.utility.extension.resources.sizeScaled
-import com.artcraft.launcher.widget.DividerConfiguration
 import com.artcraft.launcher.widget.FocusSearchView
-import com.artcraft.launcher.widget.StableRecyclerAdapter
-import com.artcraft.launcher.widget.addDivider
 import dagger.hilt.android.AndroidEntryPoint
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-import com.artcraft.launcher.R.string as stringRes
 
 @AndroidEntryPoint
 class TabsFragment : ScreenFragment() {
@@ -65,7 +53,6 @@ class TabsFragment : ScreenFragment() {
     enum class BackAction {
         ProductAll,
         CollapseSearchView,
-        HideSections,
         None,
     }
 
@@ -77,46 +64,21 @@ class TabsFragment : ScreenFragment() {
     companion object {
         private const val STATE_SEARCH_FOCUSED = "searchFocused"
         private const val STATE_SEARCH_QUERY = "searchQuery"
-        private const val STATE_SHOW_SECTIONS = "showSections"
-    }
-
-    private class Layout(view: TabsToolbarBinding) {
-        val tabs = view.tabs
-        val sectionLayout = view.sectionLayout
-        val sectionChange = view.sectionChange
-        val sectionName = view.sectionName
-        val sectionIcon = view.sectionIcon
+        private const val STATE_CURRENT_TAB = "currentTab"
     }
 
     private var favouritesItem: MenuItem? = null
     private var searchMenuItem: MenuItem? = null
     private var sortOrderMenu: Pair<MenuItem, List<MenuItem>>? = null
     private var syncRepositoriesMenuItem: MenuItem? = null
-    private var layout: Layout? = null
-    private var sectionsList: RecyclerView? = null
-    private var sectionsAdapter: SectionsAdapter? = null
     private var viewPager: ViewPager2? = null
     private var onBackPressedCallback: OnBackPressedCallback? = null
 
-    private var showSections = false
-        set(value) {
-            if (field != value) {
-                field = value
-                viewModel.showSections.value = value
-                layout?.tabs?.let {
-                    for (index in 0..<it.childCount) {
-                        it.getChildAt(index)!!.isEnabled = !value
-                    }
-                }
-                layout?.sectionIcon?.scaleY = if (value) -1f else 1f
-                if (((sectionsList?.parent as? View)?.height ?: 0) > 0) {
-                    animateSectionsList()
-                }
-            }
-        }
-
     private var searchQuery = ""
     private var pendingSearchQuery: String? = null
+    private var pendingTabSource: AppListFragment.Source? = null
+    private var lastChips: List<TabsViewModel.FilterChip> = emptyList()
+    private var lastUpdatesCount: Int = 0
 
     private val syncConnection = Connection(
         serviceClass = SyncService::class.java,
@@ -127,8 +89,6 @@ class TabsFragment : ScreenFragment() {
             }
         },
     )
-
-    private var sectionsAnimator: ValueAnimator? = null
 
     private var needSelectUpdates = false
 
@@ -148,17 +108,18 @@ class TabsFragment : ScreenFragment() {
         super.onViewCreated(view, savedInstanceState)
         syncConnection.bind(requireContext())
 
-        sectionsAdapter = SectionsAdapter {
-            if (showSections) {
-                viewModel.setSection(it)
-                sectionsList?.scrollToPosition(0)
-                showSections = false
-            }
-        }
-
         mainActivity.onToolbarCreated(toolbar)
-        toolbar.title = getString(stringRes.application_name)
-        // Move focus from SearchView to Toolbar
+        // Clean text-only Android-Anything header lockup (no ArtCraft logo mark).
+        toolbar.title = null
+        toolbar.navigationIcon = null
+        val existingLockup = toolbar.findViewWithTag<View>("brand_lockup")
+        if (existingLockup == null) {
+            val lockup = StudioThemeUtils.createBrandLockup(toolbar.context).apply {
+                tag = "brand_lockup"
+                setPadding(4.dp, 0, 8.dp, 0)
+            }
+            toolbar.addView(lockup)
+        }
         toolbar.isFocusable = true
 
         val searchView = FocusSearchView(toolbar.context).apply {
@@ -238,6 +199,12 @@ class TabsFragment : ScreenFragment() {
                     true
                 }
 
+            add(1, 0, 0, stringRes.repositories)
+                .setOnMenuItemClickListener {
+                    view.post { mainActivity.navigateRepositories() }
+                    true
+                }
+
             add(1, 0, 0, stringRes.settings)
                 .setOnMenuItemClickListener {
                     view.post { mainActivity.navigatePreferences() }
@@ -246,8 +213,8 @@ class TabsFragment : ScreenFragment() {
         }
 
         toolbar.post {
-            toolbar.findViewById<View>(R.id.toolbar_sync)?.setOnLongClickListener { view ->
-                Toast.makeText(view.context, stringRes.sync_repositories, Toast.LENGTH_SHORT).show()
+            toolbar.findViewById<View>(R.id.toolbar_sync)?.setOnLongClickListener { v ->
+                Toast.makeText(v.context, stringRes.sync_repositories, Toast.LENGTH_SHORT).show()
                 Database.RepositoryAdapter.getAll().forEach {
                     if (it.lastModified.isNotEmpty() || it.entityTag.isNotEmpty()) {
                         Database.RepositoryAdapter.put(it.copy(lastModified = "", entityTag = ""))
@@ -264,15 +231,13 @@ class TabsFragment : ScreenFragment() {
         searchQuery = savedInstanceState?.getString(STATE_SEARCH_QUERY).orEmpty()
         setSearchQuery(searchQuery)
 
-        val toolbarExtra = fragmentBinding.toolbarExtra
-        toolbarExtra.addView(tabsBinding.root)
-        val layout = Layout(tabsBinding)
-        this.layout = layout
+        tabsBinding.headerUpdateAll.setOnClickListener { updateAll() }
 
-        showSections = (savedInstanceState?.getByte(STATE_SHOW_SECTIONS)?.toInt() ?: 0) != 0
+        val toolbarExtra = fragmentBinding.toolbarExtra
+        toolbarExtra.removeAllViews()
+        toolbarExtra.addView(tabsBinding.root)
 
         val content = fragmentBinding.fragmentContent
-
         viewPager = ViewPager2(content.context).apply {
             id = R.id.fragment_pager
             adapter = object : FragmentStateAdapter(this@TabsFragment) {
@@ -283,31 +248,47 @@ class TabsFragment : ScreenFragment() {
             }
             content.addView(this)
             registerOnPageChangeCallback(pageChangeCallback)
-            offscreenPageLimit = 1
+            offscreenPageLimit = 2
         }
 
-        viewPager?.let {
-            TabLayoutMediator(layout.tabs, it) { tab, position ->
-                tab.text = getString(AppListFragment.Source.entries[position].titleResId)
-            }.attach()
-        }
-        // A fresh launch has no installed apps to show under Updates; open on Official so
-        // the available catalog is visible immediately (updates notifications still select
-        // the Updates tab through selectUpdates()).
-        if (savedInstanceState == null) {
-            viewPager?.setCurrentItem(AppListFragment.Source.OFFICIAL.ordinal, false)
-        }
+        val initialSource = pendingTabSource
+            ?: savedInstanceState?.getString(STATE_CURRENT_TAB)?.let {
+                runCatching { AppListFragment.Source.valueOf(it) }.getOrNull()
+            }
+            ?: AppListFragment.Source.APPS
+        pendingTabSource = null
+        viewPager?.setCurrentItem(initialSource.ordinal, false)
+        updateTabChrome(initialSource)
+        mainActivity.onPrimaryTabSelected(initialSource)
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 launch {
-                    viewModel.sections.collect(::updateSections)
+                    viewModel.filterChips.collect { chips ->
+                        lastChips = chips
+                        renderFilterChips(chips, viewModel.currentSection.value)
+                    }
                 }
                 launch {
                     viewModel.sortOrder.collect(::updateOrder)
                 }
                 launch {
-                    viewModel.currentSection.collect(::updateSection)
+                    viewModel.currentSection.collect { section ->
+                        renderFilterChips(lastChips, section)
+                        productFragments.filter { it.source.sections }.forEach { it.setSection(section) }
+                    }
+                }
+                launch {
+                    viewModel.updatesCount.collect { count ->
+                        lastUpdatesCount = count
+                        mainActivity.setUpdatesBadgeCount(count)
+                        val currentSource = viewPager?.currentItem
+                            ?.let { AppListFragment.Source.entries.getOrNull(it) }
+                            ?: AppListFragment.Source.APPS
+                        if (currentSource == AppListFragment.Source.UPDATES) {
+                            updateTabChrome(currentSource)
+                        }
+                    }
                 }
                 launch {
                     viewModel.allowHomeScreenSwiping.collect {
@@ -341,47 +322,6 @@ class TabsFragment : ScreenFragment() {
             }
         }
 
-        val backgroundPath = ShapeAppearanceModel.builder()
-            .setAllCornerSizes(
-                context?.resources?.getDimension(R.dimen.shape_large_corner) ?: 0F,
-            )
-            .build()
-        val sectionBackground = MaterialShapeDrawable(backgroundPath)
-        val color = SurfaceColors.SURFACE_3.getColor(requireContext())
-        sectionBackground.fillColor = ColorStateList.valueOf(color)
-        val sectionsList = RecyclerView(toolbar.context).apply {
-            id = R.id.sections_list
-            layoutManager = LinearLayoutManager(context)
-            isMotionEventSplittingEnabled = false
-            isVerticalScrollBarEnabled = false
-            setHasFixedSize(true)
-            adapter = sectionsAdapter
-            sectionsAdapter?.let { addDivider(it::configureDivider) }
-            background = sectionBackground
-            elevation = 4.dp.toFloat()
-            content.addView(this)
-            val margins = 8.dp
-            (layoutParams as ViewGroup.MarginLayoutParams).setMargins(margins, margins, margins, 0)
-            visibility = View.GONE
-            systemBarsPadding(fabPadding = 0)
-        }
-        this.sectionsList = sectionsList
-
-        var lastContentHeight = -1
-        content.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
-            val initial = lastContentHeight <= 0
-            val contentHeight = bottom - top
-            if (lastContentHeight != contentHeight) {
-                lastContentHeight = contentHeight
-                if (initial) {
-                    sectionsList.layoutParams.height = if (showSections) contentHeight else 0
-                    sectionsList.isVisible = showSections
-                    sectionsList.requestLayout()
-                } else {
-                    animateSectionsList()
-                }
-            }
-        }
         onBackPressedCallback = object : OnBackPressedCallback(enabled = false) {
             override fun handleOnBackPressed() {
                 performOnBackPressed()
@@ -395,9 +335,118 @@ class TabsFragment : ScreenFragment() {
         }
     }
 
+    private fun renderFilterChips(
+        chips: List<TabsViewModel.FilterChip>,
+        selected: ProductItem.Section,
+    ) {
+        val row = tabsBinding.filterChipRow
+        val ctx = row.context
+        val isDark = StudioThemeUtils.isDarkSurface(ctx)
+        val accent = StudioThemeUtils.accentColor(ctx)
+        val onAccent = StudioThemeUtils.onAccentColor(ctx)
+        val border = StudioThemeUtils.outlineColor(ctx)
+        val surface = StudioThemeUtils.surfaceRaisedColor(ctx)
+        val textSecondary = StudioThemeUtils.textSecondaryColor(ctx)
+        val textPrimary = StudioThemeUtils.textPrimaryColor(ctx)
+        val geistMono = ResourcesCompat.getFont(ctx, R.font.geist_mono_variable)
+
+        row.removeAllViews()
+        chips.forEachIndexed { index, chip ->
+            val isSelected = chip.section == selected
+            val chipBg = when {
+                isSelected -> accent
+                chip.isArtCraft -> AppAccentColors.withAlpha(accent, if (isDark) 32 else 18)
+                else -> surface
+            }
+            val chipStroke = when {
+                isSelected -> accent
+                chip.isArtCraft -> AppAccentColors.withAlpha(accent, if (isDark) 130 else 110)
+                else -> border
+            }
+            val chipTextColor = when {
+                isSelected -> onAccent
+                chip.isArtCraft -> accent
+                else -> textPrimary
+            }
+
+            val tv = TextView(ctx).apply {
+                text = chip.label
+                typeface = if (isSelected) {
+                    Typeface.create(geistMono, Typeface.BOLD)
+                } else {
+                    geistMono
+                }
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                letterSpacing = 0.03f
+                setTextColor(if (chipTextColor == Color.TRANSPARENT) textSecondary else chipTextColor)
+                setPadding(12.dp, 6.dp, 12.dp, 6.dp)
+                background = StudioThemeUtils.makeSharpRect(
+                    context = ctx,
+                    fillColor = chipBg,
+                    strokeColor = chipStroke,
+                    strokeWidthDp = 1f,
+                    radiusDp = 3f,
+                )
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    viewModel.setSection(chip.section)
+                }
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                if (index > 0) marginStart = 6.dp
+            }
+            row.addView(tv, lp)
+        }
+    }
+
+    private fun updateTabChrome(source: AppListFragment.Source) {
+        val binding = _tabsBinding ?: return
+        when (source) {
+            AppListFragment.Source.APPS -> {
+                // No top marketing hero text on Apps tab — go straight into filter chips + grid.
+                binding.filterScroll.isVisible = true
+                binding.tabStatusHeader.isVisible = false
+            }
+
+            AppListFragment.Source.UPDATES -> {
+                binding.filterScroll.isVisible = false
+                binding.tabStatusHeader.isVisible = true
+                binding.tabStatusTitle.text = getString(stringRes.updates)
+                binding.tabStatusSubtitle.text = if (lastUpdatesCount > 0) {
+                    resources.getQuantityString(
+                        R.plurals.new_updates_DESC_FORMAT,
+                        lastUpdatesCount,
+                        lastUpdatesCount,
+                    )
+                } else {
+                    getString(stringRes.no_updates_subtitle)
+                }
+                binding.headerUpdateAll.isVisible = lastUpdatesCount > 0
+                binding.headerUpdateAll.backgroundTintList =
+                    ColorStateList.valueOf(StudioThemeUtils.accentColor(requireContext()))
+            }
+
+            AppListFragment.Source.INSTALLED -> {
+                binding.filterScroll.isVisible = false
+                binding.tabStatusHeader.isVisible = true
+                binding.tabStatusTitle.text = getString(stringRes.installed)
+                binding.tabStatusSubtitle.text = getString(stringRes.installed_apps_subtitle)
+                binding.headerUpdateAll.isVisible = false
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-
+        viewPager?.currentItem?.let { idx ->
+            AppListFragment.Source.entries.getOrNull(idx)?.let { source ->
+                mainActivity.onPrimaryTabSelected(source)
+            }
+        }
         val psq = pendingSearchQuery
         if (psq != null) {
             activateSearch(psq)
@@ -407,38 +456,31 @@ class TabsFragment : ScreenFragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-
         favouritesItem = null
         searchMenuItem = null
         sortOrderMenu = null
         syncRepositoriesMenuItem = null
-        layout = null
-        sectionsList = null
-        sectionsAdapter = null
         viewPager = null
-
         syncConnection.unbind(requireContext())
-        sectionsAnimator?.cancel()
-        sectionsAnimator = null
-
         _tabsBinding = null
         onBackPressedCallback = null
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-
         outState.putBoolean(STATE_SEARCH_FOCUSED, searchMenuItem?.actionView?.hasFocus() == true)
         outState.putString(STATE_SEARCH_QUERY, searchQuery)
-        outState.putByte(STATE_SHOW_SECTIONS, if (showSections) 1 else 0)
+        viewPager?.currentItem?.let { idx ->
+            AppListFragment.Source.entries.getOrNull(idx)?.let { source ->
+                outState.putString(STATE_CURRENT_TAB, source.name)
+            }
+        }
     }
 
     override fun onViewStateRestored(savedInstanceState: Bundle?) {
         super.onViewStateRestored(savedInstanceState)
-
-        (searchMenuItem?.actionView as FocusSearchView).allowFocus = true
+        (searchMenuItem?.actionView as? FocusSearchView)?.allowFocus = true
         if (needSelectUpdates) {
-            // don't clear the flag here - let selectUpdatesInternal / pageChangeCallback manage it
             selectUpdatesInternal(false)
         }
     }
@@ -453,13 +495,17 @@ class TabsFragment : ScreenFragment() {
                 searchMenuItem?.collapseActionView()
             }
 
-            BackAction.HideSections -> {
-                showSections = false
-            }
+            BackAction.None -> Unit
+        }
+    }
 
-            BackAction.None -> {
-                // should never be called
-            }
+    internal fun selectTab(source: AppListFragment.Source, smooth: Boolean = false) {
+        if (view != null && viewPager != null) {
+            viewPager?.setCurrentItem(source.ordinal, smooth && viewPager!!.isLaidOut)
+            updateTabChrome(source)
+            mainActivity.onPrimaryTabSelected(source)
+        } else {
+            pendingTabSource = source
         }
     }
 
@@ -467,6 +513,10 @@ class TabsFragment : ScreenFragment() {
 
     internal fun updateAll() {
         lifecycleScope.launch { syncConnection.binder?.updateAllApps() }
+    }
+
+    internal fun setSelectedPackage(packageName: String?) {
+        productFragments.forEach { it.setSelectedPackage(packageName) }
     }
 
     private fun updateUpdateNotificationBlocker(activeSource: AppListFragment.Source) {
@@ -480,10 +530,11 @@ class TabsFragment : ScreenFragment() {
 
     private fun selectUpdatesInternal(allowSmooth: Boolean) {
         if (view != null) {
-            val viewPager = viewPager
-            viewPager?.setCurrentItem(
+            val vp = viewPager
+            needSelectUpdates = false
+            vp?.setCurrentItem(
                 AppListFragment.Source.UPDATES.ordinal,
-                allowSmooth && viewPager.isLaidOut,
+                allowSmooth && vp.isLaidOut,
             )
         } else {
             needSelectUpdates = true
@@ -491,72 +542,16 @@ class TabsFragment : ScreenFragment() {
     }
 
     private fun updateOrder(sortOrder: SortOrder) {
-        sortOrderMenu!!.second[sortOrder.ordinal].isChecked = true
-    }
-
-    private fun updateSections(
-        sectionsList: List<ProductItem.Section>,
-    ) {
-        sectionsAdapter?.sections = sectionsList
-        layout?.run {
-            sectionIcon.isVisible = sectionsList.any { it !is ProductItem.Section.All }
-            sectionLayout.setOnClickListener { showSections = isVisible && !showSections }
-        }
-    }
-
-    private fun updateSection(section: ProductItem.Section) {
-        layout?.sectionName?.text = when (section) {
-            is ProductItem.Section.All -> getString(stringRes.all_applications)
-            is ProductItem.Section.Category -> section.name
-            is ProductItem.Section.Repository -> section.name
-        }
-        productFragments.filter { it.source.sections }.forEach { it.setSection(section) }
-    }
-
-    private fun animateSectionsList() {
-        val sectionsList = sectionsList!!
-        val value = if (sectionsList.visibility != View.VISIBLE) {
-            0f
-        } else {
-            sectionsList.height.toFloat() / (sectionsList.parent as View).height
-        }
-        val target = if (showSections) 0.98f else 0f
-        sectionsAnimator?.cancel()
-        sectionsAnimator = null
-
-        if (value != target) {
-            sectionsAnimator = ValueAnimator.ofFloat(value, target).apply {
-                duration = (250 * abs(target - value)).toLong()
-                interpolator = DecelerateInterpolator(2f)
-                addUpdateListener {
-                    val newValue = animatedValue as Float
-                    sectionsList.apply {
-                        val height = ((parent as View).height * newValue).toInt()
-                        val visible = height > 0
-                        if (isVisible != visible) isVisible = visible
-                        if (layoutParams.height != height) {
-                            layoutParams.height = height
-                            requestLayout()
-                        }
-                    }
-                    if (target <= 0f && newValue <= 0f) {
-                        sectionsAnimator = null
-                    }
-                }
-                start()
-            }
-        }
+        sortOrderMenu?.second?.getOrNull(sortOrder.ordinal)?.isChecked = true
     }
 
     fun activateSearch(query: String?) {
         if (query.isNullOrBlank()) return
-
         if (isResumed) {
-            val searchMenuItem = searchMenuItem!!
-            searchMenuItem.expandActionView()
-
-            val searchView = searchMenuItem.actionView as FocusSearchView
-            searchView.setQuery(query, true)
+            val item = searchMenuItem ?: return
+            item.expandActionView()
+            val sv = item.actionView as? FocusSearchView ?: return
+            sv.setQuery(query, true)
         } else {
             pendingSearchQuery = query
         }
@@ -569,38 +564,12 @@ class TabsFragment : ScreenFragment() {
     }
 
     private val pageChangeCallback = object : ViewPager2.OnPageChangeCallback() {
-        override fun onPageScrolled(
-            position: Int,
-            positionOffset: Float,
-            positionOffsetPixels: Int,
-        ) {
-            val layout = layout!!
-            val fromSections = AppListFragment.Source.entries[position].sections
-            val toSections = if (positionOffset <= 0f) {
-                fromSections
-            } else {
-                AppListFragment.Source.entries[position + 1].sections
-            }
-            val offset = if (fromSections != toSections) {
-                if (fromSections) 1f - positionOffset else positionOffset
-            } else {
-                if (fromSections) 1f else 0f
-            }
-            assert(layout.sectionLayout.childCount == 1)
-            val child = layout.sectionLayout.getChildAt(0)
-            val height = child.layoutParams.height
-            assert(height > 0)
-            val currentHeight = (offset * height).roundToInt()
-            if (layout.sectionLayout.layoutParams.height != currentHeight) {
-                layout.sectionLayout.layoutParams.height = currentHeight
-                layout.sectionLayout.requestLayout()
-            }
-        }
-
         override fun onPageSelected(position: Int) {
             val source = AppListFragment.Source.entries[position]
+            updateTabChrome(source)
+            mainActivity.onPrimaryTabSelected(source)
             updateUpdateNotificationBlocker(source)
-            sortOrderMenu!!.first.apply {
+            sortOrderMenu?.first?.apply {
                 setShowAsActionFlags(
                     if (resources.configuration.screenWidthDp >= 300) {
                         MenuItem.SHOW_AS_ACTION_ALWAYS
@@ -609,131 +578,14 @@ class TabsFragment : ScreenFragment() {
                     },
                 )
             }
-            syncRepositoriesMenuItem!!.setShowAsActionFlags(MenuItem.SHOW_AS_ACTION_ALWAYS)
-            if (showSections && !source.sections) {
-                showSections = false
-            }
+            syncRepositoriesMenuItem?.setShowAsActionFlags(MenuItem.SHOW_AS_ACTION_ALWAYS)
         }
 
         override fun onPageScrollStateChanged(state: Int) {
-            val source = AppListFragment.Source.entries[viewPager!!.currentItem]
-            layout!!.sectionChange.isEnabled =
-                state != ViewPager2.SCROLL_STATE_DRAGGING && source.sections
+            val vp = viewPager ?: return
+            val source = AppListFragment.Source.entries[vp.currentItem]
             if (state == ViewPager2.SCROLL_STATE_IDLE) {
-                // onPageSelected can be called earlier than fragments created
                 updateUpdateNotificationBlocker(source)
-            }
-        }
-    }
-
-    private class SectionsAdapter(
-        private val onClick: (ProductItem.Section) -> Unit,
-    ) : StableRecyclerAdapter<SectionsAdapter.ViewType, RecyclerView.ViewHolder>() {
-        enum class ViewType { SECTION }
-
-        private class SectionViewHolder(context: Context) :
-            RecyclerView.ViewHolder(FrameLayout(context)) {
-            val title: TextView = TextView(context)
-
-            init {
-                with(title) {
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(16.dp, 0, 16.dp, 0)
-                    layoutParams = FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                    )
-                }
-                with(itemView as FrameLayout) {
-                    layoutParams = RecyclerView.LayoutParams(
-                        RecyclerView.LayoutParams.MATCH_PARENT,
-                        48.dp,
-                    )
-                    background = context.selectableBackground
-                    addView(title)
-                }
-            }
-        }
-
-        var sections: List<ProductItem.Section> = emptyList()
-            set(value) {
-                field = value
-                notifyDataSetChanged()
-            }
-
-        fun configureDivider(
-            context: Context,
-            position: Int,
-            configuration: DividerConfiguration,
-        ) {
-            val currentSection = sections[position]
-            val nextSection = sections.getOrNull(position + 1)
-            when {
-                nextSection != null && currentSection.javaClass != nextSection.javaClass -> {
-                    val padding = context.resources.sizeScaled(16)
-                    configuration.set(
-                        needDivider = true,
-                        toTop = false,
-                        paddingStart = padding,
-                        paddingEnd = padding,
-                    )
-                }
-
-                else -> {
-                    configuration.set(
-                        needDivider = false,
-                        toTop = false,
-                        paddingStart = 0,
-                        paddingEnd = 0,
-                    )
-                }
-            }
-        }
-
-        override val viewTypeClass: Class<ViewType>
-            get() = ViewType::class.java
-
-        override fun getItemCount(): Int = sections.size
-        override fun getItemDescriptor(position: Int): String = sections[position].toString()
-        override fun getItemEnumViewType(position: Int): ViewType = ViewType.SECTION
-
-        override fun onCreateViewHolder(
-            parent: ViewGroup,
-            viewType: ViewType,
-        ): RecyclerView.ViewHolder {
-            return SectionViewHolder(parent.context).apply {
-                itemView.setOnClickListener { onClick(sections[absoluteAdapterPosition]) }
-            }
-        }
-
-        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            holder as SectionViewHolder
-            val section = sections[position]
-            val previousSection = sections.getOrNull(position - 1)
-            val nextSection = sections.getOrNull(position + 1)
-            val margin = holder.itemView.resources.sizeScaled(8)
-            val layoutParams = holder.itemView.layoutParams as RecyclerView.LayoutParams
-            layoutParams.topMargin = if (previousSection == null ||
-                section.javaClass != previousSection.javaClass
-            ) {
-                margin
-            } else {
-                0
-            }
-            layoutParams.bottomMargin = if (nextSection == null ||
-                section.javaClass != nextSection.javaClass
-            ) {
-                margin
-            } else {
-                0
-            }
-            holder.title.text = when (section) {
-                is ProductItem.Section.All -> holder.itemView.resources.getString(
-                    stringRes.all_applications,
-                )
-
-                is ProductItem.Section.Category -> section.name
-                is ProductItem.Section.Repository -> section.name
             }
         }
     }

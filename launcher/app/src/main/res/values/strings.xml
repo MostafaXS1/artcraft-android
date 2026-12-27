@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="application_name" translatable="false">ArtCraft Launcher</string>
+    <string name="application_name" translatable="false">Android-Anything</string>
     <string name="cleartext_allowed" translatable="false">false</string>
     <string name="action_failed">Action failed</string>
     <string name="add_repository">Add repository</string>
@@ -238,10 +238,22 @@
     <string name="update">Update</string>
     <string name="updates">Updates</string>
     <string name="official">Official</string>
+    <string name="apps">Apps</string>
+    <string name="repos">Repos</string>
+    <string name="all_filter">All</string>
+    <string name="artcraft_filter">ArtCraft</string>
+    <string name="app_directory_subtitle">APP DIRECTORY</string>
+    <string name="artcraft_suite_eyebrow">ARTCRAFT SUITE</string>
+    <string name="select_app_to_inspect">Select an app to inspect</string>
+    <string name="select_app_to_inspect_desc">Pick any app from the directory to view release details, metadata, and install options.</string>
+    <string name="no_updates_subtitle">Everything installed is on the latest release.</string>
+    <string name="installed_apps_subtitle">Manage installed Android-Anything apps and open them directly.</string>
+    <string name="installed_badge">Installed</string>
+    <string name="update_badge">Update</string>
     <string name="credits_and_licenses">Credits &amp; licenses</string>
     <string name="advanced">Advanced</string>
     <string name="manage_repositories">Manage repositories</string>
-    <string name="manage_repositories_desc">ArtCraft F-Droid repository and custom sources</string>
+    <string name="manage_repositories_desc">Android-Anything repository and custom sources</string>
     <string name="credits_attribution_summary">Based on Droid-ify upstream (GPL-3.0-or-later)</string>
     <string name="release_details">Release details</string>
     <string name="supported_abis">Supported ABIs</string>
@@ -281,15 +293,15 @@
     <string name="rb_info">If a build is reproducible, it means the given apk is build from the provided source</string>
     <string name="total_downloads">Total downloads</string>
     <string name="download_stats">Download Statistics</string>
-    <string name="download_stats_from_izzy">Source: ArtCraft</string>
+    <string name="download_stats_from_izzy">Source: Android-Anything</string>
     <string name="total">Total</string>
     <string name="by_client">By Client</string>
     <string name="monthly">Monthly</string>
     <string name="downloading_rb_logs">Downloading reproducibility logs</string>
     <string name="downloading_download_stats">Downloading download stats</string>
-    <string name="download_statistics_summary">Fetch and display monthly download counts from ArtCraft. Disabling clears existing download stats.</string>
+    <string name="download_statistics_summary">Fetch and display monthly download counts from Android-Anything. Disabling clears existing download stats.</string>
     <string name="reproducibility_logs">Reproducibility Logs</string>
-    <string name="reproducibility_logs_summary">Fetch and display reproducible build verification logs from ArtCraft. Disabling clears existing reproducibility logs.</string>
+    <string name="reproducibility_logs_summary">Fetch and display reproducible build verification logs from Android-Anything. Disabling clears existing reproducibility logs.</string>
 
     <string name="custom_buttons">Custom buttons</string>
     <string name="custom_buttons_description">Add quick links to external services in app details</string>

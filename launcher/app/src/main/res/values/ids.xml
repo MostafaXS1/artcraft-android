@@ -7,5 +7,15 @@
     <item name="main_content" type="id" />
     <item name="toolbar_search" type="id" />
     <item name="toolbar_sync" type="id" />
+    <item name="nav_apps" type="id" />
+    <item name="nav_updates" type="id" />
+    <item name="nav_installed" type="id" />
+    <item name="nav_repos" type="id" />
+    <item name="main_root_container" type="id" />
+    <item name="main_nav_rail" type="id" />
+    <item name="main_bottom_nav" type="id" />
+    <item name="main_detail_pane" type="id" />
+    <item name="main_content_container" type="id" />
+    <item name="filter_chip_row" type="id" />
 
 </resources>

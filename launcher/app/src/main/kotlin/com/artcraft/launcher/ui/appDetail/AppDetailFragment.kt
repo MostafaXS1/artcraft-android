@@ -126,7 +126,12 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
         super.onViewCreated(view, savedInstanceState)
 
         detailAdapter = AppDetailAdapter(this@AppDetailFragment)
-        mainActivity.onToolbarCreated(toolbar)
+        if (mainActivity.isInDetailPane(this)) {
+            toolbar.navigationIcon = toolbar.context.getMutatedIcon(com.artcraft.launcher.R.drawable.ic_cancel)
+            toolbar.setNavigationOnClickListener { mainActivity.clearDetailPane() }
+        } else {
+            mainActivity.onToolbarCreated(toolbar)
+        }
         toolbar.menu.apply {
             Action.entries.forEach { action ->
                 add(0, action.id, 0, action.adapterAction.titleResId)

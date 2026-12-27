@@ -33,7 +33,7 @@
             android:singleLine="true"
             android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
             android:textStyle="bold"
-            tools:text="ArtCraft F-Droid repository" />
+            tools:text="Android-Anything repository" />
 
         <TextView
             android:id="@+id/repository_description"

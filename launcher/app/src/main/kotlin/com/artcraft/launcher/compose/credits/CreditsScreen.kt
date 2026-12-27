@@ -59,7 +59,7 @@ fun CreditsScreen(onBackClick: () -> Unit) {
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
             Text(
-                text = "ArtCraft Launcher",
+                text = "Android-Anything",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -97,7 +97,7 @@ fun CreditsScreen(onBackClick: () -> Unit) {
 
             Spacer(Modifier.height(18.dp))
             Text(
-                text = "ArtCraft Android apps",
+                text = "Android-Anything apps",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
