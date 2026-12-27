@@ -60,6 +60,7 @@
         <item name="appBarLayoutStyle">@style/Theme.AppBarLayout</item>
         <item name="materialCardViewStyle">@style/Theme.Card</item>
         <item name="materialCardViewElevatedStyle">@style/Theme.Card.Elevated</item>
+        <item name="materialSwitchStyle">@style/StudioSwitchStyle</item>
         <item name="textAppearanceHeadlineMedium">@style/HeadlineMedium</item>
         <item name="textAppearanceHeadlineSmall">@style/HeadlineSmall</item>
     </style>
@@ -121,6 +122,7 @@
         <item name="appBarLayoutStyle">@style/Theme.AppBarLayout</item>
         <item name="materialCardViewStyle">@style/Theme.Card</item>
         <item name="materialCardViewElevatedStyle">@style/Theme.Card.Elevated</item>
+        <item name="materialSwitchStyle">@style/StudioSwitchStyle</item>
         <item name="textAppearanceHeadlineMedium">@style/HeadlineMedium</item>
         <item name="textAppearanceHeadlineSmall">@style/HeadlineSmall</item>
     </style>
@@ -182,8 +184,15 @@
         <item name="appBarLayoutStyle">@style/Theme.AppBarLayout</item>
         <item name="materialCardViewStyle">@style/Theme.Card</item>
         <item name="materialCardViewElevatedStyle">@style/Theme.Card.Elevated</item>
+        <item name="materialSwitchStyle">@style/StudioSwitchStyle</item>
         <item name="textAppearanceHeadlineMedium">@style/HeadlineMedium</item>
         <item name="textAppearanceHeadlineSmall">@style/HeadlineSmall</item>
+    </style>
+
+    <style name="StudioSwitchStyle" parent="Widget.Material3.CompoundButton.MaterialSwitch">
+        <item name="thumbTint">@color/switch_thumb_tint</item>
+        <item name="trackTint">@color/switch_track_tint</item>
+        <item name="trackDecorationTint">@color/switch_track_decoration_tint</item>
     </style>
 
     <style name="HeadlineMedium" parent="TextAppearance.Material3.HeadlineMedium">
