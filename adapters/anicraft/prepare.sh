@@ -104,12 +104,58 @@ for raw in main_text.splitlines():
         lines.append(attr)
     lines.append(f"pub mod {name};")
 
+def extract_item(pattern, label):
+    """Copy one top-level item (with its attributes/docs) out of main.rs into lib.rs."""
+    source = main_text.splitlines()
+    rx = re.compile(pattern)
+    for idx, raw in enumerate(source):
+        if not rx.match(raw.strip()):
+            continue
+        start = idx
+        while start > 0:
+            prev = source[start - 1].strip()
+            if prev.startswith("#[") or prev.startswith("///") or prev.startswith("//"):
+                start -= 1
+            else:
+                break
+        depth = 0
+        seen = False
+        out = []
+        for line in source[start:]:
+            out.append(line)
+            code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+            code = re.sub(r"'(?:\\.|[^'\\])'", "''", code)
+            code = code.split("//", 1)[0]
+            depth += code.count("{") - code.count("}")
+            if "{" in code:
+                seen = True
+            if seen and depth <= 0:
+                return "\n".join(out)
+        raise SystemExit(f"AniCraft: unterminated {label} in {main_p}")
+    raise SystemExit(f"AniCraft: missing {label} in {main_p}")
+
+
+# main.rs defines WindowOptions/Look and their impls at the crate root; library modules
+# (gpu_watch.rs, startup.rs) refer to `crate::WindowOptions`, so carry those root items
+# into the generated lib.rs. They need to be public because `gpu_watch`/`startup` are.
+root_items = []
+for pattern, label in (
+    (r"^struct Look\b", "struct Look"),
+    (r"^struct WindowOptions\b", "struct WindowOptions"),
+    (r"^impl WindowOptions\b", "impl WindowOptions"),
+):
+    item = extract_item(pattern, label)
+    item = re.sub(r"(?m)^struct (Look|WindowOptions)\b", r"pub struct \1", item, count=1)
+    root_items.append(item)
+
 lines.extend([
+    "",
+    *root_items,
     "",
     "pub use app::App;",
     "pub use anicraft_engine::Session;",
     "",
-    "use std::path::Path;",
+    "use std::path::{Path, PathBuf};",
     "",
     "pub fn open_session(file: Option<&Path>) -> Session {",
     "    let Some(p) = file else { return Session::new(anicraft_engine::doc::sample::demo()) };",

@@ -789,5 +789,61 @@ class TestAdapters(unittest.TestCase):
             self.assertIn("const EVICT_TO_BYTES: usize = BUDGET_BYTES / 4 * 3;", out)
             self.assertIn("android_text_cache_cap", out)
 
+    def test_anicraft_prepare_lib_keeps_root_window_options(self):
+        """AniCraft's generated lib.rs must carry WindowOptions/Look from main.rs for gpu_watch/startup."""
+        import tempfile
+        prep = (ROOT / "adapters" / "anicraft" / "prepare.sh").read_text(encoding="utf-8")
+        blocks = re.findall(r"<<'PY'\n(.*?\n)PY", prep, re.DOTALL)
+        block = next(b for b in blocks if "lib_p = Path(sys.argv[2])" in b)
+        fixture_main = (
+            "mod app;\n"
+            "mod gpu_watch;\n"
+            "mod startup;\n"
+            "mod skipped_tests;\n"
+            "/// look docs\n"
+            '#[cfg(not(target_arch = "wasm32"))]\n'
+            "#[derive(Clone, Debug, Default, PartialEq)]\n"
+            "struct Look {\n"
+            "    theme: Option<theme::Palette>,\n"
+            "    shot_width: Option<u32>,\n"
+            "}\n"
+            '#[cfg(not(target_arch = "wasm32"))]\n'
+            "#[derive(Clone, Debug, Default, PartialEq)]\n"
+            "struct WindowOptions {\n"
+            "    shot: Option<PathBuf>,\n"
+            "    look: Look,\n"
+            "}\n"
+            '#[cfg(not(target_arch = "wasm32"))]\n'
+            "impl WindowOptions {\n"
+            "    fn reopen_view(&self, recovery_pending: bool) -> Option<&str> {\n"
+            '        match self.open.as_deref() { view @ Some("about") => view, _ => None }\n'
+            "    }\n"
+            "}\n"
+            "fn main() {}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            main_rs = tmp / "main.rs"
+            lib_rs = tmp / "lib.rs"
+            main_rs.write_text(fixture_main, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-c", block, str(main_rs), str(lib_rs)],
+                capture_output=True,
+                text=True,
+                shell=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            generated = lib_rs.read_text(encoding="utf-8")
+            self.assertIn("pub mod app;", generated)
+            self.assertIn("pub mod gpu_watch;", generated)
+            self.assertIn("pub mod startup;", generated)
+            self.assertNotIn("pub mod skipped_tests;", generated)
+            self.assertIn("pub struct Look {", generated)
+            self.assertIn("pub struct WindowOptions {", generated)
+            self.assertIn("impl WindowOptions {", generated)
+            self.assertIn("fn reopen_view(", generated)
+            self.assertIn("use std::path::{Path, PathBuf};", generated)
+            self.assertNotIn("fn main()", generated)
+
 if __name__ == "__main__":
     unittest.main()
