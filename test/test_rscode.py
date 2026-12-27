@@ -687,6 +687,9 @@ class TestRSCodeBuiltinBackend(unittest.TestCase):
         self.assertIn("self.drain_ime_queue();", platform)
         self.assertIn("handler.replace_text_in_range(None, &s);", platform)
         self.assertIn("crate::platform::ime_hide(&self.inner.app);", window)
+        self.assertIn('"NotoNaskhArabic-Regular.ttf"', platform)
+        self.assertIn('"NotoSansHebrew-Regular.ttf"', platform)
+        self.assertIn('"NotoSansDevanagari-VF.ttf"', platform)
 
 
 if __name__ == "__main__":

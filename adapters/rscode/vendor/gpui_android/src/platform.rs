@@ -643,7 +643,33 @@ fn system_fonts() -> Vec<Cow<'static, [u8]>> {
             || name == "DroidSansMono.ttf"
             || name == "CutiveMono.ttf"
             || name == "NotoColorEmoji.ttf"
-            || name.starts_with("NotoSansSymbols-");
+            || name.starts_with("NotoSansSymbols-")
+            || matches!(
+                name,
+                "NotoNaskhArabic-Regular.ttf"
+                    | "NotoNaskhArabic-Bold.ttf"
+                    | "NotoSansHebrew-Regular.ttf"
+                    | "NotoSansHebrew-Bold.ttf"
+                    | "NotoSansDevanagari-VF.ttf"
+                    | "NotoSansBengali-VF.ttf"
+                    | "NotoSansTamil-VF.ttf"
+                    | "NotoSansTelugu-VF.ttf"
+                    | "NotoSansKannada-VF.ttf"
+                    | "NotoSansMalayalam-VF.ttf"
+                    | "NotoSansGujarati-Regular.ttf"
+                    | "NotoSansGurmukhi-VF.ttf"
+                    | "NotoSansOriya-Regular.ttf"
+                    | "NotoSansSinhala-VF.ttf"
+                    | "NotoSansThai-Regular.ttf"
+                    | "NotoSansThai-Bold.ttf"
+                    | "NotoSansLao-Regular.ttf"
+                    | "NotoSansKhmer-VF.ttf"
+                    | "NotoSansMyanmar-Regular.otf"
+                    | "NotoSansArmenian-VF.ttf"
+                    | "NotoSansGeorgian-VF.ttf"
+                    | "NotoSansEthiopic-VF.ttf"
+                    | "NotoSerifTibetan-VF.ttf"
+            );
         if !wanted {
             continue;
         }
