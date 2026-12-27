@@ -25,6 +25,10 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
+    <queries>
+        <package android:name="com.artcraft.launcher" />
+    </queries>
+
     <application
         android:name=".Artcraft"
         android:allowBackup="true"

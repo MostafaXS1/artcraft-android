@@ -1411,6 +1411,7 @@ public final class __CLASS__ extends NativeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         com.anything.migration.LegacyPackageMigration.migrate(this);
+        com.anything.migration.LegacyPackageMigration.showConflictDialogIfNeeded(this);
         com.anything.android.KeyboardRedraw.install(this);
         getWindow().getDecorView().setFilterTouchesWhenObscured(true);
         setupAudioRouting();

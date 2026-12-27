@@ -166,13 +166,34 @@ def version_code(version, builder_version=None):
     return code
 
 
+def legacy_package_name(package_name):
+    """Return the pre-rebrand package id for a ``com.anything.<app>`` package."""
+    if not isinstance(package_name, str) or not package_name:
+        return None
+    if package_name == "com.anything.tracedraw":
+        return "dev.tracedraw.app"
+    prefix = "com.anything."
+    if package_name.startswith(prefix) and len(package_name) > len(prefix):
+        return "com.artcraft." + package_name[len(prefix):]
+    return None
+
+
 def manifest_xml(android_meta):
     """Render AndroidManifest.xml from ``[package.metadata.android]``."""
     lines = [
         '<?xml version="1.0" encoding="utf-8"?>',
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
     ]
-    for permission in _as_list(android_meta.get("uses_permission")):
+    package_name = android_meta.get("package") or ""
+    permissions = list(_as_list(android_meta.get("uses_permission")))
+    # The generated app offers to uninstall the pre-rename package from the conflict dialog.
+    # Starting the system uninstaller for another package requires this permission on Android 9+.
+    if package_name.startswith("com.anything.") and not any(
+        permission.get("name") == "android.permission.REQUEST_DELETE_PACKAGES"
+        for permission in permissions
+    ):
+        permissions.append({"name": "android.permission.REQUEST_DELETE_PACKAGES"})
+    for permission in permissions:
         attrs = f'android:name="{_esc(permission["name"])}"'
         if permission.get("max_sdk_version") is not None:
             attrs += f' android:maxSdkVersion="{_esc(permission["max_sdk_version"])}"'
@@ -180,7 +201,11 @@ def manifest_xml(android_meta):
 
     # Android 11+ package visibility: an app that talks to another installed package (Termux's
     # RUN_COMMAND service for Coiman IDE) must declare it here, or the service cannot be resolved.
-    queries = _as_list(android_meta.get("queries"))
+    # The renamed apps also need to see their pre-rename package to detect and clean up conflicts.
+    queries = list(_as_list(android_meta.get("queries")))
+    legacy = legacy_package_name(package_name)
+    if legacy and not any(query.get("package") == legacy for query in queries):
+        queries.append({"package": legacy})
     if queries:
         lines.append("    <queries>")
         for query in queries:

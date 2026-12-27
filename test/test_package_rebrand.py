@@ -96,6 +96,7 @@ class TestAnythingPackageScheme(unittest.TestCase):
         for rel in ("templates/android/SafActivity.java", "templates/android/__CLASS__.java"):
             text = (ROOT / rel).read_text()
             self.assertIn("LegacyPackageMigration.migrate(this)", text, rel)
+            self.assertIn("LegacyPackageMigration.showConflictDialogIfNeeded(this)", text, rel)
             self.assertIn("KeyboardRedraw.install(this)", text, rel)
             self.assertIn("KeyboardRedraw.updateIme(", text, rel)
             self.assertIn("public int getSafeInsetBottom()", text, rel)
@@ -110,6 +111,28 @@ class TestAnythingPackageScheme(unittest.TestCase):
         migration = (ROOT / "templates/android/LegacyPackageMigration.java").read_text()
         self.assertIn('return "com.artcraft." + current.substring', migration)
         self.assertIn('return "dev.tracedraw.app"', migration)
+        for snippet in (
+            "isLegacyInstalled(",
+            "showConflictDialogIfNeeded(",
+            "Migrate data and uninstall",
+            "Uninstall old app",
+            "Ignore",
+            "ACTION_UNINSTALL_PACKAGE",
+            "ACTION_DELETE",
+            "DELETE_PACKAGES",
+        ):
+            self.assertIn(snippet, migration)
+        project = (ROOT / "lib/android_project.py").read_text()
+        self.assertIn("def legacy_package_name(", project)
+        self.assertIn("REQUEST_DELETE_PACKAGES", project)
+        self.assertIn('queries.append({"package": legacy})', project)
+        launcher_migration = (ROOT / "launcher/app/src/main/kotlin/com/anything/launcher/migration/LegacyPackageConflict.kt")
+        self.assertTrue(launcher_migration.is_file())
+        launcher_migration_text = launcher_migration.read_text()
+        for snippet in ("showIfNeeded", "Migrate data and uninstall", "Uninstall old app", "Ignore"):
+            self.assertIn(snippet, launcher_migration_text)
+        main_activity = (ROOT / "launcher/app/src/main/kotlin/com/anything/launcher/MainActivity.kt").read_text()
+        self.assertIn("LegacyPackageConflict.showIfNeeded(this)", main_activity)
 
     def test_shared_keyboard_toggle_ui_and_wiring(self):
         module = (ROOT / "templates/android/android_fullscreen.rs").read_text()
@@ -148,6 +171,7 @@ class TestAnythingPackageScheme(unittest.TestCase):
             text = activity.read_text()
             for snippet in (
                 "LegacyPackageMigration.migrate(this)",
+                "LegacyPackageMigration.showConflictDialogIfNeeded(this)",
                 "KeyboardRedraw.install(this)",
                 "KeyboardRedraw.updateIme(",
                 "public boolean isKeyboardRedrawEnabled()",
@@ -178,6 +202,7 @@ class TestAnythingPackageScheme(unittest.TestCase):
             fake_text = fake.read_text()
             self.assertIn("KeyboardRedraw.effectiveSafeBottom(this, safeInsetBottom)", fake_text)
             self.assertIn("LegacyPackageMigration.migrate(this)", fake_text)
+            self.assertIn("LegacyPackageMigration.showConflictDialogIfNeeded(this)", fake_text)
             self.assertIn("KeyboardRedraw.install(this)", fake_text)
             fake.unlink()
             # The helper classes are installed too.

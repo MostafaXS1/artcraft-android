@@ -3,9 +3,10 @@
 
 Every launcher carries two small helper classes (com.anything.migration.LegacyPackageMigration
 and com.anything.android.KeyboardRedraw) plus calls from its Activity's onCreate and safe-inset
-methods. Custom adapters keep their own Activity snapshots, so the hooks are applied after the
-adapter / generator has staged the Android project and after fullscreen_toggle.sh has wired the
-fullscreen helpers.
+methods. The migration helper also detects an installed legacy package and shows the
+migrate/uninstall conflict dialog. Custom adapters keep their own Activity snapshots, so the
+hooks are applied after the adapter / generator has staged the Android project and after
+fullscreen_toggle.sh has wired the fullscreen helpers.
 """
 
 from pathlib import Path
@@ -80,8 +81,11 @@ def _find_method_body(text: str, signature: str):
     return None
 
 
-def _insert_after_super(text: str, call: str) -> str:
-    if call.strip() in text:
+def _insert_after_super(text: str, calls) -> str:
+    if isinstance(calls, str):
+        calls = [calls]
+    missing = [call for call in calls if call.strip() not in text]
+    if not missing:
         return text
     m = re.search(r"(?:protected|public)\s+void\s+onCreate\s*\(\s*(?:android\.os\.)?Bundle\b[^)]*\)\s*\{", text)
     if not m:
@@ -90,7 +94,7 @@ def _insert_after_super(text: str, call: str) -> str:
     if not super_m:
         return text
     pos = m.end() + super_m.end()
-    return text[:pos] + call + "\n" + text[pos:]
+    return text[:pos] + "".join(call + "\n" for call in missing) + text[pos:]
 
 
 def _inject_caption_update(text: str) -> str:
@@ -216,8 +220,11 @@ def patch_android_dir(android_dir: Path, app: str) -> list[Path]:
     for java_file in sorted(java_root.rglob("*Activity.java")):
         text = java_file.read_text(encoding="utf-8")
         original = text
-        text = _insert_after_super(text, f"        {MIGRATION_CLASS}.migrate(this);")
-        text = _insert_after_super(text, install_call)
+        text = _insert_after_super(text, [
+            f"        {MIGRATION_CLASS}.migrate(this);",
+            f"        {MIGRATION_CLASS}.showConflictDialogIfNeeded(this);",
+            install_call,
+        ])
         if app == "tracedraw":
             text = _inject_tracedraw_insets(text)
         else:

@@ -97,6 +97,11 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn('android:exported="true"', xml)
         self.assertIn('<action android:name="android.intent.action.MAIN" />', xml)
         self.assertIn('<category android:name="android.intent.category.LAUNCHER" />', xml)
+        self.assertIn('android:name="android.permission.REQUEST_DELETE_PACKAGES"', xml)
+        self.assertIn('<package android:name="com.artcraft.testapp" />', xml)
+        self.assertEqual(android_project.legacy_package_name("com.anything.wordcraft"), "com.artcraft.wordcraft")
+        self.assertEqual(android_project.legacy_package_name("com.anything.tracedraw"), "dev.tracedraw.app")
+        self.assertIsNone(android_project.legacy_package_name("org.example.app"))
 
     def test_manifest_xml_services(self):
         meta = {
