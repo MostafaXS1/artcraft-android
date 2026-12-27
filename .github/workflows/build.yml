@@ -643,7 +643,7 @@ jobs:
           echo "=== APK badging ==="
           "$AAPT2" dump badging output/Artcraft-launcher.apk | tee /tmp/badging.txt | head -n 8
           grep -q "package: name='com.artcraft.launcher'" /tmp/badging.txt
-          grep -q "application-label:'ArtCraft Launcher'" /tmp/badging.txt
+          grep -q "application-label:'Android-Anything'" /tmp/badging.txt
           VERSION_CODE="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" /tmp/badging.txt | head -n 1)"
           if [ -z "$VERSION_CODE" ] || [ "$VERSION_CODE" -le 14003 ]; then
             echo "::error::Unexpected ArtCraft Launcher versionCode: $VERSION_CODE" >&2
