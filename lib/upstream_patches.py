@@ -585,6 +585,72 @@ if app == "photocraft":
         "            }\n",
     ):
         fixed.append("crates/ui-egui/src/prefs/prefs_ui/custom_rows.rs (Android virtual trackpad toggle)")
+    # PhotoCraft v0.24.6 pads layer tagged blocks to 2 bytes (`len % 2 == 1`), causing Photopea
+    # ("wrong signature") and Photoshop to reject exported PSDs (#298 / upstream #15944).
+    # Backport upstream's 4-byte `align_layer_block` (updating `shmd`'s trailing item length)
+    # and PR #34445's depth-specific merged-transparency marker rewrite (`Mt16`/`Mt32` -> `Mtrn`).
+    if fix(
+        "crates/io/src/psd_export.rs",
+        "        // Layer-level blocks keep their pad byte inside the length, as Photoshop writes them:\n"
+        "        // readers such as psd-tools do not skip a pad after an odd length, so a regenerated\n"
+        "        // odd-length `lfx2` misaligned every block after it (#200).\n"
+        "        for b in &mut blocks {\n"
+        "            if b.data.len() % 2 == 1 && b.padding.is_none() {\n"
+        "                b.data.push(0);\n"
+        "            }\n"
+        "        }",
+        "        // Photoshop and Photopea count four-byte alignment padding in a layer block's length\n"
+        "        // (#298 / upstream #15944); padding only to 2 bytes misaligns later blocks.\n"
+        "        for b in &mut blocks {\n"
+        "            if b.padding.is_none() {\n"
+        "                let size = b.data.len();\n"
+        "                let aligned = size.next_multiple_of(4);\n"
+        "                if size != aligned {\n"
+        "                    if b.key == *b\"shmd\" {\n"
+        "                        if let Ok(items) = craft_psd::metadata::parse_shmd(&b.data) {\n"
+        "                            if let Some(last) = items.last() {\n"
+        "                                if let Ok(length) = u32::try_from(last.data.len() + (aligned - size)) {\n"
+        "                                    let data_start = size - last.data.len();\n"
+        "                                    b.data[data_start - 4..data_start].copy_from_slice(&length.to_be_bytes());\n"
+        "                                }\n"
+        "                            }\n"
+        "                        }\n"
+        "                    }\n"
+        "                    b.data.resize(aligned, 0);\n"
+        "                }\n"
+        "            }\n"
+        "        }",
+    ):
+        fixed.append("crates/io/src/psd_export.rs (4-byte layer block alignment for Photopea/Photoshop #298)")
+    if fix(
+        "crates/io/src/psd_export/document.rs",
+        "        let block = global_block(sig, key, &data);\n"
+        "        // A kept merged-transparency marker describes the opened file's composite. Over an opaque\n"
+        "        // one it would make the first alpha channel read back as the transparency, and vanish.\n"
+        "        if !has_alpha && block.is_merged_transparency_marker() {\n"
+        "            continue;\n"
+        "        }",
+        "        // A kept merged-transparency marker describes the opened file's composite. Over an opaque\n"
+        "        // one it would make the first alpha channel read back as the transparency, and vanish.\n"
+        "        // Rewrite depth-specific markers (`Mt16`, `Mt32`) when saved at another depth (upstream #34445).\n"
+        "        let mut block = global_block(sig, key, &data);\n"
+        "        if block.is_merged_transparency_marker() {\n"
+        "            if !has_alpha {\n"
+        "                continue;\n"
+        "            }\n"
+        "            let wrong_depth = (key == *b\"Mt16\" && sample != SampleType::U16)\n"
+        "                || (key == *b\"Mt32\" && sample != SampleType::F32);\n"
+        "            if wrong_depth {\n"
+        "                let saved = match sample {\n"
+        "                    SampleType::U8 => *b\"Mtrn\",\n"
+        "                    SampleType::U16 => *b\"Mt16\",\n"
+        "                    SampleType::F32 => *b\"Mt32\",\n"
+        "                };\n"
+        "                block = global_block(sig, saved, &data);\n"
+        "            }\n"
+        "        }",
+    ):
+        fixed.append("crates/io/src/psd_export/document.rs (rewrite depth-specific merged transparency marker #298)")
 elif app == "cadcraft":
     # cadcraft's own crates/fonts/src/complex.rs was written against harfrust 0.14
     # (FontRef::from_index, ShaperData, UnicodeBuffer::push(u32, u32), shape()), but the

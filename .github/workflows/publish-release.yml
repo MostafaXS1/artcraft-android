@@ -141,6 +141,24 @@ jobs:
                               if sz < 1_000_000:
                                   raise RuntimeError(f"APK too small ({sz} bytes): {apk.name}")
                               run(["unzip", "-tq", str(apk)], capture=True)
+                              # Verify v1+v2+v3 signatures on every arm64-v8a and x86_64 APK before publishing (#307).
+                              sdk_root = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "/usr/local/lib/android/sdk"
+                              apksigner = None
+                              bt_dir = pathlib.Path(sdk_root) / "build-tools"
+                              if bt_dir.is_dir():
+                                  candidates = sorted(bt_dir.glob("*/apksigner"))
+                                  if candidates:
+                                      apksigner = str(candidates[-1])
+                              if apksigner:
+                                  sig = run([apksigner, "verify", "--min-sdk-version", "21", "--verbose", str(apk)], capture=True)
+                                  out = (sig.stdout or "") + "\n" + (sig.stderr or "")
+                                  for scheme in (
+                                      "Verified using v1 scheme (JAR signing): true",
+                                      "Verified using v2 scheme (APK Signature Scheme v2): true",
+                                      "Verified using v3 scheme (APK Signature Scheme v3): true",
+                                  ):
+                                      if scheme not in out:
+                                          raise RuntimeError(f"APK {apk.name} missing signature scheme: {scheme}")
                           run(["gh", "release", "upload", tag, "--repo", repo, "--clobber", *[str(a) for a in apks]])
                           for apk in apks:
                               uploaded_files.add(apk.name)

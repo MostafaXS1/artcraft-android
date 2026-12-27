@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "98"
+GENERATOR_VERSION = "99"
 
 # Official Storytold suite apps use the fork's GPU canvas/compositor, GPU export and 3D renderers.
 # Those features need Vulkan capabilities the Android GLES backend lacks or never converges on
@@ -4910,7 +4910,7 @@ icon = "@mipmap/ic_launcher"
         "        self.closing = true;\n"
         "        finish_activity(&self.app);\n"
         if has_close_guard
-        else "        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);\n"
+        else "        self.close_asked = true; self.close_pending_frames = 0; ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close); ctx.request_repaint();\n"
     )
     if has_close_guard:
         close_guard_code = (
@@ -4933,7 +4933,7 @@ icon = "@mipmap/ic_launcher"
         )
     else:
         close_guard_code = ""
-        viewport_close_guard = ""
+        viewport_close_guard = "        if self.close_asked { if ctx.input(|i| i.viewport().close_requested()) { self.close_pending_frames = self.close_pending_frames.saturating_add(1); } else if self.close_pending_frames > 0 { self.close_asked = false; self.close_pending_frames = 0; } }\n"  # issue #308: clear close_asked after a canceled Close (unsaved-work prompt); accepted Close drops AndroidShell and calls finish_activity
     if has_quit_flag:
         quit_check = (
             "        if !self.closing && self.inner.quit_requested {\n"
@@ -5860,6 +5860,7 @@ static INTENT_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
     back_pending: bool,
     closing: bool,
     close_asked: bool,
+    close_pending_frames: u8,
     _mcp: Option<mcp_http::Endpoint>,{saf_fields}{intent_field}{persist_fields}{staged_fields}{frame_input_fields}{system_theme_field}
 }}
 
@@ -5876,7 +5877,7 @@ impl AndroidShell {{
         mobile_text_bar::set_clipboard_getter(move || android_clipboard_get(&app_clip));
         let app_clip_set = app.clone();
         mobile_text_bar::set_clipboard_setter(move |text| android_clipboard_set(&app_clip_set, text));
-{app_clipboard_init}        {persist_new_body}Self {{ inner, app, modifiers: egui::Modifiers::default(), fullscreen_applied: false, probe: InputProbe::default(), bars_theme: None, back_pending: false, closing: false, close_asked: false, _mcp{saf_new_init}{intent_init}{persist_new_init}{staged_new_init}{frame_input_init}{system_theme_init} }}
+{app_clipboard_init}        {persist_new_body}Self {{ inner, app, modifiers: egui::Modifiers::default(), fullscreen_applied: false, probe: InputProbe::default(), bars_theme: None, back_pending: false, closing: false, close_asked: false, close_pending_frames: 0, _mcp{saf_new_init}{intent_init}{persist_new_init}{staged_new_init}{frame_input_init}{system_theme_init} }}
     }}
 {saf_poll_method}{intent_method}{persist_methods}{staged_methods}{frame_input_methods}
     /// Keep the system-bar icon contrast on the app's active theme: egui's light/dark choice is
@@ -5980,6 +5981,12 @@ impl Drop for AndroidShell {{
     fn drop(&mut self) {{
         // The Activity is about to go: stop the watcher before the native thread returns.
         ALIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+        if self.close_asked && !self.closing {{
+            // eframe accepted ViewportCommand::Close for an app without a detected close guard
+            // (#308); finish the Android Activity so it returns to the launcher cleanly.
+            self.closing = true;
+            finish_activity(&self.app);
+        }}
     }}
 }}
 

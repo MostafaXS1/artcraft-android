@@ -18,8 +18,30 @@ use std::time::Instant;
 const TOUCH_SLOP: f32 = 8.0;
 const DOUBLE_TAP_MILLIS: u128 = 400;
 const DOUBLE_TAP_DISTANCE: f32 = 16.0;
-/// Hold time (ms) before a stationary touch pops the right-click context menu immediately.
-const LONG_PRESS_MILLIS: u128 = 400;
+/// Default hold time (ms) before a stationary touch pops the right-click context menu immediately.
+/// Overridden by `<HOME>/long_press_ms.txt` (135..=4000 ms; #309).
+const DEFAULT_LONG_PRESS_MILLIS: u128 = 400;
+
+fn long_press_millis() -> u128 {
+    static CACHED: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(DEFAULT_LONG_PRESS_MILLIS as u64);
+    static LAST_READ_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let now_ms = EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64;
+    let prev = LAST_READ_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if prev == 0 || now_ms.saturating_sub(prev) >= 250 {
+        LAST_READ_MS.store(now_ms.max(1), std::sync::atomic::Ordering::Relaxed);
+        if let Some(val) = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+            .map(|h| std::path::PathBuf::from(h).join("long_press_ms.txt"))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+        {
+            CACHED.store(val.clamp(135, 4000), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    CACHED.load(std::sync::atomic::Ordering::Relaxed) as u128
+}
 
 pub(crate) struct ClickState {
     last_position: Point<Pixels>,
@@ -352,7 +374,7 @@ pub(crate) fn check_long_press(
     else {
         return false;
     };
-    if started.elapsed().as_millis() < LONG_PRESS_MILLIS {
+    if started.elapsed().as_millis() < long_press_millis() {
         return false;
     }
     let position = *start;
@@ -427,7 +449,7 @@ pub(crate) fn handle_input_event(
                         .sqrt();
                         if !*on_sash
                             && moved <= TOUCH_SLOP
-                            && started.elapsed().as_millis() >= LONG_PRESS_MILLIS
+                            && started.elapsed().as_millis() >= long_press_millis()
                         {
                             let anchor = *start;
                             dispatch_right_click(window, anchor, modifiers);
@@ -495,7 +517,7 @@ pub(crate) fn handle_input_event(
                 },
                 MotionAction::Up => match std::mem::take(gesture) {
                     TouchGesture::Pending { start, started, on_sash, .. } => {
-                        if !on_sash && started.elapsed().as_millis() >= LONG_PRESS_MILLIS {
+                        if !on_sash && started.elapsed().as_millis() >= long_press_millis() {
                             dispatch_right_click(window, start, modifiers);
                         } else {
                             let click_count = window.click_state.borrow_mut().register_click(start);

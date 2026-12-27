@@ -118,8 +118,33 @@ struct HoldToRightClick {
 }
 
 impl HoldToRightClick {
-    const HOLD_DURATION_MS: u64 = 500;
+    const DEFAULT_HOLD_DURATION_MS: u64 = 500;
     const SLOP_PX: f64 = 64.0; // allowable movement in physical pixels
+
+    /// Configurable via `<HOME>/long_press_ms.txt` (135..=4000 ms, default 500 ms; #309).
+    fn duration_ms() -> u64 {
+        static CACHED: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(Self::DEFAULT_HOLD_DURATION_MS);
+        static LAST_READ_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static EPOCH: std::sync::OnceLock<web_time::Instant> = std::sync::OnceLock::new();
+        let now_ms = EPOCH
+            .get_or_init(web_time::Instant::now)
+            .elapsed()
+            .as_millis() as u64;
+        let prev = LAST_READ_MS.load(std::sync::atomic::Ordering::Relaxed);
+        if prev == 0 || now_ms.saturating_sub(prev) >= 250 {
+            LAST_READ_MS.store(now_ms.max(1), std::sync::atomic::Ordering::Relaxed);
+            if let Some(val) = std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+                .map(|h| std::path::PathBuf::from(h).join("long_press_ms.txt"))
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+            {
+                CACHED.store(val.clamp(135, 4000), std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        CACHED.load(std::sync::atomic::Ordering::Relaxed)
+    }
 
     fn new(
         touch_id: u64,
@@ -144,7 +169,7 @@ impl HoldToRightClick {
         if dx * dx + dy * dy > Self::SLOP_PX * Self::SLOP_PX {
             return false;
         }
-        self.start_time.elapsed().as_millis() >= Self::HOLD_DURATION_MS as u128
+        self.start_time.elapsed().as_millis() >= Self::duration_ms() as u128
     }
 
     fn is_cancelled(&self, current_pos: winit::dpi::PhysicalPosition<f64>) -> bool {
@@ -1310,7 +1335,7 @@ impl State {
     /// that window would activate the widget underneath the finger as well.
     fn hold_may_fire(&self, hold: &HoldToRightClick) -> bool {
         let elapsed = hold.start_time.elapsed().as_secs_f64();
-        if elapsed < HoldToRightClick::HOLD_DURATION_MS as f64 / 1000.0 {
+        if elapsed < HoldToRightClick::duration_ms() as f64 / 1000.0 {
             return false;
         }
         if hold.press_sent {

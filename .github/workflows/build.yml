@@ -459,6 +459,8 @@ jobs:
           APP_NAME: ${{ matrix.app }}
           EXPECTED_ABIS: ${{ needs.prepare.outputs.abis }}
         run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
           count=0
           for apk in output/*.apk; do
             [ -f "$apk" ] || continue
@@ -472,7 +474,19 @@ jobs:
               echo "::error::APK $apk is corrupted (failed zip integrity test)" | tee -a "logs/$APP_NAME-build.log" >&2
               exit 1
             fi
-            echo "Verified valid APK: $apk ($(( size / 1048576 )) MB)"
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --min-sdk-version 21 --verbose --print-certs "$apk" > /tmp/apksigner-verify.txt 2>&1 || {
+                echo "::error::APK $apk failed apksigner verification:" | tee -a "logs/$APP_NAME-build.log" >&2
+                cat /tmp/apksigner-verify.txt >&2
+                exit 1
+              }
+              grep -Eq "Verified using v1 scheme \(JAR signing\): true" /tmp/apksigner-verify.txt || { echo "::error::APK $apk missing v1 signature" >&2; exit 1; }
+              grep -Eq "Verified using v2 scheme \(APK Signature Scheme v2\): true" /tmp/apksigner-verify.txt || { echo "::error::APK $apk missing v2 signature" >&2; exit 1; }
+              grep -Eq "Verified using v3 scheme \(APK Signature Scheme v3\): true" /tmp/apksigner-verify.txt || { echo "::error::APK $apk missing v3 signature" >&2; exit 1; }
+              echo "Verified signed (v1+v2+v3) APK: $apk ($(( size / 1048576 )) MB)"
+            else
+              echo "Verified valid APK: $apk ($(( size / 1048576 )) MB)"
+            fi
           done
           if [ "$count" -eq 0 ]; then
             echo "::error::No APK found in output/" | tee -a "logs/$APP_NAME-build.log" >&2
@@ -588,7 +602,7 @@ jobs:
           ARTCRAFT_KEYSTORE: ${{ hashFiles('keys/artcraft-builder.jks') != '' && format('{0}/keys/artcraft-builder.jks', github.workspace) || '' }}
           ARTCRAFT_KEYSTORE_PASSWORD: ${{ secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
           ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
-          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
           ARTCRAFT_FDROID_REPO_URL: ${{ vars.ARTCRAFT_FDROID_REPO_URL || 'https://raw.githubusercontent.com/MostafaXS1/artcraft-android/fdroid-repo' }}
           ARTCRAFT_FDROID_REPO_FINGERPRINT: ${{ vars.ARTCRAFT_FDROID_REPO_FINGERPRINT || '0000000000000000000000000000000000000000000000000000000000000000' }}
         run: |

@@ -809,16 +809,44 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. } => {"""
                 new_held = """            PressPhase::Down { start, .. } => {
                 if start.button == PointerButton::Primary && self.ctx.input(|i| i.any_touches()) {
-                    self.ctx.request_repaint_after(std::time::Duration::from_millis(520));
+                    let hold_ms = {
+                        static CACHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(500);
+                        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                        static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                        let now = EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
+                        let prev = LAST.load(std::sync::atomic::Ordering::Relaxed);
+                        if prev == 0 || now.saturating_sub(prev) >= 250 {
+                            LAST.store(now.max(1), std::sync::atomic::Ordering::Relaxed);
+                            if let Some(v) = std::env::var_os("HOME").or_else(|| std::env::var_os("XDG_DATA_HOME")).map(|h| std::path::PathBuf::from(h).join("long_press_ms.txt")).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| s.trim().parse::<u64>().ok()) {
+                                CACHED.store(v.clamp(135, 4000), std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                        CACHED.load(std::sync::atomic::Ordering::Relaxed)
+                    };
+                    self.ctx.request_repaint_after(std::time::Duration::from_millis(hold_ms.saturating_add(20)));
                 }
                 self.state.spent = false;
                 self.begin(press_pointer(start, start.origin, start.time, press, self.kind));
                 self.every_move(start, press);
             }
             PressPhase::Held { start, .. } => {
+                let hold_ms = {
+                    static CACHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(500);
+                    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                    let now = EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
+                    let prev = LAST.load(std::sync::atomic::Ordering::Relaxed);
+                    if prev == 0 || now.saturating_sub(prev) >= 250 {
+                        LAST.store(now.max(1), std::sync::atomic::Ordering::Relaxed);
+                        if let Some(v) = std::env::var_os("HOME").or_else(|| std::env::var_os("XDG_DATA_HOME")).map(|h| std::path::PathBuf::from(h).join("long_press_ms.txt")).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| s.trim().parse::<u64>().ok()) {
+                            CACHED.store(v.clamp(135, 4000), std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                    CACHED.load(std::sync::atomic::Ordering::Relaxed)
+                };
                 if !self.state.spent
                     && start.button == PointerButton::Primary
-                    && self.time - start.time >= 0.5
+                    && self.time - start.time >= hold_ms as f64 / 1000.0
                     && self.ctx.input(|i| i.any_touches())
                 {
                     self.cancel(CancelReason::HostChanged);

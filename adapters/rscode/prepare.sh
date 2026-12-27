@@ -3770,6 +3770,17 @@ settings["window.androidImmersiveFullscreen"] = {
     "section": {"id": "window", "title": "Window", "order": 8},
     "restricted": False,
 }
+settings["window.androidLongPressMs"] = {
+    "type": "number",
+    "default": 400,
+    "minimum": 135,
+    "maximum": 4000,
+    "scope": 4,
+    "description": "RSCode: touch hold duration (in milliseconds, 135–4000) before triggering a right-click context menu on Android.",
+    "keywords": ["long press", "right click", "context menu", "hold", "delay", "touch", "android", "ms"],
+    "section": {"id": "window", "title": "Window", "order": 9},
+    "restricted": False,
+}
 path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
 print("port-settings.json: Android immersive fullscreen setting registered")
 IMMERSIVE_SETTING_PATCH
@@ -3790,6 +3801,19 @@ new = '''    /// Android: mirror `window.androidImmersiveFullscreen` into the ac
     pub(crate) fn sync_android_immersive_fullscreen(&self) {
         let enabled = self.setting("window.androidImmersiveFullscreen").as_bool().unwrap_or(true);
         gpui_platform::rscode_set_immersive_fullscreen(enabled);
+        self.sync_android_long_press_ms();
+    }
+
+    /// Android: persist `window.androidLongPressMs` (135..=4000 ms, default 400 ms) so
+    /// gpui_android's touch long-press right-click recognizer picks it up live (#309).
+    #[cfg(target_os = "android")]
+    pub(crate) fn sync_android_long_press_ms(&self) {
+        let ms = self.setting("window.androidLongPressMs").as_f64().unwrap_or(400.0);
+        let clamped = if ms.is_finite() { (ms.round() as u64).clamp(135, 4000) } else { 400 };
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("XDG_DATA_HOME")) {
+            let path = std::path::PathBuf::from(home).join("long_press_ms.txt");
+            let _ = std::fs::write(path, clamped.to_string());
+        }
     }
 
 ''' + old
@@ -3809,6 +3833,10 @@ old = '''        if affects(change, "window.appIcon") {
 new = old + '''        #[cfg(target_os = "android")]
         if affects(change, "window.androidImmersiveFullscreen") {
             self.sync_android_immersive_fullscreen();
+        }
+        #[cfg(target_os = "android")]
+        if affects(change, "window.androidLongPressMs") {
+            self.sync_android_long_press_ms();
         }
 '''
 if "window.androidImmersiveFullscreen" in configuration:
