@@ -242,6 +242,62 @@ class TestFdroidRepoGenerator(unittest.TestCase):
             self.assertIn("Storytold", html)
             self.assertIn("GPL-3.0-or-later", html)
 
+    def test_external_release_specs_includes_missing_old_launcher_apps(self):
+        specs = gen.external_release_specs(self.catalog, {"rustgis"})
+        ids = {app_id for app_id, _, _, _ in specs}
+        self.assertEqual(
+            ids,
+            {"keydeck", "values", "letters", "procraft", "capcraft", "concat", "shapecraft"},
+        )
+        # RustGIS was in already_matched_ids so it is not duplicated.
+        self.assertNotIn("rustgis", ids)
+
+    def test_build_index_preserves_external_source_tag_and_repo(self):
+        values_meta = next(a for a in self.catalog["community_apps"] if a["id"] == "values")
+        url = "https://github.com/bramble-apps/bramble-office/releases/download/v0.6.8/Values-android.apk"
+        entry = {
+            "id": "values",
+            "metadata": values_meta,
+            "apk": gen.ApkInfo(
+                package_name="app.bramble.values",
+                version_name="0.6.8",
+                version_code=608,
+                min_sdk=26,
+                target_sdk=35,
+                max_sdk=0,
+                native_code=["arm64-v8a"],
+                permissions=[],
+                signer="11" * 32,
+            ),
+            "asset": {
+                "name": "Values-android.apk",
+                "browser_download_url": url,
+                "updated_at": "2026-12-20T00:00:00Z",
+            },
+            "sha256": "22" * 32,
+            "size": 123456,
+            "section": "community",
+            "icon_name": "icon.png",
+            "icon_rel_path": "icons/values.png",
+            "about": self.abouts.get("values"),
+            "source_repo": "bramble-apps/bramble-office",
+            "source_tag": "v0.6.8",
+            "source_release": {"tag_name": "v0.6.8", "published_at": "2026-12-20T00:00:00Z", "body": "Bramble 0.6.8"},
+        }
+        data = gen.build_index_data(
+            tag="v0.8.25",
+            repo_url="https://raw.githubusercontent.com/MostafaXS1/artcraft-android/fdroid-repo",
+            github_repo="MostafaXS1/artcraft-android",
+            release={"tag_name": "v0.8.25", "published_at": "2026-12-25T00:00:00Z", "body": "Main release"},
+            entries=[entry],
+            timestamp_ms=1700000000000,
+        )
+        self.assertEqual(data["apps"][0]["releaseTag"], "v0.6.8")
+        self.assertEqual(data["apps"][0]["localized"]["en-US"]["whatsNew"], "Bramble 0.6.8")
+        pkg = data["packages"]["app.bramble.values"][0]
+        self.assertEqual(pkg["apkName"], url)
+        self.assertEqual(pkg["srcname"], "bramble-apps/bramble-office@v0.6.8")
+
     def test_generate_cli_has_usage(self):
         result = __import__("subprocess").run(
             [sys.executable, str(SCRIPT), "--help"],

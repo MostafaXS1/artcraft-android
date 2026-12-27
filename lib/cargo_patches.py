@@ -846,17 +846,24 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 };
                 if !self.state.spent
                     && start.button == PointerButton::Primary
-                    && self.time - start.time >= hold_ms as f64 / 1000.0
                     && self.ctx.input(|i| i.any_touches())
                 {
-                    self.cancel(CancelReason::HostChanged);
-                    self.state.spent = true;
-                    self.response.context = Some(ContextRequest {
-                        at: start.origin,
-                        mods: press.mods,
-                        momentary: self.momentary,
-                        source: ContextSource::Pointer,
-                    });
+                    let elapsed = self.time - start.time;
+                    if elapsed >= hold_ms as f64 / 1000.0 {
+                        self.cancel(CancelReason::HostChanged);
+                        self.state.spent = true;
+                        self.response.context = Some(ContextRequest {
+                            at: start.origin,
+                            mods: press.mods,
+                            momentary: self.momentary,
+                            source: ContextSource::Pointer,
+                        });
+                        self.ctx.request_repaint();
+                    } else {
+                        let remaining_ms = ((hold_ms as f64 - elapsed * 1000.0).ceil() as u64).clamp(16, 50);
+                        self.ctx.request_repaint_after(std::time::Duration::from_millis(remaining_ms));
+                        self.every_move(start, press);
+                    }
                 } else {
                     self.every_move(start, press);
                 }

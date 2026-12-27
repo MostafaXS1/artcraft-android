@@ -246,6 +246,9 @@ pub struct State {
     /// Hold-to-right-click: tracks a single finger hold for configurable duration before emitting
     /// a right-click. Cancelled by movement beyond slop, second finger, or lift.
     hold_to_right_click: Option<HoldToRightClick>,
+    /// Generation counter for the Android hold-to-right-click background wakeup thread.
+    #[cfg(target_os = "android")]
+    hold_timer_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
 
     /// Deferred single-finger pointer press: sent once the gesture is known to be a drag (the
     /// finger moved) or a tap (the finger lifts). A finger that stays still becomes a
@@ -315,6 +318,8 @@ impl State {
             pointer_touch_id: None,
             gesture_touch_ids: Vec::new(),
             hold_to_right_click: None,
+            #[cfg(target_os = "android")]
+            hold_timer_gen: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             pending_pointer_down: None,
             press_origin_repin: None,
             pending_pointer_gone: false,
@@ -485,6 +490,7 @@ impl State {
                     pressed: false,
                     modifiers: self.modifiers,
                 });
+                self.cancel_hold_timer_wakeup();
             }
             self.egui_ctx.request_repaint();
         }
@@ -1214,6 +1220,7 @@ impl State {
             // The finger moved: this is a drag, not a hold-to-right-click. Drop the hold
             // so it cannot fire later and cancel the drag with a right-click.
             self.hold_to_right_click = None;
+            self.cancel_hold_timer_wakeup();
         }
     }
 
@@ -1257,17 +1264,51 @@ impl State {
         true
     }
 
+    fn start_hold_timer_wakeup(&self, delay_ms: u64) {
+        #[cfg(target_os = "android")]
+        {
+            let gen = self
+                .hold_timer_gen
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                .wrapping_add(1);
+            let active_gen = std::sync::Arc::clone(&self.hold_timer_gen);
+            let ctx = self.egui_ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("egui-hold-rclick".to_string())
+                .spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms.saturating_add(5)));
+                    for _ in 0..16 {
+                        if active_gen.load(std::sync::atomic::Ordering::Acquire) != gen {
+                            break;
+                        }
+                        ctx.request_repaint();
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                });
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = delay_ms;
+    }
+
+    fn cancel_hold_timer_wakeup(&self) {
+        #[cfg(target_os = "android")]
+        {
+            self.hold_timer_gen
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+    }
+
     fn check_hold_to_right_click_timer(&mut self, window: &Window) {
         if let Some(hold) = self.hold_to_right_click {
             if !hold.fired {
                 if self.hold_may_fire(&hold) {
                     self.fire_hold_to_right_click(window);
                 } else {
-                    // Poll while the finger is down: Android may never wake the
-                    // looper for a single 500ms repaint_after, which would strand
-                    // both the hold-to-right-click timer and craft's owed Release
-                    // pass (text creation, long-press menus) until the next touch.
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    let target_ms = HoldToRightClick::duration_ms();
+                    let elapsed_ms = hold.start_time.elapsed().as_millis() as u64;
+                    let remaining_ms = target_ms.saturating_sub(elapsed_ms).clamp(16, 50);
+                    self.egui_ctx
+                        .request_repaint_after(std::time::Duration::from_millis(remaining_ms));
                 }
             }
         }
@@ -1325,6 +1366,7 @@ impl State {
         if self.gesture_touch_ids.len() > 1 {
             // Cancel any pending hold-to-right-click when a second finger joins
             self.hold_to_right_click = None;
+            self.cancel_hold_timer_wakeup();
             // … and drop the deferred press, so the second finger does not press anything
             // underneath it either.
             self.pending_pointer_down = None;
@@ -1379,7 +1421,9 @@ impl State {
                         false,
                     ));
                     self.on_cursor_moved(window, touch.location);
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(HoldToRightClick::duration_ms()));
+                    let wake_ms = HoldToRightClick::duration_ms();
+                    self.start_hold_timer_wakeup(wake_ms);
+                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(wake_ms.clamp(16, 50)));
                 }
                 winit::event::TouchPhase::Moved => {
                     // Move the pointer to where the finger is now, then commit the press
@@ -1402,6 +1446,7 @@ impl State {
                             self.fire_hold_to_right_click(window);
                         } else if hold.is_cancelled(touch.location) {
                             self.hold_to_right_click = None;
+                            self.cancel_hold_timer_wakeup();
                         }
                     }
                 }
@@ -1415,6 +1460,9 @@ impl State {
                         // right away so it behaves like an ordinary click.
                         let hold_fired = self.hold_to_right_click.as_ref().map_or(false, |h| h.fired);
                         self.hold_to_right_click = None;
+                        if self.pending_secondary_release.is_none() {
+                            self.cancel_hold_timer_wakeup();
+                        }
                         if !hold_fired && self.gesture_touch_ids.is_empty() {
                             self.pointer_touch_id = Some(pending.touch_id);
                             self.on_cursor_moved(window, pending.location);
@@ -1431,6 +1479,9 @@ impl State {
                     } else {
                         let was_hold_fired = self.hold_to_right_click.as_ref().map_or(false, |h| h.fired);
                         self.hold_to_right_click = None;
+                        if self.pending_secondary_release.is_none() {
+                            self.cancel_hold_timer_wakeup();
+                        }
                         self.pointer_touch_id = None;
                         if !was_hold_fired && was_pointer {
                             self.on_mouse_button_input(
@@ -1450,6 +1501,7 @@ impl State {
                 winit::event::TouchPhase::Cancelled => {
                     self.press_origin_repin = None;
                     self.hold_to_right_click = None;
+                    self.cancel_hold_timer_wakeup();
                     self.pending_pointer_down = None;
                     // The touch was cancelled: the backend took the gesture over (a two-finger
                     // pan becomes a scroll, a two-finger pinch a zoom). The finger may still be

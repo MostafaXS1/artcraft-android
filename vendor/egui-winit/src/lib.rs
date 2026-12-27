@@ -269,6 +269,10 @@ pub struct State {
     /// Hold-to-right-click: tracks a single finger hold for configurable duration before emitting
     /// a right-click. Cancelled by movement beyond slop, second finger, or lift.
     hold_to_right_click: Option<HoldToRightClick>,
+    /// Generation counter for the Android hold-to-right-click background wakeup thread.
+    /// Bumped whenever a hold starts, completes its secondary release, or is cancelled.
+    #[cfg(target_os = "android")]
+    hold_timer_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
 
     pending_pointer_down: Option<PendingPointerDown>,
     /// Where a press committed this frame was anchored. egui hit-tests a press at the last
@@ -339,6 +343,8 @@ impl State {
             pointer_touch_id: None,
             gesture_touch_ids: Vec::new(),
             hold_to_right_click: None,
+            #[cfg(target_os = "android")]
+            hold_timer_gen: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             pending_pointer_down: None,
             press_origin_repin: None,
             pending_pointer_gone: false,
@@ -532,6 +538,7 @@ impl State {
                     pressed: false,
                     modifiers: self.modifiers,
                 });
+                self.cancel_hold_timer_wakeup();
             }
             self.egui_ctx.request_repaint();
         }
@@ -1347,17 +1354,54 @@ impl State {
         true
     }
 
+    fn start_hold_timer_wakeup(&self, delay_ms: u64) {
+        #[cfg(target_os = "android")]
+        {
+            let gen = self
+                .hold_timer_gen
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                .wrapping_add(1);
+            let active_gen = std::sync::Arc::clone(&self.hold_timer_gen);
+            let ctx = self.egui_ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("egui-hold-rclick".to_string())
+                .spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms.saturating_add(5)));
+                    // Pulse briefly so both the secondary press pass and the deferred
+                    // secondary release pass wake Android's ALooper even while the finger
+                    // stays completely still (no MotionEvent.ACTION_MOVE / ACTION_UP).
+                    for _ in 0..16 {
+                        if active_gen.load(std::sync::atomic::Ordering::Acquire) != gen {
+                            break;
+                        }
+                        ctx.request_repaint();
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                });
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = delay_ms;
+    }
+
+    fn cancel_hold_timer_wakeup(&self) {
+        #[cfg(target_os = "android")]
+        {
+            self.hold_timer_gen
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+    }
+
     fn check_hold_to_right_click_timer(&mut self, window: &Window) {
         if let Some(hold) = self.hold_to_right_click {
             if !hold.fired {
                 if self.hold_may_fire(&hold) {
                     self.fire_hold_to_right_click(window);
                 } else {
-                    // Poll while the finger is down: Android may never wake the
-                    // looper for a single 500ms repaint_after, which would strand
-                    // both the hold-to-right-click timer and craft's owed Release
-                    // pass (text creation, long-press menus) until the next touch.
-                    self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                    let target_ms = HoldToRightClick::duration_ms();
+                    let elapsed_ms = hold.start_time.elapsed().as_millis() as u64;
+                    let remaining_ms = target_ms.saturating_sub(elapsed_ms).clamp(16, 50);
+                    self.egui_ctx
+                        .request_repaint_after(std::time::Duration::from_millis(remaining_ms));
                 }
             }
         }
@@ -1378,6 +1422,7 @@ impl State {
                 // The finger moved: this is a drag, not a hold-to-right-click. Drop the hold
                 // so it cannot fire later and cancel the drag with a right-click.
                 self.hold_to_right_click = None;
+                self.cancel_hold_timer_wakeup();
             }
         }
     }
@@ -1391,6 +1436,7 @@ impl State {
         {
             self.pending_pointer_down = None;
             self.hold_to_right_click = None;
+            self.cancel_hold_timer_wakeup();
         }
     }
 
@@ -1471,6 +1517,7 @@ impl State {
         if self.gesture_touch_ids.len() > 1 || self.gesture_was_multi_finger {
             self.pending_pointer_down = None;
             self.hold_to_right_click = None;
+            self.cancel_hold_timer_wakeup();
             if self.pointer_touch_id.is_some() {
                 self.pointer_touch_id = None;
                 self.pointer_pos_in_points = None;
@@ -1510,6 +1557,13 @@ impl State {
                             touch.location,
                             true,
                         ));
+                        let click_window_ms = (self
+                            .egui_ctx
+                            .options(|o| o.input_options.max_click_duration)
+                            * 1000.0)
+                            .ceil() as u64;
+                        let wake_ms = HoldToRightClick::duration_ms().max(click_window_ms);
+                        self.start_hold_timer_wakeup(wake_ms);
                         self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(50));
                     } else {
                         // A single finger does not press the pointer straight away. The press
@@ -1533,6 +1587,8 @@ impl State {
                             false,
                         ));
                         self.on_cursor_moved(window, touch.location);
+                        let wake_ms = HoldToRightClick::duration_ms();
+                        self.start_hold_timer_wakeup(wake_ms);
                         self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(50));
                     }
                 }
@@ -1556,6 +1612,7 @@ impl State {
                             self.fire_hold_to_right_click(window);
                         } else if hold.is_cancelled(touch.location) {
                             self.hold_to_right_click = None;
+                            self.cancel_hold_timer_wakeup();
                         }
                     }
                 }
@@ -1567,6 +1624,9 @@ impl State {
                         // right away so it behaves like an ordinary click.
                         let hold_fired = self.hold_to_right_click.as_ref().is_some_and(|h| h.fired);
                         self.hold_to_right_click = None;
+                        if self.pending_secondary_release.is_none() {
+                            self.cancel_hold_timer_wakeup();
+                        }
                         if !self.gesture_was_multi_finger && !hold_fired {
                             self.pointer_touch_id = Some(pending.touch_id);
                             self.on_cursor_moved(window, pending.location);
@@ -1587,6 +1647,9 @@ impl State {
                         self.egui_ctx.request_repaint();
                     } else {
                         self.hold_to_right_click = None;
+                        if self.pending_secondary_release.is_none() {
+                            self.cancel_hold_timer_wakeup();
+                        }
                         self.pointer_touch_id = None;
                         // A stylus pressed the primary button at touch-down, so release it even
                         // when its hold fired: the hold only fires once that press is too old to
@@ -1611,6 +1674,7 @@ impl State {
                     self.press_origin_repin = None;
                     self.pending_pointer_down = None;
                     self.hold_to_right_click = None;
+                    self.cancel_hold_timer_wakeup();
                     self.pointer_touch_id = None;
                     self.pointer_pos_in_points = None;
                     self.egui_input.events.push(egui::Event::PointerGone);

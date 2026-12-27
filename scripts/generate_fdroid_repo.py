@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import fnmatch
 import hashlib
 import html
 import json
@@ -256,6 +257,29 @@ def catalog_meta_for_asset(catalog: dict[str, Any], filename: str) -> tuple[str,
     return None
 
 
+def external_release_specs(
+    catalog: dict[str, Any],
+    already_matched_ids: set[str],
+) -> list[tuple[str, dict[str, Any], str, str]]:
+    """Return catalog entries that publish APKs from their own GitHub Releases.
+
+    Entries already matched from the primary release (for example RustGIS when built in
+    this repository) are skipped so they are not duplicated or overwritten.
+    """
+    specs: list[tuple[str, dict[str, Any], str, str]] = []
+    for section in ("official_apps", "community_apps"):
+        for app in catalog.get(section, []):
+            app_id = app.get("id")
+            rel = app.get("release")
+            if not app_id or app_id in already_matched_ids or not isinstance(rel, dict):
+                continue
+            rel_repo = (rel.get("repo") or "").strip()
+            asset_glob = (rel.get("asset") or "").strip()
+            if rel_repo and asset_glob:
+                specs.append((app_id, app | {"_section": "official" if section == "official_apps" else "community"}, rel_repo, asset_glob))
+    return specs
+
+
 def load_release(github_repo: str, tag: str | None, token: str | None) -> dict[str, Any]:
     headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
     if token:
@@ -403,13 +427,21 @@ def build_index_data(
         apk: ApkInfo = primary["apk"]
         asset: dict[str, Any] = primary["asset"]
         app_id: str = primary["id"]
+        entry_repo = primary.get("source_repo") or github_repo
+        entry_tag = primary.get("source_tag") or tag
+        entry_release = primary.get("source_release") or release
+        entry_published_at = parse_iso_timestamp(entry_release.get("published_at")) or published_at
+        entry_body = (entry_release.get("body") or "").strip()
+        entry_whats_new = entry_body or (
+            whats_new if entry_repo == github_repo else f"{app.get('name') or app_id} release {entry_tag}"
+        )
         builder = app.get("builder") or app.get("publisher") or ""
         upstream = app.get("upstream") or f"https://github.com/{app.get('repo', '')}"
         categories = list(app.get("categories") or [])
         if not categories:
             categories = ["Official" if "official" in str(primary.get("section", "")) else "Community"]
-        added_ms = parse_iso_timestamp(asset.get("updated_at") or asset.get("created_at")) or published_at
-        updated_ms = max(added_ms, published_at or added_ms)
+        added_ms = parse_iso_timestamp(asset.get("updated_at") or asset.get("created_at")) or entry_published_at
+        updated_ms = max(added_ms, entry_published_at or added_ms)
         description = app_description(app, primary.get("about"))
         icon_name = primary.get("icon_name") or f"{safe_filename(app_id)}.png"
         app_record = {
@@ -428,13 +460,13 @@ def build_index_data(
             "suggestedVersionName": apk.version_name,
             "added": added_ms,
             "lastUpdated": updated_ms,
-            "releaseTag": tag,
+            "releaseTag": entry_tag,
             "localized": {
                 "en-US": {
                     "name": app.get("name") or package_name,
                     "summary": app.get("tagline") or "",
                     "description": description,
-                    "whatsNew": whats_new,
+                    "whatsNew": entry_whats_new,
                     "icon": icon_name,
                 }
             },
@@ -444,6 +476,8 @@ def build_index_data(
         for entry in group:
             entry_apk: ApkInfo = entry["apk"]
             entry_asset: dict[str, Any] = entry["asset"]
+            rel_repo = entry.get("source_repo") or github_repo
+            rel_tag = entry.get("source_tag") or tag
             release_record: dict[str, Any] = {
                 "added": added_ms,
                 # ArtCraft Launcher handles absolute apkName URLs and fetches straight from the
@@ -455,7 +489,7 @@ def build_index_data(
                 "packageName": package_name,
                 "signer": entry_apk.signer,
                 "size": entry["size"],
-                "srcname": f"{github_repo}@{tag}",
+                "srcname": f"{rel_repo}@{rel_tag}",
                 "versionCode": entry_apk.version_code,
                 "versionName": entry_apk.version_name,
             }
@@ -676,7 +710,8 @@ def generate(args: argparse.Namespace) -> int:
     timestamp_ms = int(time.time() * 1000)
 
     assets = release.get("assets") or []
-    matched: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
+    matched: list[tuple[dict[str, Any], str, dict[str, Any], str, str, dict[str, Any]]] = []
+    matched_ids: set[str] = set()
     for asset in assets:
         filename = asset.get("name") or ""
         if not filename.lower().endswith(".apk"):
@@ -689,26 +724,60 @@ def generate(args: argparse.Namespace) -> int:
         section = "official" if any(app is x for x in catalog.get("official_apps", [])) else "community"
         if app is catalog.get("launcher"):
             section = "official"
-        matched.append((asset, app_id, app | {"_section": section}))
+        matched_ids.add(app_id)
+        matched.append((asset, app_id, app | {"_section": section}, args.github_repo, tag, release))
     if not matched:
         raise RuntimeError(f"Release {tag} has no APK assets matching fdroid/catalog.json")
+
+    # Also index external catalog apps (e.g. Keydeck, Values, Letters, ProCraft, CapCraft,
+    # Concat, ShapeCraft) whose APKs live on their own upstream GitHub Releases.
+    ext_release_cache: dict[str, dict[str, Any] | None] = {}
+    for app_id, app, ext_repo, asset_glob in external_release_specs(catalog, matched_ids):
+        if ext_repo not in ext_release_cache:
+            try:
+                log(f"Fetching external release metadata: {ext_repo}")
+                ext_release_cache[ext_repo] = load_release(ext_repo, None, token)
+            except Exception as exc:
+                log(f"  warning: could not load latest release for {ext_repo}: {exc}")
+                ext_release_cache[ext_repo] = None
+        ext_release = ext_release_cache[ext_repo]
+        if not ext_release:
+            continue
+        ext_tag = ext_release.get("tag_name") or "latest"
+        ext_matches = [
+            asset for asset in (ext_release.get("assets") or [])
+            if (asset.get("name") or "").lower().endswith(".apk")
+            and fnmatch.fnmatch(asset.get("name") or "", asset_glob)
+        ]
+        if not ext_matches:
+            log(f"  warning: no asset matching {asset_glob!r} in {ext_repo}@{ext_tag} for {app_id}")
+            continue
+        for asset in ext_matches:
+            matched.append((asset, app_id, app, ext_repo, ext_tag, ext_release))
 
     aapt2 = find_android_tool("aapt2", args.aapt2)
     apksigner = find_android_tool("apksigner", args.apksigner)
     entries: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="artcraft-apk-inspect-") as tmp:
         tmp_dir = Path(tmp)
-        for index, (asset, app_id, app) in enumerate(matched, start=1):
+        for index, (asset, app_id, app, source_repo, source_tag, source_release) in enumerate(matched, start=1):
             filename = asset.get("name") or f"{app_id}.apk"
-            log(f"[{index}/{len(matched)}] {filename}")
+            log(f"[{index}/{len(matched)}] {filename} ({source_repo}@{source_tag})")
             expected_size = asset.get("size")
             local_apk = tmp_dir / f"{app_id}.apk"
             local_apk.unlink(missing_ok=True)
-            download_asset(asset["browser_download_url"], local_apk, expected_size)
-            sha256, size = sha256_file(local_apk)
-            if expected_size is not None and size != expected_size:
-                raise RuntimeError(f"{filename}: downloaded size {size} != expected {expected_size}")
-            apk_info = inspect_apk(local_apk, aapt2, apksigner)
+            try:
+                download_asset(asset["browser_download_url"], local_apk, expected_size)
+                sha256, size = sha256_file(local_apk)
+                if expected_size is not None and size != expected_size:
+                    raise RuntimeError(f"{filename}: downloaded size {size} != expected {expected_size}")
+                apk_info = inspect_apk(local_apk, aapt2, apksigner)
+            except Exception as exc:
+                if source_repo != args.github_repo:
+                    log(f"  warning: skipping external app {app_id} ({filename}): {exc}")
+                    local_apk.unlink(missing_ok=True)
+                    continue
+                raise
             log(
                 f"  {apk_info.package_name} {apk_info.version_name} "
                 f"(versionCode {apk_info.version_code}, {size / (1024 * 1024):.1f} MB)"
@@ -738,6 +807,9 @@ def generate(args: argparse.Namespace) -> int:
                 "about": abouts.get(app_id),
                 "icon_name": icon_name,
                 "icon_rel_path": icon_rel_path,
+                "source_repo": source_repo,
+                "source_tag": source_tag,
+                "source_release": source_release,
             })
 
     # Launcher icon at repo root for the repo's own icon field.
