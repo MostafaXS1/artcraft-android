@@ -218,6 +218,7 @@ if [[ -x "$ROOT/adapters/$APP/prepare.sh" ]]; then
         [[ -f "$text_bar_src" ]] && cp -f "$text_bar_src" "$ROOT/$SRC/apps/$APP-android/src/mobile_text_bar.rs"
         [[ -f "$ROOT/templates/android/touch_gestures.rs" ]] && cp -f "$ROOT/templates/android/touch_gestures.rs" "$ROOT/$SRC/apps/$APP-android/src/touch_gestures.rs"
         [[ -f "$ROOT/templates/android/gpu_fallback.rs" ]] && cp -f "$ROOT/templates/android/gpu_fallback.rs" "$ROOT/$SRC/apps/$APP-android/src/gpu_fallback.rs"
+        [[ -f "$ROOT/templates/android/perf_profile.rs" ]] && cp -f "$ROOT/templates/android/perf_profile.rs" "$ROOT/$SRC/apps/$APP-android/src/perf_profile.rs"
         [[ -f "$ROOT/templates/android/virtual_trackpad.rs" ]] && cp -f "$ROOT/templates/android/virtual_trackpad.rs" "$ROOT/$SRC/apps/$APP-android/src/virtual_trackpad.rs"
         # Sync the SAF Activity from the current template for adapters whose Activity is an
         # unmodified copy of an older template generation (the allowlisted group shares one

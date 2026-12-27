@@ -651,6 +651,156 @@ if app == "photocraft":
         "        }",
     ):
         fixed.append("crates/io/src/psd_export/document.rs (rewrite depth-specific merged transparency marker #298)")
+
+    # Android performance: desktop defaults (8 GB Memory Usage, 70% History, 768 MB effect cache,
+    # 512 MB GPU budgets, 512 MB prefix cache, half-a-core snapshot conversions) over-commit RAM on
+    # phones and slow the UI with 8-16 scoped threads per page upload. Cap budgets and thread pools
+    # on Android only; desktop/macOS/Windows behaviour and the host test expectations are unchanged.
+    if fix(
+        "crates/engine-core/src/prefs.rs",
+        "/// [`Performance::memory_usage_mb`]'s default.\n"
+        "pub const DEFAULT_MEMORY_USAGE_MB: u32 = 8192;\n",
+        "/// [`Performance::memory_usage_mb`]'s default.\n"
+        "#[cfg(target_os = \"android\")]\n"
+        "pub const DEFAULT_MEMORY_USAGE_MB: u32 = 2048;\n"
+        "#[cfg(not(target_os = \"android\"))]\n"
+        "pub const DEFAULT_MEMORY_USAGE_MB: u32 = 8192;\n",
+    ):
+        fixed.append("crates/engine-core/src/prefs.rs (Android default Memory Usage 2 GB)")
+    if fix(
+        "crates/engine-core/src/prefs.rs",
+        "        match ram.filter(|&r| r > 0) {\n"
+        "            Some(ram) => {\n"
+        "                let percent = u64::from(self.memory_usage_percent.unwrap_or(DEFAULT_MEMORY_USAGE_PERCENT).clamp(1, 95));\n"
+        "                pref.min(usize::try_from(ram / 100 * percent).unwrap_or(usize::MAX))\n"
+        "            }\n"
+        "            None => pref,\n"
+        "        }\n"
+        "    }\n",
+        "        let budget = match ram.filter(|&r| r > 0) {\n"
+        "            Some(ram) => {\n"
+        "                let percent = u64::from(self.memory_usage_percent.unwrap_or(DEFAULT_MEMORY_USAGE_PERCENT).clamp(1, 95));\n"
+        "                pref.min(usize::try_from(ram / 100 * percent).unwrap_or(usize::MAX))\n"
+        "            }\n"
+        "            None => pref,\n"
+        "        };\n"
+        "        #[cfg(target_os = \"android\")]\n"
+        "        {\n"
+        "            budget.min(256 << 20)\n"
+        "        }\n"
+        "        #[cfg(not(target_os = \"android\"))]\n"
+        "        {\n"
+        "            budget\n"
+        "        }\n"
+        "    }\n",
+    ):
+        fixed.append("crates/engine-core/src/prefs.rs (Android History byte cap 256 MiB)")
+    if fix(
+        "crates/engine-core/src/prefs.rs",
+        "            gpu_memory_mb: 0,\n"
+        "            effect_cache_mb: 768,\n",
+        "            gpu_memory_mb: 0,\n"
+        "            effect_cache_mb: if cfg!(target_os = \"android\") { 192 } else { 768 },\n",
+    ):
+        fixed.append("crates/engine-core/src/prefs.rs (Android effect cache default 192 MB)")
+    if fix(
+        "crates/compose/src/prefix.rs",
+        "#[cfg(not(target_arch = \"wasm32\"))]\n"
+        "pub const PREFIX_CACHE_BYTES: u64 = 512 << 20;\n",
+        "#[cfg(all(not(target_arch = \"wasm32\"), target_os = \"android\"))]\n"
+        "pub const PREFIX_CACHE_BYTES: u64 = 96 << 20;\n"
+        "#[cfg(all(not(target_arch = \"wasm32\"), not(target_os = \"android\")))]\n"
+        "pub const PREFIX_CACHE_BYTES: u64 = 512 << 20;\n",
+    ):
+        fixed.append("crates/compose/src/prefix.rs (Android CPU prefix cache cap)")
+    if fix(
+        "crates/ui-egui/src/canvas/gpu_canvas/budget.rs",
+        "/// Floor of the compositor's memory budget: enough for a viewport's pages of a dozen layers.\n"
+        "pub const MIN_GPU_BUDGET: u64 = 512 << 20;\n",
+        "/// Floor of the compositor's memory budget: enough for a viewport's pages of a dozen layers.\n"
+        "#[cfg(target_os = \"android\")]\n"
+        "pub const MIN_GPU_BUDGET: u64 = 128 << 20;\n"
+        "#[cfg(not(target_os = \"android\"))]\n"
+        "pub const MIN_GPU_BUDGET: u64 = 512 << 20;\n"
+        "/// Ceiling of the compositor's and canvas's GPU budgets on mobile unified-memory GPUs.\n"
+        "#[cfg(target_os = \"android\")]\n"
+        "const MAX_GPU_BUDGET: u64 = 256 << 20;\n"
+        "#[cfg(not(target_os = \"android\"))]\n"
+        "const MAX_GPU_BUDGET: u64 = u64::MAX;\n",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/gpu_canvas/budget.rs (Android GPU budget floor/ceiling)")
+    if fix(
+        "crates/ui-egui/src/canvas/gpu_canvas/budget.rs",
+        "    if fixed > 0 {\n"
+        "        return fixed.min(card).max(MIN_GPU_BUDGET);\n"
+        "    }\n",
+        "    if fixed > 0 {\n"
+        "        return fixed.min(card).min(MAX_GPU_BUDGET).max(MIN_GPU_BUDGET);\n"
+        "    }\n",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/gpu_canvas/budget.rs (Android fixed GPU budget cap)")
+    if fix(
+        "crates/ui-egui/src/canvas/gpu_canvas/budget.rs",
+        "    allowance.saturating_sub(charged).min(ram / 4).min(card).max(MIN_GPU_BUDGET)\n",
+        "    allowance.saturating_sub(charged).min(ram / 4).min(card).max(MIN_GPU_BUDGET).min(MAX_GPU_BUDGET)\n",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/gpu_canvas/budget.rs (Android compositor memory budget cap)")
+    if fix(
+        "crates/ui-egui/src/canvas/gpu_canvas/budget.rs",
+        "    (ram.unwrap_or(16 << 30) / 4).min(vram.map_or(u64::MAX, vram_share)).max(MIN_GPU_BUDGET)\n",
+        "    (ram.unwrap_or(16 << 30) / 4).min(vram.map_or(u64::MAX, vram_share)).max(MIN_GPU_BUDGET).min(MAX_GPU_BUDGET)\n",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/gpu_canvas/budget.rs (Android canvas GPU budget cap)")
+    if fix(
+        "crates/ui-egui/src/canvas/gpu_canvas/texels.rs",
+        "    #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "    if px.len() > 1 << 18 {\n"
+        "        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);\n"
+        "        let chunk = px.len().div_ceil(threads);\n"
+        "        std::thread::scope(|s| {\n"
+        "            for (src, dst) in px.chunks(chunk).zip(out.chunks_mut(chunk * bpp)) {\n"
+        "                s.spawn(move || convert(src, dst));\n"
+        "            }\n"
+        "        });\n"
+        "        return;\n"
+        "    }\n",
+        "    #[cfg(not(target_arch = \"wasm32\"))]\n"
+        "    {\n"
+        "        // Android: page uploads run on the UI thread; 8-16 freshly spawned threads per page\n"
+        "        // cost more in contention/page faults than they save. Cap the pool and raise the\n"
+        "        // parallel threshold.\n"
+        "        let threshold = if cfg!(target_os = \"android\") { 1 << 20 } else { 1 << 18 };\n"
+        "        if px.len() > threshold {\n"
+        "            let max_threads = if cfg!(target_os = \"android\") { 4 } else { 16 };\n"
+        "            let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(max_threads);\n"
+        "            if threads > 1 {\n"
+        "                let chunk = px.len().div_ceil(threads);\n"
+        "                std::thread::scope(|s| {\n"
+        "                    for (src, dst) in px.chunks(chunk).zip(out.chunks_mut(chunk * bpp)) {\n"
+        "                        s.spawn(move || convert(src, dst));\n"
+        "                    }\n"
+        "                });\n"
+        "                return;\n"
+        "            }\n"
+        "        }\n"
+        "    }\n",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/gpu_canvas/texels.rs (Android page conversion thread cap)")
+    if fix(
+        "crates/ui-egui/src/canvas/move_ui.rs",
+        "const LIVE_LIMIT: u64 = 512 << 20;\n",
+        "#[cfg(target_os = \"android\")]\n"
+        "const LIVE_LIMIT: u64 = 128 << 20;\n"
+        "#[cfg(not(target_os = \"android\"))]\n"
+        "const LIVE_LIMIT: u64 = 512 << 20;\n",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/move_ui.rs (Android live move snapshot limit)")
+    if fix(
+        "crates/ui-egui/src/canvas/move_ui.rs",
+        "        let n = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(1));\n",
+        "        let n = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(1)).min(if cfg!(target_os = \"android\") { 4 } else { usize::MAX });\n",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/move_ui.rs (Android snapshot pool cap)")
 elif app == "cadcraft":
     # cadcraft's own crates/fonts/src/complex.rs was written against harfrust 0.14
     # (FontRef::from_index, ShaperData, UnicodeBuffer::push(u32, u32), shape()), but the
@@ -752,6 +902,27 @@ elif app == "cadcraft":
     ):
         fixed.append("crates/ui-egui/src/cmdline.rs (tap opens the soft keyboard)")
 
+    # Android memory caps: big text/picture caches and per-image loaders otherwise size
+    # themselves for desktop workstations (8 loaders, 64 MB text meshes, 2 GB Lisp strings).
+    if fix(
+        "crates/render/src/text.rs",
+        "const MAX_CACHE_BYTES: usize = 64 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_CACHE_BYTES: usize = 24 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_CACHE_BYTES: usize = 64 << 20;\n",
+    ):
+        fixed.append("crates/render/src/text.rs (Android text mesh cache cap)")
+    if fix(
+        "crates/engine/src/cmd/image.rs",
+        "    let processors = std::thread::available_parallelism().map(std::num::NonZero::get).unwrap_or(1);\n",
+        "    let processors = std::thread::available_parallelism().map(std::num::NonZero::get).unwrap_or(1).min(if cfg!(target_os = \"android\") { 4 } else { usize::MAX });\n",
+    ):
+        fixed.append("crates/engine/src/cmd/image.rs (Android image loader cap)")
+    if fix(
+        "crates/engine/src/lisp/value.rs",
+        "pub const STRING_BUDGET: u64 = 2 << 30;\n",
+        "#[cfg(target_os = \"android\")]\npub const STRING_BUDGET: u64 = 512 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const STRING_BUDGET: u64 = 2 << 30;\n",
+    ):
+        fixed.append("crates/engine/src/lisp/value.rs (Android Lisp string budget cap)")
+
 elif app == "gridcraft":
     # Expose GridCraft's Interface size control inside File > Options > General alongside the View
     # ribbon control so Chromebook/tablet users looking in Options find it right away (#212).
@@ -839,6 +1010,45 @@ elif app == "gridcraft":
         + "\n",
     ):
         fixed.append("crates/ui-egui/src/backstage/options.rs (Android virtual trackpad toggle)")
+
+    # Android memory caps for picture/undo caches (Workbook previews otherwise keep hundreds of
+    # MB of decoded bitmaps, chart primitives and print picture pixels alongside the sheet).
+    if fix(
+        "crates/ui-egui/src/cell_pictures.rs",
+        "const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_CACHE_BYTES: usize = 24 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/ui-egui/src/cell_pictures.rs (Android cell picture cache cap)")
+    if fix(
+        "crates/ui-egui/src/floating_pictures.rs",
+        "const MAX_DECODE_BYTES: u64 = 512 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_DECODE_BYTES: u64 = 192 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_DECODE_BYTES: u64 = 512 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/ui-egui/src/floating_pictures.rs (Android floating picture decode cap)")
+    if fix(
+        "crates/ui-egui/src/floating_pictures.rs",
+        "const MAX_CACHE_BYTES: usize = 128 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_CACHE_BYTES: usize = 48 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_CACHE_BYTES: usize = 128 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/ui-egui/src/floating_pictures.rs (Android floating picture cache cap)")
+    if fix(
+        "crates/ui-egui/src/chartcache.rs",
+        "const MAX_BYTES: usize = 48 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_BYTES: usize = 16 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_BYTES: usize = 48 << 20;\n",
+    ):
+        fixed.append("crates/ui-egui/src/chartcache.rs (Android chart cache cap)")
+    if fix(
+        "crates/engine/src/cmd/print/objects.rs",
+        "const MAX_PIC_CACHE_BYTES: u64 = 256 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_PIC_CACHE_BYTES: u64 = 64 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_PIC_CACHE_BYTES: u64 = 256 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/engine/src/cmd/print/objects.rs (Android print picture cache cap)")
+    if fix(
+        "crates/engine/src/lib.rs",
+        "const UNDO_BYTES_LIMIT: usize = 128 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\nconst UNDO_BYTES_LIMIT: usize = 64 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\nconst UNDO_BYTES_LIMIT: usize = 128 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/engine/src/lib.rs (Android undo byte budget cap)")
 
 elif app == "diagramcraft":
     # DiagramCraft's system_dict_dirs() only defines branches for linux, macos, and windows.
@@ -1541,6 +1751,48 @@ elif app == "wordcraft":
     ):
         fixed.append("crates/ui-egui/src/options.rs (Android virtual trackpad toggle)")
 
+    # Android performance: cap the vello_cpu worker count and decoded-media/font caches. The
+    # desktop defaults size themselves for 8+ core workstations (7 raster threads, 128 MB media
+    # caches per kind, 16k/8k font caches) and push phones into memory pressure.
+    if fix(
+        "crates/render/src/lib.rs",
+        "        *N.get_or_init(|| std::thread::available_parallelism().map(|n| (n.get().saturating_sub(1)).clamp(1, 8) as u16).unwrap_or(2))\n",
+        "        *N.get_or_init(|| std::thread::available_parallelism().map(|n| (n.get().saturating_sub(1)).clamp(1, if cfg!(target_os = \"android\") { 3 } else { 8 }) as u16).unwrap_or(2))\n",
+    ):
+        fixed.append("crates/render/src/lib.rs (Android raster thread cap)")
+    if fix(
+        "crates/render/src/media.rs",
+        "pub(crate) const CACHE_BYTES: usize = 256 * 1024 * 1024 / 2;\n",
+        "#[cfg(target_os = \"android\")]\npub(crate) const CACHE_BYTES: usize = 48 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\npub(crate) const CACHE_BYTES: usize = 256 * 1024 * 1024 / 2;\n",
+    ):
+        fixed.append("crates/render/src/media.rs (Android decoded media cache cap)")
+    if fix(
+        "crates/render/src/color_glyph.rs",
+        "const CACHE_ENTRIES: usize = 4096;\n"
+        "const CACHE_BYTES: usize = 32 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\nconst CACHE_ENTRIES: usize = 2048;\n#[cfg(not(target_os = \"android\"))]\nconst CACHE_ENTRIES: usize = 4096;\n"
+        "#[cfg(target_os = \"android\")]\nconst CACHE_BYTES: usize = 16 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\nconst CACHE_BYTES: usize = 32 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/render/src/color_glyph.rs (Android color glyph cache cap)")
+    if fix(
+        "crates/fonts/src/fontdb/face.rs",
+        "pub(super) const OUTLINE_CACHE_MAX: usize = 16_384;\n",
+        "#[cfg(target_os = \"android\")]\npub(super) const OUTLINE_CACHE_MAX: usize = 8_192;\n#[cfg(not(target_os = \"android\"))]\npub(super) const OUTLINE_CACHE_MAX: usize = 16_384;\n",
+    ):
+        fixed.append("crates/fonts/src/fontdb/face.rs (Android outline cache cap)")
+    if fix(
+        "crates/fonts/src/fontdb/face.rs",
+        "pub(super) const HINTED_CACHE_MAX: usize = 8_192;\n",
+        "#[cfg(target_os = \"android\")]\npub(super) const HINTED_CACHE_MAX: usize = 4_096;\n#[cfg(not(target_os = \"android\"))]\npub(super) const HINTED_CACHE_MAX: usize = 8_192;\n",
+    ):
+        fixed.append("crates/fonts/src/fontdb/face.rs (Android hinted glyph cache cap)")
+    if fix(
+        "crates/fonts/src/fontdb/fallback_data.rs",
+        "pub(super) const FALLBACK_CACHE_MAX: usize = 20_000;\n",
+        "#[cfg(target_os = \"android\")]\npub(super) const FALLBACK_CACHE_MAX: usize = 10_000;\n#[cfg(not(target_os = \"android\"))]\npub(super) const FALLBACK_CACHE_MAX: usize = 20_000;\n",
+    ):
+        fixed.append("crates/fonts/src/fontdb/fallback_data.rs (Android fallback cache cap)")
+
 elif app == "lightcraft":
     # Interactive slider / curve performance on Android:
     # 1. Whole-frame drafts on high-DPI Android screens rendered at full 2560px canvas resolution,
@@ -1746,6 +1998,66 @@ elif app == "lightcraft":
     ):
         fixed.append("crates/ui-egui/src/panels/detail.rs (Android wait_for_draft budget)")
 
+    # Android memory/thread caps: the preview JobPool, soft-paint bands, GPU kernel compiler and
+    # catalog checker otherwise scale to every logical core (8 on big.LITTLE) and use a desktop
+    # memory budget (quarter RAM, up to 1.5 GiB) that leaves too little for the GPU canvas.
+    if "fn budget_for(total: Option<usize>) -> usize {" in read("crates/engine/src/memory.rs") and fix(
+        "crates/engine/src/memory.rs",
+        "fn budget_for(total: Option<usize>) -> usize {\n"
+        "    let cap = 3usize << 29; // 1.5 GiB\n"
+        "    match total {\n"
+        "        // at least a byte: 0 means \"not computed yet\" to [`budget`]\n"
+        "        Some(ram) => (ram / 4).clamp(1, cap),\n"
+        "        None => cap,\n"
+        "    }\n"
+        "}\n",
+        "fn budget_for(total: Option<usize>) -> usize {\n"
+        "    #[cfg(target_os = \"android\")]\n"
+        "    {\n"
+        "        let cap = 512usize << 20;\n"
+        "        return match total {\n"
+        "            Some(ram) => (ram / 8).clamp(1, cap),\n"
+        "            None => cap,\n"
+        "        };\n"
+        "    }\n"
+        "    #[cfg(not(target_os = \"android\"))]\n"
+        "    {\n"
+        "        let cap = 3usize << 29; // 1.5 GiB\n"
+        "        match total {\n"
+        "            // at least a byte: 0 means \"not computed yet\" to [`budget`]\n"
+        "            Some(ram) => (ram / 4).clamp(1, cap),\n"
+        "            None => cap,\n"
+        "        }\n"
+        "    }\n"
+        "}\n",
+    ):
+        fixed.append("crates/engine/src/memory.rs (Android memory budget cap)")
+    if fix(
+        "crates/preview/src/pool.rs",
+        "            std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(4).clamp(2, 8)\n",
+        "            std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(4).clamp(2, if cfg!(target_os = \"android\") { 4 } else { 8 })\n",
+    ):
+        fixed.append("crates/preview/src/pool.rs (Android preview worker cap)")
+    if fix(
+        "crates/ui-egui/src/softpaint.rs",
+        "    if cfg!(target_arch = \"wasm32\") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(16) }\n",
+        "    if cfg!(target_arch = \"wasm32\") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(if cfg!(target_os = \"android\") { 4 } else { 16 }) }\n",
+    ):
+        fixed.append("crates/ui-egui/src/softpaint.rs (Android softpaint thread cap)")
+    if fix(
+        "crates/gpu/src/ctx.rs",
+        "    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(jobs.len()).saturating_sub(1);\n",
+        "    let max_workers = if cfg!(target_os = \"android\") { 4 } else { usize::MAX };\n"
+        "    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(jobs.len()).min(max_workers).saturating_sub(1);\n",
+    ):
+        fixed.append("crates/gpu/src/ctx.rs (Android GPU kernel compile worker cap)")
+    if fix(
+        "crates/catalog/src/local.rs",
+        "        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);\n",
+        "        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(if cfg!(target_os = \"android\") { 4 } else { 8 });\n",
+    ):
+        fixed.append("crates/catalog/src/local.rs (Android catalog check thread cap)")
+
 elif app == "deckcraft":
     # Ensure system_font_dirs discovers Android system fonts, shared storage Fonts folder,
     # and app-private fonts folders (#229).
@@ -1830,6 +2142,64 @@ elif app == "deckcraft":
         + "\n",
     ):
         fixed.append("crates/ui-egui/src/dialogs/body.rs (Android virtual trackpad toggle)")
+
+    # Android performance: cap the decoded picture/GIF caches, UI font-face budgets and the
+    # rasterizer's worker count (vello_cpu otherwise spawns up to 8 threads per render and the
+    # picture cache keeps 512 MB of decoded pixmaps).
+    if fix(
+        "crates/render/src/images.rs",
+        "const BUDGET: usize = 512 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst BUDGET: usize = 192 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst BUDGET: usize = 512 << 20;\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android decoded picture cache cap)")
+    if fix(
+        "crates/render/src/images.rs",
+        "const GIF_BUDGET: usize = 64 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst GIF_BUDGET: usize = 32 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst GIF_BUDGET: usize = 64 << 20;\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android GIF frame budget cap)")
+    if fix(
+        "crates/render/src/images.rs",
+        "const GIF_CACHE_BUDGET: usize = 192 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst GIF_CACHE_BUDGET: usize = 64 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst GIF_CACHE_BUDGET: usize = 192 << 20;\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android GIF cache cap)")
+    if fix(
+        "crates/ui-egui/src/canvas/picture.rs",
+        "    if cfg!(target_arch = \"wasm32\") { 0 } else { std::thread::available_parallelism().map(|n| n.get().min(8) as u16).unwrap_or(0) }\n",
+        "    if cfg!(target_arch = \"wasm32\") { 0 } else { std::thread::available_parallelism().map(|n| n.get().min(if cfg!(target_os = \"android\") { 4 } else { 8 }) as u16).unwrap_or(0) }\n",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/picture.rs (Android picture raster thread cap)")
+    if fix(
+        "crates/ui-egui/src/show/render.rs",
+        "    if cfg!(target_arch = \"wasm32\") { 0 } else { std::thread::available_parallelism().map(|n| n.get().min(8) as u16).unwrap_or(0) }\n",
+        "    if cfg!(target_arch = \"wasm32\") { 0 } else { std::thread::available_parallelism().map(|n| n.get().min(if cfg!(target_os = \"android\") { 4 } else { 8 }) as u16).unwrap_or(0) }\n",
+    ):
+        fixed.append("crates/ui-egui/src/show/render.rs (Android show backdrop raster thread cap)")
+    if fix(
+        "crates/ui-egui/src/uifonts.rs",
+        "const MAX_FACE_BYTES: usize = 128 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_FACE_BYTES: usize = 64 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_FACE_BYTES: usize = 128 << 20;\n",
+    ):
+        fixed.append("crates/ui-egui/src/uifonts.rs (Android UI font face cap)")
+    if fix(
+        "crates/ui-egui/src/uifonts.rs",
+        "const MAX_AGGREGATE_BYTES: usize = 3 * MAX_FACE_BYTES;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_AGGREGATE_BYTES: usize = 96 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_AGGREGATE_BYTES: usize = 3 * MAX_FACE_BYTES;\n",
+    ):
+        fixed.append("crates/ui-egui/src/uifonts.rs (Android UI font aggregate cap)")
+    if fix(
+        "crates/render/src/text_draw.rs",
+        "const GLYPH_CACHE_MAX_ELEMENTS: usize = 1 << 22;\n",
+        "#[cfg(target_os = \"android\")]\nconst GLYPH_CACHE_MAX_ELEMENTS: usize = 1 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst GLYPH_CACHE_MAX_ELEMENTS: usize = 1 << 22;\n",
+    ):
+        fixed.append("crates/render/src/text_draw.rs (Android glyph outline cache cap)")
+    if fix(
+        "crates/engine/src/lib.rs",
+        "pub const UNDO_BYTE_BUDGET: usize = 256 << 20;\n",
+        "#[cfg(target_os = \"android\")]\npub const UNDO_BYTE_BUDGET: usize = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const UNDO_BYTE_BUDGET: usize = 256 << 20;\n",
+    ):
+        fixed.append("crates/engine/src/lib.rs (Android undo byte budget cap)")
 
 elif app == "effectcraft":
     # The builder points HOME at app-private storage (fonts/config), so the Media Browser's
@@ -2284,6 +2654,169 @@ elif app == "effectcraft":
         except tomllib.TOMLDecodeError as err:
             print(f"  Note: could not add ureq to {title}'s {engine_toml} ({err}); the Android model download will not build")
 
+    # Android performance: EffectCraft otherwise reads no system memory on Android (memory() is
+    # cfg(target_os="linux")), so the cache budget falls back to 5 GiB on a 3-4 GB phone. Enable
+    # /proc/meminfo and cap the shared cache budget, preview/export budgets, GPU pools and worker
+    # threads to mobile-friendly sizes.
+    if fix(
+        "crates/engine/src/system/sysinfo.rs",
+        "    #[cfg(target_os = \"linux\")]\n"
+        "    {\n"
+        "        return parse_meminfo(&std::fs::read_to_string(\"/proc/meminfo\").ok()?);\n"
+        "    }\n",
+        "    #[cfg(any(target_os = \"linux\", target_os = \"android\"))]\n"
+        "    {\n"
+        "        return parse_meminfo(&std::fs::read_to_string(\"/proc/meminfo\").ok()?);\n"
+        "    }\n",
+    ):
+        fixed.append("crates/engine/src/system/sysinfo.rs (Android /proc/meminfo)")
+    if fix(
+        "crates/engine/src/system/sysinfo.rs",
+        "    #[cfg(any(target_os = \"linux\", target_os = \"macos\", target_os = \"freebsd\"))]\n"
+        "    {\n"
+        "        return parse_df(&run(\"df\", &[\"-Pk\", &path.to_string_lossy()])?);\n"
+        "    }\n",
+        "    #[cfg(any(target_os = \"linux\", target_os = \"android\", target_os = \"macos\", target_os = \"freebsd\"))]\n"
+        "    {\n"
+        "        return parse_df(&run(\"df\", &[\"-Pk\", &path.to_string_lossy()])?);\n"
+        "    }\n",
+    ):
+        fixed.append("crates/engine/src/system/sysinfo.rs (Android disk_space)")
+    if fix(
+        "crates/engine/src/settings/prefs/queries.rs",
+        "pub const FALLBACK_MEMORY_BUDGET: u64 = 5 << 30;\n",
+        "#[cfg(target_os = \"android\")]\npub const FALLBACK_MEMORY_BUDGET: u64 = 512 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const FALLBACK_MEMORY_BUDGET: u64 = 5 << 30;\n",
+    ):
+        fixed.append("crates/engine/src/settings/prefs/queries.rs (Android fallback cache budget)")
+    if fix(
+        "crates/engine/src/settings/prefs/queries.rs",
+        "        let bytes = bytes.max(MIN_MEMORY_BUDGET);\n"
+        "        MemoryBudget { bytes: usize::try_from(bytes).unwrap_or(usize::MAX), installed, reduced }\n",
+        "        let bytes = bytes.max(MIN_MEMORY_BUDGET);\n"
+        "        #[cfg(target_os = \"android\")]\n"
+        "        let bytes = bytes.min(512 << 20).max(MIN_MEMORY_BUDGET);\n"
+        "        MemoryBudget { bytes: usize::try_from(bytes).unwrap_or(usize::MAX), installed, reduced }\n",
+    ):
+        fixed.append("crates/engine/src/settings/prefs/queries.rs (Android cache budget cap)")
+    if fix(
+        "crates/ui-egui/src/frames.rs",
+        "const MAX_KEEPERS: usize = 64;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_KEEPERS: usize = 16;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_KEEPERS: usize = 64;\n",
+    ):
+        fixed.append("crates/ui-egui/src/frames.rs (Android preview keeper cap)")
+    if fix(
+        "crates/ui-egui/src/frames.rs",
+        "const GPU_BUDGET: usize = 1 << 30;\n",
+        "#[cfg(target_os = \"android\")]\nconst GPU_BUDGET: usize = 256 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst GPU_BUDGET: usize = 1 << 30;\n",
+    ):
+        fixed.append("crates/ui-egui/src/frames.rs (Android GPU frame budget cap)")
+    if fix(
+        "crates/ui-egui/src/frames.rs",
+        "const MAX_GPU_RENDERS: usize = 2;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_GPU_RENDERS: usize = 1;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_GPU_RENDERS: usize = 2;\n",
+    ):
+        fixed.append("crates/ui-egui/src/frames.rs (Android GPU render concurrency cap)")
+    if fix(
+        "crates/ui-egui/src/frames.rs",
+        "        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 16);\n",
+        "        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, if cfg!(target_os = \"android\") { 4 } else { 16 });\n",
+    ):
+        fixed.append("crates/ui-egui/src/frames.rs (Android preview pool thread cap)")
+    if fix(
+        "crates/ui-egui/src/frames.rs",
+        "            budget: 3 << 30,\n"
+        "            gpu_budget: GPU_BUDGET,\n",
+        "            budget: if cfg!(target_os = \"android\") { 512 << 20 } else { 3 << 30 },\n"
+        "            gpu_budget: GPU_BUDGET,\n",
+    ):
+        fixed.append("crates/ui-egui/src/frames.rs (Android RAM preview cache cap)")
+    if fix(
+        "crates/media/src/pool.rs",
+        "pub const DEFAULT_BUDGET: usize = 1 << 30;\n",
+        "#[cfg(target_os = \"android\")]\npub const DEFAULT_BUDGET: usize = 256 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const DEFAULT_BUDGET: usize = 1 << 30;\n",
+    ):
+        fixed.append("crates/media/src/pool.rs (Android media frame cache cap)")
+    if fix(
+        "crates/media/src/pool.rs",
+        "            let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 32);\n",
+        "            let n = std::thread::available_parallelism().map_or(4, |n| n.get());\n"
+        "            let n = if cfg!(target_os = \"android\") { n.clamp(2, 4) } else { n.clamp(4, 32) };\n",
+    ):
+        fixed.append("crates/media/src/pool.rs (Android decode thread cap)")
+    if fix(
+        "crates/media/src/craft_source.rs",
+        "const MAX_CACHED_FRAMES: usize = 256;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_CACHED_FRAMES: usize = 64;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_CACHED_FRAMES: usize = 256;\n",
+    ):
+        fixed.append("crates/media/src/craft_source.rs (Android cached frame count cap)")
+    if fix(
+        "crates/media/src/craft_source.rs",
+        "const MAX_CACHED_BYTES: usize = 384 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_CACHED_BYTES: usize = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_CACHED_BYTES: usize = 384 << 20;\n",
+    ):
+        fixed.append("crates/media/src/craft_source.rs (Android cached frame bytes cap)")
+    if fix(
+        "crates/media/src/craft_source.rs",
+        "const MAX_SHARED_APV_CACHE_BYTES: usize = 384 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_SHARED_APV_CACHE_BYTES: usize = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_SHARED_APV_CACHE_BYTES: usize = 384 << 20;\n",
+    ):
+        fixed.append("crates/media/src/craft_source.rs (Android APV cache cap)")
+    if fix(
+        "crates/media/src/craft_source.rs",
+        "fn worker_cap() -> usize {\n"
+        "    std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, MAX_WORKERS)\n"
+        "}\n",
+        "fn worker_cap() -> usize {\n"
+        "    let cap = if cfg!(target_os = \"android\") { 4 } else { MAX_WORKERS };\n"
+        "    std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, cap)\n"
+        "}\n",
+    ):
+        fixed.append("crates/media/src/craft_source.rs (Android decoder worker cap)")
+    if fix(
+        "crates/gpu/src/context.rs",
+        "const POOL_BUDGET: usize = 256 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst POOL_BUDGET: usize = 96 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst POOL_BUDGET: usize = 256 << 20;\n",
+    ):
+        fixed.append("crates/gpu/src/context.rs (Android GPU working texture pool cap)")
+    if fix(
+        "crates/gpu/src/context.rs",
+        "const STAGING_BUDGET: u64 = 256 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst STAGING_BUDGET: u64 = 96 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst STAGING_BUDGET: u64 = 256 << 20;\n",
+    ):
+        fixed.append("crates/gpu/src/context.rs (Android readback staging cap)")
+    if fix(
+        "crates/gpu/src/upload.rs",
+        "pub(crate) const PICTURE_BUDGET: usize = 256 << 20;\n",
+        "#[cfg(target_os = \"android\")]\npub(crate) const PICTURE_BUDGET: usize = 96 << 20;\n#[cfg(not(target_os = \"android\"))]\npub(crate) const PICTURE_BUDGET: usize = 256 << 20;\n",
+    ):
+        fixed.append("crates/gpu/src/upload.rs (Android picture texture pool cap)")
+    if fix(
+        "crates/gpu/src/upload.rs",
+        "const STAGING_BUDGET: u64 = 192 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst STAGING_BUDGET: u64 = 64 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst STAGING_BUDGET: u64 = 192 << 20;\n",
+    ):
+        fixed.append("crates/gpu/src/upload.rs (Android upload staging cap)")
+    if fix(
+        "crates/export/src/pipeline.rs",
+        "pub const CACHE_BUDGET: usize = 1 << 29;\n",
+        "#[cfg(target_os = \"android\")]\npub const CACHE_BUDGET: usize = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const CACHE_BUDGET: usize = 1 << 29;\n",
+    ):
+        fixed.append("crates/export/src/pipeline.rs (Android export layer cache cap)")
+    if fix(
+        "crates/effects/src/roto.rs",
+        "const CACHE_BYTES: usize = 768 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst CACHE_BYTES: usize = 192 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst CACHE_BYTES: usize = 768 << 20;\n",
+    ):
+        fixed.append("crates/effects/src/roto.rs (Android roto segmentation cache cap)")
+    if fix(
+        "crates/effects/src/utility.rs",
+        "const MAX_CACHED_LUTS: usize = 64;\n"
+        "const MAX_CACHED_BYTES: usize = 512 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_CACHED_LUTS: usize = 16;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_CACHED_LUTS: usize = 64;\n"
+        "#[cfg(target_os = \"android\")]\nconst MAX_CACHED_BYTES: usize = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_CACHED_BYTES: usize = 512 << 20;\n",
+    ):
+        fixed.append("crates/effects/src/utility.rs (Android LUT cache cap)")
+
 elif app == "filmcraft":
     # HOME is app-private on Android (fonts/config), so the Media Browser opened in its own
     # directory and listed only inaccessible desktop volumes (#284). Add Android shared storage
@@ -2700,7 +3233,7 @@ elif app == "filmcraft":
         '                if let Some(removed) = self.uploads.remove(&k) {\n'
         '                    for opt in removed.textures {\n'
         '                        if let Some((w, h, fmt, tex)) = opt {\n'
-        '                            if self.plane_pool.len() < 32 {\n'
+        '                            if self.plane_pool.len() < if cfg!(target_os = "android") { 8 } else { 32 } {\n'
         '                                let view = tex.create_view(&Default::default());\n'
         '                                self.plane_pool.push((w, h, fmt, tex, view));\n'
         '                            }\n'
@@ -3799,6 +4332,105 @@ elif app == "filmcraft":
         '            self.playback.smooth_playhead = Some((shown, now));\n',
     ):
         fixed.append("crates/ui-egui/src/app/playback.rs (Program frame follows the smoothed playback clock)")
+
+    # Android performance: frame workers, UI frame/plan caches, GOP decode pool and animation
+    # caches otherwise scale for a desktop (6 workers, 768 MB frame cache, 1 GiB plan/GOP budgets,
+    # every-core decode pool, 14-frame playback prefetch). Cap them on Android.
+    if fix(
+        "crates/ui-egui/src/frames.rs",
+        "impl PlanCache {\n"
+        "    const MAX: usize = 96;\n"
+        "    const BUDGET: usize = 1 << 30;\n",
+        "impl PlanCache {\n"
+        "    const MAX: usize = 96;\n"
+        "    #[cfg(target_os = \"android\")]\n"
+        "    const BUDGET: usize = 128 << 20;\n"
+        "    #[cfg(not(target_os = \"android\"))]\n"
+        "    const BUDGET: usize = 1 << 30;\n",
+    ):
+        fixed.append("crates/ui-egui/src/frames.rs (Android plan cache cap)")
+    if fix(
+        "crates/ui-egui/src/frames.rs",
+        "        let shared = Arc::new(Shared {\n"
+        "            queue: Mutex::new(VecDeque::new()),\n"
+        "            cv: Condvar::new(),\n"
+        "            done: Mutex::new(Cache { map: HashMap::new(), bytes: 0, budget: 768 << 20, clock: 0 }),\n",
+        "        let shared = Arc::new(Shared {\n"
+        "            queue: Mutex::new(VecDeque::new()),\n"
+        "            cv: Condvar::new(),\n"
+        "            done: Mutex::new(Cache { map: HashMap::new(), bytes: 0, budget: if cfg!(target_os = \"android\") { 192 << 20 } else { 768 << 20 }, clock: 0 }),\n",
+    ):
+        fixed.append("crates/ui-egui/src/frames.rs (Android frame cache cap)")
+    if fix(
+        "crates/ui-egui/src/frames.rs",
+        "    pub fn default_workers() -> usize {\n"
+        "        std::thread::available_parallelism().map(|n| n.get().clamp(2, 6)).unwrap_or(3)\n"
+        "    }\n",
+        "    pub fn default_workers() -> usize {\n"
+        "        let max = if cfg!(target_os = \"android\") { 3 } else { 6 };\n"
+        "        std::thread::available_parallelism().map(|n| n.get().clamp(2, max)).unwrap_or(3.min(max))\n"
+        "    }\n",
+    ):
+        fixed.append("crates/ui-egui/src/frames.rs (Android frame worker cap)")
+    if fix(
+        "crates/ui-egui/src/frames.rs",
+        "pub fn prefetch_depth(speed: f64) -> i64 {\n"
+        "    if speed.abs() > 1.5 { 24 } else { 14 }\n"
+        "}\n",
+        "pub fn prefetch_depth(speed: f64) -> i64 {\n"
+        "    if cfg!(target_os = \"android\") {\n"
+        "        if speed.abs() > 1.5 { 6 } else { 4 }\n"
+        "    } else if speed.abs() > 1.5 {\n"
+        "        24\n"
+        "    } else {\n"
+        "        14\n"
+        "    }\n"
+        "}\n",
+    ):
+        fixed.append("crates/ui-egui/src/frames.rs (Android playback prefetch depth)")
+    if fix(
+        "crates/codecs/src/gop.rs",
+        "const MAX_LIVE_DECODERS: usize = 4;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_LIVE_DECODERS: usize = 2;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_LIVE_DECODERS: usize = 4;\n",
+    ):
+        fixed.append("crates/codecs/src/gop.rs (Android live decoder cap)")
+    if fix(
+        "crates/codecs/src/gop.rs",
+        "pub const FRAME_BUDGET: usize = 1 << 30;\n",
+        "#[cfg(target_os = \"android\")]\npub const FRAME_BUDGET: usize = 192 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const FRAME_BUDGET: usize = 1 << 30;\n",
+    ):
+        fixed.append("crates/codecs/src/gop.rs (Android GOP frame budget cap)")
+    if fix(
+        "crates/codecs/src/gop.rs",
+        "    POOL.get_or_init(|| {\n"
+        "        let n = std::thread::available_parallelism().map(std::num::NonZeroUsize::get).unwrap_or(1);\n"
+        "        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!(\"decode-{i}\")).build().ok()\n"
+        "    })\n",
+        "    POOL.get_or_init(|| {\n"
+        "        let n = std::thread::available_parallelism().map(std::num::NonZeroUsize::get).unwrap_or(1);\n"
+        "        let n = if cfg!(target_os = \"android\") { n.min(4) } else { n };\n"
+        "        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!(\"decode-{i}\")).build().ok()\n"
+        "    })\n",
+    ):
+        fixed.append("crates/codecs/src/gop.rs (Android decode pool thread cap)")
+    if fix(
+        "crates/media/src/animated.rs",
+        "pub const MAX_DECODED_BYTES: usize = 1 << 30;\n",
+        "#[cfg(target_os = \"android\")]\npub const MAX_DECODED_BYTES: usize = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const MAX_DECODED_BYTES: usize = 1 << 30;\n",
+    ):
+        fixed.append("crates/media/src/animated.rs (Android animation decoded bytes cap)")
+    if fix(
+        "crates/media/src/animated.rs",
+        "const MAX_DECODED_FRAME_BYTES: usize = 512 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_DECODED_FRAME_BYTES: usize = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_DECODED_FRAME_BYTES: usize = 512 << 20;\n",
+    ):
+        fixed.append("crates/media/src/animated.rs (Android animation frame bytes cap)")
+    if fix(
+        "crates/media/src/animated.rs",
+        "pub const ANIMATED_BUDGET: usize = 1 << 30;\n",
+        "#[cfg(target_os = \"android\")]\npub const ANIMATED_BUDGET: usize = 256 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const ANIMATED_BUDGET: usize = 1 << 30;\n",
+    ):
+        fixed.append("crates/media/src/animated.rs (Android animation cache budget cap)")
 elif app == "vectorcraft":
     if fix("crates/render/src/images.rs", '#[cfg(target_os = "linux")]', '#[cfg(any(target_os = "linux", target_os = "android"))]'):
         fixed.append("crates/render/src/images.rs (Android meminfo)")
@@ -4006,6 +4638,164 @@ elif app == "vectorcraft":
         "    let (w, h) = frame_size(rect.size(), ppp);",
     ):
         fixed.append("crates/ui-egui/src/canvas/raster.rs (0.5x interactive preview scale on Android)")
+
+    # Android performance: cap image/history/FX/raster caches (each currently sizes at 25% of
+    # RAM or 512 MB-1 GiB on a phone) and run the low-resolution fill worker on 2 raster threads
+    # instead of duplicating the main worker's 4-thread pool.
+    if fix(
+        "crates/render/src/images.rs",
+        "pub const IMAGE_CACHE_MAX: usize = 1 << 30;\n",
+        "#[cfg(target_os = \"android\")]\npub const IMAGE_CACHE_MAX: usize = 256 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const IMAGE_CACHE_MAX: usize = 1 << 30;\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android image cache max cap)")
+    if fix(
+        "crates/render/src/images.rs",
+        "fn budget_for(memory: u64) -> usize {\n"
+        "    usize::try_from(memory / 4).unwrap_or(usize::MAX).min(usize::MAX / 4)\n"
+        "}\n",
+        "fn budget_for(memory: u64) -> usize {\n"
+        "    #[cfg(target_os = \"android\")]\n"
+        "    {\n"
+        "        return usize::try_from(memory / 4).unwrap_or(usize::MAX).min(256 << 20).min(usize::MAX / 4);\n"
+        "    }\n"
+        "    #[cfg(not(target_os = \"android\"))]\n"
+        "    {\n"
+        "        usize::try_from(memory / 4).unwrap_or(usize::MAX).min(usize::MAX / 4)\n"
+        "    }\n"
+        "}\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android image cache budget cap)")
+    if fix(
+        "crates/engine/src/history.rs",
+        "pub(crate) fn history_budget_for(memory: Option<u64>) -> usize {\n"
+        "    memory.filter(|&m| m > 0).map_or(1 << 30, |m| usize::try_from(m / 4).unwrap_or(usize::MAX).clamp(64 << 20, usize::MAX / 4))\n"
+        "}\n",
+        "pub(crate) fn history_budget_for(memory: Option<u64>) -> usize {\n"
+        "    #[cfg(target_os = \"android\")]\n"
+        "    {\n"
+        "        return memory\n"
+        "            .filter(|&m| m > 0)\n"
+        "            .map_or(128 << 20, |m| usize::try_from(m / 4).unwrap_or(usize::MAX).clamp(64 << 20, 128 << 20).min(usize::MAX / 4));\n"
+        "    }\n"
+        "    #[cfg(not(target_os = \"android\"))]\n"
+        "    {\n"
+        "        memory.filter(|&m| m > 0).map_or(1 << 30, |m| usize::try_from(m / 4).unwrap_or(usize::MAX).clamp(64 << 20, usize::MAX / 4))\n"
+        "    }\n"
+        "}\n",
+    ):
+        fixed.append("crates/engine/src/history.rs (Android history budget cap)")
+    if fix(
+        "crates/render/src/fx/entries.rs",
+        "pub(crate) const FX_RASTER_BUDGET: usize = 512 << 20;\n",
+        "#[cfg(target_os = \"android\")]\npub(crate) const FX_RASTER_BUDGET: usize = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\npub(crate) const FX_RASTER_BUDGET: usize = 512 << 20;\n",
+    ):
+        fixed.append("crates/render/src/fx/entries.rs (Android FX raster cache cap)")
+    for name, old, android in (
+        ("TEXT_BUDGET", 128, 64),
+        ("CHAR_STROKE_BUDGET", 128, 64),
+        ("PATTERN_BUDGET", 128, 64),
+        ("TYPE_EDGE_BUDGET", 128, 64),
+        ("CLIP_BUDGET", 32, 16),
+        ("FX_ART_BUDGET", 64, 32),
+        ("PLACED_ART_BUDGET", 64, 32),
+        ("BRUSH_BUDGET", 64, 32),
+        ("LIVE_BUDGET", 64, 32),
+    ):
+        if fix(
+            "crates/render/src/lru.rs",
+            f"pub(crate) const {name}: usize = {old} << 20;\n",
+            f"#[cfg(target_os = \"android\")]\npub(crate) const {name}: usize = {android} << 20;\n"
+            f"#[cfg(not(target_os = \"android\"))]\npub(crate) const {name}: usize = {old} << 20;\n",
+        ):
+            fixed.append(f"crates/render/src/lru.rs (Android {name} cap)")
+    if fix(
+        "crates/render/src/placed_document.rs",
+        "const BUDGET: usize = 512 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst BUDGET: usize = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst BUDGET: usize = 512 << 20;\n",
+    ):
+        fixed.append("crates/render/src/placed_document.rs (Android placed document cache cap)")
+    if fix(
+        "crates/render/src/paint.rs",
+        "const MAX_DECODE_ALLOC: u64 = if cfg!(target_arch = \"wasm32\") { 512 << 20 } else { 2 << 30 };\n",
+        "const MAX_DECODE_ALLOC: u64 = if cfg!(target_arch = \"wasm32\") || cfg!(target_os = \"android\") { 512 << 20 } else { 2 << 30 };\n",
+    ):
+        fixed.append("crates/render/src/paint.rs (Android paint decode allocation cap)")
+    if fix(
+        "crates/render/src/renderer.rs",
+        "impl Renderer {\n"
+        "    pub fn new() -> Self {\n"
+        "        // Envelopes map type from its glyphs here too, without an engine session.\n"
+        "        vectorcraft_text::register_envelope_ink();\n",
+        "impl Renderer {\n"
+        "    /// A renderer whose vello_cpu contexts use `threads` rasterizer threads (0 = current thread).\n"
+        "    pub fn with_threads(mut self, threads: u16) -> Self {\n"
+        "        self.threads = threads;\n"
+        "        self\n"
+        "    }\n"
+        "\n"
+        "    pub fn new() -> Self {\n"
+        "        // Envelopes map type from its glyphs here too, without an engine session.\n"
+        "        vectorcraft_text::register_envelope_ink();\n",
+    ):
+        fixed.append("crates/render/src/renderer.rs (Renderer::with_threads for fill worker)")
+    if fix(
+        "crates/ui-egui/src/render_worker.rs",
+        "    pub fn spawn(ctx: egui::Context) -> Option<Self> {\n"
+        "        Self::spawn_with_render(ctx, trim_generation, render)\n"
+        "    }\n"
+        "\n"
+        "    /// Spawn with the generation reader and frame renderer used for each job.\n"
+        "    pub(crate) fn spawn_with_render(\n"
+        "        ctx: egui::Context,\n"
+        "        generation: impl Fn() -> u64 + Send + 'static,\n"
+        "        mut draw: impl FnMut(&mut Renderer, &mut Option<crate::canvas::KeptFrame>, Job) -> Done + Send + 'static,\n"
+        "    ) -> Option<Self> {\n",
+        "    pub fn spawn(ctx: egui::Context) -> Option<Self> {\n"
+        "        Self::spawn_with_render(ctx, trim_generation, render)\n"
+        "    }\n"
+        "\n"
+        "    /// Spawn the low-resolution fill worker with fewer raster threads on Android so it does\n"
+        "    /// not compete with the main render worker for the big cores.\n"
+        "    pub fn spawn_fill(ctx: egui::Context) -> Option<Self> {\n"
+        "        Self::spawn_with_render_threads(ctx, trim_generation, render, if cfg!(target_os = \"android\") { Some(2) } else { None })\n"
+        "    }\n"
+        "\n"
+        "    /// Spawn with the generation reader and frame renderer used for each job.\n"
+        "    pub(crate) fn spawn_with_render(\n"
+        "        ctx: egui::Context,\n"
+        "        generation: impl Fn() -> u64 + Send + 'static,\n"
+        "        draw: impl FnMut(&mut Renderer, &mut Option<crate::canvas::KeptFrame>, Job) -> Done + Send + 'static,\n"
+        "    ) -> Option<Self> {\n"
+        "        Self::spawn_with_render_threads(ctx, generation, draw, None)\n"
+        "    }\n"
+        "\n"
+        "    fn spawn_with_render_threads(\n"
+        "        ctx: egui::Context,\n"
+        "        generation: impl Fn() -> u64 + Send + 'static,\n"
+        "        mut draw: impl FnMut(&mut Renderer, &mut Option<crate::canvas::KeptFrame>, Job) -> Done + Send + 'static,\n"
+        "        threads: Option<u16>,\n"
+        "    ) -> Option<Self> {\n",
+    ):
+        fixed.append("crates/ui-egui/src/render_worker.rs (Worker::spawn_fill)")
+    if fix(
+        "crates/ui-egui/src/render_worker.rs",
+        "            .spawn(move || {\n"
+        "                let mut r = Renderer::new();\n"
+        "                let mut kept = None;\n",
+        "            .spawn(move || {\n"
+        "                let mut r = match threads {\n"
+        "                    Some(n) => Renderer::new().with_threads(n),\n"
+        "                    None => Renderer::new(),\n"
+        "                };\n"
+        "                let mut kept = None;\n",
+    ):
+        fixed.append("crates/ui-egui/src/render_worker.rs (fill worker thread count)")
+    if fix(
+        "crates/ui-egui/src/canvas/raster.rs",
+        "            app.canvas.fill_worker = crate::render_worker::Worker::spawn(ui.ctx().clone());\n",
+        "            app.canvas.fill_worker = crate::render_worker::Worker::spawn_fill(ui.ctx().clone());\n",
+    ):
+        fixed.append("crates/ui-egui/src/canvas/raster.rs (fill worker uses reduced thread count)")
 elif app == "pdfcraft":
     if fix(
         "crates/ui-egui/src/chrome.rs",
@@ -4085,6 +4875,39 @@ elif app == "pdfcraft":
         fixed.append("crates/ui-egui/src/workflows/print_ui.rs (jobs.submit handler closure)")
     if fix("crates/ui-egui/src/workflows/print_ui.rs", modern_spooler_target, modern_spooler_repl):
         fixed.append("crates/ui-egui/src/workflows/print_ui.rs (modern send_to_printer spooler)")
+
+    # Android performance: cap OCR/optimize/export/page-text workers and page-text cache so
+    # background PDF jobs do not saturate all big.LITTLE cores or retain 64 MB of text per doc.
+    if fix(
+        "crates/optimize/src/pool.rs",
+        "const MAX_WORKERS: usize = 8;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_WORKERS: usize = 4;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_WORKERS: usize = 8;\n",
+    ):
+        fixed.append("crates/optimize/src/pool.rs (Android optimize worker cap)")
+    if fix(
+        "crates/engine/src/doc_state.rs",
+        "    std::thread::available_parallelism().map(std::num::NonZeroUsize::get).unwrap_or(4).clamp(2, 8) - 1\n",
+        "    std::thread::available_parallelism().map(std::num::NonZeroUsize::get).unwrap_or(4).clamp(2, if cfg!(target_os = \"android\") { 4 } else { 8 }) - 1\n",
+    ):
+        fixed.append("crates/engine/src/doc_state.rs (Android page render thread cap)")
+    if fix(
+        "crates/engine/src/export.rs",
+        "const MAX_IMAGE_WORKERS: usize = 8;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_IMAGE_WORKERS: usize = 4;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_IMAGE_WORKERS: usize = 8;\n",
+    ):
+        fixed.append("crates/engine/src/export.rs (Android export image worker cap)")
+    if fix(
+        "crates/automation/src/pages.rs",
+        "    let workers = if cfg!(target_arch = \"wasm32\") { 1 } else { std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).min(8) };\n",
+        "    let workers = if cfg!(target_arch = \"wasm32\") { 1 } else { std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).min(if cfg!(target_os = \"android\") { 4 } else { 8 }) };\n",
+    ):
+        fixed.append("crates/automation/src/pages.rs (Android page extraction worker cap)")
+    if fix(
+        "crates/automation/src/text_cache.rs",
+        "const BYTE_BUDGET: usize = 64 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\nconst BYTE_BUDGET: usize = 24 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\nconst BYTE_BUDGET: usize = 64 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/automation/src/text_cache.rs (Android page text cache cap)")
 elif app == "figcraft":
     # craft_font_catalog::Os::current() returns Os::None on Android, which makes font_dirs() and
     # font_store_dir() return empty/None. Treat Android as Os::Unix so system_font_dirs() reads
@@ -4179,6 +5002,77 @@ elif app == "figcraft":
         "        let (pos, released) = ui.input(|i| (i.pointer.hover_pos().or_else(|| i.pointer.any_released().then(|| i.pointer.interact_pos()).flatten()), i.pointer.any_released()));\n",
     ):
         fixed.append("crates/ui-egui/src/panels/list_drag.rs (touch drop)")
+
+    # Android performance: image decoded/unadjusted/animation caches and the isolated-layer
+    # budget are desktop-sized (512 MB caches, 2 GB layers); the adjust pass and band pool also
+    # spawn one thread per logical core. Cap them on Android.
+    if fix(
+        "crates/render/src/images.rs",
+        "const MAX_DECODED_BYTES: u64 = 512 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_DECODED_BYTES: u64 = 256 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_DECODED_BYTES: u64 = 512 << 20;\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android single image decode cap)")
+    if fix(
+        "crates/render/src/images.rs",
+        "pub(crate) const MAX_CACHED_BYTES: u64 = 512 << 20;\n",
+        "#[cfg(target_os = \"android\")]\npub(crate) const MAX_CACHED_BYTES: u64 = 192 << 20;\n#[cfg(not(target_os = \"android\"))]\npub(crate) const MAX_CACHED_BYTES: u64 = 512 << 20;\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android decoded image cache cap)")
+    if fix(
+        "crates/render/src/images.rs",
+        "const MAX_UNADJUSTED_BYTES: u64 = 256 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_UNADJUSTED_BYTES: u64 = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_UNADJUSTED_BYTES: u64 = 256 << 20;\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android unadjusted image cache cap)")
+    if fix(
+        "crates/render/src/images.rs",
+        "pub const MAX_ANIMATION_BYTES: u64 = 128 << 20;\n",
+        "#[cfg(target_os = \"android\")]\npub const MAX_ANIMATION_BYTES: u64 = 64 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const MAX_ANIMATION_BYTES: u64 = 128 << 20;\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android animation bytes cap)")
+    if fix(
+        "crates/render/src/images.rs",
+        "const MAX_CACHED_ANIMATION_BYTES: u64 = 256 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_CACHED_ANIMATION_BYTES: u64 = 96 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_CACHED_ANIMATION_BYTES: u64 = 256 << 20;\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android animation cache cap)")
+    if fix(
+        "crates/render/src/images.rs",
+        "        let jobs = std::thread::available_parallelism().map_or(1, usize::from).min(pixels.len() / PIXELS_PER_JOB);\n",
+        "        let max_jobs = if cfg!(target_os = \"android\") { 4 } else { usize::MAX };\n"
+        "        let jobs = std::thread::available_parallelism().map_or(1, usize::from).min(pixels.len() / PIXELS_PER_JOB).min(max_jobs);\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android image adjust thread cap)")
+    if fix(
+        "crates/render/src/layer_budget.rs",
+        "pub const BUDGET: u64 = 2 << 30;\n",
+        "#[cfg(target_os = \"android\")]\npub const BUDGET: u64 = 512 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const BUDGET: u64 = 2 << 30;\n",
+    ):
+        fixed.append("crates/render/src/layer_budget.rs (Android isolated layer budget cap)")
+    if fix(
+        "crates/render/src/lib.rs",
+        "fn band_pool() -> Option<&'static rayon::ThreadPool> {\n"
+        "    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();\n"
+        "    POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().thread_name(|i| format!(\"figcraft-band-{i}\")).stack_size(RENDER_STACK).build().ok()).as_ref()\n"
+        "}\n",
+        "fn band_pool() -> Option<&'static rayon::ThreadPool> {\n"
+        "    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();\n"
+        "    POOL.get_or_init(|| {\n"
+        "        let builder = rayon::ThreadPoolBuilder::new().thread_name(|i| format!(\"figcraft-band-{i}\")).stack_size(RENDER_STACK);\n"
+        "        #[cfg(target_os = \"android\")]\n"
+        "        let builder = builder.num_threads(std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4)));\n"
+        "        builder.build().ok()\n"
+        "    })\n"
+        "    .as_ref()\n"
+        "}\n",
+    ):
+        fixed.append("crates/render/src/lib.rs (Android render band pool cap)")
+    if fix(
+        "crates/engine/src/icons_sketch.rs",
+        "    let threads = std::thread::available_parallelism().map_or(1, usize::from).clamp(1, 8);\n",
+        "    let threads = std::thread::available_parallelism().map_or(1, usize::from).clamp(1, if cfg!(target_os = \"android\") { 4 } else { 8 });\n",
+    ):
+        fixed.append("crates/engine/src/icons_sketch.rs (Android icon sketch worker cap)")
 
 elif app == "solidcraft":
     # rquickjs-sys 0.15 ships prebuilt bindings only for selected targets; Android is not one of
@@ -4513,6 +5407,57 @@ elif app == "materialcraft":
     ):
         fixed.append("crates/ui-egui/src/cook.rs (no idle thumbnail-rebuild cook loop on Android)")
 
+    # Android performance: MaterialCraft's cook cache (up to 2 GB), decoded images, background
+    # viewport image, blur queue and parallel branch/loader pools are sized for a desktop GPU /
+    # many-core workstation. Cap them on Android without changing desktop defaults.
+    if fix(
+        "crates/eval/src/cache.rs",
+        "    pub const DEFAULT_MIB: u32 = 256;\n",
+        "    #[cfg(target_os = \"android\")]\n    pub const DEFAULT_MIB: u32 = 96;\n    #[cfg(not(target_os = \"android\"))]\n    pub const DEFAULT_MIB: u32 = 256;\n",
+    ):
+        fixed.append("crates/eval/src/cache.rs (Android cook cache default)")
+    if fix(
+        "crates/engine/src/cook_resources.rs",
+        "    pub const MAX_CACHE_MIB: u32 = 2048;\n",
+        "    #[cfg(target_os = \"android\")]\n    pub const MAX_CACHE_MIB: u32 = 512;\n    #[cfg(not(target_os = \"android\"))]\n    pub const MAX_CACHE_MIB: u32 = 2048;\n",
+    ):
+        fixed.append("crates/engine/src/cook_resources.rs (Android cook cache max)")
+    if fix(
+        "crates/engine/src/decoded_images.rs",
+        "const DEFAULT_LIMIT_BYTES: usize = 128 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst DEFAULT_LIMIT_BYTES: usize = 48 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst DEFAULT_LIMIT_BYTES: usize = 128 << 20;\n",
+    ):
+        fixed.append("crates/engine/src/decoded_images.rs (Android decoded image cache cap)")
+    if fix(
+        "crates/ui-egui/src/view2d/viewport.rs",
+        "#[cfg(not(target_arch = \"wasm32\"))]\n"
+        "const MAX_BACKGROUND_BYTES: u64 = 256 << 20;\n",
+        "#[cfg(all(not(target_arch = \"wasm32\"), target_os = \"android\"))]\n"
+        "const MAX_BACKGROUND_BYTES: u64 = 96 << 20;\n"
+        "#[cfg(all(not(target_arch = \"wasm32\"), not(target_os = \"android\")))]\n"
+        "const MAX_BACKGROUND_BYTES: u64 = 256 << 20;\n",
+    ):
+        fixed.append("crates/ui-egui/src/view2d/viewport.rs (Android background image cap)")
+    if fix(
+        "crates/render/src/compute/blur_device.rs",
+        "        const QUEUE_BUDGET: u64 = 256 << 20;\n",
+        "        const QUEUE_BUDGET: u64 = if cfg!(target_os = \"android\") { 96 << 20 } else { 256 << 20 };\n",
+    ):
+        fixed.append("crates/render/src/compute/blur_device.rs (Android blur queue budget cap)")
+    if fix(
+        "crates/engine/src/node_library.rs",
+        "            let workers = std::thread::available_parallelism().map_or(1, usize::from).min(unique.len()).min(MAX_PARSERS);\n",
+        "            let max_parsers = if cfg!(target_os = \"android\") { 4 } else { MAX_PARSERS };\n"
+        "            let workers = std::thread::available_parallelism().map_or(1, usize::from).min(unique.len()).min(max_parsers);\n",
+    ):
+        fixed.append("crates/engine/src/node_library.rs (Android node parser pool cap)")
+    if fix(
+        "crates/eval/src/branch_schedule.rs",
+        "    let available = std::thread::available_parallelism().map_or(1, |n| n.get());\n",
+        "    let available = std::thread::available_parallelism().map_or(1, |n| n.get()).min(if cfg!(target_os = \"android\") { 4 } else { usize::MAX });\n",
+    ):
+        fixed.append("crates/eval/src/branch_schedule.rs (Android branch schedule worker cap)")
+
 elif app == "texturecraft":
     # TAA accumulation does not converge on the Android GL driver (and CPU compositing keeps
     # the display pending), so the viewport repaints continuously at idle (~240% CPU even
@@ -4580,6 +5525,56 @@ elif app == "texturecraft":
         "        }",
     ):
         fixed.append("crates/ui-egui/src/viewport.rs (clamp warmup/seam polls to 250ms on Android)")
+
+    # Android performance: bound Auto GPU cache budgets, pipeline compile and project save/load
+    # workers, and tile composite work so mobile unified-memory GPUs are not over-committed.
+    if fix(
+        "crates/render/src/gpu_memory/gpu_memory_budget.rs",
+        "    pub fn bytes(self) -> u64 {\n"
+        "        self.chosen_bytes.unwrap_or(u64::MAX)\n"
+        "    }\n",
+        "    pub fn bytes(self) -> u64 {\n"
+        "        self.chosen_bytes.unwrap_or(if cfg!(target_os = \"android\") { 256 << 20 } else { u64::MAX })\n"
+        "    }\n",
+    ):
+        fixed.append("crates/render/src/gpu_memory/gpu_memory_budget.rs (Android Auto GPU cache cap)")
+    if fix(
+        "crates/render/src/compile_queue.rs",
+        "        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);\n"
+        "        Self::with_background_workers((cores / 2).max(1))\n",
+        "        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);\n"
+        "        let workers = (cores / 2).max(1).min(if cfg!(target_os = \"android\") { 4 } else { usize::MAX });\n"
+        "        Self::with_background_workers(workers)\n",
+    ):
+        fixed.append("crates/render/src/compile_queue.rs (Android background compile worker cap)")
+    if fix(
+        "crates/formats/src/project_file/load_threads.rs",
+        "        cores.saturating_sub(super::reserved_cores()).max(1).min(entries)\n",
+        "        cores.saturating_sub(super::reserved_cores()).max(1).min(entries).min(if cfg!(target_os = \"android\") { 4 } else { usize::MAX })\n",
+    ):
+        fixed.append("crates/formats/src/project_file/load_threads.rs (Android project load worker cap)")
+    if fix(
+        "crates/formats/src/project_file/entries.rs",
+        "    let cores = std::thread::available_parallelism().map_or(1, usize::from);\n"
+        "    (cores, limits::available_ram())\n",
+        "    let cores = std::thread::available_parallelism().map_or(1, usize::from).min(if cfg!(target_os = \"android\") { 4 } else { usize::MAX });\n"
+        "    (cores, limits::available_ram())\n",
+    ):
+        fixed.append("crates/formats/src/project_file/entries.rs (Android save worker core cap)")
+    if fix(
+        "crates/automation/src/desktop_prefs.rs",
+        "        let available_threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);\n",
+        "        let available_threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).min(if cfg!(target_os = \"android\") { 4 } else { usize::MAX });\n",
+    ):
+        fixed.append("crates/automation/src/desktop_prefs.rs (Android worker-pool setting cap)")
+    if fix(
+        "crates/render/src/gpu_composite.rs",
+        "const MAX_TILE_WORK_PER_BAND: u64 = 64 << 20;\n"
+        "const MAX_TILE_WORK_PER_SUBMISSION: u64 = 256 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_TILE_WORK_PER_BAND: u64 = 32 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_TILE_WORK_PER_BAND: u64 = 64 << 20;\n"
+        "#[cfg(target_os = \"android\")]\nconst MAX_TILE_WORK_PER_SUBMISSION: u64 = 96 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_TILE_WORK_PER_SUBMISSION: u64 = 256 << 20;\n",
+    ):
+        fixed.append("crates/render/src/gpu_composite.rs (Android tile composite work cap)")
 
 elif app == "subcraft":
     # Android phones (<600 dpi) get the tighter 75% default UI size instead of the desktop 85%.
@@ -4659,6 +5654,56 @@ elif app == "anicraft":
         "        // Evict least recently used tiles that are not on screen.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().filter(|(_, t)| !keep.contains(&t.key)).min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }\n        // Hard cap (Android): if every kept tile is on screen the list must still not grow\n        // without bound; evict least recently used overall.\n        while self.tiles.len() > MAX_TILE_TEXTURES {\n            let victim = self.tiles.iter().enumerate().min_by_key(|(_, t)| t.used).map(|(i, _)| i);\n            match victim {\n                Some(i) => {\n                    self.tiles.swap_remove(i);\n                }\n                None => break,\n            }\n        }",
     ):
         fixed.append("src/stage.rs (Android tile list hard cap)")
+
+    # Android performance: bound the render-service frame/GPU caches, reference-video cache,
+    # imported-GPU bitmap cache and audio level analysis budget; these otherwise reserve hundreds
+    # of MB each on a phone.
+    if fix(
+        "crates/engine/src/render_service.rs",
+        "pub const DEFAULT_CACHE_BYTES: usize = 768 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\npub const DEFAULT_CACHE_BYTES: usize = 192 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\npub const DEFAULT_CACHE_BYTES: usize = 768 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/engine/src/render_service.rs (Android render frame cache cap)")
+    if fix(
+        "crates/engine/src/render_service.rs",
+        "pub const DEFAULT_NATIVE_CACHE_BYTES: usize = 384 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\npub const DEFAULT_NATIVE_CACHE_BYTES: usize = 128 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\npub const DEFAULT_NATIVE_CACHE_BYTES: usize = 384 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/engine/src/render_service.rs (Android GPU raster cache cap)")
+    if fix(
+        "crates/engine/src/render_service.rs",
+        "pub fn lookahead_batch() -> usize {\n"
+        "    rayon::current_num_threads().clamp(1, BATCH)\n"
+        "}\n",
+        "pub fn lookahead_batch() -> usize {\n"
+        "    rayon::current_num_threads().clamp(1, if cfg!(target_os = \"android\") { 4 } else { BATCH })\n"
+        "}\n",
+    ):
+        fixed.append("crates/engine/src/render_service.rs (Android lookahead batch cap)")
+    if fix(
+        "crates/engine/src/video.rs",
+        "pub const EMBED_BUDGET: u64 = 1 << 30;\n",
+        "#[cfg(target_os = \"android\")]\npub const EMBED_BUDGET: u64 = 256 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const EMBED_BUDGET: u64 = 1 << 30;\n",
+    ):
+        fixed.append("crates/engine/src/video.rs (Android video embed budget cap)")
+    if fix(
+        "crates/engine/src/video.rs",
+        "pub const DEFAULT_CACHE_BYTES: u64 = 256 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\npub const DEFAULT_CACHE_BYTES: u64 = 96 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\npub const DEFAULT_CACHE_BYTES: u64 = 256 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/engine/src/video.rs (Android reference video cache cap)")
+    if fix(
+        "crates/gpu/src/images.rs",
+        "pub const IMAGE_BUDGET: u64 = 256 << 20;\n",
+        "#[cfg(target_os = \"android\")]\npub const IMAGE_BUDGET: u64 = 96 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const IMAGE_BUDGET: u64 = 256 << 20;\n",
+    ):
+        fixed.append("crates/gpu/src/images.rs (Android GPU bitmap cache cap)")
+    if fix(
+        "crates/audio/src/analysis.rs",
+        "const LEVEL_BUDGET: usize = 96 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\nconst LEVEL_BUDGET: usize = 48 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\nconst LEVEL_BUDGET: usize = 96 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/audio/src/analysis.rs (Android audio level budget cap)")
     # Removed: the test_movie.rs IMEOutput struct-literal rewrite. Upstream
     # now builds the descriptor through the fork's own IMEOutput::new(...)
     # (AniCraft pins the storytold/egui fork rev in [patch.crates-io]), so the
@@ -4768,6 +5813,55 @@ elif app == "prowave":
     ):
         fixed.append("crates/prowave-app/src/tracks_area.rs (close Marquee region skip)")
 
+elif app == "soundcraft":
+    # Android performance: cap streamed-audio cache defaults, waveform detail cache, file-scan
+    # windows and automation screenshot buffers (desktop defaults keep up to 1 GiB of stream
+    # cache per process and 256 MB file scans).
+    if fix(
+        "crates/mix/src/stream.rs",
+        "pub const STREAM_CACHE_BLOCKS: usize = 32;\n",
+        "#[cfg(target_os = \"android\")]\npub const STREAM_CACHE_BLOCKS: usize = 16;\n#[cfg(not(target_os = \"android\"))]\npub const STREAM_CACHE_BLOCKS: usize = 32;\n",
+    ):
+        fixed.append("crates/mix/src/stream.rs (Android stream cache blocks cap)")
+    if fix(
+        "crates/mix/src/stream.rs",
+        "const STREAM_CACHE_DEFAULT: u64 = 1 << 30;\n",
+        "#[cfg(target_os = \"android\")]\nconst STREAM_CACHE_DEFAULT: u64 = 192 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst STREAM_CACHE_DEFAULT: u64 = 1 << 30;\n",
+    ):
+        fixed.append("crates/mix/src/stream.rs (Android stream cache default cap)")
+    if fix(
+        "crates/ui-egui/src/panels/workspace.rs",
+        "const WHOLE: u64 = 256 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst WHOLE: u64 = 96 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst WHOLE: u64 = 256 << 20;\n",
+    ):
+        fixed.append("crates/ui-egui/src/panels/workspace.rs (Android whole-file scan cap)")
+    if fix(
+        "crates/ui-egui/src/waveform/detail.rs",
+        "const LIMIT: usize = 128 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst LIMIT: usize = 48 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst LIMIT: usize = 128 << 20;\n",
+    ):
+        fixed.append("crates/ui-egui/src/waveform/detail.rs (Android waveform detail cache cap)")
+    if fix(
+        "crates/engine/src/io/overviews.rs",
+        "const MAX_WAITING: usize = 64 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_WAITING: usize = 24 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_WAITING: usize = 64 << 20;\n",
+    ):
+        fixed.append("crates/engine/src/io/overviews.rs (Android overview waiting cap)")
+    if fix(
+        "crates/engine/src/selection_repeat.rs",
+        "const MAX_BYTES: usize = 128 * 1024 * 1024;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_BYTES: usize = 48 * 1024 * 1024;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_BYTES: usize = 128 * 1024 * 1024;\n",
+    ):
+        fixed.append("crates/engine/src/selection_repeat.rs (Android selection repeat cap)")
+    if fix(
+        "crates/ui-egui/src/control.rs",
+        "const MAX_SHOT_BYTES: usize = 64 << 20;\n"
+        "const MAX_SHOT_TOTAL_BYTES: usize = 192 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst MAX_SHOT_BYTES: usize = 24 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_SHOT_BYTES: usize = 64 << 20;\n"
+        "#[cfg(target_os = \"android\")]\nconst MAX_SHOT_TOTAL_BYTES: usize = 64 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst MAX_SHOT_TOTAL_BYTES: usize = 192 << 20;\n",
+    ):
+        fixed.append("crates/ui-egui/src/control.rs (Android screenshot buffer cap)")
+
 elif app == "designcraft":
     # Edit › Preferences › General: off-by-default toggle for the Android virtual trackpad.
     if fix(
@@ -4781,6 +5875,46 @@ elif app == "designcraft":
         "    });\n",
     ):
         fixed.append("crates/ui-egui/src/dialogs/preferences.rs (Android virtual trackpad toggle)")
+
+    # Android performance: cap decoded image/page caches and vello_cpu worker threads, which
+    # otherwise keep 768 MB of decoded images, 512 MB of introspected assets and 7 raster threads
+    # for an 8-core phone.
+    if fix(
+        "crates/render/src/images.rs",
+        "const BUDGET: usize = 768 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst BUDGET: usize = 192 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst BUDGET: usize = 768 << 20;\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android decoded image cache cap)")
+    if fix(
+        "crates/render/src/images.rs",
+        "        std::thread::available_parallelism().map_or(2, std::num::NonZero::get).clamp(2, 8)\n",
+        "        std::thread::available_parallelism().map_or(2, std::num::NonZero::get).clamp(2, if cfg!(target_os = \"android\") { 4 } else { 8 })\n",
+    ):
+        fixed.append("crates/render/src/images.rs (Android warm decode thread cap)")
+    if fix(
+        "crates/render/src/types.rs",
+        "        std::thread::available_parallelism().map(|n| (n.get().saturating_sub(1)).clamp(0, 8) as u16).unwrap_or(0)\n",
+        "        std::thread::available_parallelism().map(|n| (n.get().saturating_sub(1)).clamp(0, if cfg!(target_os = \"android\") { 4 } else { 8 }) as u16).unwrap_or(0)\n",
+    ):
+        fixed.append("crates/render/src/types.rs (Android raster thread cap)")
+    if fix(
+        "crates/render/src/color.rs",
+        "pub(crate) const PLATE_CACHE_BYTES: usize = 192 << 20;\n",
+        "#[cfg(target_os = \"android\")]\npub(crate) const PLATE_CACHE_BYTES: usize = 96 << 20;\n#[cfg(not(target_os = \"android\"))]\npub(crate) const PLATE_CACHE_BYTES: usize = 192 << 20;\n",
+    ):
+        fixed.append("crates/render/src/color.rs (Android separation plate cache cap)")
+    if fix(
+        "crates/render/src/pdf_layers.rs",
+        "const KEEP_BYTES: u64 = 256 << 20;\n",
+        "#[cfg(target_os = \"android\")]\nconst KEEP_BYTES: u64 = 96 << 20;\n#[cfg(not(target_os = \"android\"))]\nconst KEEP_BYTES: u64 = 256 << 20;\n",
+    ):
+        fixed.append("crates/render/src/pdf_layers.rs (Android PDF layer cache cap)")
+    if fix(
+        "crates/doc/src/asset_data/store.rs",
+        "pub const STORE_BUDGET: u64 = 512 << 20;\n",
+        "#[cfg(target_os = \"android\")]\npub const STORE_BUDGET: u64 = 128 << 20;\n#[cfg(not(target_os = \"android\"))]\npub const STORE_BUDGET: u64 = 512 << 20;\n",
+    ):
+        fixed.append("crates/doc/src/asset_data/store.rs (Android asset store cache cap)")
 
 
 if fixed:

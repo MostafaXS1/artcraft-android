@@ -1222,6 +1222,32 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 
+        # 13. Android: cap the shared text-layout cache (32 MiB desktop, evicting to 24 MiB) so
+        #     WordCraft/DeckCraft/GridCraft keep fewer shaped glyph runs on memory-tight phones.
+        for text_rs in base.glob("craft-libs-*/**/ui-contract/src/primitives/text.rs"):
+            try:
+                text_rs.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                text = text_rs.read_text()
+                if "android_text_cache_cap" in text:
+                    continue
+                anchor = "const BUDGET_BYTES: usize = 32 * 1024 * 1024;\n"
+                if anchor in text:
+                    replacement = (
+                        "#[cfg(target_os = \"android\")]\n"
+                        "const BUDGET_BYTES: usize = 12 * 1024 * 1024; // android_text_cache_cap\n"
+                        "#[cfg(not(target_os = \"android\"))]\n"
+                        "const BUDGET_BYTES: usize = 32 * 1024 * 1024;\n"
+                    )
+                    text_rs.write_text(text.replace(anchor, replacement, 1))
+                    print(f"  -> patched Android text layout cache cap in {text_rs}")
+                else:
+                    print(
+                        f"WARNING: craft-libs perf patch missed (Android text cache cap): {text_rs}",
+                        file=sys.stderr,
+                    )
+            except Exception as error:
+                print(f"  -> best-effort step skipped: {error}")
+
 def patch_wgpu_registry(cargo_home: Path | None = None, app: str | None = None) -> None:
     """Hot-patch wgpu crates in Cargo registry for Adreno Vulkan swapchain support.
 

@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 mod system_fonts;
 mod gpu_fallback;
+mod perf_profile;
 mod mobile_text_bar;
 mod touch_gestures;
 mod saf;
@@ -432,6 +433,7 @@ fn android_main(android_app: AndroidApp) {
             .with_max_level(log::LevelFilter::Info)
             .with_tag("com.artcraft.anicraft"),
     );
+    perf_profile::init();
     log::info!("{SAF_BRIDGE_MARKER} ready ({ANDROID_SHELL_MARKER})");
 
     egui_winit::android_activity::set_activity(android_app.activity_as_ptr());

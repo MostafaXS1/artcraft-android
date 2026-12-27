@@ -302,6 +302,51 @@ class TestLauncherGenerator(unittest.TestCase):
         gen = GENERATOR_SCRIPT.read_text(encoding="utf-8")
         self.assertIn("options.wgpu_options.surface.desired_maximum_frame_latency = Some(1);", gen)
 
+    def test_android_perf_profile_is_wired_into_launchers_and_adapters(self):
+        """Every official-suite shell publishes RAM/CPU-tier thread and cache defaults at startup."""
+        profile = (ROOT / "templates" / "android" / "perf_profile.rs").read_text(encoding="utf-8")
+        for marker in (
+            "pub enum PerfTier",
+            "pub fn init() -> PerfProfile",
+            "RAYON_NUM_THREADS",
+            "OMP_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "ARTCRAFT_ANDROID_PERF_TIER",
+            "ARTCRAFT_ANDROID_PERF_WORKERS",
+            "/proc/meminfo",
+            "cpuinfo_max_freq",
+            "available_parallelism",
+            "big_cores",
+        ):
+            self.assertIn(marker, profile)
+
+        gen = GENERATOR_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('imports.append("mod perf_profile;")', gen)
+        self.assertGreaterEqual(gen.count("perf_profile::init();"), 2)
+        self.assertIn('"perf_profile.rs"', gen)
+        self.assertIn('root / "templates" / "android" / "perf_profile.rs"', gen)
+
+        build_common = (ROOT / "lib" / "build-common.sh").read_text(encoding="utf-8")
+        self.assertIn("templates/android/perf_profile.rs", build_common)
+
+        for adapter in ("photocraft", "vectorcraft", "anicraft"):
+            lib = (ROOT / "adapters" / adapter / "src" / "lib.rs").read_text(encoding="utf-8")
+            self.assertIn("mod perf_profile;", lib, adapter)
+            self.assertIn("perf_profile::init();", lib, adapter)
+        for adapter in ("photocraft", "anicraft"):
+            prep = (ROOT / "adapters" / adapter / "prepare.sh").read_text(encoding="utf-8")
+            self.assertIn("templates/android/perf_profile.rs", prep, adapter)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lib_rs, _ = self._generate_stub_wordcraft(tmp_dir, "pub struct WordApp;\n")
+            self.assertIn("mod perf_profile;", lib_rs)
+            self.assertIn("perf_profile::init();", lib_rs)
+            copied = Path(tmp_dir) / "wordcraft" / "apps" / "wordcraft-android" / "src" / "perf_profile.rs"
+            self.assertTrue(copied.is_file(), "generated launcher must contain the shared perf_profile module")
+            # init runs after the Android logger and before any app/window setup.
+            self.assertLess(lib_rs.index("android_logger::init_once("), lib_rs.index("perf_profile::init();"))
+            self.assertLess(lib_rs.index("perf_profile::init();"), lib_rs.index("eframe::run_native("))
+
 
 if __name__ == "__main__":
     unittest.main()

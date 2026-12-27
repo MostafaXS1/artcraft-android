@@ -1519,10 +1519,11 @@ impl VideoDecoder for MediaCodecDecoder {
             .queue_input_buffer(input_buf, 0, total_bytes, pts as u64, 0)
             .map_err(|e| CodecError::Decode(format!("queue_input_buffer failed: {e:?}")))?;
 
-        // 5. Drain any ready output frames non-blocking, with a small 4ms window if none were ready yet
+        // 5. Drain any ready output frames non-blocking, with a short 1ms window if none were ready
+        // yet (4ms per frame blocked the decoder thread and added up to ~100ms per 24fps second).
         self.drain_output(Duration::ZERO, &mut frames)?;
         if frames.is_empty() {
-            self.drain_output(Duration::from_millis(4), &mut frames)?;
+            self.drain_output(Duration::from_millis(1), &mut frames)?;
         }
         filmcraft_codecs::hw::note_hw_frames(frames.len());
 

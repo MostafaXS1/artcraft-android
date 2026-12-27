@@ -766,5 +766,28 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("boolean hasWrite = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)", activity_java)
         self.assertIn("if (hasRead && hasWrite) return;", activity_java)
 
+    def test_patch_craft_libs_android_text_cache_cap(self):
+        """Shared text layout cache is capped on Android to keep shaped glyph runs small."""
+        import cargo_patches
+        import contextlib
+        import io
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            text_rs = base / "git" / "checkouts" / "craft-libs-jkl" / "rev1" / "crates" / "ui-contract" / "src" / "primitives" / "text.rs"
+            text_rs.parent.mkdir(parents=True, exist_ok=True)
+            text_rs.write_text(
+                "const BUDGET_BYTES: usize = 32 * 1024 * 1024;\n"
+                "const EVICT_TO_BYTES: usize = BUDGET_BYTES / 4 * 3;\n"
+            )
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                cargo_patches.patch_craft_libs(cargo_home=base)
+            out = text_rs.read_text()
+            self.assertIn("#[cfg(target_os = \"android\")]\nconst BUDGET_BYTES: usize = 12 * 1024 * 1024;", out)
+            self.assertIn("#[cfg(not(target_os = \"android\"))]\nconst BUDGET_BYTES: usize = 32 * 1024 * 1024;", out)
+            self.assertIn("const EVICT_TO_BYTES: usize = BUDGET_BYTES / 4 * 3;", out)
+            self.assertIn("android_text_cache_cap", out)
+
 if __name__ == "__main__":
     unittest.main()

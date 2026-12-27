@@ -1575,5 +1575,157 @@ class TestUpstreamPatches(unittest.TestCase):
             self.assertEqual(res2.stdout.strip(), "")
             self.assertEqual(library.read_text(), txt)
 
+    def test_android_perf_patches_cover_every_official_app(self):
+        """All 16 official Storytold apps get Android cache/thread/budget patches."""
+        src = PATCHES_SCRIPT.read_text(encoding="utf-8")
+        expected = {
+            "photocraft": ("Android default Memory Usage 2 GB", "Android History byte cap 256 MiB", "Android page conversion thread cap"),
+            "vectorcraft": ("Android image cache max cap", "Android history budget cap", "Worker::spawn_fill"),
+            "filmcraft": ("Android frame worker cap", "Android playback prefetch depth", "Android GOP frame budget cap"),
+            "lightcraft": ("Android memory budget cap", "Android preview worker cap", "Android softpaint thread cap"),
+            "pdfcraft": ("Android optimize worker cap", "Android page render thread cap", "Android page text cache cap"),
+            "effectcraft": ("Android /proc/meminfo", "Android cache budget cap", "Android GPU working texture pool cap"),
+            "designcraft": ("Android decoded image cache cap", "Android raster thread cap", "Android asset store cache cap"),
+            "figcraft": ("Android single image decode cap", "Android isolated layer budget cap", "Android render band pool cap"),
+            "wordcraft": ("Android raster thread cap", "Android decoded media cache cap", "Android outline cache cap"),
+            "soundcraft": ("Android stream cache default cap", "Android waveform detail cache cap", "Android whole-file scan cap"),
+            "deckcraft": ("Android decoded picture cache cap", "Android GIF cache cap", "Android picture raster thread cap"),
+            "cadcraft": ("Android text mesh cache cap", "Android image loader cap", "Android Lisp string budget cap"),
+            "gridcraft": ("Android cell picture cache cap", "Android floating picture cache cap", "Android chart cache cap"),
+            "materialcraft": ("Android cook cache default", "Android cook cache max", "Android node parser pool cap"),
+            "texturecraft": ("Android Auto GPU cache cap", "Android background compile worker cap", "Android tile composite work cap"),
+            "anicraft": ("Android render frame cache cap", "Android video embed budget cap", "Android GPU bitmap cache cap"),
+        }
+        for app, markers in expected.items():
+            self.assertIn(f'elif app == "{app}":' if app != "photocraft" else 'if app == "photocraft":', src, app)
+            for marker in markers:
+                self.assertIn(marker, src, f"{app}: missing {marker}")
+
+    def test_lightcraft_android_memory_budget_cap(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            mem_rs = tmp_src / "crates" / "engine" / "src" / "memory.rs"
+            mem_rs.parent.mkdir(parents=True, exist_ok=True)
+            mem_rs.write_text(
+                '#[cfg(target_os = "linux")]\n'
+                '#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]\n'
+                "fn budget_for(total: Option<usize>) -> usize {\n"
+                "    let cap = 3usize << 29; // 1.5 GiB\n"
+                "    match total {\n"
+                "        // at least a byte: 0 means \"not computed yet\" to [`budget`]\n"
+                "        Some(ram) => (ram / 4).clamp(1, cap),\n"
+                "        None => cap,\n"
+                "    }\n"
+                "}\n"
+            )
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "lightcraft", "LightCraft"]
+            res = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("crates/engine/src/memory.rs (Android memory budget cap)", res.stdout)
+            self.assertNotIn("WARNING", res.stderr)
+            text = mem_rs.read_text()
+            self.assertIn('#[cfg(target_os = "android")]', text)
+            self.assertIn("512usize << 20", text)
+            self.assertIn("(ram / 8).clamp(1, cap)", text)
+            res2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertNotIn("Android memory budget cap", res2.stdout)
+            self.assertNotIn("WARNING", res2.stderr)
+
+    def test_filmcraft_android_cache_and_worker_caps(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            frames = tmp_src / "crates" / "ui-egui" / "src" / "frames.rs"
+            frames.parent.mkdir(parents=True, exist_ok=True)
+            frames.write_text(
+                "impl PlanCache {\n"
+                "    const MAX: usize = 96;\n"
+                "    const BUDGET: usize = 1 << 30;\n"
+                "}\n"
+                "fn new_shared() {\n"
+                "        let shared = Arc::new(Shared {\n"
+                "            queue: Mutex::new(VecDeque::new()),\n"
+                "            cv: Condvar::new(),\n"
+                "            done: Mutex::new(Cache { map: HashMap::new(), bytes: 0, budget: 768 << 20, clock: 0 }),\n"
+                "        });\n"
+                "}\n"
+                "impl FrameServer {\n"
+                "    pub fn default_workers() -> usize {\n"
+                "        std::thread::available_parallelism().map(|n| n.get().clamp(2, 6)).unwrap_or(3)\n"
+                "    }\n"
+                "}\n"
+                "pub fn prefetch_depth(speed: f64) -> i64 {\n"
+                "    if speed.abs() > 1.5 { 24 } else { 14 }\n"
+                "}\n"
+            )
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "filmcraft", "FilmCraft"]
+            res = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(res.returncode, 0, res.stderr)
+            for label in (
+                "Android plan cache cap",
+                "Android frame cache cap",
+                "Android frame worker cap",
+                "Android playback prefetch depth",
+            ):
+                self.assertIn(label, res.stdout)
+            self.assertNotIn("frames.rs", res.stderr)
+            text = frames.read_text()
+            self.assertIn("const BUDGET: usize = 128 << 20;", text)
+            self.assertIn("if cfg!(target_os = \"android\") { 192 << 20 } else { 768 << 20 }", text)
+            self.assertIn("let max = if cfg!(target_os = \"android\") { 3 } else { 6 };", text)
+            self.assertIn("if speed.abs() > 1.5 { 6 } else { 4 }", text)
+            res2 = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertNotIn("Android frame worker cap", res2.stdout)
+
+    def test_effectcraft_android_memory_and_cache_caps(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            sysinfo = tmp_src / "crates" / "engine" / "src" / "system" / "sysinfo.rs"
+            sysinfo.parent.mkdir(parents=True, exist_ok=True)
+            sysinfo.write_text(
+                "pub fn memory() -> Option<SysMemory> {\n"
+                "    #[cfg(target_os = \"linux\")]\n"
+                "    {\n"
+                "        return parse_meminfo(&std::fs::read_to_string(\"/proc/meminfo\").ok()?);\n"
+                "    }\n"
+                "    None\n"
+                "}\n"
+                "pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {\n"
+                "    #[cfg(any(target_os = \"linux\", target_os = \"macos\", target_os = \"freebsd\"))]\n"
+                "    {\n"
+                "        return parse_df(&run(\"df\", &[\"-Pk\", &path.to_string_lossy()])?);\n"
+                "    }\n"
+                "    None\n"
+                "}\n"
+            )
+            queries = tmp_src / "crates" / "engine" / "src" / "settings" / "prefs" / "queries.rs"
+            queries.parent.mkdir(parents=True, exist_ok=True)
+            queries.write_text(
+                "pub const FALLBACK_MEMORY_BUDGET: u64 = 5 << 30;\n"
+                "impl Prefs {\n"
+                "    pub fn memory_budget(&self) -> MemoryBudget {\n"
+                "        let mut bytes = 5u64 << 30;\n"
+                "        let bytes = bytes.max(MIN_MEMORY_BUDGET);\n"
+                "        MemoryBudget { bytes: usize::try_from(bytes).unwrap_or(usize::MAX), installed, reduced }\n"
+                "    }\n"
+                "}\n"
+            )
+            cmd = [sys.executable, str(PATCHES_SCRIPT), str(tmp_src), "effectcraft", "EffectCraft"]
+            res = subprocess.run(cmd, capture_output=True, text=True, shell=False)  # nosec B603 -- trusted local tool, argv list, no shell
+            self.assertEqual(res.returncode, 0, res.stderr)
+            for label in (
+                "Android /proc/meminfo",
+                "Android disk_space",
+                "Android fallback cache budget",
+                "Android cache budget cap",
+            ):
+                self.assertIn(label, res.stdout)
+            self.assertIn('#[cfg(any(target_os = "linux", target_os = "android"))]', sysinfo.read_text())
+            self.assertIn('target_os = "android", target_os = "macos"', sysinfo.read_text())
+            q = queries.read_text()
+            self.assertIn("pub const FALLBACK_MEMORY_BUDGET: u64 = 512 << 20;", q)
+            self.assertIn("let bytes = bytes.min(512 << 20).max(MIN_MEMORY_BUDGET);", q)
+
 if __name__ == "__main__":
     unittest.main()

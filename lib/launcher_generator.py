@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "99"
+GENERATOR_VERSION = "100"
 
 # Official Storytold suite apps use the fork's GPU canvas/compositor, GPU export and 3D renderers.
 # Those features need Vulkan capabilities the Android GLES backend lacks or never converges on
@@ -78,6 +78,7 @@ if (custom / "Cargo.toml").is_file() and (custom / "src" / "lib.rs").is_file():
     shutil.copy2(root / "templates" / "android" / text_bar_file, android_dir / "src" / "mobile_text_bar.rs")
     shutil.copy2(root / "templates" / "android" / "touch_gestures.rs", android_dir / "src" / "touch_gestures.rs")
     shutil.copy2(root / "templates" / "android" / "gpu_fallback.rs", android_dir / "src" / "gpu_fallback.rs")
+    shutil.copy2(root / "templates" / "android" / "perf_profile.rs", android_dir / "src" / "perf_profile.rs")
     shutil.copy2(root / "templates" / "android" / "virtual_trackpad.rs", android_dir / "src" / "virtual_trackpad.rs")
     if app in ("subcraft", "tracedraw", "picassosuite", "bimcraft", "earthcraft", "mapcraft", "transit", "anicraft", "papercraft", "ferrite", "pixelcraft", "clothcraft"):
         tg = android_dir / "src" / "touch_gestures.rs"
@@ -118,7 +119,7 @@ if android_dir.exists():
             # bridge) has to reach the launcher that is already there. IME is handled natively by
             # Android's input method framework via NativeActivity — egui's TextEdit widgets
             # request the soft keyboard automatically, no bridge needed.
-            for shared in ("system_fonts.rs", "mobile_text_bar.rs", "touch_gestures.rs", "gpu_fallback.rs", "virtual_trackpad.rs"):
+            for shared in ("system_fonts.rs", "mobile_text_bar.rs", "touch_gestures.rs", "gpu_fallback.rs", "perf_profile.rs", "virtual_trackpad.rs"):
                 real_shared = text_bar_file if shared == "mobile_text_bar.rs" else shared
                 src_shared = root / "templates" / "android" / real_shared
                 dst_shared = android_dir / "src" / shared
@@ -4731,6 +4732,7 @@ icon = "@mipmap/ic_launcher"
     imports.append("mod mobile_text_bar;")
     imports.append("mod touch_gestures;")
     imports.append("mod gpu_fallback;")
+    imports.append("mod perf_profile;")
     virtual_trackpad_apps = ("wordcraft", "designcraft", "gridcraft", "deckcraft", "photocraft", "vectorcraft")
     if app in virtual_trackpad_apps:
         imports.append("mod virtual_trackpad;")
@@ -6240,6 +6242,9 @@ fn android_main(android_app: android_activity::AndroidApp) {{
             .with_max_level(log::LevelFilter::Info)
             .with_tag("{package_name}"),
     );
+    // Detect RAM/CPU tier and publish conservative thread/cache defaults before any worker
+    // pool or app thread is created (see templates/android/perf_profile.rs).
+    perf_profile::init();
     log::info!("{{ARTCRAFT_ANDROID_SHELL_MARKER}} ready ({{}})", saf::SAF_MARKER);
     apply_immersive_fullscreen(&android_app);
     egui_winit::android_activity::set_activity(android_app.activity_as_ptr());
@@ -6341,6 +6346,9 @@ fn android_main(android_app: android_activity::AndroidApp) {{
             .with_max_level(log::LevelFilter::Info)
             .with_tag("{package_name}"),
     );
+    // Detect RAM/CPU tier and publish conservative thread/cache defaults before any worker
+    // pool or app thread is created (see templates/android/perf_profile.rs).
+    perf_profile::init();
     log::info!("{{ARTCRAFT_ANDROID_SHELL_MARKER}} ready ({{}})", saf::SAF_MARKER);
     apply_immersive_fullscreen(&android_app);
     egui_winit::android_activity::set_activity(android_app.activity_as_ptr());
@@ -6423,6 +6431,7 @@ fn android_main(android_app: android_activity::AndroidApp) {{
     shutil.copy2(root / "templates" / "android" / text_bar_file, staging_dir / "src" / "mobile_text_bar.rs")
     shutil.copy2(root / "templates" / "android" / "touch_gestures.rs", staging_dir / "src" / "touch_gestures.rs")
     shutil.copy2(root / "templates" / "android" / "gpu_fallback.rs", staging_dir / "src" / "gpu_fallback.rs")
+    shutil.copy2(root / "templates" / "android" / "perf_profile.rs", staging_dir / "src" / "perf_profile.rs")
     shutil.copy2(root / "templates" / "android" / "virtual_trackpad.rs", staging_dir / "src" / "virtual_trackpad.rs")
     if app in ("subcraft", "tracedraw", "picassosuite", "bimcraft", "earthcraft", "mapcraft", "transit", "anicraft", "papercraft", "ferrite", "pixelcraft", "clothcraft"):
         tg = staging_dir / "src" / "touch_gestures.rs"
