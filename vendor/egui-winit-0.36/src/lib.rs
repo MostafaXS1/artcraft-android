@@ -1267,7 +1267,7 @@ impl State {
     fn start_hold_timer_wakeup(&self, delay_ms: u64) {
         #[cfg(target_os = "android")]
         {
-            let gen = self
+            let generation = self
                 .hold_timer_gen
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
                 .wrapping_add(1);
@@ -1278,7 +1278,7 @@ impl State {
                 .spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(delay_ms.saturating_add(5)));
                     for _ in 0..16 {
-                        if active_gen.load(std::sync::atomic::Ordering::Acquire) != gen {
+                        if active_gen.load(std::sync::atomic::Ordering::Acquire) != generation {
                             break;
                         }
                         ctx.request_repaint();

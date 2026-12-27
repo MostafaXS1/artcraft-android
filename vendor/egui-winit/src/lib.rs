@@ -1357,7 +1357,7 @@ impl State {
     fn start_hold_timer_wakeup(&self, delay_ms: u64) {
         #[cfg(target_os = "android")]
         {
-            let gen = self
+            let generation = self
                 .hold_timer_gen
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
                 .wrapping_add(1);
@@ -1371,7 +1371,7 @@ impl State {
                     // secondary release pass wake Android's ALooper even while the finger
                     // stays completely still (no MotionEvent.ACTION_MOVE / ACTION_UP).
                     for _ in 0..16 {
-                        if active_gen.load(std::sync::atomic::Ordering::Acquire) != gen {
+                        if active_gen.load(std::sync::atomic::Ordering::Acquire) != generation {
                             break;
                         }
                         ctx.request_repaint();
