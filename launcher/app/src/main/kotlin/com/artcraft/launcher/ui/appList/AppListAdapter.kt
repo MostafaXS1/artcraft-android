@@ -49,7 +49,6 @@ class AppListAdapter(
         val status = itemView.findViewById<TextView>(R.id.status)!!
         val summary = itemView.findViewById<TextView>(R.id.summary)!!
         val icon = itemView.findViewById<ShapeableImageView>(R.id.icon)!!
-        val builder = itemView.findViewById<TextView>(R.id.builder)!!
         val action = itemView.findViewById<View>(R.id.action)!!
         val divider = itemView.findViewById<View>(R.id.card_divider)!!
 
@@ -346,23 +345,6 @@ class AppListAdapter(
                         StudioThemeUtils.textSecondaryColor(context)
                     },
                 )
-
-                val builderText = buildString {
-                    if (productItem.builder.isNotBlank()) {
-                        append("by ")
-                        append(productItem.builder)
-                    }
-                    val repo = productItem.source
-                        .removePrefix("https://github.com/")
-                        .removePrefix("http://github.com/")
-                        .trimEnd('/')
-                    if (repo.isNotBlank()) {
-                        if (isNotEmpty()) append(" · ")
-                        append(repo)
-                    }
-                }
-                holder.builder.text = builderText
-                holder.builder.isVisible = builderText.isNotBlank()
 
                 val enabled = productItem.compatible || productItem.installedVersion.isNotEmpty()
                 holder.name.isEnabled = enabled
