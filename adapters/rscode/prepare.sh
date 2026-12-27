@@ -1424,27 +1424,62 @@ print("storage Cargo.toml: bundled rusqlite on Android")
 PY
 
 # Android's NativeActivity glue passes no argv (std::env::args() is empty), so the
-# desktop main's args[1..] slices panic. Guard them.
-python3 - "$SRC_ABS/native/crates/app/src/main.rs" <<'PY'
+# desktop main's args[1..] slices panic (and argv.json entries appended to window_args
+# would shift into index 0). Seed argv[0] on Android and guard all args[1..] slices.
+python3 - "$SRC_ABS/native/crates/app/src" <<'PY'
 from pathlib import Path
 import sys
-p = Path(sys.argv[1])
-t = p.read_text()
-old_user = "    let user_data = prepare_user_data(argv::user_data_dir(&args[1..]).as_deref())?;"
-new_user = ("    let args_rest: &[String] = if args.len() > 1 { &args[1..] } else { &[] };\n"
-            "    let user_data = prepare_user_data(argv::user_data_dir(args_rest).as_deref())?;")
-if t.count(old_user) == 1:
-    t = t.replace(old_user, new_user, 1)
-elif t.count(new_user) != 1:
-    raise SystemExit("main.rs user_data args[1..] anchor gone")
-old = "    let parsed = match argv::parse_and_validate(&args[1..]) {"
-new = "    let parsed = match argv::parse_and_validate(args_rest) {"
-if t.count(old) == 1:
-    t = t.replace(old, new, 1)
-elif t.count(new) != 1:
-    raise SystemExit("main.rs argv[1..] anchor gone")
-p.write_text(t)
-print("main.rs: args slices guarded for empty Android argv")
+
+src = Path(sys.argv[1])
+
+def patch_one(rel, old, new):
+    p = src / rel
+    t = p.read_text()
+    if t.count(new) >= 1:
+        print(f"{rel}: already patched ({new[:45]!r})")
+        return
+    if t.count(old) != 1:
+        raise SystemExit(f"{rel} anchor gone ({t.count(old)}): {old[:60]!r}")
+    p.write_text(t.replace(old, new, 1))
+    print(f"{rel}: patched")
+
+patch_one(
+    "main.rs",
+    "    let args: Vec<String> = std::env::args().collect();",
+    "    #[allow(unused_mut)]\n"
+    "    let mut args: Vec<String> = std::env::args().collect();\n"
+    "    #[cfg(target_os = \"android\")]\n"
+    "    if args.is_empty() {\n"
+    "        args.push(\"rscode\".to_owned());\n"
+    "    }",
+)
+patch_one(
+    "main.rs",
+    "    let user_data = prepare_user_data(argv::user_data_dir(&args[1..]).as_deref())?;",
+    "    let args_rest: &[String] = if args.len() > 1 { &args[1..] } else { &[] };\n"
+    "    let user_data = prepare_user_data(argv::user_data_dir(args_rest).as_deref())?;",
+)
+patch_one(
+    "main.rs",
+    "    let parsed = match argv::parse_and_validate(&args[1..]) {",
+    "    let parsed = match argv::parse_and_validate(args_rest) {",
+)
+patch_one(
+    "workbench/startup_timings.rs",
+    "        let args = crate::argv::parse_and_validate(&cx.global::<crate::AppState>().args[1..]).map(|(args, _)| args).unwrap_or_default();",
+    "        let args = crate::argv::parse_and_validate(cx.global::<crate::AppState>().args.get(1..).unwrap_or_default()).map(|(args, _)| args).unwrap_or_default();",
+)
+patch_one(
+    "workbench/unattended_restart.rs",
+    "            let raw = app.args[1..].to_vec();",
+    "            let raw = app.args.get(1..).unwrap_or_default().to_vec();",
+)
+patch_one(
+    "workbench/host.rs",
+    "    let parsed = match crate::argv::parse_and_validate(&args[1..]) {",
+    "    let parsed = match crate::argv::parse_and_validate(args.get(1..).unwrap_or_default()) {",
+)
+print("app crate: args slices guarded for empty Android argv")
 PY
 
 # Stage checkpoints inside the desktop main (Android stderr is swallowed, so the
