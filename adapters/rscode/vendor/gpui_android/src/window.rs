@@ -104,6 +104,8 @@ pub(crate) struct AndroidWindowInner {
     pub(crate) mouse_click_count: Cell<usize>,
     pub(crate) cursor_visible: Cell<bool>,
     pub(crate) display: Rc<AndroidDisplay>,
+    in_request_frame: Cell<bool>,
+    pending_redraw: Cell<bool>,
 }
 
 pub struct AndroidWindow {
@@ -239,6 +241,8 @@ impl AndroidWindow {
             mouse_click_count: Cell::new(1),
             cursor_visible: Cell::new(true),
             display,
+            in_request_frame: Cell::new(false),
+            pending_redraw: Cell::new(false),
         });
 
         Ok(Self {
@@ -345,9 +349,17 @@ impl AndroidWindowInner {
         // above the soft keyboard, so the top-left of the scene stays 1:1 with the surface.
         self.pending_physical_size.set(Some(physical_size));
 
-        let mut callbacks = self.callbacks.borrow_mut();
-        if let Some(ref mut callback) = callbacks.resize {
+        self.invoke_resize(logical, scale);
+    }
+
+    pub(crate) fn invoke_resize(&self, logical: Size<Pixels>, scale: f32) {
+        let mut resize_cb = self.callbacks.borrow_mut().resize.take();
+        if let Some(ref mut callback) = resize_cb {
             callback(logical, scale);
+        }
+        let mut callbacks = self.callbacks.borrow_mut();
+        if callbacks.resize.is_none() {
+            callbacks.resize = resize_cb;
         }
     }
 
@@ -384,14 +396,33 @@ impl AndroidWindowInner {
         if !self.surface_configured.get() {
             return;
         }
-        let mut callbacks = self.callbacks.borrow_mut();
-        if let Some(ref mut callback) = callbacks.request_frame {
+        // Take the callback out before invoking it so nested draw()/resize() calls cannot
+        // double-borrow `self.callbacks` (RefCell panic when resizing in freeform/split-screen).
+        let Some(mut callback) = self.callbacks.borrow_mut().request_frame.take() else {
+            if self.in_request_frame.get() {
+                self.pending_redraw.set(true);
+            }
+            return;
+        };
+        self.in_request_frame.set(true);
+        let mut force = force_render;
+        for _ in 0..3 {
+            self.pending_redraw.set(false);
             callback(RequestFrameOptions {
                 require_presentation: true,
-                force_render,
+                force_render: force,
                 signal_at: None,
                 signal_source: FrameRequestSource::NativeCallback,
             });
+            if !self.pending_redraw.get() {
+                break;
+            }
+            force = true;
+        }
+        self.in_request_frame.set(false);
+        let mut callbacks = self.callbacks.borrow_mut();
+        if callbacks.request_frame.is_none() {
+            callbacks.request_frame = Some(callback);
         }
     }
 
@@ -637,11 +668,7 @@ impl PlatformWindow for AndroidWindow {
             }
         }
         if let Some((logical, scale)) = pending_resize {
-            let mut callbacks = self.inner.callbacks.borrow_mut();
-            if let Some(ref mut callback) = callbacks.resize {
-                callback(logical, scale);
-            }
-            drop(callbacks);
+            self.inner.invoke_resize(logical, scale);
             self.inner.request_frame(true);
         }
     }
