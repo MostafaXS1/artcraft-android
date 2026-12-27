@@ -164,17 +164,8 @@ class AppListFragment() : Fragment(), CursorOwner.Callback {
             RecyclerFastScroller(this)
         }
 
-        with(binding.updateAll) {
-            if (source.updateAll) {
-                setOnClickListener { (parentFragment as? TabsFragment)?.updateAll() }
-                viewLifecycleOwner.lifecycleScope.launch {
-                    viewModel.showUpdateAllButton.collect {
-                        isVisible = it
-                    }
-                }
-                systemBarsMargin(16.dp)
-            }
-        }
+        // Update all button lives cleanly in the compact Updates status header (avoid duplicate FAB).
+        binding.updateAll.isVisible = false
         return binding.root
     }
 

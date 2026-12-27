@@ -242,7 +242,23 @@ class MainActivity : AppCompatActivity() {
     private fun buildAdaptiveShell(): View {
         val surface = StudioThemeUtils.surfaceColor(this)
         val border = StudioThemeUtils.outlineColor(this)
-        val contentFrame = FrameLayout(this).apply {
+        val contentFrame = object : FrameLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                // Guard ComposeView/Material3 TopAppBar against UNSPECIFIED (Constraints.Infinity)
+                // during LinearLayout multi-pass or freeform window measurements.
+                val safeW = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+                    MeasureSpec.makeMeasureSpec(resources.displayMetrics.widthPixels, MeasureSpec.AT_MOST)
+                } else {
+                    widthMeasureSpec
+                }
+                val safeH = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+                    MeasureSpec.makeMeasureSpec(resources.displayMetrics.heightPixels, MeasureSpec.AT_MOST)
+                } else {
+                    heightMeasureSpec
+                }
+                super.onMeasure(safeW, safeH)
+            }
+        }.apply {
             id = R.id.main_content
             background = BlueprintGridDrawable(this@MainActivity)
         }
@@ -250,6 +266,7 @@ class MainActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             id = R.id.main_root_container
             orientation = if (useRail) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            isBaselineAligned = false
             setBackgroundColor(surface)
         }
 

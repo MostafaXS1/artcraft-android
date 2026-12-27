@@ -44,8 +44,10 @@ fun CreditsScreen(onBackClick: () -> Unit) {
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
+                modifier = Modifier.fillMaxWidth(),
                 title = { Text(text = stringResource(R.string.credits_and_licenses)) },
                 navigationIcon = { BackButton(onBackClick) },
             )

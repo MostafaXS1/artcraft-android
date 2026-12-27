@@ -85,13 +85,14 @@ object StudioThemeUtils {
     fun createBrandLockup(context: Context): View {
         val archivo = ResourcesCompat.getFont(context, R.font.archivo_variable)
         val geistMono = ResourcesCompat.getFont(context, R.font.geist_mono_variable)
+        val isCompact = context.resources.configuration.screenWidthDp < 420
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             addView(
                 TextView(context).apply {
                     text = context.getString(R.string.application_name)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCompact) 16f else 19f)
                     typeface = Typeface.create(archivo, Typeface.BOLD)
                     letterSpacing = -0.025f
                     setTextColor(textPrimaryColor(context))
@@ -101,7 +102,7 @@ object StudioThemeUtils {
             addView(
                 TextView(context).apply {
                     text = context.getString(R.string.app_directory_subtitle)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCompact) 8.5f else 9.5f)
                     typeface = geistMono
                     letterSpacing = 0.14f
                     setTextColor(accentColor(context))
