@@ -15,6 +15,9 @@ import com.artcraft.launcher.ui.appList.AppAccentColors
  * - Default: 4dp radius, flat surface fill, 1dp hairline border.
  * - Selected: app's own accent color border (1.5dp), hard 3dp offset shadow,
  *   3dp left accent bar, and subtle ~9% accent-tinted fill.
+ *
+ * Reserves the same shadow inset on both states so selecting/deselecting
+ * never shifts the card frame by 3dp.
  */
 class StudioCardDrawable(
     context: Context,
@@ -63,13 +66,12 @@ class StudioCardDrawable(
     override fun draw(canvas: Canvas) {
         val b = bounds
         val inset = strokeWidth / 2f
-        val reserve = if (selected) shadowOffset else 0f
 
         cardRect.set(
             b.left + inset,
             b.top + inset,
-            b.right - inset - reserve,
-            b.bottom - inset - reserve,
+            b.right - inset - shadowOffset,
+            b.bottom - inset - shadowOffset,
         )
 
         if (selected) {

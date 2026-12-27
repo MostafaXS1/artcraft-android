@@ -104,6 +104,10 @@ class AppListAdapter(
         }
     }
 
+    companion object {
+        private const val PAYLOAD_SELECTION = "selection"
+    }
+
     var repositories: Map<Long, Repository> = emptyMap()
         @SuppressLint("NotifyDataSetChanged")
         set(value) {
@@ -112,11 +116,17 @@ class AppListAdapter(
         }
 
     var selectedPackageName: String? = null
-        @SuppressLint("NotifyDataSetChanged")
         set(value) {
-            if (field != value) {
-                field = value
-                notifyDataSetChanged()
+            if (field == value) return
+            val oldPkg = field
+            field = value
+            val count = super.getItemCount()
+            if (count <= 0) return
+            for (pos in 0 until count) {
+                val pkg = getPackageName(pos)
+                if (pkg == oldPkg || pkg == value) {
+                    notifyItemChanged(pos, PAYLOAD_SELECTION)
+                }
             }
         }
 
@@ -167,6 +177,86 @@ class AppListAdapter(
         }
     }
 
+    override fun onBindViewHolder(
+        holder: RecyclerView.ViewHolder,
+        position: Int,
+        payloads: MutableList<Any>,
+    ) {
+        if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD_SELECTION } &&
+            holder is ProductViewHolder && getItemEnumViewType(position) == ViewType.PRODUCT
+        ) {
+            applySelectionStyle(holder, getProductItem(position))
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
+    private fun applySelectionStyle(holder: ProductViewHolder, productItem: ProductItem) {
+        val context = holder.itemView.context
+        val isDark = StudioThemeUtils.isDarkSurface(context)
+        val defaultAccent = StudioThemeUtils.accentColor(context)
+        val rawAccent = AppAccentColors.colorFor(productItem.packageName, defaultAccent)
+        val appAccent = AppAccentColors.readableAccent(rawAccent, isDark)
+        val isSelected = productItem.packageName == selectedPackageName
+        val surface = StudioThemeUtils.surfaceColor(context)
+        val border = StudioThemeUtils.outlineColor(context)
+        val isInstalled = productItem.installedVersion.nullIfEmpty() != null
+
+        holder.cardRoot.background = StudioCardDrawable(
+            context = context,
+            surfaceColor = surface,
+            borderColor = border,
+            accentColor = appAccent,
+            selected = isSelected,
+            isDark = isDark,
+        )
+        holder.divider.setBackgroundColor(
+            if (isSelected) {
+                AppAccentColors.withAlpha(appAccent, if (isDark) 70 else 55)
+            } else {
+                StudioThemeUtils.outlineVariantColor(context)
+            },
+        )
+        if (holder.suiteTag.isVisible) {
+            holder.suiteTag.setTextColor(
+                if (isSelected) appAccent else StudioThemeUtils.textSecondaryColor(context),
+            )
+        }
+        val actionButton = holder.action as? MaterialButton
+        if (actionButton != null) {
+            val onAccent = StudioThemeUtils.onAccentColor(context)
+            when {
+                productItem.canUpdate -> {
+                    actionButton.text = context.getString(R.string.update)
+                    actionButton.backgroundTintList = ColorStateList.valueOf(defaultAccent)
+                    actionButton.strokeColor = ColorStateList.valueOf(defaultAccent)
+                    actionButton.setTextColor(onAccent)
+                }
+
+                isInstalled -> {
+                    actionButton.text = context.getString(R.string.launch)
+                    actionButton.backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+                    actionButton.strokeColor = ColorStateList.valueOf(
+                        if (isSelected) appAccent else border,
+                    )
+                    actionButton.setTextColor(
+                        if (isSelected) appAccent else StudioThemeUtils.textPrimaryColor(context),
+                    )
+                }
+
+                else -> {
+                    val buttonAccent = if (isSelected) appAccent else defaultAccent
+                    actionButton.text = context.getString(R.string.install)
+                    actionButton.backgroundTintList = ColorStateList.valueOf(
+                        AppAccentColors.withAlpha(buttonAccent, if (isDark) 32 else 18),
+                    )
+                    actionButton.strokeColor = ColorStateList.valueOf(buttonAccent)
+                    actionButton.setTextColor(buttonAccent)
+                }
+            }
+        }
+    }
+
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         when (getItemEnumViewType(position)) {
             ViewType.PRODUCT -> {
@@ -174,37 +264,11 @@ class AppListAdapter(
                 val productItem = getProductItem(position)
                 val context = holder.itemView.context
                 val isDark = StudioThemeUtils.isDarkSurface(context)
-                val defaultAccent = StudioThemeUtils.accentColor(context)
-                val rawAccent = AppAccentColors.colorFor(productItem.packageName, defaultAccent)
-                val appAccent = AppAccentColors.readableAccent(rawAccent, isDark)
-                val isSelected = productItem.packageName == selectedPackageName
-                val surface = StudioThemeUtils.surfaceColor(context)
-                val border = StudioThemeUtils.outlineColor(context)
                 val isInstalled = productItem.installedVersion.nullIfEmpty() != null
-
-                holder.cardRoot.background = StudioCardDrawable(
-                    context = context,
-                    surfaceColor = surface,
-                    borderColor = border,
-                    accentColor = appAccent,
-                    selected = isSelected,
-                    isDark = isDark,
-                )
-                holder.divider.setBackgroundColor(
-                    if (isSelected) {
-                        AppAccentColors.withAlpha(appAccent, if (isDark) 70 else 55)
-                    } else {
-                        StudioThemeUtils.outlineVariantColor(context)
-                    },
-                )
 
                 holder.name.text = productItem.name
                 holder.suiteTag.isVisible = AppAccentColors.isArtCraft(productItem.packageName)
-                if (holder.suiteTag.isVisible) {
-                    holder.suiteTag.setTextColor(
-                        if (isSelected) appAccent else StudioThemeUtils.textSecondaryColor(context),
-                    )
-                }
+                applySelectionStyle(holder, productItem)
 
                 holder.summary.text = productItem.summary
                 holder.summary.isVisible = productItem.summary.isNotEmpty() &&
@@ -299,40 +363,6 @@ class AppListAdapter(
                 }
                 holder.builder.text = builderText
                 holder.builder.isVisible = builderText.isNotBlank()
-
-                val actionButton = holder.action as? MaterialButton
-                if (actionButton != null) {
-                    val onAccent = StudioThemeUtils.onAccentColor(context)
-                    when {
-                        productItem.canUpdate -> {
-                            actionButton.text = context.getString(R.string.update)
-                            actionButton.backgroundTintList = ColorStateList.valueOf(defaultAccent)
-                            actionButton.strokeColor = ColorStateList.valueOf(defaultAccent)
-                            actionButton.setTextColor(onAccent)
-                        }
-
-                        isInstalled -> {
-                            actionButton.text = context.getString(R.string.launch)
-                            actionButton.backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
-                            actionButton.strokeColor = ColorStateList.valueOf(
-                                if (isSelected) appAccent else border,
-                            )
-                            actionButton.setTextColor(
-                                if (isSelected) appAccent else StudioThemeUtils.textPrimaryColor(context),
-                            )
-                        }
-
-                        else -> {
-                            val buttonAccent = if (isSelected) appAccent else defaultAccent
-                            actionButton.text = context.getString(R.string.install)
-                            actionButton.backgroundTintList = ColorStateList.valueOf(
-                                AppAccentColors.withAlpha(buttonAccent, if (isDark) 32 else 18),
-                            )
-                            actionButton.strokeColor = ColorStateList.valueOf(buttonAccent)
-                            actionButton.setTextColor(buttonAccent)
-                        }
-                    }
-                }
 
                 val enabled = productItem.compatible || productItem.installedVersion.isNotEmpty()
                 holder.name.isEnabled = enabled

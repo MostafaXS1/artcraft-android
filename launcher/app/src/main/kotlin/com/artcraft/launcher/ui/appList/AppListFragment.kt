@@ -137,6 +137,7 @@ class AppListFragment() : Fragment(), CursorOwner.Callback {
         recyclerView = binding.recyclerView.apply {
             layoutManager = manager
             isMotionEventSplittingEnabled = false
+            itemAnimator = null
             clipToPadding = false
             setHasFixedSize(false)
             recycledViewPool.setMaxRecycledViews(AppListAdapter.ViewType.PRODUCT.ordinal, 30)

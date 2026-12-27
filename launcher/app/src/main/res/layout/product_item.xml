@@ -12,9 +12,12 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:minHeight="150dp"
         android:orientation="vertical"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="12dp">
+        android:paddingStart="14dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="17dp"
+        android:paddingBottom="13dp">
 
         <!-- Top row: Icon + Title/Summary + Status pill -->
         <LinearLayout
@@ -98,18 +101,25 @@
                     android:fontFamily="@font/archivo_variable"
                     android:lineSpacingExtra="1dp"
                     android:maxLines="2"
+                    android:minLines="2"
                     android:textColor="?android:attr/textColorSecondary"
                     android:textSize="12.5sp" />
 
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Flexible spacer so dividers & buttons align across every row -->
+        <Space
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
         <!-- Hairline divider -->
         <View
             android:id="@+id/card_divider"
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:layout_marginBottom="8dp"
             android:background="?attr/colorOutlineVariant" />
 

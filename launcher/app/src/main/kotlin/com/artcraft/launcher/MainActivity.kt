@@ -94,7 +94,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private class NavItemViews(
-        val root: LinearLayout,
+        val root: FrameLayout,
         val indicator: View,
         val icon: ImageView,
         val label: TextView,
@@ -352,27 +352,25 @@ class MainActivity : AppCompatActivity() {
             }
 
             NavDestination.entries.forEach { dest ->
-                val itemRoot = LinearLayout(this@MainActivity).apply {
+                val itemRoot = FrameLayout(this@MainActivity).apply {
                     id = dest.viewId
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
                     isClickable = true
                     isFocusable = true
-                    setPadding(
-                        if (isVertical) 6.dp else 4.dp,
-                        if (isVertical) 8.dp else 8.dp,
-                        if (isVertical) 6.dp else 4.dp,
-                        if (isVertical) 8.dp else 8.dp,
-                    )
                     setOnClickListener { onNavItemClicked(dest) }
                 }
 
+                // Overlay indicator bar so it never shifts the centered icon/label off-center.
                 val indicator = View(this@MainActivity)
                 val indicatorLp = if (isVertical) {
-                    LinearLayout.LayoutParams(3.dp, 22.dp)
+                    FrameLayout.LayoutParams(3.dp, 28.dp).apply {
+                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    }
                 } else {
-                    LinearLayout.LayoutParams(28.dp, 2.dp).apply { bottomMargin = 4.dp }
+                    FrameLayout.LayoutParams(32.dp, 2.dp).apply {
+                        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    }
                 }
+                itemRoot.addView(indicator, indicatorLp)
 
                 val iconWrap = FrameLayout(this@MainActivity)
                 val icon = ImageView(this@MainActivity).apply {
@@ -399,7 +397,6 @@ class MainActivity : AppCompatActivity() {
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                     ).apply {
                         gravity = Gravity.TOP or Gravity.END
-                        marginStart = 12.dp
                     },
                 )
 
@@ -408,39 +405,44 @@ class MainActivity : AppCompatActivity() {
                     typeface = Typeface.create(archivo, Typeface.BOLD)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isVertical) 10f else 10.5f)
                     letterSpacing = 0.02f
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
                     maxLines = 1
-                    setPadding(0, 3.dp, 0, 0)
+                    setPadding(0, 4.dp, 0, 0)
                 }
 
-                if (isVertical) {
-                    val rowWrap = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                    }
-                    rowWrap.addView(indicator, indicatorLp)
-                    val inner = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        gravity = Gravity.CENTER
-                        setPadding(6.dp, 4.dp, 6.dp, 4.dp)
-                    }
-                    inner.addView(
+                val contentStack = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(
+                        if (isVertical) 4.dp else 4.dp,
+                        if (isVertical) 10.dp else 10.dp,
+                        if (isVertical) 4.dp else 4.dp,
+                        if (isVertical) 10.dp else 8.dp,
+                    )
+                    addView(
                         iconWrap,
-                        LinearLayout.LayoutParams(34.dp, 24.dp),
+                        LinearLayout.LayoutParams(44.dp, 24.dp).apply {
+                            gravity = Gravity.CENTER_HORIZONTAL
+                        },
                     )
-                    inner.addView(label)
-                    rowWrap.addView(inner, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    itemRoot.addView(
-                        rowWrap,
-                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                    addView(
+                        label,
+                        LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ),
                     )
-                } else {
-                    itemRoot.addView(indicator, indicatorLp)
-                    itemRoot.addView(
-                        iconWrap,
-                        LinearLayout.LayoutParams(36.dp, 24.dp),
-                    )
-                    itemRoot.addView(label)
                 }
+                itemRoot.addView(
+                    contentStack,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        gravity = Gravity.CENTER
+                    },
+                )
 
                 navItemViews[dest] = NavItemViews(itemRoot, indicator, icon, label, badge)
 
