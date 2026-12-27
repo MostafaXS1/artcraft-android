@@ -172,6 +172,16 @@ if lib_rs.is_file():
 
     txt = txt.replace("if !is_toggling_ime && ime.should_interrupt_composition {", "if !cfg!(target_os = \"android\") && !is_toggling_ime && ime.should_interrupt_composition {")
 
+    # SolidCraft's egui-winit calls its forked winit's WindowAttributes::with_owned_by for
+    # child viewports; the builder's shared winit fork has no such method. Android uses one
+    # native window, so ignore the owner instead of failing to compile.
+    owned = """    let window_attributes = match owner {
+        Some(owner) => window_attributes.with_owned_by(Arc::clone(owner)),
+        None => window_attributes,
+    };"""
+    if owned in txt:
+        txt = txt.replace(owned, "    let _ = owner; // Builder winit has no owned_by (single Android window).\n", 1)
+
     lib_rs.write_text(txt)
 
 # Patch vendor/egui/crates/egui-wgpu/src/winit.rs

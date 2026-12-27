@@ -143,6 +143,7 @@ class TestAnythingPackageScheme(unittest.TestCase):
             r'ndk-context = { version = \"0.1\", default-features = false }',
             "patch_egui_winit_safe_area.py",
             "$SRC_ABS/vendor/egui/crates/egui-winit",
+            "with_owned_by",
         ):
             self.assertIn(snippet, prepare)
 
