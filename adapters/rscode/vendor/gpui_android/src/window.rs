@@ -131,7 +131,7 @@ impl Drop for AndroidWindow {
         drop(handler);
         // The keyboard belongs to the text input of this window; the next window (a folder
         // opened in its place) shows it again only when a tap lands on one of its inputs.
-        self.inner.app.hide_soft_input(false);
+        crate::platform::ime_hide(&self.inner.app);
         let callbacks = match self.inner.callbacks.try_borrow_mut() {
             Ok(mut callbacks) => std::mem::take(&mut *callbacks),
             Err(_) => AndroidWindowCallbacks::default(),

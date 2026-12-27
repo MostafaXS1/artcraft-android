@@ -680,6 +680,13 @@ class TestRSCodeBuiltinBackend(unittest.TestCase):
         prep = read(ADAPTER / "prepare.sh")
         self.assertNotIn("self.input_bounds_for_range(id, range).or(Some(element_bounds))", prep)
         self.assertIn("let _ = (id, &range);\\n'\n        '                return Some(element_bounds);", prep)
+        # Non-English IME commits flow through SafActivity's ArtCraftInputView + pollIme().
+        self.assertIn('call_activity_void(app, "imeShow", "()V", &[]);', platform)
+        self.assertIn('call_activity_void(app, "imeHide", "()V", &[]);', platform)
+        self.assertIn('"pollIme"', platform)
+        self.assertIn("self.drain_ime_queue();", platform)
+        self.assertIn("handler.replace_text_in_range(None, &s);", platform)
+        self.assertIn("crate::platform::ime_hide(&self.inner.app);", window)
 
 
 if __name__ == "__main__":

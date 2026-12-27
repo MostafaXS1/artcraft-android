@@ -330,10 +330,75 @@ impl AndroidPlatform {
                 false
             });
         if hit {
-            self.app.show_soft_input(true);
+            ime_show(&self.app);
         } else {
-            self.app.hide_soft_input(false);
+            ime_hide(&self.app);
         }
+    }
+
+    /// Drains Unicode IME deltas queued by SafActivity's `ArtCraftInputView` (`pollIme()`).
+    /// Android's `NativeActivity` key event path drops non-English commits (Arabic, CJK, Korean,
+    /// Cyrillic, accented Latin, emoji, swipe typing) that arrive through `InputConnection`.
+    fn drain_ime_queue(&self) {
+        let Some(window) = self.window() else {
+            return;
+        };
+        let mut drained = false;
+        while let Some(text) = poll_ime(&self.app) {
+            if text.is_empty() {
+                continue;
+            }
+            drained = true;
+            let mut buf = String::new();
+            let flush = |buf: &mut String| {
+                if !buf.is_empty() {
+                    let s = std::mem::take(buf);
+                    window.with_input_handler(|handler| {
+                        handler.replace_text_in_range(None, &s);
+                    });
+                }
+            };
+            for ch in text.chars() {
+                match ch {
+                    '\u{0008}' => {
+                        flush(&mut buf);
+                        Self::dispatch_synthetic_key(&window, "backspace", None);
+                    }
+                    '\n' => {
+                        flush(&mut buf);
+                        Self::dispatch_synthetic_key(&window, "enter", Some("\n"));
+                    }
+                    _ => buf.push(ch),
+                }
+            }
+            flush(&mut buf);
+        }
+        if drained {
+            window.request_frame(true);
+            self.last_frame.set(Instant::now());
+        }
+    }
+
+    fn dispatch_synthetic_key(window: &AndroidWindowInner, key: &str, key_char: Option<&str>) {
+        let keystroke = gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: key.to_owned(),
+            key_char: key_char.map(str::to_owned),
+        };
+        let result = window.dispatch_input(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }));
+        let propagate = result.is_none_or(|result| result.propagate);
+        if propagate
+            && let Some(text) = key_char
+        {
+            window.with_input_handler(|handler| {
+                handler.replace_text_in_range(None, text);
+            });
+        }
+        window.dispatch_input(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
     }
 
     /// Poll the Activity's visible IME bottom inset so GPUI lays out above the keyboard.
@@ -506,6 +571,39 @@ fn call_activity_void<'a>(app: &AndroidApp, method: &str, sig: &str, args: &[jni
 
 fn set_pointer_icon(app: &AndroidApp, kind: i32) {
     call_activity_void(app, "setPointerIcon", "(I)V", &[jni::objects::JValue::Int(kind)]);
+}
+
+pub(crate) fn ime_show(app: &AndroidApp) {
+    call_activity_void(app, "imeShow", "()V", &[]);
+}
+
+pub(crate) fn ime_hide(app: &AndroidApp) {
+    call_activity_void(app, "imeHide", "()V", &[]);
+}
+
+fn poll_ime(app: &AndroidApp) -> Option<String> {
+    use jni::{
+        objects::{JObject, JString, JValueOwned},
+        JavaVM,
+    };
+    let vm_ptr = app.vm_as_ptr();
+    let act_ptr = app.activity_as_ptr();
+    if vm_ptr.is_null() || act_ptr.is_null() {
+        return None;
+    }
+    let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = std::mem::ManuallyDrop::new(unsafe { JObject::from_raw(act_ptr as jni::sys::jobject) });
+    let out = env.call_method(&*activity, "pollIme", "()Ljava/lang/String;", &[]);
+    let result = match out {
+        Ok(JValueOwned::Object(obj)) if !obj.is_null() => env
+            .get_string(&JString::from(obj))
+            .ok()
+            .map(|text| text.to_string_lossy().into_owned()),
+        _ => None,
+    };
+    let _ = env.exception_clear();
+    result
 }
 
 pub(crate) fn move_task_to_back(app: &AndroidApp) {
@@ -691,6 +789,7 @@ impl Platform for AndroidPlatform {
                     _ => {}
                 }
                 self.drain_main_runnables();
+                self.drain_ime_queue();
                 if crate::window::take_scale_dirty() {
                     if let Some(window) = self.window() {
                         window.update_size();
