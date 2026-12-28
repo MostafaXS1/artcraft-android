@@ -272,12 +272,37 @@ public final class LegacyPackageMigration {
             if (oldMedia.getCanonicalPath().equals(newMedia.getCanonicalPath())) {
                 return;
             }
+            if (newMedia.exists() && isEffectivelyEmpty(newMedia)) {
+                File[] entries = newMedia.listFiles();
+                if (entries != null) {
+                    for (File entry : entries) {
+                        entry.delete();
+                    }
+                }
+                newMedia.delete();
+            }
+            if (!newMedia.exists()) {
+                File parent = newMedia.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs();
+                }
+                // Preferred path: rename the old package's media directory in one step.
+                if (oldMedia.renameTo(newMedia)) {
+                    try {
+                        File nomedia = new File(newMedia, ".nomedia");
+                        if (!nomedia.exists()) {
+                            nomedia.createNewFile();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    return;
+                }
+            }
             if (!newMedia.exists()) {
                 newMedia.mkdirs();
             }
-            // Keep the media scanner out while thousands of extension files are copied. A FUSE
-            // rename of the old tree is intentionally not used: MediaProvider's directory-rename
-            // database update can block for huge trees (and fails if stale new-package rows exist).
+            // Fallback when rename is not permitted: copy into the new package directory.
+            // The source directory is left untouched for the uninstaller (never deleted here).
             try {
                 File nomedia = new File(newMedia, ".nomedia");
                 if (!nomedia.exists()) {
@@ -287,6 +312,23 @@ public final class LegacyPackageMigration {
             }
             copyExternalTree(oldMedia, newMedia, false, progress);
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isEffectivelyEmpty(File dir) {
+        try {
+            File[] entries = dir.listFiles();
+            if (entries == null) {
+                return false;
+            }
+            for (File entry : entries) {
+                if (!".nomedia".equals(entry.getName()) || !entry.isFile() || entry.length() != 0) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 

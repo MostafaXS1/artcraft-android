@@ -117,6 +117,7 @@ class TestAnythingPackageScheme(unittest.TestCase):
         for snippet in (
             "isLegacyInstalled(",
             "openUninstaller(",
+            "renameTo(newMedia)",
             "copyExternalTree(",
             "ForkJoinPool",
             "ACTION_UNINSTALL_PACKAGE",
