@@ -180,8 +180,33 @@ public final class LegacyConflictActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                final Handler main = new Handler(Looper.getMainLooper());
+                final long[] lastUpdate = new long[] {0L};
+                LegacyPackageMigration.Progress progress = new LegacyPackageMigration.Progress() {
+                    @Override
+                    public void onProgress(long files, long bytes) {
+                        long now = SystemClock.elapsedRealtime();
+                        if (now - lastUpdate[0] < 250L) {
+                            return;
+                        }
+                        lastUpdate[0] = now;
+                        final String text = "Copying data from the old app\u2026\n"
+                                + files + " files (" + (bytes / (1024L * 1024L)) + " MB)";
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    if (progressDialog != null) {
+                                        progressDialog.setMessage(text);
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        });
+                    }
+                };
                 try {
-                    LegacyPackageMigration.migrate(appContext);
+                    LegacyPackageMigration.migrate(appContext, progress);
                 } catch (Throwable ignored) {
                 }
                 new Handler(Looper.getMainLooper()).post(new Runnable() {

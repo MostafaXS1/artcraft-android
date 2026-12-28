@@ -18,6 +18,11 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.RecursiveAction;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Data migration and uninstall helpers for the Android package rename from
@@ -42,6 +47,11 @@ public final class LegacyPackageMigration {
     /** One failed rename means the old package's tree is not writable: stop trying to move/delete it. */
     private static final class MoveState {
         boolean allowMove = true;
+    }
+
+    /** Optional progress callback, invoked from worker threads while copying old data. */
+    public interface Progress {
+        void onProgress(long files, long bytes);
     }
 
     /** The package name used before the Android-Anything rename. */
@@ -116,6 +126,10 @@ public final class LegacyPackageMigration {
      * background thread: large shared-storage trees can take a while.
      */
     public static void migrate(Context context) {
+        migrate(context, null);
+    }
+
+    public static void migrate(Context context, Progress progress) {
         if (context == null) {
             return;
         }
@@ -125,7 +139,7 @@ public final class LegacyPackageMigration {
             if (legacy == null || legacy.equals(current)) {
                 return;
             }
-            migrateExternal(context, current, legacy);
+            migrateExternal(context, current, legacy, progress);
             migrateInternal(context, legacy);
         } catch (Throwable ignored) {
             // Migration must never crash the caller.
@@ -215,7 +229,7 @@ public final class LegacyPackageMigration {
         }
     }
 
-    private static void migrateExternal(Context context, String current, String legacy) {
+    private static void migrateExternal(Context context, String current, String legacy, Progress progress) {
         MoveState state = new MoveState();
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
@@ -234,12 +248,16 @@ public final class LegacyPackageMigration {
                     if (androidData != null) {
                         File oldPkgDir = new File(androidData, legacy);
                         if (oldPkgDir.isDirectory()) {
-                            moveTree(oldPkgDir, newPkgDir, true, state);
+                            if (state.allowMove) {
+                                moveTree(oldPkgDir, newPkgDir, true, state);
+                            } else {
+                                copyExternalTree(oldPkgDir, newPkgDir, true, progress);
+                            }
                         }
                         File androidRoot = androidData.getParentFile();
                         if (androidRoot != null) {
                             File mediaRoot = new File(androidRoot, "media");
-                            moveMediaDir(mediaRoot, legacy, current, state);
+                            moveMediaDir(mediaRoot, legacy, current, state, progress);
                         }
                     }
                 }
@@ -251,18 +269,23 @@ public final class LegacyPackageMigration {
             File primary = Environment.getExternalStorageDirectory();
             if (primary != null) {
                 File androidRoot = new File(primary, "Android");
-                moveMediaDir(new File(androidRoot, "media"), legacy, current, state);
+                moveMediaDir(new File(androidRoot, "media"), legacy, current, state, progress);
                 File oldPkgDir = new File(new File(androidRoot, "data"), legacy);
                 File newPkgDir = new File(new File(androidRoot, "data"), current);
                 if (oldPkgDir.isDirectory()) {
-                    moveTree(oldPkgDir, newPkgDir, true, state);
+                    if (state.allowMove) {
+                        moveTree(oldPkgDir, newPkgDir, true, state);
+                    } else {
+                        copyExternalTree(oldPkgDir, newPkgDir, true, progress);
+                    }
                 }
             }
         } catch (Throwable ignored) {
         }
     }
 
-    private static void moveMediaDir(File mediaRoot, String legacy, String current, MoveState state) {
+    private static void moveMediaDir(File mediaRoot, String legacy, String current,
+            MoveState state, Progress progress) {
         try {
             File oldMedia = new File(mediaRoot, legacy);
             if (!oldMedia.isDirectory()) {
@@ -272,11 +295,131 @@ public final class LegacyPackageMigration {
             if (oldMedia.getCanonicalPath().equals(newMedia.getCanonicalPath())) {
                 return;
             }
-            boolean ok = moveTree(oldMedia, newMedia, false, state);
-            if (ok && state.allowMove) {
-                deleteIfEmpty(oldMedia);
+            if (state.allowMove) {
+                boolean ok = moveTree(oldMedia, newMedia, false, state);
+                if (ok && state.allowMove) {
+                    deleteIfEmpty(oldMedia);
+                }
+            } else {
+                copyExternalTree(oldMedia, newMedia, false, progress);
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static void copyExternalTree(File src, File dst, boolean skipCaches, Progress progress) {
+        if (src == null || dst == null || !src.exists()) {
+            return;
+        }
+        AtomicLong files = new AtomicLong();
+        AtomicLong bytes = new AtomicLong();
+        int workers = Math.min(8, Math.max(2, Runtime.getRuntime().availableProcessors()));
+        ForkJoinPool pool = new ForkJoinPool(workers);
+        try {
+            pool.invoke(new CopyTreeTask(src, dst, skipCaches, files, bytes, progress));
+        } catch (Throwable ignored) {
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    private static final class CopyTreeTask extends RecursiveAction {
+        private final File src;
+        private final File dst;
+        private final boolean skipCaches;
+        private final AtomicLong files;
+        private final AtomicLong bytes;
+        private final Progress progress;
+
+        CopyTreeTask(File src, File dst, boolean skipCaches,
+                AtomicLong files, AtomicLong bytes, Progress progress) {
+            this.src = src;
+            this.dst = dst;
+            this.skipCaches = skipCaches;
+            this.files = files;
+            this.bytes = bytes;
+            this.progress = progress;
+        }
+
+        @Override
+        protected void compute() {
+            try {
+                if (!src.exists()) {
+                    return;
+                }
+                if (src.isDirectory()) {
+                    if (!dst.exists() && !dst.mkdirs()) {
+                        return;
+                    }
+                    File[] entries = src.listFiles();
+                    if (entries == null || entries.length == 0) {
+                        return;
+                    }
+                    List<CopyTreeTask> children = new ArrayList<>();
+                    for (File entry : entries) {
+                        String name = entry.getName();
+                        if (skipCaches && ("cache".equals(name) || "code_cache".equals(name))) {
+                            continue;
+                        }
+                        File target = new File(dst, name);
+                        if (entry.isDirectory()) {
+                            children.add(new CopyTreeTask(entry, target, skipCaches,
+                                    files, bytes, progress));
+                        } else if (entry.isFile()) {
+                            copyOne(entry, target);
+                        }
+                    }
+                    if (children.size() == 1) {
+                        children.get(0).invoke();
+                    } else if (!children.isEmpty()) {
+                        invokeAll(children);
+                    }
+                } else if (src.isFile()) {
+                    copyOne(src, dst);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private void copyOne(File from, File to) {
+            long size = from.length();
+            if (copyFileDirect(from, to)) {
+                long totalFiles = files.incrementAndGet();
+                long totalBytes = bytes.addAndGet(size);
+                if (progress != null && (totalFiles == 1 || totalFiles % 50 == 0)) {
+                    try {
+                        progress.onProgress(totalFiles, totalBytes);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean copyFileDirect(File src, File dst) {
+        if (src == null || dst == null || !src.isFile()) {
+            return false;
+        }
+        try {
+            File parent = dst.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                return false;
+            }
+            if (dst.isDirectory()) {
+                deleteRecursively(dst);
+            }
+            try (InputStream in = new FileInputStream(src);
+                 OutputStream out = new FileOutputStream(dst)) {
+                byte[] buffer = new byte[128 * 1024];
+                int read;
+                while ((read = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, read);
+                }
+                out.flush();
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
