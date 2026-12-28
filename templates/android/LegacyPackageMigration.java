@@ -44,11 +44,6 @@ public final class LegacyPackageMigration {
     static final String DIALOG_PREFS = "com.anything.migration";
     static final String PREF_IGNORED_PACKAGE = "ignored_legacy_package";
 
-    /** One failed rename means the old package's tree is not writable: stop trying to move/delete it. */
-    private static final class MoveState {
-        boolean allowMove = true;
-    }
-
     /** Optional progress callback, invoked from worker threads while copying old data. */
     public interface Progress {
         void onProgress(long files, long bytes);
@@ -230,15 +225,6 @@ public final class LegacyPackageMigration {
     }
 
     private static void migrateExternal(Context context, String current, String legacy, Progress progress) {
-        MoveState state = new MoveState();
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                    && !Environment.isExternalStorageManager()) {
-                // Scoped storage forbids renaming/deleting another package's media files.
-                state.allowMove = false;
-            }
-        } catch (Throwable ignored) {
-        }
         try {
             File newFiles = context.getExternalFilesDir(null);
             if (newFiles != null) {
@@ -253,7 +239,7 @@ public final class LegacyPackageMigration {
                         File androidRoot = androidData.getParentFile();
                         if (androidRoot != null) {
                             File mediaRoot = new File(androidRoot, "media");
-                            moveMediaDir(mediaRoot, legacy, current, state, progress);
+                            copyMediaDir(mediaRoot, legacy, current, progress);
                         }
                     }
                 }
@@ -265,7 +251,7 @@ public final class LegacyPackageMigration {
             File primary = Environment.getExternalStorageDirectory();
             if (primary != null) {
                 File androidRoot = new File(primary, "Android");
-                moveMediaDir(new File(androidRoot, "media"), legacy, current, state, progress);
+                copyMediaDir(new File(androidRoot, "media"), legacy, current, progress);
                 File oldPkgDir = new File(new File(androidRoot, "data"), legacy);
                 File newPkgDir = new File(new File(androidRoot, "data"), current);
                 if (oldPkgDir.isDirectory()) {
@@ -276,8 +262,7 @@ public final class LegacyPackageMigration {
         }
     }
 
-    private static void moveMediaDir(File mediaRoot, String legacy, String current,
-            MoveState state, Progress progress) {
+    private static void copyMediaDir(File mediaRoot, String legacy, String current, Progress progress) {
         try {
             File oldMedia = new File(mediaRoot, legacy);
             if (!oldMedia.isDirectory()) {
@@ -287,29 +272,12 @@ public final class LegacyPackageMigration {
             if (oldMedia.getCanonicalPath().equals(newMedia.getCanonicalPath())) {
                 return;
             }
-            if (state.allowMove && newMedia.exists() && isEffectivelyEmpty(newMedia)) {
-                File[] entries = newMedia.listFiles();
-                if (entries != null) {
-                    for (File entry : entries) {
-                        entry.delete();
-                    }
-                }
-                newMedia.delete();
-            }
-            if (state.allowMove && !newMedia.exists()) {
-                File parent = newMedia.getParentFile();
-                if (parent != null && !parent.exists()) {
-                    parent.mkdirs();
-                }
-                if (oldMedia.renameTo(newMedia)) {
-                    return;
-                }
-                state.allowMove = false;
-            }
             if (!newMedia.exists()) {
                 newMedia.mkdirs();
             }
-            // Keep the media scanner out while thousands of extension files are copied.
+            // Keep the media scanner out while thousands of extension files are copied. A FUSE
+            // rename of the old tree is intentionally not used: MediaProvider's directory-rename
+            // database update can block for huge trees (and fails if stale new-package rows exist).
             try {
                 File nomedia = new File(newMedia, ".nomedia");
                 if (!nomedia.exists()) {
@@ -319,23 +287,6 @@ public final class LegacyPackageMigration {
             }
             copyExternalTree(oldMedia, newMedia, false, progress);
         } catch (Throwable ignored) {
-        }
-    }
-
-    private static boolean isEffectivelyEmpty(File dir) {
-        try {
-            File[] entries = dir.listFiles();
-            if (entries == null) {
-                return false;
-            }
-            for (File entry : entries) {
-                if (!".nomedia".equals(entry.getName()) || !entry.isFile() || entry.length() != 0) {
-                    return false;
-                }
-            }
-            return true;
-        } catch (Throwable ignored) {
-            return false;
         }
     }
 

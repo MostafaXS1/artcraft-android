@@ -119,7 +119,6 @@ class TestAnythingPackageScheme(unittest.TestCase):
             "openUninstaller(",
             "copyExternalTree(",
             "ForkJoinPool",
-            "isExternalStorageManager",
             "ACTION_UNINSTALL_PACKAGE",
             "ACTION_DELETE",
             "DELETE_PACKAGES",
