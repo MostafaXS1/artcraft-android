@@ -39,6 +39,11 @@ public final class LegacyPackageMigration {
     static final String DIALOG_PREFS = "com.anything.migration";
     static final String PREF_IGNORED_PACKAGE = "ignored_legacy_package";
 
+    /** One failed rename means the old package's tree is not writable: stop trying to move/delete it. */
+    private static final class MoveState {
+        boolean allowMove = true;
+    }
+
     /** The package name used before the Android-Anything rename. */
     public static String legacyPackageName(String current) {
         if (current == null || current.isEmpty()) {
@@ -211,6 +216,15 @@ public final class LegacyPackageMigration {
     }
 
     private static void migrateExternal(Context context, String current, String legacy) {
+        MoveState state = new MoveState();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    && !Environment.isExternalStorageManager()) {
+                // Scoped storage forbids renaming/deleting another package's media files.
+                state.allowMove = false;
+            }
+        } catch (Throwable ignored) {
+        }
         try {
             File newFiles = context.getExternalFilesDir(null);
             if (newFiles != null) {
@@ -220,12 +234,12 @@ public final class LegacyPackageMigration {
                     if (androidData != null) {
                         File oldPkgDir = new File(androidData, legacy);
                         if (oldPkgDir.isDirectory()) {
-                            moveTree(oldPkgDir, newPkgDir, true);
+                            moveTree(oldPkgDir, newPkgDir, true, state);
                         }
                         File androidRoot = androidData.getParentFile();
                         if (androidRoot != null) {
                             File mediaRoot = new File(androidRoot, "media");
-                            moveMediaDir(mediaRoot, legacy, current);
+                            moveMediaDir(mediaRoot, legacy, current, state);
                         }
                     }
                 }
@@ -237,18 +251,18 @@ public final class LegacyPackageMigration {
             File primary = Environment.getExternalStorageDirectory();
             if (primary != null) {
                 File androidRoot = new File(primary, "Android");
-                moveMediaDir(new File(androidRoot, "media"), legacy, current);
+                moveMediaDir(new File(androidRoot, "media"), legacy, current, state);
                 File oldPkgDir = new File(new File(androidRoot, "data"), legacy);
                 File newPkgDir = new File(new File(androidRoot, "data"), current);
                 if (oldPkgDir.isDirectory()) {
-                    moveTree(oldPkgDir, newPkgDir, true);
+                    moveTree(oldPkgDir, newPkgDir, true, state);
                 }
             }
         } catch (Throwable ignored) {
         }
     }
 
-    private static void moveMediaDir(File mediaRoot, String legacy, String current) {
+    private static void moveMediaDir(File mediaRoot, String legacy, String current, MoveState state) {
         try {
             File oldMedia = new File(mediaRoot, legacy);
             if (!oldMedia.isDirectory()) {
@@ -258,8 +272,8 @@ public final class LegacyPackageMigration {
             if (oldMedia.getCanonicalPath().equals(newMedia.getCanonicalPath())) {
                 return;
             }
-            boolean ok = moveTree(oldMedia, newMedia, false);
-            if (ok) {
+            boolean ok = moveTree(oldMedia, newMedia, false, state);
+            if (ok && state.allowMove) {
                 deleteIfEmpty(oldMedia);
             }
         } catch (Throwable ignored) {
@@ -325,10 +339,13 @@ public final class LegacyPackageMigration {
     }
 
     /**
-     * Move one tree onto another. A rename is attempted first so large shared-storage folders
-     * (RSCode's extensions, etc.) move in one step; existing destination trees are merged.
+     * Copy/move one tree onto another. A rename is tried only while writes to the old package
+     * tree are permitted (all-files/legacy storage); the first failure switches the whole
+     * migration to read-only copy without touching the old files. That matters on Android 11+
+     * where FUSE rejects every rename/delete in the old package's Android/media tree (with a
+     * slow MediaProvider round-trip per path), which would otherwise make migration crawl.
      */
-    private static boolean moveTree(File src, File dst, boolean skipCaches) {
+    private static boolean moveTree(File src, File dst, boolean skipCaches, MoveState state) {
         if (src == null || dst == null || !src.exists()) {
             return true;
         }
@@ -338,7 +355,7 @@ public final class LegacyPackageMigration {
                 return true;
             }
             if (src.isDirectory()) {
-                if (!dst.exists()) {
+                if (state.allowMove && !dst.exists()) {
                     File parent = dst.getParentFile();
                     if (parent != null && !parent.exists()) {
                         parent.mkdirs();
@@ -346,8 +363,12 @@ public final class LegacyPackageMigration {
                     if (src.renameTo(dst)) {
                         return true;
                     }
+                    state.allowMove = false;
                 }
                 if (dst.exists() && !dst.isDirectory()) {
+                    if (!state.allowMove) {
+                        return false;
+                    }
                     deleteRecursively(dst);
                 }
                 if (!dst.exists() && !dst.mkdirs()) {
@@ -359,11 +380,11 @@ public final class LegacyPackageMigration {
                 }
                 boolean ok = true;
                 for (File entry : entries) {
-                    if (!moveTree(entry, new File(dst, entry.getName()), skipCaches)) {
+                    if (!moveTree(entry, new File(dst, entry.getName()), skipCaches, state)) {
                         ok = false;
                     }
                 }
-                if (ok) {
+                if (ok && state.allowMove) {
                     File[] remaining = src.listFiles();
                     if (remaining == null || remaining.length == 0) {
                         src.delete();
@@ -371,25 +392,27 @@ public final class LegacyPackageMigration {
                 }
                 return ok;
             } else if (src.isFile()) {
+                if (state.allowMove && !dst.isDirectory() && !dst.exists() && src.renameTo(dst)) {
+                    return true;
+                }
+                if (!state.allowMove && dst.isDirectory()) {
+                    return false;
+                }
                 if (dst.isDirectory()) {
                     deleteRecursively(dst);
                 }
-                File parent = dst.getParentFile();
-                if (parent != null && !parent.exists()) {
-                    parent.mkdirs();
-                }
-                if (dst.exists() && !dst.delete()) {
-                    return false;
-                }
-                if (src.renameTo(dst)) {
+                if (copyFile(src, dst, true)) {
+                    if (state.allowMove) {
+                        src.delete();
+                    }
                     return true;
-                }
-                if (copyFile(src, dst, false)) {
-                    return src.delete();
                 }
                 return false;
             } else {
-                return src.delete();
+                if (state.allowMove) {
+                    return src.delete();
+                }
+                return true;
             }
         } catch (Throwable ignored) {
             return false;
