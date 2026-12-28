@@ -79,6 +79,32 @@ class TestAnythingPackageScheme(unittest.TestCase):
         ).read_text()
         self.assertIn("LegacyPackageNames.migrateAll", settings_repo)
 
+    def test_launcher_updates_legacy_installed_apps_to_new_package(self):
+        base = ROOT / "launcher/app/src/main/kotlin/com/anything/launcher"
+        aliases = (base / "migration/LegacyInstalledPackages.kt").read_text()
+        for snippet in (
+            "LEGACY_ALIAS_VERSION_CODE = -1L",
+            "fun withLegacyAliases(",
+            "fun isLegacyAlias(",
+            "fun refreshAfterPackageChange(",
+            "LegacyPackageNames.migrate(",
+            "packageName = currentPackage",
+            "versionCode = LEGACY_ALIAS_VERSION_CODE",
+        ):
+            self.assertIn(snippet, aliases)
+        self.assertIn(
+            "LegacyInstalledPackages.withLegacyAliases",
+            (base / "Artcraft.kt").read_text(),
+        )
+        self.assertIn(
+            "LegacyInstalledPackages.refreshAfterPackageChange",
+            (base / "receivers/InstalledAppReceiver.kt").read_text(),
+        )
+        detail = (base / "ui/appDetail/AppDetailFragment.kt").read_text()
+        self.assertIn("LegacyInstalledPackages.isLegacyAlias", detail)
+        self.assertIn("!installed.isLegacyAlias", detail)
+        self.assertIn("!installed.isSystem && !installed.isLegacyAlias", detail)
+
     def test_generator_defaults_to_com_anything(self):
         gen = (ROOT / "lib/launcher_generator.py").read_text()
         self.assertIn('f"com.anything.{app}"', gen)

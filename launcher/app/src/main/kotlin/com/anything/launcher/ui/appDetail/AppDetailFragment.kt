@@ -32,6 +32,7 @@ import com.anything.launcher.model.Product
 import com.anything.launcher.model.ProductPreference
 import com.anything.launcher.model.Release
 import com.anything.launcher.model.Repository
+import com.anything.launcher.migration.LegacyInstalledPackages
 import com.anything.launcher.model.findSuggested
 import com.anything.launcher.service.Connection
 import com.anything.launcher.service.DownloadService
@@ -95,6 +96,7 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
         val installedItem: InstalledItem,
         val isSystem: Boolean,
         val launcherActivities: List<Pair<String, String>>,
+        val isLegacyAlias: Boolean,
     )
 
     private val viewModel: AppDetailViewModel by viewModels()
@@ -182,14 +184,15 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
                         }
                         layoutManagerState = null
                         installed = state.installedItem?.let {
+                            val legacyAlias = LegacyInstalledPackages.isLegacyAlias(it)
                             with(requireContext().packageManager) {
                                 val isSystem = isSystemApplication(viewModel.packageName)
-                                val launcherActivities = if (state.isSelf) {
+                                val launcherActivities = if (state.isSelf || legacyAlias) {
                                     emptyList()
                                 } else {
                                     getLauncherActivities(viewModel.packageName)
                                 }
-                                Installed(it, isSystem, launcherActivities)
+                                Installed(it, isSystem, launcherActivities, legacyAlias)
                             }
                         }
                         val adapter = recyclerView?.adapter as? AppDetailAdapter
@@ -259,7 +262,9 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
         val canUpdate =
             product != null && compatible && product.canUpdate(installed?.installedItem) &&
                 !preference.shouldIgnoreUpdate(product.versionCode)
-        val canUninstall = product != null && installed != null && !installed.isSystem
+        val canUninstall =
+            product != null && installed != null && !installed.isSystem && !installed.isLegacyAlias
+        val canDetails = installed != null && !installed.isLegacyAlias
         val canLaunch =
             product != null && installed != null && installed.launcherActivities.isNotEmpty()
 
@@ -308,7 +313,7 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
             if (canInstall) add(Action.INSTALL)
             if (canUpdate) add(Action.UPDATE)
             if (canLaunch) add(Action.LAUNCH)
-            if (installed != null) add(Action.DETAILS)
+            if (canDetails) add(Action.DETAILS)
             if (canUninstall) add(Action.UNINSTALL)
             add(Action.SHARE)
             add(Action.SOURCE)
@@ -318,7 +323,7 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
             canUpdate -> Action.UPDATE
             canLaunch -> Action.LAUNCH
             canInstall -> Action.INSTALL
-            installed != null -> Action.DETAILS
+            canDetails -> Action.DETAILS
             else -> Action.SHARE
         }
 

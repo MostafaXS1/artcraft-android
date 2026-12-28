@@ -24,6 +24,7 @@ import com.anything.launcher.datastore.SettingsRepository
 import com.anything.launcher.datastore.get
 import com.anything.launcher.index.RepositoryUpdater
 import com.anything.launcher.installer.InstallManager
+import com.anything.launcher.migration.LegacyInstalledPackages
 import com.anything.launcher.migration.LegacyLauncherDataMigration
 import com.anything.launcher.network.Downloader
 import com.anything.launcher.receivers.InstalledAppReceiver
@@ -90,7 +91,9 @@ class Artcraft : Application(), SingletonImageLoader.Factory, Configuration.Prov
             .getInstalledPackagesCompat()
             ?.map { it.toInstalledItem() }
         if (installedItems != null) {
-            Database.InstalledAdapter.putAll(installedItems)
+            Database.InstalledAdapter.putAll(
+                LegacyInstalledPackages.withLegacyAliases(installedItems),
+            )
         }
         appScope.launch {
             registerReceiver(

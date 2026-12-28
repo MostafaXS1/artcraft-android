@@ -4,9 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import com.anything.launcher.database.Database
-import com.anything.launcher.utility.common.extension.getPackageInfoCompat
-import com.anything.launcher.utility.extension.toInstalledItem
+import com.anything.launcher.migration.LegacyInstalledPackages
 
 class InstalledAppReceiver(
     private val packageManager: PackageManager,
@@ -20,12 +18,10 @@ class InstalledAppReceiver(
                 Intent.ACTION_PACKAGE_ADDED,
                 Intent.ACTION_PACKAGE_REMOVED,
                 -> {
-                    val packageInfo = packageManager.getPackageInfoCompat(packageName)
-                    if (packageInfo != null) {
-                        Database.InstalledAdapter.put(packageInfo.toInstalledItem())
-                    } else {
-                        Database.InstalledAdapter.delete(packageName)
-                    }
+                    LegacyInstalledPackages.refreshAfterPackageChange(
+                        packageManager = packageManager,
+                        changedPackage = packageName,
+                    )
                 }
             }
         }
