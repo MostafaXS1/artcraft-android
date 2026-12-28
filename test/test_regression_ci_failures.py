@@ -209,6 +209,22 @@ class TestNoteCraftPreparePatchRewrite(unittest.TestCase):
             shutil.rmtree(stub, ignore_errors=True)
 
 
+class TestCiBuildReliability(unittest.TestCase):
+    def test_sccache_setup_retries_and_degrades_instead_of_failing_job(self):
+        # DeckCraft failed before compilation when sccache-action hit a transient
+        # 403 downloading the release tarball. The setup must retry the download and
+        # simply build without RUSTC_WRAPPER when sccache cannot be fetched.
+        workflow = (ROOT / ".github" / "workflows" / "build.yml").read_text()
+        self.assertNotIn("mozilla-actions/sccache-action", workflow)
+        self.assertIn("Could not download sccache; continuing without compiler cache", workflow)
+        self.assertIn("for attempt in 1 2 3 4 5", workflow)
+        self.assertIn("--retry-all-errors", workflow)
+        self.assertIn('echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"', workflow)
+        self.assertIn('echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"', workflow)
+        self.assertNotIn('RUSTC_WRAPPER: "sccache"', workflow)
+        self.assertNotIn("RUSTC_WRAPPER: sccache", workflow)
+
+
 class TestSecurityScanTuning(unittest.TestCase):
     def test_mobsf_config_ignores_the_noise_rules(self):
         config = (ROOT / ".mobsf").read_text()
