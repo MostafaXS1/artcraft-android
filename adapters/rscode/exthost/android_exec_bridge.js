@@ -39,7 +39,7 @@ import * as __rscodeExecBridgeModule from "module";
     // Android cannot exec Linux ELF files from shared or app-private storage. If a
     // proot container is installed, use it for extension binaries even when the shell
     // backend is Termux (Termux itself cannot provide a glibc userland).
-    for (const candidate of ["fedora", "debian", "alpine", "arch"]) {
+    for (const candidate of ["ubuntu", "gentoo", "manjaro", "fedora", "debian", "alpine", "arch"]) {
       if (fs.existsSync(path.join(prootBase, candidate, "rootfs")) && fs.existsSync(path.join(prootBase, candidate, ".rscode-ready"))) {
         distro = candidate;
         break;

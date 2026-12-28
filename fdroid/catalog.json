@@ -612,8 +612,8 @@
       "repo": "opengeos/RustGIS",
       "publisher": "opengeos",
       "site": "https://rustgis.app",
-      "package": "org.rustgis.mobile",
-      "bundle": "org.rustgis.mobile",
+      "package": "com.anything.rustgis",
+      "bundle": "com.anything.rustgis",
       "image": "rustgis.png",
       "release": {
         "repo": "opengeos/RustGIS",

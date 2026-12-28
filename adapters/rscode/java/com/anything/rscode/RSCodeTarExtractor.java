@@ -21,7 +21,8 @@ import java.util.Set;
  * Minimal streaming tar extractor for RSCode's proot rootfs archives. Handles ustar, pax
  * extended headers and GNU long names, regular files, directories, symlinks and hardlinks;
  * device/fifo nodes are skipped because proot binds the host /dev. Paths are confined to the
- * destination and the archive's single top-level directory is stripped.
+ * destination. Proot-distro archives wrap everything in one top-level directory, stripped by
+ * default; distro stage3 archives (Gentoo) extract directly at the rootfs.
  */
 final class RSCodeTarExtractor {
     interface Progress {
@@ -33,6 +34,10 @@ final class RSCodeTarExtractor {
     private RSCodeTarExtractor() {}
 
     static void extract(InputStream raw, File destination, Progress progress) throws IOException {
+        extract(raw, destination, progress, true);
+    }
+
+    static void extract(InputStream raw, File destination, Progress progress, boolean stripTopLevel) throws IOException {
         if (!destination.mkdirs() && !destination.isDirectory()) {
             throw new IOException("Cannot create " + destination);
         }
@@ -124,7 +129,7 @@ final class RSCodeTarExtractor {
             }
             if (!sawFirst) {
                 sawFirst = true;
-                if (type == '5' && parts.size() == 1) {
+                if (stripTopLevel && type == '5' && parts.size() == 1) {
                     stripTop = parts.get(0);
                 } else {
                     stripTop = "";

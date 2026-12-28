@@ -210,6 +210,8 @@ pub struct LinuxBackendSetupEditor {
     pub open: bool,
     page: Page,
     selected_distro: Option<String>,
+    /// false = Open VSX only (default), true = Visual Studio Marketplace only.
+    marketplace_official: bool,
     opt_git: bool,
     opt_python: bool,
     opt_node: bool,
@@ -232,6 +234,7 @@ impl LinuxBackendSetupEditor {
             open: false,
             page: Page::Chooser,
             selected_distro: None,
+            marketplace_official: false,
             opt_git: true,
             opt_python: false,
             opt_node: false,
@@ -275,6 +278,9 @@ fn setup_icon_image(key: &str) -> Option<Arc<Image>> {
     static FEDORA: OnceLock<Arc<Image>> = OnceLock::new();
     static ALPINE: OnceLock<Arc<Image>> = OnceLock::new();
     static ARCH: OnceLock<Arc<Image>> = OnceLock::new();
+    static UBUNTU: OnceLock<Arc<Image>> = OnceLock::new();
+    static MANJARO: OnceLock<Arc<Image>> = OnceLock::new();
+    static GENTOO: OnceLock<Arc<Image>> = OnceLock::new();
     match key {
         "termux" => Some(cached_png_image(&TERMUX, include_bytes!("linux_backend_setup_icons/termux.png"))),
         "proot" => Some(cached_png_image(&PROOT, include_bytes!("linux_backend_setup_icons/tux.png"))),
@@ -282,6 +288,9 @@ fn setup_icon_image(key: &str) -> Option<Arc<Image>> {
         "fedora" => Some(cached_png_image(&FEDORA, include_bytes!("linux_backend_setup_icons/fedora.png"))),
         "alpine" => Some(cached_png_image(&ALPINE, include_bytes!("linux_backend_setup_icons/alpine.png"))),
         "arch" => Some(cached_png_image(&ARCH, include_bytes!("linux_backend_setup_icons/arch.png"))),
+        "ubuntu" => Some(cached_png_image(&UBUNTU, include_bytes!("linux_backend_setup_icons/ubuntu.png"))),
+        "manjaro" => Some(cached_png_image(&MANJARO, include_bytes!("linux_backend_setup_icons/manjaro.png"))),
+        "gentoo" => Some(cached_png_image(&GENTOO, include_bytes!("linux_backend_setup_icons/gentoo.png"))),
         _ => None,
     }
 }
@@ -298,6 +307,36 @@ fn backend_label(backend: &str, distros: &[DistroInfo]) -> String {
         return format!("Proot • {name}");
     }
     backend.to_owned()
+}
+
+fn setup_marketplace_is_official(stores: &Value) -> bool {
+    stores.as_array().is_some_and(|entries| {
+        entries.iter().any(|entry| {
+            entry.get("id").and_then(Value::as_str) == Some("vs-marketplace")
+                && entry.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+        })
+    })
+}
+
+fn setup_marketplace_stores(official: bool) -> Value {
+    if official {
+        serde_json::json!([
+            { "id": "open-vsx", "enabled": false },
+            { "id": "zed-community", "enabled": false },
+            {
+                "id": "vs-marketplace",
+                "name": "Visual Studio Marketplace",
+                "type": "vscode",
+                "url": "https://marketplace.visualstudio.com/_apis/public/gallery",
+                "verify": "none"
+            }
+        ])
+    } else {
+        serde_json::json!([
+            { "id": "open-vsx", "enabled": true },
+            { "id": "zed-community", "enabled": false }
+        ])
+    }
 }
 
 fn format_bytes(bytes: i64) -> String {
@@ -352,6 +391,16 @@ impl Workbench {
                 self.linux_backend_setup.selected_distro = Some(id.to_owned());
             }
         }
+        self.linux_backend_setup.marketplace_official =
+            setup_marketplace_is_official(&self.setting("extensions.stores"));
+        let has_user_stores = {
+            let settings = self.settings.lock().unwrap();
+            let inspected = settings.configuration.inspect(
+                "extensions.stores",
+                &config::configuration::Overrides::default(),
+            );
+            inspected.user_local.value.or(inspected.application.value).is_some()
+        };
         if opening {
             self.linux_backend_setup.page = if status.running {
                 Page::Progress
@@ -383,6 +432,11 @@ impl Workbench {
             self.start_linux_backend_setup_polling(window, cx);
         }
         cx.notify();
+        if opening && !has_user_stores && self.stores.lock().is_none() {
+            // Make "only Open VSX" the explicit default for users who never changed the
+            // store list; an existing user choice (including the official marketplace) is kept.
+            self.write_setup_marketplace_mode(false, cx);
+        }
     }
 
     pub(super) fn focus_linux_backend_setup_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -705,6 +759,131 @@ impl Workbench {
             .child(tail)
     }
 
+    fn setup_radio_row(
+        &self,
+        id: &'static str,
+        title: &str,
+        detail: &str,
+        selected: bool,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
+    ) -> Stateful<Div> {
+        let fg = self.color("foreground");
+        let muted = self.color("descriptionForeground");
+        let accent = self.color("focusBorder");
+        let border = self.theme.color("editorWidget.border").or_else(|| self.theme.color("button.border")).unwrap_or(muted);
+        let panel = self.theme.color("editorWidget.background").unwrap_or(self.color("editor.background"));
+        let hover = self.color("list.hoverBackground");
+        let check_bg = if selected { accent } else { panel };
+        let check_border = if selected { accent } else { border };
+        div()
+            .id((id, 0))
+            .w_full()
+            .px(px(12.))
+            .py(px(9.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(if selected { accent } else { border })
+            .bg(panel)
+            .cursor_pointer()
+            .hover(|el| el.bg(hover))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |workbench, _: &ClickEvent, _window, cx| {
+                on_click(workbench, cx);
+                cx.notify();
+            }))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(
+                div()
+                    .w(px(18.))
+                    .h(px(18.))
+                    .flex_none()
+                    .rounded(px(9.))
+                    .border_1()
+                    .border_color(check_border)
+                    .bg(check_bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(Rgba { r: 1., g: 1., b: 1., a: 1. })
+                    .child(if selected { "✓" } else { "" }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(title.to_owned()))
+                    .child(div().mt(px(2.)).text_size(px(11.)).line_height(px(15.)).text_color(muted).child(detail.to_owned())),
+            )
+    }
+
+    fn linux_backend_setup_marketplace_section(&self, cx: &mut Context<Self>) -> Div {
+        let muted = self.color("descriptionForeground");
+        let official = self.linux_backend_setup.marketplace_official;
+        div()
+            .mt(px(16.))
+            .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(muted).child("EXTENSION MARKETPLACE"))
+            .child(
+                div()
+                    .mt(px(4.))
+                    .text_color(muted)
+                    .text_size(px(11.5))
+                    .line_height(px(16.))
+                    .child("Choose the only extension store RSCode searches and installs from. Open VSX is the default."),
+            )
+            .child(
+                div()
+                    .mt(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(self.setup_radio_row(
+                        "setup-marketplace-openvsx",
+                        "Open VSX (default)",
+                        "Open source marketplace with gallery signature verification.",
+                        !official,
+                        cx,
+                        |workbench, cx| workbench.write_setup_marketplace_mode(false, cx),
+                    ))
+                    .child(self.setup_radio_row(
+                        "setup-marketplace-official",
+                        "Visual Studio Marketplace",
+                        "Microsoft's official marketplace. Installs with verify: none because it does not serve Open VSX signatures.",
+                        official,
+                        cx,
+                        |workbench, cx| workbench.write_setup_marketplace_mode(true, cx),
+                    )),
+            )
+    }
+
+    fn write_setup_marketplace_mode(&mut self, official: bool, cx: &mut Context<Self>) {
+        let before = self.model_creation_options();
+        let value = setup_marketplace_stores(official);
+        let result = {
+            let mut settings = self.settings.lock().unwrap();
+            settings.update_value(
+                "extensions.stores",
+                Some(&value),
+                config::service::Target::User,
+                None,
+                &[],
+            )
+        };
+        match result {
+            Ok(change) if !change.is_empty() => self.configuration_changed(&change, before, cx),
+            Ok(_) => {}
+            Err(error) => eprintln!("writing extensions.stores: {error}"),
+        }
+        self.linux_backend_setup.marketplace_official = official;
+        cx.notify();
+    }
+
     fn setup_button(
         &self,
         id: (&'static str, usize),
@@ -889,6 +1068,7 @@ impl Workbench {
                     .line_height(px(17.))
                     .child("Projects stay in shared storage. The backend only supplies the Linux tools RSCode runs. You can change this later from the Command Palette (RSCode: Linux Backend Setup)."),
             )
+            .child(self.linux_backend_setup_marketplace_section(cx))
     }
 
     fn linux_backend_setup_distros(&mut self, content: Div, cx: &mut Context<Self>) -> Div {
@@ -1051,6 +1231,7 @@ impl Workbench {
             .child(div().mt(px(8.)).child(cards))
             .child(div().mt(px(16.)).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(muted).child("OPTIONAL RUNTIMES & TOOLS"))
             .child(div().mt(px(8.)).child(runtimes))
+            .child(self.linux_backend_setup_marketplace_section(cx))
             .child(div().mt(px(14.)).flex().items_center().gap(px(8.)).child(install_button).child(use_termux))
     }
 

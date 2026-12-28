@@ -85,6 +85,16 @@ final class RSCodeProotInstaller {
             "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends git curl ca-certificates wget less nano unzip zip xz-utils ripgrep python3 python3-pip python3-venv nodejs npm sudo passwd"
         ),
         new Distro(
+            "ubuntu", "Ubuntu", "U",
+            "Popular • apt • 58 MB base",
+            "Widely used Debian-based distribution with broad package availability and familiar tooling.",
+            "~58 MB",
+            0xFFE95420, 57831960L,
+            "https://github.com/termux/proot-distro/releases/download/v4.30.1/ubuntu-questing-aarch64-pd-v4.30.1.tar.xz",
+            "5ab35b90cd9a9f180656261ba400a135c4c01c2da4b74522118342f985c2d328",
+            "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends git curl ca-certificates wget less nano unzip zip xz-utils ripgrep python3 python3-pip python3-venv nodejs npm sudo passwd; apt-get clean; rm -rf /var/lib/apt/lists/*"
+        ),
+        new Distro(
             "fedora", "Fedora", "F",
             "Modern • dnf • 38 MB base",
             "Fresh RPM-based packages and recent toolchains for modern workflows.",
@@ -113,6 +123,26 @@ final class RSCodeProotInstaller {
             "https://github.com/termux/proot-distro/releases/download/v4.34.2/archlinux-aarch64-pd-v4.34.2.tar.xz",
             "dabc2382ddcb725969cf7b9e2f3b102ec862ea6e0294198a30c71e9a4b837f81",
             "set -e; pacman-key --init; pacman-key --populate archlinuxarm || true; pacman -Sy --noconfirm --needed git curl ca-certificates wget less nano unzip zip xz ripgrep python python-pip nodejs npm sudo shadow"
+        ),
+        new Distro(
+            "manjaro", "Manjaro", "M",
+            "Arch-based • pacman • 140 MB base",
+            "User-friendly Arch-derived rolling release with Manjaro ARM packages and tooling.",
+            "~140 MB",
+            0xFF35BFA4, 140599100L,
+            "https://github.com/termux/proot-distro/releases/download/v4.34.2/manjaro-aarch64-pd-v4.34.2.tar.xz",
+            "9778ecfc6efb623a20b441b901da433d5703d570546245ee8179dcede2921544",
+            "set -e; pacman-key --init; pacman-key --populate manjaro || true; pacman-key --populate archlinuxarm || true; pacman -Sy --noconfirm --needed git curl ca-certificates wget less nano unzip zip xz ripgrep python python-pip nodejs npm sudo shadow"
+        ),
+        new Distro(
+            "gentoo", "Gentoo", "G",
+            "Source-based • Portage • 249 MB base",
+            "Highly customizable source-based distribution managed by Portage and OpenRC.",
+            "~249 MB",
+            0xFF54487A, 248503064L,
+            "https://distfiles.gentoo.org/releases/arm64/autobuilds/20261227T234611Z/stage3-arm64-openrc-20261227T234611Z.tar.xz",
+            "582996179eac622543c831dc5013098e92884391cae0ba57c144b35d83c29300",
+            "set -e; emerge-webrsync; emerge --ask=n --noreplace app-admin/sudo net-misc/curl app-misc/ca-certificates dev-vcs/git net-misc/wget app-editors/nano app-arch/unzip app-arch/zip app-arch/xz-utils sys-apps/less sys-apps/ripgrep dev-lang/python dev-python/pip net-libs/nodejs"
         )
     };
 
@@ -134,6 +164,9 @@ final class RSCodeProotInstaller {
     static volatile String lastLine = "";
 
     private static final int MAX_LOG_CHARS = 24000;
+    /** Portage cannot use Linux namespaces or its sandbox inside proot; binpkgs avoid compiling. */
+    private static final String EMERGE_PROOT_FEATURES =
+        "-sandbox -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox -mount-sandbox";
     private static final String READY_MARKER = ".rscode-ready";
     private static final String READY_MARKER_VERSION = "rscode-user-v2";
     private static final String SETUP_USER_SCRIPT =
@@ -258,7 +291,7 @@ final class RSCodeProotInstaller {
 
     private static String buildInstallCommand(Distro distro, Set<String> opts) {
         List<String> pkgs = new ArrayList<>();
-        if ("debian".equals(distro.id)) {
+        if ("debian".equals(distro.id) || "ubuntu".equals(distro.id)) {
             Collections.addAll(pkgs, "curl", "ca-certificates", "sudo", "passwd");
             if (opts.contains("git")) pkgs.add("git");
             // Debian splits venv out of python3: without python3-venv `python3 -m venv .venv` fails.
@@ -293,6 +326,25 @@ final class RSCodeProotInstaller {
             if (opts.contains("tools")) Collections.addAll(pkgs, "ripgrep", "wget", "less", "nano", "unzip", "zip", "xz");
             return "set -e; pacman-key --init; pacman-key --populate archlinuxarm || true; pacman -Sy --noconfirm --needed "
                 + String.join(" ", pkgs) + "; rm -rf /var/cache/pacman/pkg/*";
+        }
+        if ("manjaro".equals(distro.id)) {
+            Collections.addAll(pkgs, "curl", "ca-certificates", "sudo", "shadow");
+            if (opts.contains("git")) pkgs.add("git");
+            if (opts.contains("python")) Collections.addAll(pkgs, "python", "python-pip");
+            if (opts.contains("node")) Collections.addAll(pkgs, "nodejs", "npm");
+            if (opts.contains("tools")) Collections.addAll(pkgs, "ripgrep", "wget", "less", "nano", "unzip", "zip", "xz");
+            return "set -e; pacman-key --init; pacman-key --populate manjaro || true; pacman-key --populate archlinuxarm || true; pacman -Sy --noconfirm --needed "
+                + String.join(" ", pkgs) + "; rm -rf /var/cache/pacman/pkg/*";
+        }
+        if ("gentoo".equals(distro.id)) {
+            Collections.addAll(pkgs, "app-admin/sudo", "net-misc/curl", "app-misc/ca-certificates");
+            if (opts.contains("git")) pkgs.add("dev-vcs/git");
+            if (opts.contains("python")) Collections.addAll(pkgs, "dev-lang/python", "dev-python/pip");
+            if (opts.contains("node")) pkgs.add("net-libs/nodejs");
+            if (opts.contains("tools")) Collections.addAll(pkgs, "sys-apps/ripgrep", "net-misc/wget", "app-editors/nano", "app-arch/unzip", "app-arch/zip", "app-arch/xz-utils", "sys-apps/less");
+            return "set -e; export FEATURES=\"" + EMERGE_PROOT_FEATURES + "\"; "
+                + "emerge-webrsync --quiet; "
+                + "emerge --ask=n --noreplace --getbinpkg --usepkg " + String.join(" ", pkgs);
         }
         return distro.installScript;
     }
@@ -414,7 +466,9 @@ final class RSCodeProotInstaller {
                 appendLog("Extracting base image…");
                 deleteTree(rootfs);
                 ensureDir(rootfs);
-                extractXz(context, distro, archive, rootfs, libDir, nativeDir, tmpDir);
+                // Proot-distro images have a single top-level directory; Gentoo's stage3
+                // tarball extracts its usr/, bin/, etc/ entries directly into the rootfs.
+                extractXz(context, distro, archive, rootfs, libDir, nativeDir, tmpDir, !"gentoo".equals(distro.id));
                 appendLog("Extracted base image (" + rootfs.getAbsolutePath() + ")");
                 deleteTree(archive);
             }
@@ -529,6 +583,7 @@ final class RSCodeProotInstaller {
         ensurePackageWrapper(localBin, rootfs, "yum", "/usr/bin/yum");
         ensurePackageWrapper(localBin, rootfs, "rpm", "/usr/bin/rpm");
         ensurePackageWrapper(localBin, rootfs, "pacman", "/usr/bin/pacman");
+        ensurePackageWrapper(localBin, rootfs, "emerge", "/usr/bin/emerge");
         ensurePackageWrapper(localBin, rootfs, "apk", "/sbin/apk");
         ensurePackageWrapper(localBin, rootfs, "apk", "/usr/bin/apk");
     }
@@ -536,12 +591,15 @@ final class RSCodeProotInstaller {
     private static void ensurePackageWrapper(File localBin, File rootfs, String name, String guestBinary) {
         File real = new File(rootfs, guestBinary.replaceFirst("^/+", ""));
         if (!real.exists()) return;
+        String execPrefix = name.equals("emerge")
+                ? "/usr/bin/env FEATURES=\"" + EMERGE_PROOT_FEATURES + "\" "
+                : "";
         String script = "#!/bin/sh\n"
                 + "# RSCode package manager wrapper: use passwordless sudo when not root.\n"
                 + "if [ \"$(id -u)\" -eq 0 ]; then\n"
-                + "  exec " + guestBinary + " \"$@\"\n"
+                + "  exec " + execPrefix + guestBinary + " \"$@\"\n"
                 + "fi\n"
-                + "exec /usr/bin/sudo -n " + guestBinary + " \"$@\"\n";
+                + "exec /usr/bin/sudo -n " + execPrefix + guestBinary + " \"$@\"\n";
         File wrapper = new File(localBin, name);
         try {
             writeText(wrapper, script);
@@ -640,7 +698,7 @@ final class RSCodeProotInstaller {
         throw new IOException("Download failed");
     }
 
-    private static void extractXz(Context context, Distro distro, File archive, File rootfs, File libDir, File nativeDir, File tmpDir) throws Exception {
+    private static void extractXz(Context context, Distro distro, File archive, File rootfs, File libDir, File nativeDir, File tmpDir, boolean stripTopLevel) throws Exception {
         File xz = new File(nativeDir, "libxz.so");
         ProcessBuilder builder = new ProcessBuilder(xz.getAbsolutePath(), "-dc", archive.getAbsolutePath());
         Map<String, String> env = builder.environment();
@@ -663,7 +721,7 @@ final class RSCodeProotInstaller {
             RSCodeTarExtractor.extract(process.getInputStream(), rootfs, bytes -> {
                 // Extraction progress is intentionally indeterminate in the UI; keep bytesRead for detail/log.
                 bytesRead = bytes;
-            });
+            }, stripTopLevel);
             int rc = process.waitFor();
             errorThread.join(1000);
             if (rc != 0) {

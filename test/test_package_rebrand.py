@@ -118,6 +118,33 @@ class TestAnythingPackageScheme(unittest.TestCase):
         self.assertEqual(packages["coiman-mobile"]["package"], "com.anything.coimanmobile")
         self.assertEqual(packages["rscode"]["package"], "com.anything.rscode")
         self.assertEqual(packages["tracedraw"]["package"], "com.anything.tracedraw")
+        self.assertEqual(packages["rustgis"]["package"], "com.anything.rustgis")
+        self.assertEqual(packages["rustgis"]["bundle"], "com.anything.rustgis")
+
+    def test_launcher_accent_colors_cover_the_catalog(self):
+        """Every catalog app, including the launcher and RustGIS, has its exact catalog accent."""
+        catalog = json.loads((ROOT / "fdroid/catalog.json").read_text())
+        accents = (
+            ROOT
+            / "launcher/app/src/main/kotlin/com/anything/launcher/ui/appList/AppAccentColors.kt"
+        ).read_text()
+        color_map = dict(re.findall(
+            r'"(com\.[^"]+|app\.[^"]+|io\.[^"]+)"\s+to\s+0x([0-9A-Fa-f]{8})\.toInt\(\)',
+            accents,
+        ))
+        apps = catalog["official_apps"] + catalog["community_apps"] + [catalog["launcher"]]
+        for app in apps:
+            package = app.get("package") or f"com.anything.{app['id']}"
+            expected = "FF%02X%02X%02X" % tuple(app["color"])
+            self.assertEqual(color_map.get(package), expected, app["id"])
+        self.assertIn("com.anything.launcher", color_map)
+        self.assertIn("com.anything.rustgis", color_map)
+        icons = (
+            ROOT
+            / "launcher/app/src/main/kotlin/com/anything/launcher/ui/appList/AppIconResources.kt"
+        ).read_text()
+        self.assertIn('"com.anything.launcher" ->', icons)
+        self.assertIn('"com.anything.rustgis" ->', icons)
 
     def test_activity_templates_migrate_old_package_and_have_keyboard_toggle(self):
         for rel in ("templates/android/SafActivity.java", "templates/android/__CLASS__.java"):

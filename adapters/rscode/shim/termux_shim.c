@@ -616,6 +616,8 @@ static const char *python_install_hint(const char *distro) {
     if (strcmp(distro, "alpine") == 0) return "apk update && apk add python3 py3-pip";
     if (strcmp(distro, "fedora") == 0) return "dnf install python3 python3-pip";
     if (strcmp(distro, "arch") == 0 || strcmp(distro, "archlinux") == 0) return "pacman -Sy python python-pip";
+    if (strcmp(distro, "manjaro") == 0) return "pacman -Sy python python-pip";
+    if (strcmp(distro, "gentoo") == 0) return "emerge --noreplace dev-lang/python dev-python/pip";
     return NULL;
 }
 

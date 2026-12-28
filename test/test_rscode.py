@@ -6,12 +6,16 @@ the Android-specific code paths that have regressed before. Tests that need a bu
 NDK or Node skip when those are missing.
 """
 
+import io
+import json
 import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess  # nosec B404 - test harness runs trusted local tools, always with shell=False
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -235,6 +239,179 @@ class TestRSCodeJava(unittest.TestCase):
         bridge = read(ADAPTER / "exthost" / "android_exec_bridge.js")
         self.assertIn('path.join(prootBase, distro, "launchers")', bridge)
         self.assertIn('"--bind=" + launchers + ":" + filesDir + "/bin"', bridge)
+
+
+class TestRSCodeSetupMarketplace(unittest.TestCase):
+    """The first-run setup toggles Open VSX only (default) and Visual Studio Marketplace only."""
+
+    def test_setup_marketplace_toggle_writes_only_the_selected_store(self):
+        modal = read(ADAPTER / "linux_backend_setup_editor.rs")
+        for needle in (
+            "fn setup_marketplace_is_official",
+            "fn setup_marketplace_stores",
+            "fn setup_radio_row",
+            "fn linux_backend_setup_marketplace_section",
+            "fn write_setup_marketplace_mode",
+            '"setup-marketplace-openvsx"',
+            '"setup-marketplace-official"',
+            '"Open VSX (default)"',
+            '"Visual Studio Marketplace"',
+            "marketplace_official: false",
+            'self.setting("extensions.stores")',
+            'settings.update_value(\n                "extensions.stores"',
+            "config::service::Target::User",
+            "self.configuration_changed(&change, before, cx)",
+            "if opening && !has_user_stores && self.stores.lock().is_none()",
+            "self.write_setup_marketplace_mode(false, cx)",
+        ):
+            self.assertIn(needle, modal)
+        # The setup chooser and the distro picker both show the marketplace section.
+        self.assertEqual(modal.count("self.linux_backend_setup_marketplace_section(cx)"), 2)
+
+        body = modal[
+            modal.index("fn setup_marketplace_stores") : modal.index("fn format_bytes")
+        ]
+        arrays = re.findall(r"serde_json::json!\((\[.*?\])\)", body, re.S)
+        self.assertEqual(len(arrays), 2, body)
+        official, openvsx = (json.loads(array) for array in arrays)
+        self.assertEqual(
+            openvsx,
+            [
+                {"id": "open-vsx", "enabled": True},
+                {"id": "zed-community", "enabled": False},
+            ],
+        )
+        self.assertEqual(
+            official,
+            [
+                {"id": "open-vsx", "enabled": False},
+                {"id": "zed-community", "enabled": False},
+                {
+                    "id": "vs-marketplace",
+                    "name": "Visual Studio Marketplace",
+                    "type": "vscode",
+                    "url": "https://marketplace.visualstudio.com/_apis/public/gallery",
+                    "verify": "none",
+                },
+            ],
+        )
+
+
+class TestRSCodeProotDistros(unittest.TestCase):
+    """Ubuntu, Manjaro and Gentoo are offered with their icons, brand colors and install steps."""
+
+    DISTROS = (
+        (
+            "ubuntu", "Ubuntu", "0xFFE95420", "57831960L",
+            "https://github.com/termux/proot-distro/releases/download/v4.30.1/ubuntu-questing-aarch64-pd-v4.30.1.tar.xz",
+            "5ab35b90cd9a9f180656261ba400a135c4c01c2da4b74522118342f985c2d328",
+        ),
+        (
+            "manjaro", "Manjaro", "0xFF35BFA4", "140599100L",
+            "https://github.com/termux/proot-distro/releases/download/v4.34.2/manjaro-aarch64-pd-v4.34.2.tar.xz",
+            "9778ecfc6efb623a20b441b901da433d5703d570546245ee8179dcede2921544",
+        ),
+        (
+            "gentoo", "Gentoo", "0xFF54487A", "248503064L",
+            "https://distfiles.gentoo.org/releases/arm64/autobuilds/20261227T234611Z/stage3-arm64-openrc-20261227T234611Z.tar.xz",
+            "582996179eac622543c831dc5013098e92884391cae0ba57c144b35d83c29300",
+        ),
+    )
+
+    def test_distro_table_icons_and_brand_colors(self):
+        java = read(JAVA / "RSCodeProotInstaller.java")
+        modal = read(ADAPTER / "linux_backend_setup_editor.rs")
+        for distro_id, name, color, size, url, sha256 in self.DISTROS:
+            with self.subTest(distro=distro_id):
+                for needle in (f'"{distro_id}", "{name}"', color, size, url, sha256):
+                    self.assertIn(needle, java)
+                icon = ADAPTER / "assets" / "setup-icons" / f"{distro_id}.png"
+                header = icon.read_bytes()[:24]
+                self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(struct.unpack(">II", header[16:24]), (128, 128))
+                self.assertIn(f'include_bytes!("linux_backend_setup_icons/{distro_id}.png")', modal)
+        # Ubuntu shares Debian's apt flow; portage installations use a hardened proot profile.
+        self.assertIn('"debian".equals(distro.id) || "ubuntu".equals(distro.id)', java)
+        self.assertIn('if ("manjaro".equals(distro.id))', java)
+        self.assertIn('if ("gentoo".equals(distro.id))', java)
+        self.assertIn("emerge-webrsync --quiet", java)
+        self.assertIn("--getbinpkg --usepkg", java)
+        self.assertIn("EMERGE_PROOT_FEATURES", java)
+        self.assertIn('ensurePackageWrapper(localBin, rootfs, "emerge", "/usr/bin/emerge")', java)
+        self.assertIn('name.equals("emerge")', java)
+        # Gentoo's stage3 tarball has no wrapping top-level directory (unlike proot-distro).
+        self.assertIn('extractXz(context, distro, archive, rootfs, libDir, nativeDir, tmpDir, !"gentoo".equals(distro.id));', java)
+        # The extension host and Python shim recognise the new container names.
+        bridge = read(ADAPTER / "exthost" / "android_exec_bridge.js")
+        self.assertIn('["ubuntu", "gentoo", "manjaro", "fedora", "debian", "alpine", "arch"]', bridge)
+        shim = read(ADAPTER / "shim" / "termux_shim.c")
+        self.assertIn('strcmp(distro, "manjaro") == 0', shim)
+        self.assertIn('strcmp(distro, "gentoo") == 0', shim)
+        self.assertIn("emerge --noreplace dev-lang/python dev-python/pip", shim)
+
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "needs a JDK")
+    def test_tar_extractor_gentoo_stage3_without_top_level_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            classes = root / "classes"
+            classes.mkdir()
+            harness = root / "com" / "anything" / "rscode" / "ExtractHarness.java"
+            harness.parent.mkdir(parents=True)
+            harness.write_text(
+                "package com.anything.rscode;\n"
+                "import java.io.*;\n"
+                "import java.nio.file.*;\n"
+                "public class ExtractHarness {\n"
+                "  public static void main(String[] args) throws Exception {\n"
+                "    byte[] bytes = Files.readAllBytes(Paths.get(args[0]));\n"
+                "    RSCodeTarExtractor.extract(new ByteArrayInputStream(bytes), new File(args[1]), n -> {}, Boolean.parseBoolean(args[2]));\n"
+                "  }\n"
+                "}\n"
+            )
+            build = subprocess.run(
+                ["javac", "-d", str(classes), str(JAVA / "RSCodeTarExtractor.java"), str(harness)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(build.returncode, 0, build.stderr)
+
+            def run(entries, strip):
+                archive = root / ("archive-" + ("strip" if strip else "flat") + ".tar")
+                with tarfile.open(archive, "w") as tar:
+                    for name, kind in entries:
+                        info = tarfile.TarInfo(name)
+                        if kind is None:
+                            info.type = tarfile.DIRTYPE
+                            info.mode = 0o755
+                            tar.addfile(info)
+                        else:
+                            data = kind.encode()
+                            info.type = tarfile.REGTYPE
+                            info.size = len(data)
+                            info.mode = 0o644
+                            tar.addfile(info, io.BytesIO(data))
+                out = root / ("out-" + ("strip" if strip else "flat"))
+                result = subprocess.run(
+                    ["java", "-cp", str(classes), "com.anything.rscode.ExtractHarness",
+                     str(archive), str(out), "true" if strip else "false"],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return out
+
+            gentoo = run([
+                ("./", None), ("./usr/", None), ("./usr/bin/", None),
+                ("./usr/bin/sh", "sh"), ("./etc/", None), ("./etc/os-release", "Gentoo\n"),
+            ], strip=False)
+            self.assertTrue((gentoo / "usr/bin/sh").is_file())
+            self.assertEqual((gentoo / "etc/os-release").read_text(), "Gentoo\n")
+            self.assertFalse((gentoo / "usr" / "usr").exists())
+
+            ubuntu = run([
+                ("ubuntu-questing-aarch64/", None),
+                ("ubuntu-questing-aarch64/etc/", None),
+                ("ubuntu-questing-aarch64/etc/os-release", "Ubuntu\n"),
+            ], strip=True)
+            self.assertEqual((ubuntu / "etc/os-release").read_text(), "Ubuntu\n")
 
 
 class TestRSCodeApk(unittest.TestCase):

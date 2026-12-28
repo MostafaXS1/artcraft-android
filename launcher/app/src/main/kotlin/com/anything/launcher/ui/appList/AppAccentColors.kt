@@ -36,7 +36,9 @@ object AppAccentColors {
         "com.anything.paintcraft" to 0xFFFF9219.toInt(), // PaintCraft
         "com.anything.picassosuite" to 0xFF1AAFFF.toInt(), // PicassoSuite
         "com.anything.prowave" to 0xFF1AE6FC.toInt(), // ProWave
-        "org.rustgis.mobile" to 0xFFB84A2C.toInt(), // RustGIS
+        "com.anything.rustgis" to 0xFFB84A2C.toInt(), // RustGIS
+        "org.rustgis.mobile" to 0xFFB84A2C.toInt(), // RustGIS (legacy package id)
+        "com.anything.launcher" to 0xFF141414.toInt(), // ArtCraft Launcher
         "com.anything.tracedraw" to 0xFF53C6FF.toInt(), // TraceDraw
         "com.anything.transit" to 0xFF4FBAFC.toInt(), // Transit
         "com.anything.coimantablet" to 0xFF2F8CFF.toInt(), // Coiman IDE Tablet
