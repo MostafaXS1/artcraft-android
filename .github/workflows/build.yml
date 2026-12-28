@@ -1,4 +1,4 @@
-name: Build APKs
+name: Build Android-Anything APKs
 
 on:
   push:
@@ -18,7 +18,7 @@ on:
         default: 'all'
         type: string
       build_launcher:
-        description: 'Build ArtCraft Launcher APK'
+        description: 'Build Android-Anything Launcher APK'
         required: false
         default: true
         type: boolean
@@ -164,7 +164,7 @@ jobs:
                   build_launcher = (raw_launcher != "false")
               else:
                   selected = [app for app in ALL_APPS if app in clean_tokens]
-                  launcher_in_tokens = any(k in clean_tokens for k in ("launcher", "artcraft-launcher", "artcraft_launcher"))
+                  launcher_in_tokens = any(k in clean_tokens for k in ("launcher", "android-anything-launcher", "android_anything_launcher", "artcraft-launcher", "artcraft_launcher"))
 
                   if not selected and not launcher_in_tokens:
                       selected_apps = ALL_APPS
@@ -210,7 +210,7 @@ jobs:
                           build_launcher = True
                       else:
                           selected = [app for app in ALL_APPS if app in clean_tokens]
-                          launcher_in_tokens = any(k in clean_tokens for k in ("launcher", "artcraft-launcher", "artcraft_launcher"))
+                          launcher_in_tokens = any(k in clean_tokens for k in ("launcher", "android-anything-launcher", "android_anything_launcher", "artcraft-launcher", "artcraft_launcher"))
 
                           if not selected and not launcher_in_tokens:
                               selected_apps = ALL_APPS
@@ -584,7 +584,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   build-launcher:
-    name: Build ArtCraft Launcher
+    name: Build Android-Anything Launcher
     needs: [prepare]
     if: needs.prepare.outputs.build_launcher == 'true'
     runs-on: ubuntu-latest
@@ -630,7 +630,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
-      - name: Build Android Launcher
+      - name: Build Android-Anything Launcher
         working-directory: ./launcher
         env:
           RELEASE_BUILD: ${{ github.event.inputs.release_build || '0' }}
@@ -647,17 +647,17 @@ jobs:
         run: |
           BUILT_APK="$(find launcher/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n 1)"
           if [ -z "$BUILT_APK" ] || [ ! -f "$BUILT_APK" ]; then
-            echo "::error::ArtCraft Launcher APK was not produced under launcher/app/build/outputs/apk/release" >&2
+            echo "::error::Android-Anything Launcher APK was not produced under launcher/app/build/outputs/apk/release" >&2
             exit 1
           fi
           mkdir -p output
-          cp "$BUILT_APK" output/Artcraft-launcher.apk
-          size=$(stat -c%s output/Artcraft-launcher.apk)
+          cp "$BUILT_APK" output/Android-Anything-launcher.apk
+          size=$(stat -c%s output/Android-Anything-launcher.apk)
           if [ "$size" -lt 1000000 ]; then
-            echo "::error::ArtCraft Launcher APK is too small ($size bytes)" >&2
+            echo "::error::Android-Anything Launcher APK is too small ($size bytes)" >&2
             exit 1
           fi
-          unzip -tq output/Artcraft-launcher.apk
+          unzip -tq output/Android-Anything-launcher.apk
 
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
@@ -670,27 +670,27 @@ jobs:
           echo "=== APK signing verification ==="
           # --min-sdk-version 21 makes apksigner report the v1 scheme even though the APK's
           # minSdk is 24; all three schemes must be present for the launcher contract.
-          "$APKSIGNER" verify --min-sdk-version 21 --verbose --print-certs output/Artcraft-launcher.apk | tee /tmp/apksigner.txt
+          "$APKSIGNER" verify --min-sdk-version 21 --verbose --print-certs output/Android-Anything-launcher.apk | tee /tmp/apksigner.txt
           grep -Eq "Verified using v1 scheme \(JAR signing\): true" /tmp/apksigner.txt
           grep -Eq "Verified using v2 scheme \(APK Signature Scheme v2\): true" /tmp/apksigner.txt
           grep -Eq "Verified using v3 scheme \(APK Signature Scheme v3\): true" /tmp/apksigner.txt
 
           echo "=== APK badging ==="
-          "$AAPT2" dump badging output/Artcraft-launcher.apk | tee /tmp/badging.txt | head -n 8
+          "$AAPT2" dump badging output/Android-Anything-launcher.apk | tee /tmp/badging.txt | head -n 8
           grep -q "package: name='com.anything.launcher'" /tmp/badging.txt
           grep -q "application-label:'Android-Anything'" /tmp/badging.txt
           VERSION_CODE="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" /tmp/badging.txt | head -n 1)"
           if [ -z "$VERSION_CODE" ] || [ "$VERSION_CODE" -le 14003 ]; then
-            echo "::error::Unexpected ArtCraft Launcher versionCode: $VERSION_CODE" >&2
+            echo "::error::Unexpected Android-Anything Launcher versionCode: $VERSION_CODE" >&2
             exit 1
           fi
-          echo "ArtCraft Launcher versionCode=$VERSION_CODE size=$size bytes"
+          echo "Android-Anything Launcher versionCode=$VERSION_CODE size=$size bytes"
 
       - name: Upload Launcher APK artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: artcraft-launcher-apk
-          path: ./output/Artcraft-launcher.apk
+          name: android-anything-launcher-apk
+          path: ./output/Android-Anything-launcher.apk
           retention-days: 30
 
   bundle:
@@ -787,7 +787,7 @@ jobs:
         if: steps.check_apks.outputs.has_apks == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: artcraft-all-apks
+          name: android-anything-all-apks
           path: all-apks/*.apk
 
       - name: Create Release on Tag Push (v* tags)
@@ -809,9 +809,9 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" all-apks/Artcraft-launcher.apk --clobber
+            gh release upload "$TAG_NAME" all-apks/Android-Anything-launcher.apk --clobber
           else
-            gh release create "$TAG_NAME" all-apks/Artcraft-launcher.apk --title "$TAG_NAME" --generate-notes
+            gh release create "$TAG_NAME" all-apks/Android-Anything-launcher.apk --title "$TAG_NAME" --generate-notes
           fi
 
       - name: Create Release on Release Commit to main

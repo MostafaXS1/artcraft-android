@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the ArtCraft F-Droid repository from GitHub Release APKs.
+"""Generate the Android-Anything F-Droid repository from GitHub Release APKs.
 
 The repository keeps only metadata, icons and a signed index-v1.jar in the published
 fdroid-repo branch. Each APK download URL in the index points straight at the existing
@@ -36,7 +36,7 @@ DEFAULT_REPO_URL = "https://raw.githubusercontent.com/MostafaXS1/artcraft-androi
 DEFAULT_CATALOG = ROOT / "fdroid" / "catalog.json"
 DEFAULT_ABOUT = ROOT / "fdroid" / "about.json"
 DEFAULT_ICONS = ROOT / "fdroid" / "icons"
-USER_AGENT = "ArtCraft-F-Droid-Repo-Generator/1.0"
+USER_AGENT = "Android-Anything-F-Droid-Repo-Generator/1.0"
 PACKAGE_RE = re.compile(
     r"package:\s+name='([^']+)'\s+versionCode='([^']+)'\s+versionName='([^']*)'"
 )
@@ -239,7 +239,7 @@ def load_about(path: Path) -> dict[str, dict[str, Any]]:
 
 def catalog_meta_for_asset(catalog: dict[str, Any], filename: str) -> tuple[str, dict[str, Any]] | None:
     """Map a release APK filename to the preserved catalog entry."""
-    if filename == "Artcraft-launcher.apk" or filename.lower() == "artcraft-launcher.apk":
+    if filename.lower() in ("android-anything-launcher.apk", "artcraft-launcher.apk"):
         launcher = catalog.get("launcher")
         if launcher:
             return "launcher", launcher
@@ -419,7 +419,7 @@ def build_index_data(
     apps: list[dict[str, Any]] = []
     packages: dict[str, list[dict[str, Any]]] = {}
     release_body = (release.get("body") or "").strip()
-    whats_new = release_body or f"ArtCraft Android release {tag}"
+    whats_new = release_body or f"Android-Anything release {tag}"
     published_at = parse_iso_timestamp(release.get("published_at"))
     for package_name, group in group_entries_by_package(entries).items():
         primary = group[0]
@@ -480,7 +480,7 @@ def build_index_data(
             rel_tag = entry.get("source_tag") or tag
             release_record: dict[str, Any] = {
                 "added": added_ms,
-                # ArtCraft Launcher handles absolute apkName URLs and fetches straight from the
+                # Android-Anything handles absolute apkName URLs and fetches straight from the
                 # existing GitHub Release asset; the repo itself stores no APK files.
                 "apkName": entry_asset.get("browser_download_url") or entry_asset.get("url") or "",
                 "hash": entry["sha256"],
@@ -507,12 +507,12 @@ def build_index_data(
         "timestamp": timestamp_ms,
         "version": 20002,
         "maxage": 14,
-        "name": "ArtCraft",
+        "name": "Android-Anything",
         "icon": "icon.png",
         "address": repo_url.rstrip("/"),
         "webBaseUrl": f"https://github.com/{github_repo}/releases",
         "description": (
-            "ArtCraft Android apps — the official Storytold suite and community ports. "
+            "Android-Anything — the official Storytold suite and community ports. "
             "Metadata and indexes are served here; APK downloads come directly from GitHub Releases."
         ),
         "mirrors": [],
@@ -630,7 +630,7 @@ def write_landing_page(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ArtCraft F-Droid repository</title>
+  <title>Android-Anything F-Droid repository</title>
   <style>
     :root {{ color-scheme: light dark; --paper: #faf9f6; --ink: #141414; --muted: #5c5c58; --line: #e2e0da; }}
     @media (prefers-color-scheme: dark) {{ :root {{ --paper: #121211; --ink: #eceae4; --muted: #9a9891; --line: #2a2a28; }} }}
@@ -655,19 +655,19 @@ def write_landing_page(
 </head>
 <body>
   <main>
-    <h1>ArtCraft F-Droid repository</h1>
+    <h1>Android-Anything F-Droid repository</h1>
     <p class="lede">Official Storytold apps and community ports, built from GitHub Releases. The repository stores only this metadata and icons; APK downloads go directly to the release assets.</p>
     <section class="card">
       <div class="label">Repository address</div>
       <div class="mono">{html.escape(repo_url)}</div>
       <div class="label" style="margin-top:14px">Signing certificate SHA-256</div>
       <div class="mono fingerprint">{html.escape(formatted_fingerprint)}</div>
-      <a class="add" href="{html.escape(deep_link)}">Add to ArtCraft Launcher</a>
+      <a class="add" href="{html.escape(deep_link)}">Add to Android-Anything</a>
       <p class="mono" style="color:var(--muted);margin-top:10px">Deep link: <span style="overflow-wrap:anywhere">{html.escape(deep_link)}</span></p>
     </section>
     <div class="label">Release {html.escape(tag)} · {len(groups)} apps</div>
     {rows}
-    <footer>ArtCraft Launcher is a modified fork of Droid-ify (upstream base, GPL-3.0-or-later). App credits and upstream links are shown on each app page in the launcher.</footer>
+    <footer>Android-Anything is a modified fork of Droid-ify (upstream base, GPL-3.0-or-later). App credits and upstream links are shown on each app page in the launcher.</footer>
   </main>
 </body>
 </html>
@@ -758,7 +758,7 @@ def generate(args: argparse.Namespace) -> int:
     aapt2 = find_android_tool("aapt2", args.aapt2)
     apksigner = find_android_tool("apksigner", args.apksigner)
     entries: list[dict[str, Any]] = []
-    with tempfile.TemporaryDirectory(prefix="artcraft-apk-inspect-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="android-anything-apk-inspect-") as tmp:
         tmp_dir = Path(tmp)
         for index, (asset, app_id, app, source_repo, source_tag, source_release) in enumerate(matched, start=1):
             filename = asset.get("name") or f"{app_id}.apk"

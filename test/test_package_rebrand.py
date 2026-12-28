@@ -158,7 +158,7 @@ class TestAnythingPackageScheme(unittest.TestCase):
             ROOT / "launcher/app/src/main/res/drawable/ic_brand_mark.xml"
         ).read_text()
         self.assertIn("#FF34A853", vector)
-        self.assertIn('android:viewportWidth="1376"', vector)
+        self.assertIn('android:viewportWidth="1000"', vector)
         background = (
             ROOT / "launcher/app/src/main/res/values/ic_launcher_background.xml"
         ).read_text()

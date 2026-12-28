@@ -1,4 +1,4 @@
-name: Update F-Droid Repository
+name: Update Android-Anything F-Droid Repository
 
 on:
   push:
@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   publish:
-    name: Publish F-Droid repository
+    name: Publish Android-Anything F-Droid repository
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -84,7 +84,7 @@ jobs:
       - name: Upload repository metadata artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: artcraft-fdroid-repo
+          name: android-anything-fdroid-repo
           path: fdroid-repo-output/
           retention-days: 14
 
@@ -114,7 +114,7 @@ jobs:
           if [ -s "$GITHUB_WORKSPACE/fdroid-repo-output/fingerprint.txt" ]; then
             FINGERPRINT="$(cat "$GITHUB_WORKSPACE/fdroid-repo-output/fingerprint.txt")"
             {
-              echo "## ArtCraft F-Droid repository"
+              echo "## Android-Anything F-Droid repository"
               echo ""
               echo "Published metadata to the \`fdroid-repo\` branch (APKs stay on GitHub Releases)."
               echo ""

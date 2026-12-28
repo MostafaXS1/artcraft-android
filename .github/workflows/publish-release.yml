@@ -1,4 +1,4 @@
-name: Publish Release from Existing Runs
+name: Publish Android-Anything Release from Existing Runs
 
 on:
   workflow_dispatch:
@@ -44,7 +44,7 @@ permissions:
 
 jobs:
   publish:
-    name: Upload & Publish Release APKs
+    name: Upload & Publish Android-Anything Release APKs
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

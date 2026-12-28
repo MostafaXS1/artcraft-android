@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static regression checks for the rebranded native ArtCraft Launcher fork."""
+"""Static regression checks for the rebranded native Android-Anything Launcher fork."""
 
 from pathlib import Path
 import json
@@ -146,11 +146,11 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn("Verified using v1 scheme", job)
         self.assertIn("Verified using v2 scheme", job)
         self.assertIn("Verified using v3 scheme", job)
-        self.assertIn("name: artcraft-launcher-apk", job)
-        self.assertIn("path: ./output/Artcraft-launcher.apk", job)
+        self.assertIn("name: android-anything-launcher-apk", job)
+        self.assertIn("path: ./output/Android-Anything-launcher.apk", job)
         self.assertNotIn("@v4\n", job)
         # Existing launcher-only trigger parsing remains intact.
-        self.assertIn('"launcher", "artcraft-launcher", "artcraft_launcher"', text)
+        self.assertIn('"launcher", "android-anything-launcher", "android_anything_launcher", "artcraft-launcher", "artcraft_launcher"', text)
 
     def test_fdroid_repo_workflow_contract(self):
         text = REPO_WORKFLOW.read_text(encoding="utf-8")
@@ -171,7 +171,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         text = (ROOT / "build-launcher.sh").read_text(encoding="utf-8")
         self.assertIn("./gradlew --no-daemon assembleRelease", text)
         self.assertIn("app/build/outputs/apk/release", text)
-        self.assertIn("output/Artcraft-launcher.apk", text)
+        self.assertIn("output/Android-Anything-launcher.apk", text)
         self.assertNotIn("Cargo.toml", text)
         self.assertNotIn("cargo", text.lower())
 

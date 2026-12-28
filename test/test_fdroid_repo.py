@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the ArtCraft F-Droid repository generator."""
+"""Unit tests for the Android-Anything F-Droid repository generator."""
 
 import importlib.util
 import json
@@ -37,6 +37,7 @@ class TestFdroidRepoGenerator(unittest.TestCase):
         self.assertIn("launcher", self.catalog)
 
     def test_catalog_asset_mapping_handles_hyphenated_ids_and_launcher(self):
+        self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "Android-Anything-launcher.apk")[0], "launcher")
         self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "Artcraft-launcher.apk")[0], "launcher")
         self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "photocraft-0.24.1.apk")[0], "photocraft")
         self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "coiman-tablet-0.11.0.apk")[0], "coiman-tablet")

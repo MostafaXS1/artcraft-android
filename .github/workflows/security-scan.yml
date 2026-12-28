@@ -1,4 +1,4 @@
-name: Security Vulnerability Scan
+name: Android-Anything Security Vulnerability Scan
 
 on:
   schedule:

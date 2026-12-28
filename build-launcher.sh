@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build ArtCraft Launcher's Android APK and output to output/Artcraft-launcher.apk
+# Build Android-Anything Launcher's Android APK and output to output/Android-Anything-launcher.apk
 #
 # Usage:
 #   ./build-launcher.sh              # release APK
@@ -11,7 +11,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LAUNCHER_DIR="$SCRIPT_DIR/launcher"
 OUT_DIR="$SCRIPT_DIR/output"
-OUT_APK="$OUT_DIR/Artcraft-launcher.apk"
+OUT_APK="$OUT_DIR/Android-Anything-launcher.apk"
 
 export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$SCRIPT_DIR/android-sdk}}"
 export RELEASE_BUILD="${RELEASE_BUILD:-0}"
