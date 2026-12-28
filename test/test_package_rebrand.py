@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import struct
 import tempfile
 import tomllib
 import unittest
@@ -145,6 +146,60 @@ class TestAnythingPackageScheme(unittest.TestCase):
         ).read_text()
         self.assertIn('"com.anything.launcher" ->', icons)
         self.assertIn('"com.anything.rustgis" ->', icons)
+
+    def test_android_anything_brand_logo_and_launcher_icons(self):
+        """The final Android-Anything mark (green Android-head A on charcoal) is wired as the launcher icon/header."""
+        mark = (ROOT / "docs/brand/android-anything-mark.svg").read_text()
+        self.assertIn('fill="#34A853"', mark)
+        self.assertIn("<path", mark)
+        self.assertTrue((ROOT / "docs/brand/android-anything-logo-dark.svg").is_file())
+
+        vector = (
+            ROOT / "launcher/app/src/main/res/drawable/ic_brand_mark.xml"
+        ).read_text()
+        self.assertIn("#FF34A853", vector)
+        self.assertIn('android:viewportWidth="1376"', vector)
+        background = (
+            ROOT / "launcher/app/src/main/res/values/ic_launcher_background.xml"
+        ).read_text()
+        self.assertIn("#202124", background)
+        adaptive = (
+            ROOT / "launcher/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"
+        ).read_text()
+        self.assertNotIn("ArtCraft", adaptive)
+        self.assertIn("@mipmap/ic_launcher_foreground", adaptive)
+        self.assertIn("<monochrome", adaptive)
+
+        studio = (
+            ROOT
+            / "launcher/app/src/main/kotlin/com/anything/launcher/ui/studio/StudioThemeUtils.kt"
+        ).read_text()
+        self.assertIn("setImageResource(R.drawable.ic_brand_mark)", studio)
+        self.assertIn("LinearLayout.HORIZONTAL", studio)
+        tabs = (
+            ROOT
+            / "launcher/app/src/main/kotlin/com/anything/launcher/ui/tabsFragment/TabsFragment.kt"
+        ).read_text()
+        self.assertNotIn("no ArtCraft logo mark", tabs)
+
+        def png_size(path):
+            data = path.read_bytes()[:24]
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n", path)
+            return struct.unpack(">II", data[16:24])
+
+        res = ROOT / "launcher/app/src/main/res"
+        self.assertEqual(png_size(res / "mipmap-mdpi/ic_launcher.png"), (48, 48))
+        self.assertEqual(png_size(res / "mipmap-hdpi/ic_launcher.png"), (72, 72))
+        self.assertEqual(png_size(res / "mipmap-xhdpi/ic_launcher.png"), (96, 96))
+        self.assertEqual(png_size(res / "mipmap-xxhdpi/ic_launcher.png"), (144, 144))
+        self.assertEqual(png_size(res / "mipmap-xxxhdpi/ic_launcher.png"), (192, 192))
+        self.assertEqual(png_size(res / "mipmap-xxxhdpi/ic_launcher_foreground.png"), (432, 432))
+        self.assertEqual(png_size(res / "drawable-nodpi/app_icon_com_artcraft_launcher.png"), (192, 192))
+        self.assertEqual(png_size(ROOT / "launcher/app/src/main/ic_launcher-playstore.png"), (512, 512))
+        self.assertEqual(png_size(ROOT / "fdroid/icons/launcher.png"), (512, 512))
+
+        catalog = json.loads((ROOT / "fdroid/catalog.json").read_text())
+        self.assertEqual(catalog["launcher"]["color"], [52, 168, 83])
 
     def test_activity_templates_migrate_old_package_and_have_keyboard_toggle(self):
         for rel in ("templates/android/SafActivity.java", "templates/android/__CLASS__.java"):

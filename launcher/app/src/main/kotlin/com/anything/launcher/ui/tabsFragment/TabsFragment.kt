@@ -109,7 +109,7 @@ class TabsFragment : ScreenFragment() {
         syncConnection.bind(requireContext())
 
         mainActivity.onToolbarCreated(toolbar)
-        // Clean text-only Android-Anything header lockup (no ArtCraft logo mark).
+        // Android-Anything header lockup with the green Android-head "A" brand mark.
         toolbar.title = null
         toolbar.navigationIcon = null
         val existingLockup = toolbar.findViewWithTag<View>("brand_lockup")

@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -80,34 +81,55 @@ object StudioThemeUtils {
     }
 
     /**
-     * Text-only editorial header lockup for Android-Anything (no ArtCraft logo mark).
+     * Editorial header lockup for Android-Anything: the green Android-head "A" mark beside
+     * the product name and mono directory subtitle.
      */
     fun createBrandLockup(context: Context): View {
         val archivo = ResourcesCompat.getFont(context, R.font.archivo_variable)
         val geistMono = ResourcesCompat.getFont(context, R.font.geist_mono_variable)
         val isCompact = context.resources.configuration.screenWidthDp < 420
+        val markSize = if (isCompact) 26 else 30
         return LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(
-                TextView(context).apply {
-                    text = context.getString(R.string.application_name)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCompact) 16f else 19f)
-                    typeface = Typeface.create(archivo, Typeface.BOLD)
-                    letterSpacing = -0.025f
-                    setTextColor(textPrimaryColor(context))
-                    maxLines = 1
+                ImageView(context).apply {
+                    setImageResource(R.drawable.ic_brand_mark)
+                    contentDescription = null
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(
+                        dpPx(context, markSize),
+                        dpPx(context, markSize),
+                    ).apply {
+                        marginEnd = dpPx(context, if (isCompact) 8 else 10)
+                    }
                 },
             )
             addView(
-                TextView(context).apply {
-                    text = context.getString(R.string.app_directory_subtitle)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCompact) 8.5f else 9.5f)
-                    typeface = geistMono
-                    letterSpacing = 0.14f
-                    setTextColor(accentColor(context))
-                    setPadding(0, 1.dp, 0, 0)
-                    maxLines = 1
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(
+                        TextView(context).apply {
+                            text = context.getString(R.string.application_name)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCompact) 16f else 19f)
+                            typeface = Typeface.create(archivo, Typeface.BOLD)
+                            letterSpacing = -0.025f
+                            setTextColor(textPrimaryColor(context))
+                            maxLines = 1
+                        },
+                    )
+                    addView(
+                        TextView(context).apply {
+                            text = context.getString(R.string.app_directory_subtitle)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCompact) 8.5f else 9.5f)
+                            typeface = geistMono
+                            letterSpacing = 0.14f
+                            setTextColor(accentColor(context))
+                            setPadding(0, 1.dp, 0, 0)
+                            maxLines = 1
+                        },
+                    )
                 },
             )
         }
