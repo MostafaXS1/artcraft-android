@@ -23,11 +23,10 @@
      version="1.1"
      id="svg5">
     <g fill="#34A853">
-      <path d="M 165 870 L 500 315 L 835 870" fill="none" stroke="#34A853" stroke-width="145" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="M 290 720 L 710 720" fill="none" stroke="#34A853" stroke-width="135" stroke-linecap="round"/>
-      <path fill-rule="evenodd" d="M 210 320 C 210 188 335 90 500 90 C 665 90 790 188 790 320 Z M 404 226 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0 M 528 226 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0"/>
-      <path d="M 360 140 L 305 55" fill="none" stroke="#34A853" stroke-width="30" stroke-linecap="round"/>
-      <path d="M 640 140 L 695 55" fill="none" stroke="#34A853" stroke-width="30" stroke-linecap="round"/>
+      <path fill-rule="evenodd" d="M 256.00,340.00 C 256.00,178.88 363.36,128.00 500.00,128.00 C 636.64,128.00 744.00,178.88 744.00,340.00 Z M 367,244 a 29,29 0 1,0 58,0 a 29,29 0 1,0 -58,0 M 575,244 a 29,29 0 1,0 58,0 a 29,29 0 1,0 -58,0"/>
+      <path d="M 382,168 L 322,68" fill="none" stroke="#34A853" stroke-width="28" stroke-linecap="round"/>
+      <path d="M 618,168 L 678,68" fill="none" stroke="#34A853" stroke-width="28" stroke-linecap="round"/>
+      <path fill-rule="evenodd" d="M 246.58,387.25 Q 252.00,368.00 272.00,368.00 L 728.00,368.00 Q 748.00,368.00 753.42,387.25 L 873.33,813.43 Q 896.00,894.00 812.30,894.00 L 780.12,894.00 Q 710.00,894.00 691.01,826.50 L 674.84,769.03 Q 667.79,744.00 641.79,744.00 L 358.21,744.00 Q 332.21,744.00 325.16,769.03 L 308.99,826.50 Q 290.00,894.00 219.88,894.00 L 187.70,894.00 Q 104.00,894.00 126.67,813.43 Z M 479.97,416.38 Q 486.00,406.00 498.00,406.00 L 502.00,406.00 Q 514.00,406.00 520.03,416.38 L 618.80,586.43 Q 627.84,602.00 609.84,602.00 L 390.16,602.00 Q 372.16,602.00 381.20,586.43 Z"/>
     </g>
   </svg>
   <path
