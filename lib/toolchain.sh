@@ -299,6 +299,33 @@ ensure_zig_for_rscode() {
     fi
     export PATH="$dir:$PATH"
     echo "Zig: $(zig version)"
+
+    # Zig 0.17.1 crashes (SIGABRT / general protection exception) when a cold libghostty-vt-sys
+    # build fetches Ghostty's Zig packages itself. Pre-populate Zig's global package cache with
+    # the exact archives for the pinned Ghostty commit using the cache layout zig build expects.
+    local zig_cache="${ZIG_GLOBAL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/zig}"
+    mkdir -p "$zig_cache/p"
+    while read -r package hash; do
+        [[ -n "$package" && -n "$hash" ]] || continue
+        [[ -f "$zig_cache/p/$hash.tar.gz" ]] && continue
+        local work
+        work="$(mktemp -d)"
+        mkdir -p "$work/$hash"
+        if curl -fsSL --retry 3 --retry-delay 2 "https://deps.files.ghostty.org/$package.tar.gz" \
+                | tar xz -C "$work/$hash" --strip-components=1; then
+            tar czf "$zig_cache/p/$hash.tar.gz" -C "$work" "$hash"
+            echo "Prefetched Ghostty Zig package $package"
+        else
+            echo "WARNING: could not prefetch Ghostty Zig package $package" >&2
+        fi
+        rm -rf "$work"
+    done <<'ZIG_PACKAGES'
+aro-d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b aro-0.0.0-JSD1QtuBNwCASyBtNF3pqTl_W3oAJQGEVyFAtrBSE_Pa
+uucode-1fb73433bba5d93366c57f23ff2e9d7939746500 uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv
+highway-66486a10623fa0d72fe91260f96c892e41aceb06 N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE
+wuffs-7411f488fe2e2c205c3d3b3d28638b7356522930 N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI
+translate_c-02ff0c523fb92a38939b04d0145c4a9602a74d56 translate_c-2.0.0-Q_BUWltOBwBYABF84EUL208pIFeUIwbBs29FmVBaafN5
+ZIG_PACKAGES
 }
 
 artcraft_rust_target_for_abi() {
