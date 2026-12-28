@@ -777,7 +777,7 @@ impl Workbench {
         let check_bg = if selected { accent } else { panel };
         let check_border = if selected { accent } else { border };
         div()
-            .id((id, 0))
+            .id((id, 0usize))
             .w_full()
             .px(px(12.))
             .py(px(9.))
