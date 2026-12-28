@@ -1,6 +1,7 @@
 package com.anything.launcher.datastore
 
 import android.net.Uri
+import com.anything.launcher.datastore.model.AccentColor
 import com.anything.launcher.datastore.model.AutoSync
 import com.anything.launcher.datastore.model.InstallerType
 import com.anything.launcher.datastore.model.LegacyInstallerComponent
@@ -34,6 +35,8 @@ interface SettingsRepository {
     suspend fun setIgnoreSignature(enable: Boolean)
 
     suspend fun setTheme(theme: Theme)
+
+    suspend fun setAccentColor(accentColor: AccentColor)
 
     suspend fun setDynamicTheme(enable: Boolean)
 

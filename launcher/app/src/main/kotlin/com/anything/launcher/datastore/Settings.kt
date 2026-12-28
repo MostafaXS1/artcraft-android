@@ -1,6 +1,7 @@
 package com.anything.launcher.datastore
 
 import androidx.datastore.core.Serializer
+import com.anything.launcher.datastore.model.AccentColor
 import com.anything.launcher.datastore.model.AutoSync
 import com.anything.launcher.datastore.model.InstallerType
 import com.anything.launcher.datastore.model.LegacyInstallerComponent
@@ -31,6 +32,7 @@ data class Settings(
     val unstableUpdate: Boolean = false,
     val ignoreSignature: Boolean = false,
     val theme: Theme = Theme.SYSTEM,
+    val accentColor: AccentColor = AccentColor.GREEN,
     val dynamicTheme: Boolean = false,
     val installerType: InstallerType = InstallerType.Default,
     val legacyInstallerComponent: LegacyInstallerComponent? = null,

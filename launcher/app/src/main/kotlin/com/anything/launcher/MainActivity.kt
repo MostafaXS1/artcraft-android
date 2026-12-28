@@ -32,7 +32,9 @@ import com.anything.launcher.data.model.toPackageName
 import com.anything.launcher.database.CursorOwner
 import com.anything.launcher.datastore.SettingsRepository
 import com.anything.launcher.datastore.extension.getThemeRes
+import com.anything.launcher.datastore.extension.isDarkTheme
 import com.anything.launcher.datastore.get
+import com.anything.launcher.datastore.model.AccentColor
 import com.anything.launcher.datastore.model.Theme
 import com.anything.launcher.installer.InstallManager
 import com.anything.launcher.installer.model.InstallItem
@@ -47,6 +49,7 @@ import com.anything.launcher.ui.settings.SettingsFragment
 import com.anything.launcher.ui.studio.BlueprintGridDrawable
 import com.anything.launcher.ui.studio.StudioThemeUtils
 import com.anything.launcher.ui.tabsFragment.TabsFragment
+import com.anything.launcher.ui.theme.themeOverlayRes
 import com.anything.launcher.utility.common.DeeplinkType
 import com.anything.launcher.utility.common.deeplinkType
 import com.anything.launcher.utility.common.extension.dp
@@ -149,23 +152,29 @@ class MainActivity : AppCompatActivity() {
     private fun collectChange() {
         val hiltEntryPoint =
             EntryPointAccessors.fromApplication(this, CustomUserRepositoryInjector::class.java)
-        val newSettings = hiltEntryPoint.settingsRepository().get { theme to dynamicTheme }
+        val newSettings = hiltEntryPoint.settingsRepository().get {
+            Triple(theme, dynamicTheme, accentColor)
+        }
         runBlocking {
-            val (theme, dynamicTheme) = newSettings.first()
-            applyTheme(theme, dynamicTheme)
+            val (theme, dynamicTheme, accentColor) = newSettings.first()
+            applyTheme(theme, dynamicTheme, accentColor)
         }
         lifecycleScope.launch {
-            newSettings.drop(1).collect { (theme, dynamicTheme) ->
-                applyTheme(theme, dynamicTheme)
+            newSettings.drop(1).collect { (theme, dynamicTheme, accentColor) ->
+                applyTheme(theme, dynamicTheme, accentColor)
                 recreate()
             }
         }
     }
 
-    private fun applyTheme(theme: Theme, dynamicTheme: Boolean) {
+    private fun applyTheme(theme: Theme, dynamicTheme: Boolean, accentColor: AccentColor) {
         val configuration = resources.configuration
-        // Android-Anything keeps its Studio Grid (Blue) paper/charcoal palette.
+        // Android-Anything keeps its Studio Grid paper/charcoal palette, defaulting to logo green.
+        val darkTheme = configuration.isDarkTheme(theme)
         setTheme(configuration.getThemeRes(theme, false))
+        accentColor.themeOverlayRes(darkTheme)?.let { overlayRes ->
+            this.theme.applyStyle(overlayRes, true)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

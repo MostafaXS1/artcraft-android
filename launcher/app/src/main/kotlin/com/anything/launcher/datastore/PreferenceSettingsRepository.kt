@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.anything.launcher.datastore.model.AccentColor
 import com.anything.launcher.datastore.model.AutoSync
 import com.anything.launcher.migration.LegacyPackageNames
 import com.anything.launcher.datastore.model.InstallerType
@@ -84,6 +85,9 @@ class PreferenceSettingsRepository(
 
     override suspend fun setTheme(theme: Theme) =
         THEME.update(theme.name)
+
+    override suspend fun setAccentColor(accentColor: AccentColor) =
+        ACCENT_COLOR.update(accentColor.name)
 
     override suspend fun setDynamicTheme(enable: Boolean) =
         DYNAMIC_THEME.update(enable)
@@ -234,6 +238,9 @@ class PreferenceSettingsRepository(
         val unstableUpdate = preferences[UNSTABLE_UPDATES] ?: false
         val ignoreSignature = preferences[IGNORE_SIGNATURE] ?: false
         val theme = Theme.valueOf(preferences[THEME] ?: Theme.SYSTEM.name)
+        val accentColor = preferences[ACCENT_COLOR]
+            ?.let { name -> AccentColor.entries.find { it.name == name } }
+            ?: AccentColor.GREEN
         val dynamicTheme = preferences[DYNAMIC_THEME] ?: false
         val autoUpdate = preferences[AUTO_UPDATE] ?: false
         val autoSync = AutoSync.valueOf(preferences[AUTO_SYNC] ?: AutoSync.WIFI_ONLY.name)
@@ -264,6 +271,7 @@ class PreferenceSettingsRepository(
             unstableUpdate = unstableUpdate,
             ignoreSignature = ignoreSignature,
             theme = theme,
+            accentColor = accentColor,
             dynamicTheme = dynamicTheme,
             installerType = installerType,
             legacyInstallerComponent = legacyInstallerComponent,
@@ -321,6 +329,7 @@ class PreferenceSettingsRepository(
 
         // Enums
         val THEME = stringPreferencesKey("key_theme")
+        val ACCENT_COLOR = stringPreferencesKey("key_accent_color")
         val INSTALLER_TYPE = stringPreferencesKey("key_installer_type")
         val AUTO_SYNC = stringPreferencesKey("key_auto_sync")
         val SORT_ORDER = stringPreferencesKey("key_sort_order")
@@ -332,6 +341,7 @@ class PreferenceSettingsRepository(
             set(NOTIFY_UPDATES, settings.notifyUpdate)
             set(UNSTABLE_UPDATES, settings.unstableUpdate)
             set(THEME, settings.theme.name)
+            set(ACCENT_COLOR, settings.accentColor.name)
             set(DYNAMIC_THEME, settings.dynamicTheme)
             when (settings.legacyInstallerComponent) {
                 is LegacyInstallerComponent.Component -> {

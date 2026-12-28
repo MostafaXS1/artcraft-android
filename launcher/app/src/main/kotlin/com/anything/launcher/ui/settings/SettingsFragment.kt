@@ -45,7 +45,7 @@ class SettingsFragment : Fragment() {
                     Theme.LIGHT -> false
                     Theme.SYSTEM, Theme.SYSTEM_BLACK -> isSystemInDarkTheme()
                 }
-                ArtcraftTheme(darkTheme = isDarkTheme) {
+                ArtcraftTheme(darkTheme = isDarkTheme, accentColor = settings.accentColor) {
                     SettingsScreen(
                         viewModel = viewModel,
                         onBackClick = { activity?.onBackPressedDispatcher?.onBackPressed() },

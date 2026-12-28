@@ -322,4 +322,14 @@
     <string name="scan_qr_code">Scan QR code</string>
     <string name="qr_camera_permission_required">Camera permission is required to scan QR codes</string>
     <string name="qr_scan_failed">Failed to scan QR code</string>
+
+    <string name="accent_color">Accent color</string>
+    <string name="accent_colors">Accent colors</string>
+    <string name="accent_green">Android Green</string>
+    <string name="accent_blue">Studio Blue</string>
+    <string name="accent_violet">Violet</string>
+    <string name="accent_teal">Teal</string>
+    <string name="accent_amber">Amber</string>
+    <string name="accent_rose">Rose</string>
+    <string name="accent_crimson">Crimson</string>
 </resources>

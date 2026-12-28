@@ -17,6 +17,7 @@ import com.anything.launcher.database.RepositoryExporter
 import com.anything.launcher.datastore.CustomButtonRepository
 import com.anything.launcher.datastore.Settings
 import com.anything.launcher.datastore.SettingsRepository
+import com.anything.launcher.datastore.model.AccentColor
 import com.anything.launcher.datastore.model.AutoSync
 import com.anything.launcher.datastore.model.CustomButton
 import com.anything.launcher.datastore.model.InstallerType
@@ -83,6 +84,12 @@ class SettingsViewModel @Inject constructor(
     fun setTheme(theme: Theme) {
         viewModelScope.launch {
             settingsRepository.setTheme(theme)
+        }
+    }
+
+    fun setAccentColor(accentColor: AccentColor) {
+        viewModelScope.launch {
+            settingsRepository.setAccentColor(accentColor)
         }
     }
 

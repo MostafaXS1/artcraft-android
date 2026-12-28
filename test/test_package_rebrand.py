@@ -152,13 +152,20 @@ class TestAnythingPackageScheme(unittest.TestCase):
         mark = (ROOT / "docs/brand/android-anything-mark.svg").read_text()
         self.assertIn('fill="#34A853"', mark)
         self.assertIn("<path", mark)
+        # The Android head is the top of an upright A (no gap, head overlaps the apex).
+        self.assertIn('d="M 165 870 L 500 315 L 835 870"', mark)
+        self.assertIn('d="M 290 720 L 710 720"', mark)
         self.assertTrue((ROOT / "docs/brand/android-anything-logo-dark.svg").is_file())
+        logo_dark = (ROOT / "docs/brand/android-anything-logo-dark.svg").read_text()
+        self.assertIn('d="M 165 870 L 500 315 L 835 870"', logo_dark)
 
         vector = (
             ROOT / "launcher/app/src/main/res/drawable/ic_brand_mark.xml"
         ).read_text()
         self.assertIn("#FF34A853", vector)
         self.assertIn('android:viewportWidth="1000"', vector)
+        self.assertIn('android:pathData="M165,870 L500,315 L835,870"', vector)
+        self.assertIn('android:pathData="M290,720 L710,720"', vector)
         background = (
             ROOT / "launcher/app/src/main/res/values/ic_launcher_background.xml"
         ).read_text()
@@ -200,6 +207,63 @@ class TestAnythingPackageScheme(unittest.TestCase):
 
         catalog = json.loads((ROOT / "fdroid/catalog.json").read_text())
         self.assertEqual(catalog["launcher"]["color"], [52, 168, 83])
+
+    def test_launcher_accent_defaults_to_logo_green_and_is_configurable(self):
+        """Launcher accent defaults to #34A853 and can be changed from Settings."""
+        base = ROOT / "launcher/app/src/main/kotlin/com/anything/launcher"
+        accent_model = (base / "datastore/model/AccentColor.kt").read_text()
+        self.assertIn('GREEN("#34A853", "#34A853")', accent_model)
+        for entry in ("BLUE", "VIOLET", "TEAL", "AMBER", "ROSE", "CRIMSON"):
+            self.assertIn(f"{entry}(", accent_model)
+        self.assertIn(
+            "val accentColor: AccentColor = AccentColor.GREEN",
+            (base / "datastore/Settings.kt").read_text(),
+        )
+        repo = (base / "datastore/PreferenceSettingsRepository.kt").read_text()
+        self.assertIn('stringPreferencesKey("key_accent_color")', repo)
+        self.assertIn("override suspend fun setAccentColor", repo)
+        self.assertIn("accentColor = accentColor", repo)
+        self.assertIn("fun setAccentColor", (base / "compose/settings/SettingsViewModel.kt").read_text())
+        screen = (base / "compose/settings/SettingsScreen.kt").read_text()
+        self.assertIn("AccentColorSettingItem(", screen)
+        self.assertIn("viewModel::setAccentColor", screen)
+        self.assertTrue(
+            (base / "compose/settings/components/AccentColorSettingItem.kt").is_file()
+        )
+
+        theme = (base / "compose/theme/Theme.kt").read_text()
+        self.assertIn("accentColor: AccentColor = AccentColor.GREEN", theme)
+        self.assertIn("buildLightScheme", theme)
+        self.assertIn("buildDarkScheme", theme)
+        colors_kt = (base / "compose/theme/Color.kt").read_text()
+        self.assertIn("val AccentGreen = Color(0xFF34A853)", colors_kt)
+
+        main = (base / "MainActivity.kt").read_text()
+        self.assertIn("Triple(theme, dynamicTheme, accentColor)", main)
+        self.assertIn("configuration.isDarkTheme(theme)", main)
+        self.assertIn("themeOverlayRes(darkTheme)", main)
+        self.assertIn("applyStyle(overlayRes, true)", main)
+        for fragment in ("ui/settings/SettingsFragment.kt", "compose/credits/CreditsFragment.kt"):
+            text = (base / fragment).read_text()
+            self.assertIn(
+                "ArtcraftTheme(darkTheme = isDarkTheme, accentColor = settings.accentColor)",
+                text,
+                fragment,
+            )
+
+        colors = (ROOT / "launcher/app/src/main/res/values/colors.xml").read_text()
+        self.assertIn('<color name="md_theme_l_primary">#34A853</color>', colors)
+        self.assertIn('<color name="md_theme_d_primary">#34A853</color>', colors)
+        self.assertIn('<color name="md_theme_l_primaryContainer">#D2ECD9</color>', colors)
+        self.assertIn('<color name="studio_grid_light">#1634A853</color>', colors)
+        overlays = (ROOT / "launcher/app/src/main/res/values/accent_themes.xml").read_text()
+        for title in ("Blue", "Violet", "Teal", "Amber", "Rose", "Crimson"):
+            self.assertIn(f"ThemeOverlay.Accent.{title}.Light", overlays)
+            self.assertIn(f"ThemeOverlay.Accent.{title}.Dark", overlays)
+        grid = (
+            base / "ui/studio/BlueprintGridDrawable.kt"
+        ).read_text()
+        self.assertIn("StudioThemeUtils.accentColor(context)", grid)
 
     def test_activity_templates_migrate_old_package_and_have_keyboard_toggle(self):
         for rel in ("templates/android/SafActivity.java", "templates/android/__CLASS__.java"):

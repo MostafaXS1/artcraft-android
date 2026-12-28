@@ -29,6 +29,7 @@ import com.anything.launcher.R
 import com.anything.launcher.compose.components.BackButton
 import com.anything.launcher.compose.settings.SettingsViewModel.Companion.cleanUpIntervals
 import com.anything.launcher.compose.settings.SettingsViewModel.Companion.localeCodesList
+import com.anything.launcher.compose.settings.components.AccentColorSettingItem
 import com.anything.launcher.compose.settings.components.ActionSettingItem
 import com.anything.launcher.compose.settings.components.CustomButtonsSettingItem
 import com.anything.launcher.compose.settings.components.SelectionSettingItem
@@ -36,6 +37,7 @@ import com.anything.launcher.compose.settings.components.SettingHeader
 import com.anything.launcher.compose.settings.components.SwitchSettingItem
 import com.anything.launcher.compose.settings.components.TextInputSettingItem
 import com.anything.launcher.compose.settings.components.WarningBanner
+import com.anything.launcher.datastore.model.AccentColor
 import com.anything.launcher.datastore.model.AutoSync
 import com.anything.launcher.datastore.model.InstallerType
 import com.anything.launcher.datastore.model.LegacyInstallerComponent
@@ -155,6 +157,17 @@ fun SettingsScreen(
                 ThemeSetting(
                     selectedTheme = settings.theme,
                     onThemeSelected = viewModel::setTheme,
+                )
+            }
+
+            item {
+                AccentColorSettingItem(
+                    title = stringResource(R.string.accent_color),
+                    dialogTitle = stringResource(R.string.accent_colors),
+                    selectedValue = settings.accentColor,
+                    values = AccentColor.entries,
+                    onValueSelected = viewModel::setAccentColor,
+                    valueToString = { accent -> accentColorLabel(accent) },
                 )
             }
 
@@ -411,6 +424,19 @@ private fun ThemeSetting(
         },
     )
 }
+
+@Composable
+private fun accentColorLabel(accentColor: AccentColor): String = stringResource(
+    when (accentColor) {
+        AccentColor.GREEN -> R.string.accent_green
+        AccentColor.BLUE -> R.string.accent_blue
+        AccentColor.VIOLET -> R.string.accent_violet
+        AccentColor.TEAL -> R.string.accent_teal
+        AccentColor.AMBER -> R.string.accent_amber
+        AccentColor.ROSE -> R.string.accent_rose
+        AccentColor.CRIMSON -> R.string.accent_crimson
+    },
+)
 
 @Composable
 private fun AutoSyncSetting(

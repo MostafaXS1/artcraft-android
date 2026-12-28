@@ -6,12 +6,11 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
-import androidx.core.content.ContextCompat
-import com.anything.launcher.R
+import androidx.core.graphics.ColorUtils
 import com.anything.launcher.utility.common.extension.getColorFromAttr
 
 /**
- * Subtle 28dp drafting/blueprint grid background matching the Style 06 Studio Grid (Blue) theme.
+ * Subtle 28dp drafting/blueprint grid background tinted with the active Studio accent.
  */
 class BlueprintGridDrawable(context: Context) : Drawable() {
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -19,12 +18,9 @@ class BlueprintGridDrawable(context: Context) : Drawable() {
         style = Paint.Style.FILL
     }
     private val linePaint = Paint().apply {
-        val gridRes = if (StudioThemeUtils.isDarkSurface(context)) {
-            R.color.studio_grid_dark
-        } else {
-            R.color.studio_grid_light
-        }
-        color = ContextCompat.getColor(context, gridRes)
+        val accent = StudioThemeUtils.accentColor(context)
+        val alpha = if (StudioThemeUtils.isDarkSurface(context)) 0x11 else 0x16
+        color = ColorUtils.setAlphaComponent(accent, alpha)
         strokeWidth = (1f * context.resources.displayMetrics.density).coerceAtLeast(1f)
         style = Paint.Style.STROKE
     }

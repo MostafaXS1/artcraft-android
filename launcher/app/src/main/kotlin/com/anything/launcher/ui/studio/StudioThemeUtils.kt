@@ -19,7 +19,7 @@ import com.anything.launcher.utility.common.extension.getColorFromAttr
 import com.google.android.material.R as MaterialR
 
 /**
- * Shared styling helpers for the Android-Anything Studio Grid (Blue) theme (Style 06).
+ * Shared styling helpers for the Android-Anything Studio Grid theme.
  */
 object StudioThemeUtils {
 

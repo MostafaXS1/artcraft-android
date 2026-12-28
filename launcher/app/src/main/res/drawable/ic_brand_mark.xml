@@ -1,10 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android Anything brand mark: the green Android-head "A" from the approved concept. -->
+<!-- Android Anything brand mark: the green Android-head "A" with the head as the top of the letter. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="100dp"
     android:height="100dp"
     android:viewportWidth="1000"
     android:viewportHeight="1000">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF34A853"
+        android:strokeWidth="145"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M165,870 L500,315 L835,870" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF34A853"
+        android:strokeWidth="135"
+        android:strokeLineCap="round"
+        android:pathData="M290,720 L710,720" />
     <path
         android:fillColor="#FF34A853"
         android:fillType="evenOdd"
@@ -21,17 +34,4 @@
         android:strokeWidth="30"
         android:strokeLineCap="round"
         android:pathData="M640,140 L695,55" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF34A853"
-        android:strokeWidth="145"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M175,875 L500,430 L825,875" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF34A853"
-        android:strokeWidth="135"
-        android:strokeLineCap="round"
-        android:pathData="M295,725 L705,725" />
 </vector>

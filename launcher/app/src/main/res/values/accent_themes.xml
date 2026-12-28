@@ -1,0 +1,340 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Runtime accent overlays. The default Android Green lives in colors.xml/styles.xml. -->
+<resources>
+
+    <style name="ThemeOverlay.Accent.Blue.Light" parent="">
+        <item name="colorPrimary">#2F5FD0</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#D1DCF5</item>
+        <item name="colorOnPrimaryContainer">#0D1B3A</item>
+        <item name="colorSecondary">#2F5FD0</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#D1DCF5</item>
+        <item name="colorOnSecondaryContainer">#0D1B3A</item>
+        <item name="colorTertiary">#264CA6</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#D5DFF6</item>
+        <item name="colorOnTertiaryContainer">#0D1B3A</item>
+        <item name="colorPrimaryInverse">#7E9CE2</item>
+        <item name="colorPrimaryFixed">#D1DCF5</item>
+        <item name="colorOnPrimaryFixed">#0A152E</item>
+        <item name="colorPrimaryFixedDim">#97AFE8</item>
+        <item name="colorOnPrimaryFixedVariant">#152B5E</item>
+        <item name="colorSecondaryFixed">#D1DCF5</item>
+        <item name="colorOnSecondaryFixed">#0A152E</item>
+        <item name="colorSecondaryFixedDim">#97AFE8</item>
+        <item name="colorOnSecondaryFixedVariant">#152B5E</item>
+        <item name="colorTertiaryFixed">#D5DFF6</item>
+        <item name="colorOnTertiaryFixed">#0A152E</item>
+        <item name="colorTertiaryFixedDim">#97AFE8</item>
+        <item name="colorOnTertiaryFixedVariant">#152B5E</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Blue.Dark" parent="">
+        <item name="colorPrimary">#7FA2FF</item>
+        <item name="colorOnPrimary">#192033</item>
+        <item name="colorPrimaryContainer">#2E3752</item>
+        <item name="colorOnPrimaryContainer">#DBE5FF</item>
+        <item name="colorSecondary">#7FA2FF</item>
+        <item name="colorOnSecondary">#192033</item>
+        <item name="colorSecondaryContainer">#2E3752</item>
+        <item name="colorOnSecondaryContainer">#DBE5FF</item>
+        <item name="colorTertiary">#A8C0FF</item>
+        <item name="colorOnTertiary">#1C2438</item>
+        <item name="colorTertiaryContainer">#333D5B</item>
+        <item name="colorOnTertiaryContainer">#E3EBFF</item>
+        <item name="colorPrimaryInverse">#23479C</item>
+        <item name="colorPrimaryFixed">#D1DCF5</item>
+        <item name="colorOnPrimaryFixed">#0A152E</item>
+        <item name="colorPrimaryFixedDim">#97AFE8</item>
+        <item name="colorOnPrimaryFixedVariant">#152B5E</item>
+        <item name="colorSecondaryFixed">#D1DCF5</item>
+        <item name="colorOnSecondaryFixed">#0A152E</item>
+        <item name="colorSecondaryFixedDim">#97AFE8</item>
+        <item name="colorOnSecondaryFixedVariant">#152B5E</item>
+        <item name="colorTertiaryFixed">#D5DFF6</item>
+        <item name="colorOnTertiaryFixed">#0A152E</item>
+        <item name="colorTertiaryFixedDim">#97AFE8</item>
+        <item name="colorOnTertiaryFixedVariant">#152B5E</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Violet.Light" parent="">
+        <item name="colorPrimary">#7C4DFF</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#E2D8FF</item>
+        <item name="colorOnPrimaryContainer">#231647</item>
+        <item name="colorSecondary">#7C4DFF</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E2D8FF</item>
+        <item name="colorOnSecondaryContainer">#231647</item>
+        <item name="colorTertiary">#633ECC</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#E5DBFF</item>
+        <item name="colorOnTertiaryContainer">#231647</item>
+        <item name="colorPrimaryInverse">#AE91FF</item>
+        <item name="colorPrimaryFixed">#E2D8FF</item>
+        <item name="colorOnPrimaryFixed">#1B1138</item>
+        <item name="colorPrimaryFixedDim">#BEA6FF</item>
+        <item name="colorOnPrimaryFixedVariant">#382373</item>
+        <item name="colorSecondaryFixed">#E2D8FF</item>
+        <item name="colorOnSecondaryFixed">#1B1138</item>
+        <item name="colorSecondaryFixedDim">#BEA6FF</item>
+        <item name="colorOnSecondaryFixedVariant">#382373</item>
+        <item name="colorTertiaryFixed">#E5DBFF</item>
+        <item name="colorOnTertiaryFixed">#1B1138</item>
+        <item name="colorTertiaryFixedDim">#BEA6FF</item>
+        <item name="colorOnTertiaryFixedVariant">#382373</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Violet.Dark" parent="">
+        <item name="colorPrimary">#B39DFF</item>
+        <item name="colorOnPrimary">#241F33</item>
+        <item name="colorPrimaryContainer">#3C3652</item>
+        <item name="colorOnPrimaryContainer">#EAE4FF</item>
+        <item name="colorSecondary">#B39DFF</item>
+        <item name="colorOnSecondary">#241F33</item>
+        <item name="colorSecondaryContainer">#3C3652</item>
+        <item name="colorOnSecondaryContainer">#EAE4FF</item>
+        <item name="colorTertiary">#CBBCFF</item>
+        <item name="colorOnTertiary">#272338</item>
+        <item name="colorTertiaryContainer">#423C5B</item>
+        <item name="colorOnTertiaryContainer">#EEE9FF</item>
+        <item name="colorPrimaryInverse">#5D3ABF</item>
+        <item name="colorPrimaryFixed">#E2D8FF</item>
+        <item name="colorOnPrimaryFixed">#1B1138</item>
+        <item name="colorPrimaryFixedDim">#BEA6FF</item>
+        <item name="colorOnPrimaryFixedVariant">#382373</item>
+        <item name="colorSecondaryFixed">#E2D8FF</item>
+        <item name="colorOnSecondaryFixed">#1B1138</item>
+        <item name="colorSecondaryFixedDim">#BEA6FF</item>
+        <item name="colorOnSecondaryFixedVariant">#382373</item>
+        <item name="colorTertiaryFixed">#E5DBFF</item>
+        <item name="colorOnTertiaryFixed">#1B1138</item>
+        <item name="colorTertiaryFixedDim">#BEA6FF</item>
+        <item name="colorOnTertiaryFixedVariant">#382373</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Teal.Light" parent="">
+        <item name="colorPrimary">#00897B</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#C7E5E2</item>
+        <item name="colorOnPrimaryContainer">#002622</item>
+        <item name="colorSecondary">#00897B</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#C7E5E2</item>
+        <item name="colorOnSecondaryContainer">#002622</item>
+        <item name="colorTertiary">#006E62</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#CCE7E5</item>
+        <item name="colorOnTertiaryContainer">#002622</item>
+        <item name="colorPrimaryInverse">#61B6AD</item>
+        <item name="colorPrimaryFixed">#C7E5E2</item>
+        <item name="colorOnPrimaryFixed">#001E1B</item>
+        <item name="colorPrimaryFixedDim">#80C4BD</item>
+        <item name="colorOnPrimaryFixedVariant">#003E37</item>
+        <item name="colorSecondaryFixed">#C7E5E2</item>
+        <item name="colorOnSecondaryFixed">#001E1B</item>
+        <item name="colorSecondaryFixedDim">#80C4BD</item>
+        <item name="colorOnSecondaryFixedVariant">#003E37</item>
+        <item name="colorTertiaryFixed">#CCE7E5</item>
+        <item name="colorOnTertiaryFixed">#001E1B</item>
+        <item name="colorTertiaryFixedDim">#80C4BD</item>
+        <item name="colorOnTertiaryFixedVariant">#003E37</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Teal.Dark" parent="">
+        <item name="colorPrimary">#4DD0C4</item>
+        <item name="colorOnPrimary">#0F2A27</item>
+        <item name="colorPrimaryContainer">#214342</item>
+        <item name="colorOnPrimaryContainer">#CDF2EE</item>
+        <item name="colorSecondary">#4DD0C4</item>
+        <item name="colorOnSecondary">#0F2A27</item>
+        <item name="colorSecondaryContainer">#214342</item>
+        <item name="colorOnSecondaryContainer">#CDF2EE</item>
+        <item name="colorTertiary">#86DFD7</item>
+        <item name="colorOnTertiary">#112E2B</item>
+        <item name="colorTertiaryContainer">#244B4A</item>
+        <item name="colorOnTertiaryContainer">#D8F5F2</item>
+        <item name="colorPrimaryInverse">#00675C</item>
+        <item name="colorPrimaryFixed">#C7E5E2</item>
+        <item name="colorOnPrimaryFixed">#001E1B</item>
+        <item name="colorPrimaryFixedDim">#80C4BD</item>
+        <item name="colorOnPrimaryFixedVariant">#003E37</item>
+        <item name="colorSecondaryFixed">#C7E5E2</item>
+        <item name="colorOnSecondaryFixed">#001E1B</item>
+        <item name="colorSecondaryFixedDim">#80C4BD</item>
+        <item name="colorOnSecondaryFixedVariant">#003E37</item>
+        <item name="colorTertiaryFixed">#CCE7E5</item>
+        <item name="colorOnTertiaryFixed">#001E1B</item>
+        <item name="colorTertiaryFixedDim">#80C4BD</item>
+        <item name="colorOnTertiaryFixedVariant">#003E37</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Amber.Light" parent="">
+        <item name="colorPrimary">#E37400</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#F9E0C7</item>
+        <item name="colorOnPrimaryContainer">#402000</item>
+        <item name="colorSecondary">#E37400</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#F9E0C7</item>
+        <item name="colorOnSecondaryContainer">#402000</item>
+        <item name="colorTertiary">#B65D00</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#F9E3CC</item>
+        <item name="colorOnTertiaryContainer">#402000</item>
+        <item name="colorPrimaryInverse">#EEA961</item>
+        <item name="colorPrimaryFixed">#F9E0C7</item>
+        <item name="colorOnPrimaryFixed">#321A00</item>
+        <item name="colorPrimaryFixedDim">#F1BA80</item>
+        <item name="colorOnPrimaryFixedVariant">#663400</item>
+        <item name="colorSecondaryFixed">#F9E0C7</item>
+        <item name="colorOnSecondaryFixed">#321A00</item>
+        <item name="colorSecondaryFixedDim">#F1BA80</item>
+        <item name="colorOnSecondaryFixedVariant">#663400</item>
+        <item name="colorTertiaryFixed">#F9E3CC</item>
+        <item name="colorOnTertiaryFixed">#321A00</item>
+        <item name="colorTertiaryFixedDim">#F1BA80</item>
+        <item name="colorOnTertiaryFixedVariant">#663400</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Amber.Dark" parent="">
+        <item name="colorPrimary">#FFB74D</item>
+        <item name="colorOnPrimary">#33250F</item>
+        <item name="colorPrimaryContainer">#503D24</item>
+        <item name="colorOnPrimaryContainer">#FFEBCD</item>
+        <item name="colorSecondary">#FFB74D</item>
+        <item name="colorOnSecondary">#33250F</item>
+        <item name="colorSecondaryContainer">#503D24</item>
+        <item name="colorOnSecondaryContainer">#FFEBCD</item>
+        <item name="colorTertiary">#FFCE86</item>
+        <item name="colorOnTertiary">#382811</item>
+        <item name="colorTertiaryContainer">#594426</item>
+        <item name="colorOnTertiaryContainer">#FFEFD8</item>
+        <item name="colorPrimaryInverse">#AA5700</item>
+        <item name="colorPrimaryFixed">#F9E0C7</item>
+        <item name="colorOnPrimaryFixed">#321A00</item>
+        <item name="colorPrimaryFixedDim">#F1BA80</item>
+        <item name="colorOnPrimaryFixedVariant">#663400</item>
+        <item name="colorSecondaryFixed">#F9E0C7</item>
+        <item name="colorOnSecondaryFixed">#321A00</item>
+        <item name="colorSecondaryFixedDim">#F1BA80</item>
+        <item name="colorOnSecondaryFixedVariant">#663400</item>
+        <item name="colorTertiaryFixed">#F9E3CC</item>
+        <item name="colorOnTertiaryFixed">#321A00</item>
+        <item name="colorTertiaryFixedDim">#F1BA80</item>
+        <item name="colorOnTertiaryFixedVariant">#663400</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Rose.Light" parent="">
+        <item name="colorPrimary">#D81B60</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#F6CDDC</item>
+        <item name="colorOnPrimaryContainer">#3C081B</item>
+        <item name="colorSecondary">#D81B60</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#F6CDDC</item>
+        <item name="colorOnSecondaryContainer">#3C081B</item>
+        <item name="colorTertiary">#AD164D</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#F7D1DF</item>
+        <item name="colorOnTertiaryContainer">#3C081B</item>
+        <item name="colorPrimaryInverse">#E7729C</item>
+        <item name="colorPrimaryFixed">#F6CDDC</item>
+        <item name="colorOnPrimaryFixed">#300615</item>
+        <item name="colorPrimaryFixedDim">#EC8DB0</item>
+        <item name="colorOnPrimaryFixedVariant">#610C2B</item>
+        <item name="colorSecondaryFixed">#F6CDDC</item>
+        <item name="colorOnSecondaryFixed">#300615</item>
+        <item name="colorSecondaryFixedDim">#EC8DB0</item>
+        <item name="colorOnSecondaryFixedVariant">#610C2B</item>
+        <item name="colorTertiaryFixed">#F7D1DF</item>
+        <item name="colorOnTertiaryFixed">#300615</item>
+        <item name="colorTertiaryFixedDim">#EC8DB0</item>
+        <item name="colorOnTertiaryFixedVariant">#610C2B</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Rose.Dark" parent="">
+        <item name="colorPrimary">#FF80AB</item>
+        <item name="colorOnPrimary">#331A22</item>
+        <item name="colorPrimaryContainer">#502F3C</item>
+        <item name="colorOnPrimaryContainer">#FFDBE7</item>
+        <item name="colorSecondary">#FF80AB</item>
+        <item name="colorOnSecondary">#331A22</item>
+        <item name="colorSecondaryContainer">#502F3C</item>
+        <item name="colorOnSecondaryContainer">#FFDBE7</item>
+        <item name="colorTertiary">#FFA9C6</item>
+        <item name="colorOnTertiary">#381C26</item>
+        <item name="colorTertiaryContainer">#593342</item>
+        <item name="colorOnTertiaryContainer">#FFE3ED</item>
+        <item name="colorPrimaryInverse">#A21448</item>
+        <item name="colorPrimaryFixed">#F6CDDC</item>
+        <item name="colorOnPrimaryFixed">#300615</item>
+        <item name="colorPrimaryFixedDim">#EC8DB0</item>
+        <item name="colorOnPrimaryFixedVariant">#610C2B</item>
+        <item name="colorSecondaryFixed">#F6CDDC</item>
+        <item name="colorOnSecondaryFixed">#300615</item>
+        <item name="colorSecondaryFixedDim">#EC8DB0</item>
+        <item name="colorOnSecondaryFixedVariant">#610C2B</item>
+        <item name="colorTertiaryFixed">#F7D1DF</item>
+        <item name="colorOnTertiaryFixed">#300615</item>
+        <item name="colorTertiaryFixedDim">#EC8DB0</item>
+        <item name="colorOnTertiaryFixedVariant">#610C2B</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Crimson.Light" parent="">
+        <item name="colorPrimary">#C62828</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#F2D0D0</item>
+        <item name="colorOnPrimaryContainer">#370B0B</item>
+        <item name="colorSecondary">#C62828</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#F2D0D0</item>
+        <item name="colorOnSecondaryContainer">#370B0B</item>
+        <item name="colorTertiary">#9E2020</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#F4D4D4</item>
+        <item name="colorOnTertiaryContainer">#370B0B</item>
+        <item name="colorPrimaryInverse">#DC7A7A</item>
+        <item name="colorPrimaryFixed">#F2D0D0</item>
+        <item name="colorOnPrimaryFixed">#2C0909</item>
+        <item name="colorPrimaryFixedDim">#E29494</item>
+        <item name="colorOnPrimaryFixedVariant">#591212</item>
+        <item name="colorSecondaryFixed">#F2D0D0</item>
+        <item name="colorOnSecondaryFixed">#2C0909</item>
+        <item name="colorSecondaryFixedDim">#E29494</item>
+        <item name="colorOnSecondaryFixedVariant">#591212</item>
+        <item name="colorTertiaryFixed">#F4D4D4</item>
+        <item name="colorOnTertiaryFixed">#2C0909</item>
+        <item name="colorTertiaryFixedDim">#E29494</item>
+        <item name="colorOnTertiaryFixedVariant">#591212</item>
+    </style>
+
+    <style name="ThemeOverlay.Accent.Crimson.Dark" parent="">
+        <item name="colorPrimary">#FF8A80</item>
+        <item name="colorOnPrimary">#331C1A</item>
+        <item name="colorPrimaryContainer">#503131</item>
+        <item name="colorOnPrimaryContainer">#FFDEDB</item>
+        <item name="colorSecondary">#FF8A80</item>
+        <item name="colorOnSecondary">#331C1A</item>
+        <item name="colorSecondaryContainer">#503131</item>
+        <item name="colorOnSecondaryContainer">#FFDEDB</item>
+        <item name="colorTertiary">#FFAFA9</item>
+        <item name="colorOnTertiary">#381E1C</item>
+        <item name="colorTertiaryContainer">#593635</item>
+        <item name="colorOnTertiaryContainer">#FFE5E3</item>
+        <item name="colorPrimaryInverse">#941E1E</item>
+        <item name="colorPrimaryFixed">#F2D0D0</item>
+        <item name="colorOnPrimaryFixed">#2C0909</item>
+        <item name="colorPrimaryFixedDim">#E29494</item>
+        <item name="colorOnPrimaryFixedVariant">#591212</item>
+        <item name="colorSecondaryFixed">#F2D0D0</item>
+        <item name="colorOnSecondaryFixed">#2C0909</item>
+        <item name="colorSecondaryFixedDim">#E29494</item>
+        <item name="colorOnSecondaryFixedVariant">#591212</item>
+        <item name="colorTertiaryFixed">#F4D4D4</item>
+        <item name="colorOnTertiaryFixed">#2C0909</item>
+        <item name="colorTertiaryFixedDim">#E29494</item>
+        <item name="colorOnTertiaryFixedVariant">#591212</item>
+    </style>
+</resources>

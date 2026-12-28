@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1000" height="1000">
   <g fill="#34A853">
+    <path d="M 165 870 L 500 315 L 835 870" fill="none" stroke="#34A853" stroke-width="145" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 290 720 L 710 720" fill="none" stroke="#34A853" stroke-width="135" stroke-linecap="round"/>
     <path fill-rule="evenodd" d="M 210 320 C 210 188 335 90 500 90 C 665 90 790 188 790 320 Z M 404 226 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0 M 528 226 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0"/>
     <path d="M 360 140 L 305 55" fill="none" stroke="#34A853" stroke-width="30" stroke-linecap="round"/>
     <path d="M 640 140 L 695 55" fill="none" stroke="#34A853" stroke-width="30" stroke-linecap="round"/>
-    <path d="M 175 875 L 500 430 L 825 875" fill="none" stroke="#34A853" stroke-width="145" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 295 725 L 705 725" fill="none" stroke="#34A853" stroke-width="135" stroke-linecap="round"/>
   </g>
 </svg>

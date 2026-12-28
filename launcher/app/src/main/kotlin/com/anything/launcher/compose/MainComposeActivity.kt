@@ -5,10 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.rememberNavController
@@ -26,6 +29,9 @@ import com.anything.launcher.compose.settings.navigation.navigateToSettings
 import com.anything.launcher.compose.settings.navigation.settings
 import com.anything.launcher.compose.theme.ArtcraftTheme
 import com.anything.launcher.data.RepoRepository
+import com.anything.launcher.datastore.Settings
+import com.anything.launcher.datastore.SettingsRepository
+import com.anything.launcher.datastore.model.Theme
 import com.anything.launcher.model.Repository
 import com.anything.launcher.utility.common.requestNotificationPermission
 import dagger.hilt.android.AndroidEntryPoint
@@ -38,6 +44,9 @@ class MainComposeActivity : ComponentActivity() {
 
     @Inject
     lateinit var repository: RepoRepository
+
+    @Inject
+    lateinit var settingsRepository: SettingsRepository
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -54,7 +63,13 @@ class MainComposeActivity : ComponentActivity() {
         enableEdgeToEdge()
         requestNotificationPermission(request = notificationPermission::launch)
         setContent {
-            ArtcraftTheme {
+            val settings by settingsRepository.data.collectAsStateWithLifecycle(initialValue = Settings())
+            val isDarkTheme = when (settings.theme) {
+                Theme.DARK, Theme.AMOLED -> true
+                Theme.LIGHT -> false
+                Theme.SYSTEM, Theme.SYSTEM_BLACK -> isSystemInDarkTheme()
+            }
+            ArtcraftTheme(darkTheme = isDarkTheme, accentColor = settings.accentColor) {
                 val navController = rememberNavController()
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                     NavHost(
