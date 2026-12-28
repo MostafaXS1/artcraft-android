@@ -225,6 +225,9 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
         self.assertIn("deckcraft_ui_egui::framework::install_headless(&cc.egui_ctx);", gen)
         self.assertIn("deckcraft_ui_egui::install_ime_pass_hooks(&cc.egui_ctx);", gen)
         self.assertIn("gridcraft_ui_egui::framework::install_headless(&cc.egui_ctx);", gen)
+        # GridCraft's installed-font catalog never starts (upstream #974): start the scan the
+        # app's own entry point starts, so system files and /storage/emulated/0/Fonts are found.
+        self.assertIn("gridcraft_ui_egui::fonts::start_scan();", gen)
         self.assertIn("inner.session.recovery_dir = Some(internal.join(", gen)
 
         # DeckCraft Presenter View embedded click-through & contrast fixes + GridCraft Android font dirs.
@@ -378,6 +381,8 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
             self.assertIn('mime.startsWith("text/")', text, rel)
             self.assertIn('!mime.equals("text/uri-list")', text, rel)
             self.assertIn("getItemAt(0).getUri() == null", text, rel)
+            # Some clips carry text with no text/* entry in their description: still paste it.
+            self.assertIn("clip.getItemAt(0).getText() != null", text, rel)
 
         for rel in (
             "vendor/egui-winit/src/lib.rs",
@@ -389,6 +394,26 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
             self.assertIn("self.egui_input.events.push(egui::Event::Paste(text));", winit, rel)
             self.assertIn('ev.replace("\\r\\n", "\\n")', winit, rel)
             self.assertIn("replace('\\r', \"\\n\")", winit, rel)
+
+    def test_clipboard_readers_never_paste_a_uri_item_as_text(self):
+        # Copying an image in PhotoCraft puts a content:// URI clip on the clipboard. The
+        # generated shell and the adapters read the clipboard through ClipboardManager and
+        # fell back to coerceToText, which turns that item into its URI string: Paste typed
+        # "content://..." into the document. A URI item now reads as no text.
+        gen = (ROOT / "lib" / "launcher_generator.py").read_text(encoding="utf-8")
+        get = gen.split("fn android_clipboard_get(app: &AndroidApp) -> String {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('jni_str!("getUri")', get)
+        self.assertLess(get.index('jni_str!("getUri")'), get.index('jni_str!("coerceToText")'))
+        self.assertIn("if !uri.is_null() {\n            return Ok(String::new());\n        }", get)
+        for rel in (
+            "adapters/photocraft/src/lib.rs",
+            "adapters/vectorcraft/src/lib.rs",
+            "adapters/solidcraft/src/lib.rs",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            before = text.index('jni_str!("coerceToText")')
+            self.assertIn('jni_str!("getUri")', text[:before], rel)
+            self.assertIn("if !uri.is_null() {\n            return Ok(String::new());\n        }", text, rel)
 
 
 if __name__ == "__main__":
