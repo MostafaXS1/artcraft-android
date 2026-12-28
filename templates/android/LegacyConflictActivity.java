@@ -41,6 +41,7 @@ public final class LegacyConflictActivity extends Activity {
     private int waitingForUninstallAction = WAIT_NONE;
     private boolean migrating;
     private boolean waitingForStoragePermission;
+    private boolean settingsPaused;
     private String pendingLegacy;
     private AlertDialog progressDialog;
     private String targetActivity;
@@ -181,6 +182,7 @@ public final class LegacyConflictActivity extends Activity {
 
     private void requestStoragePermission(final String legacy) {
         pendingLegacy = legacy;
+        settingsPaused = false;
         try {
             new AlertDialog.Builder(this)
                     .setTitle("File access needed")
@@ -290,10 +292,19 @@ public final class LegacyConflictActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (waitingForStoragePermission) {
+            settingsPaused = true;
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
-        if (waitingForStoragePermission) {
+        if (waitingForStoragePermission && settingsPaused) {
             waitingForStoragePermission = false;
+            settingsPaused = false;
             String legacy = pendingLegacy;
             pendingLegacy = null;
             if (legacy != null) {

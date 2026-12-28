@@ -287,6 +287,15 @@ public final class LegacyPackageMigration {
             if (oldMedia.getCanonicalPath().equals(newMedia.getCanonicalPath())) {
                 return;
             }
+            if (state.allowMove && newMedia.exists() && isEffectivelyEmpty(newMedia)) {
+                File[] entries = newMedia.listFiles();
+                if (entries != null) {
+                    for (File entry : entries) {
+                        entry.delete();
+                    }
+                }
+                newMedia.delete();
+            }
             if (state.allowMove && !newMedia.exists()) {
                 File parent = newMedia.getParentFile();
                 if (parent != null && !parent.exists()) {
@@ -310,6 +319,23 @@ public final class LegacyPackageMigration {
             }
             copyExternalTree(oldMedia, newMedia, false, progress);
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isEffectivelyEmpty(File dir) {
+        try {
+            File[] entries = dir.listFiles();
+            if (entries == null) {
+                return false;
+            }
+            for (File entry : entries) {
+                if (!".nomedia".equals(entry.getName()) || !entry.isFile() || entry.length() != 0) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
