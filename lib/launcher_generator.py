@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "100"
+GENERATOR_VERSION = "101"
 
 # Official Storytold suite apps use the fork's GPU canvas/compositor, GPU export and 3D renderers.
 # Those features need Vulkan capabilities the Android GLES backend lacks or never converges on
@@ -5218,14 +5218,6 @@ fn android_clipboard_get(app: &AndroidApp) -> String {
         if item.is_null() {
             return Ok(String::new());
         }
-        // A URI item (an image or file clip, e.g. copied in PhotoCraft) is not document text:
-        // coerceToText would hand back its content:// address and Paste would type that.
-        let uri = env
-            .call_method(&item, jni_str!("getUri"), jni_sig!("()Landroid/net/Uri;"), &[])?
-            .l()?;
-        if !uri.is_null() {
-            return Ok(String::new());
-        }
         let text = env
             .call_method(
                 &item,
@@ -5237,6 +5229,15 @@ fn android_clipboard_get(app: &AndroidApp) -> String {
         let text = if !text.is_null() {
             text
         } else {
+            // A URI item (an image or file clip, e.g. copied in PhotoCraft) without text is
+            // not document text: coerceToText would hand back its content:// address and
+            // Paste would type that. An item that also carries text is text.
+            let uri = env
+                .call_method(&item, jni_str!("getUri"), jni_sig!("()Landroid/net/Uri;"), &[])?
+                .l()?;
+            if !uri.is_null() {
+                return Ok(String::new());
+            }
             env.call_method(
                 &item,
                 jni_str!("coerceToText"),

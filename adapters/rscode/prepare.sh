@@ -3132,7 +3132,13 @@ if "getImeInsetBottom" not in t:
                 if (clipboard != null && clipboard.hasPrimaryClip()) {
                     ClipData clip = clipboard.getPrimaryClip();
                     if (clip != null && clip.getItemCount() > 0) {
-                        CharSequence text = clip.getItemAt(0).coerceToText(this);
+                        ClipData.Item item = clip.getItemAt(0);
+                        // A URI item (an image or file clip) without text is not text: coerceToText
+                        // would hand back its content:// address and Paste would insert that.
+                        CharSequence text = item != null ? item.getText() : null;
+                        if (text == null && item != null && item.getUri() == null) {
+                            text = item.coerceToText(this);
+                        }
                         if (text != null) holder[0] = text.toString();
                     }
                 }

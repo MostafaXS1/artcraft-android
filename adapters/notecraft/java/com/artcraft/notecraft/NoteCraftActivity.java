@@ -801,7 +801,13 @@ public final class NoteCraftActivity extends NativeActivity {
         if (board == null || !board.hasPrimaryClip()) return null;
         ClipData clip = board.getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) return null;
-        CharSequence text = clip.getItemAt(0).coerceToText(activity);
+        ClipData.Item item = clip.getItemAt(0);
+        // A URI item (an image or file clip) without text is not text: coerceToText would
+        // hand back its content:// address and Paste would insert that.
+        CharSequence text = item.getText();
+        if (text == null && item.getUri() == null) {
+            text = item.coerceToText(activity);
+        }
         return text == null || text.length() == 0 ? null : text.toString();
     }
 
