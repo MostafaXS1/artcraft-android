@@ -48,6 +48,7 @@ class TestAnythingPackageScheme(unittest.TestCase):
         self.assertIn('applicationId = "com.anything.launcher"', gradle)
         manifest = (ROOT / "launcher/app/src/main/AndroidManifest.xml").read_text()
         self.assertIn("com.anything.launcher.intent.action.COPY_ERROR", manifest)
+        self.assertIn(".migration.LegacyConflictActivity", manifest)
         migration = (
             ROOT
             / "launcher/app/src/main/kotlin/com/anything/launcher/migration/LegacyPackageNames.kt"
@@ -95,8 +96,10 @@ class TestAnythingPackageScheme(unittest.TestCase):
     def test_activity_templates_migrate_old_package_and_have_keyboard_toggle(self):
         for rel in ("templates/android/SafActivity.java", "templates/android/__CLASS__.java"):
             text = (ROOT / rel).read_text()
-            self.assertIn("LegacyPackageMigration.migrate(this)", text, rel)
-            self.assertIn("LegacyPackageMigration.showConflictDialogIfNeeded(this)", text, rel)
+            # Migration/dialog now lives in the transparent launcher trampoline, not in the
+            # NativeActivity onCreate (which would run after the native app starts).
+            self.assertNotIn("LegacyPackageMigration.migrate(this)", text, rel)
+            self.assertNotIn("LegacyPackageMigration.showConflictDialogIfNeeded(this)", text, rel)
             self.assertIn("KeyboardRedraw.install(this)", text, rel)
             self.assertIn("KeyboardRedraw.updateIme(", text, rel)
             self.assertIn("public int getSafeInsetBottom()", text, rel)
@@ -113,26 +116,46 @@ class TestAnythingPackageScheme(unittest.TestCase):
         self.assertIn('return "dev.tracedraw.app"', migration)
         for snippet in (
             "isLegacyInstalled(",
-            "showConflictDialogIfNeeded(",
-            "Migrate data and uninstall",
-            "Uninstall old app",
-            "Ignore",
+            "openUninstaller(",
+            "moveTree(",
             "ACTION_UNINSTALL_PACKAGE",
             "ACTION_DELETE",
             "DELETE_PACKAGES",
         ):
             self.assertIn(snippet, migration)
+        proxy = (ROOT / "templates/android/LegacyConflictActivity.java").read_text()
+        for snippet in (
+            "Migrate data and uninstall",
+            "Uninstall old app",
+            "Ignore",
+            "LegacyPackageMigration.migrate(",
+            "Process.killProcess",
+            "AlarmManager",
+            "META_TARGET",
+        ):
+            self.assertIn(snippet, proxy)
         project = (ROOT / "lib/android_project.py").read_text()
         self.assertIn("def legacy_package_name(", project)
         self.assertIn("REQUEST_DELETE_PACKAGES", project)
         self.assertIn('queries.append({"package": legacy})', project)
+        self.assertIn("LegacyConflictActivity", project)
+        self.assertIn("TARGET_ACTIVITY", project)
         launcher_migration = (ROOT / "launcher/app/src/main/kotlin/com/anything/launcher/migration/LegacyPackageConflict.kt")
         self.assertTrue(launcher_migration.is_file())
         launcher_migration_text = launcher_migration.read_text()
-        for snippet in ("showIfNeeded", "Migrate data and uninstall", "Uninstall old app", "Ignore"):
+        for snippet in (
+            "LegacyConflictActivity",
+            "Migrate data and uninstall",
+            "Uninstall old app",
+            "Ignore",
+            "restartFresh",
+            "Process.killProcess",
+        ):
             self.assertIn(snippet, launcher_migration_text)
         main_activity = (ROOT / "launcher/app/src/main/kotlin/com/anything/launcher/MainActivity.kt").read_text()
-        self.assertIn("LegacyPackageConflict.showIfNeeded(this)", main_activity)
+        self.assertNotIn("LegacyPackageConflict.showIfNeeded(this)", main_activity)
+        launcher_manifest = (ROOT / "launcher/app/src/main/AndroidManifest.xml").read_text()
+        self.assertIn("migration.LegacyConflictActivity", launcher_manifest)
 
     def test_fieldcraft_prepare_injects_android_egui_winit_bridge(self):
         prepare = (ROOT / "adapters/fieldcraft/prepare.sh").read_text()
@@ -182,9 +205,8 @@ class TestAnythingPackageScheme(unittest.TestCase):
             self.assertEqual(len(first), 1)
             activity = next((android_dir / "java/com/anything/anicraft").glob("*Activity.java"))
             text = activity.read_text()
+            self.assertNotIn("LegacyPackageMigration.migrate(this)", text)
             for snippet in (
-                "LegacyPackageMigration.migrate(this)",
-                "LegacyPackageMigration.showConflictDialogIfNeeded(this)",
                 "KeyboardRedraw.install(this)",
                 "KeyboardRedraw.updateIme(",
                 "public boolean isKeyboardRedrawEnabled()",
@@ -214,12 +236,12 @@ class TestAnythingPackageScheme(unittest.TestCase):
             android_compat.patch_android_dir(android_dir, "anicraft")
             fake_text = fake.read_text()
             self.assertIn("KeyboardRedraw.effectiveSafeBottom(this, safeInsetBottom)", fake_text)
-            self.assertIn("LegacyPackageMigration.migrate(this)", fake_text)
-            self.assertIn("LegacyPackageMigration.showConflictDialogIfNeeded(this)", fake_text)
+            self.assertNotIn("LegacyPackageMigration.migrate(this)", fake_text)
             self.assertIn("KeyboardRedraw.install(this)", fake_text)
             fake.unlink()
             # The helper classes are installed too.
             self.assertTrue((android_dir / "java/com/anything/migration/LegacyPackageMigration.java").is_file())
+            self.assertTrue((android_dir / "java/com/anything/migration/LegacyConflictActivity.java").is_file())
             self.assertTrue((android_dir / "java/com/anything/android/KeyboardRedraw.java").is_file())
             second = android_compat.patch_android_dir(android_dir, "anicraft")
             self.assertEqual(second, [])

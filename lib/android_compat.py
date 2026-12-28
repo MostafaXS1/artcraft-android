@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Stamp shared Android package-migration and keyboard-redraw hooks into an app's Java tree.
 
-Every launcher carries two small helper classes (com.anything.migration.LegacyPackageMigration
-and com.anything.android.KeyboardRedraw) plus calls from its Activity's onCreate and safe-inset
-methods. The migration helper also detects an installed legacy package and shows the
-migrate/uninstall conflict dialog. Custom adapters keep their own Activity snapshots, so the
-hooks are applied after the adapter / generator has staged the Android project and after
-fullscreen_toggle.sh has wired the fullscreen helpers.
+Every launcher carries the shared helper classes (com.anything.migration.LegacyPackageMigration,
+com.anything.migration.LegacyConflictActivity and com.anything.android.KeyboardRedraw). The
+transparent LegacyConflictActivity is declared as the launcher entry point in the generated
+manifest, so it can show the old-package conflict dialog before the real app activity loads.
+Custom adapters keep their own Activity snapshots, so the keyboard hooks are applied after the
+adapter / generator has staged the Android project and after fullscreen_toggle.sh has wired the
+fullscreen helpers.
 """
 
 from pathlib import Path
@@ -202,6 +203,7 @@ def _ensure_keyboard_methods(text: str) -> str:
 def _install_helpers(java_root: Path) -> None:
     for rel, sub in (
         ("LegacyPackageMigration.java", "migration"),
+        ("LegacyConflictActivity.java", "migration"),
         ("KeyboardRedraw.java", "android"),
     ):
         src = ROOT / "templates" / "android" / rel
@@ -218,13 +220,12 @@ def patch_android_dir(android_dir: Path, app: str) -> list[Path]:
     changed = []
     install_call = f"        {WIRE}.install(this{', true' if app == 'coiman-mobile' else ''});"
     for java_file in sorted(java_root.rglob("*Activity.java")):
+        # The shared conflict trampoline and helper classes are not app activities.
+        if java_file.name == "LegacyConflictActivity.java":
+            continue
         text = java_file.read_text(encoding="utf-8")
         original = text
-        text = _insert_after_super(text, [
-            f"        {MIGRATION_CLASS}.migrate(this);",
-            f"        {MIGRATION_CLASS}.showConflictDialogIfNeeded(this);",
-            install_call,
-        ])
+        text = _insert_after_super(text, [install_call])
         if app == "tracedraw":
             text = _inject_tracedraw_insets(text)
         else:

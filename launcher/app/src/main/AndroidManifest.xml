@@ -51,10 +51,13 @@
         </receiver>
 
         <activity
-            android:name=".MainActivity"
+            android:name=".migration.LegacyConflictActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|screenLayout|smallestScreenSize|density|layoutDirection|uiMode|fontScale|locale"
+            android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize">
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.SHOW_APP_INFO" />
             </intent-filter>
@@ -106,8 +109,13 @@
                 <data android:scheme="fdroidrepo" />
                 <data android:scheme="fdroidrepos" />
             </intent-filter>
-
         </activity>
+        <activity
+            android:name=".MainActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" />
+
 
         <service
             android:name=".service.SyncService"

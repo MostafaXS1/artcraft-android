@@ -171,7 +171,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         collectChange()
         super.onCreate(savedInstanceState)
-        com.anything.launcher.migration.LegacyPackageConflict.showIfNeeded(this)
 
         val widthDp = resources.configuration.screenWidthDp
         useRail = widthDp >= RAIL_BREAKPOINT_DP

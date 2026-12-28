@@ -234,7 +234,55 @@ def manifest_xml(android_meta):
     lines.append(f'    <application {" ".join(app_attrs)}>')
 
     activities = _as_list(application.get("activity")) or [{}]
-    for activity in activities:
+
+    def emit_intent_filter(intent_filter):
+        lines.append("            <intent-filter>")
+        for action in intent_filter.get("actions", []):
+            lines.append(f'                <action android:name="{_esc(action)}" />')
+        for category in intent_filter.get("categories", []):
+            lines.append(f'                <category android:name="{_esc(category)}" />')
+        for data in intent_filter.get("data", []):
+            data_attrs = " ".join(
+                f'{attr}="{_esc(data[key])}"' for key, attr in DATA_ATTRS if data.get(key) is not None
+            )
+            lines.append(f"                <data {data_attrs} />")
+        lines.append("            </intent-filter>")
+
+    # For renamed com.anything.* apps, route every entry point through a tiny transparent
+    # activity first. That activity shows the old-package conflict dialog before the real
+    # NativeActivity is created (so the app does not start loading behind the dialog), and
+    # then forwards the original intent once the user chooses.
+    proxy_index = None
+    proxy_target = None
+    proxy_filters = []
+    if legacy:
+        for index, activity in enumerate(activities):
+            if not activity.get("name"):
+                continue
+            filters = _as_list(activity.get("intent_filter"))
+            if any("android.intent.action.MAIN" in f.get("actions", []) for f in filters):
+                proxy_index = index
+                break
+        if proxy_index is None:
+            for index, activity in enumerate(activities):
+                if activity.get("name"):
+                    proxy_index = index
+                    break
+        if proxy_index is not None:
+            raw_name = activities[proxy_index].get("name") or ""
+            if raw_name.startswith("."):
+                proxy_target = package_name + raw_name
+            elif "." not in raw_name:
+                proxy_target = package_name + "." + raw_name
+            else:
+                proxy_target = raw_name
+            proxy_filters = _as_list(activities[proxy_index].get("intent_filter"))
+            if not proxy_filters:
+                proxy_index = None
+                proxy_target = None
+
+    for index, activity in enumerate(activities):
+        is_proxy_target = index == proxy_index
         # ndk-build2 defaults the name to "" (an unset android:name); every app the builder
         # ships names its Activity, so this only mirrors the default for completeness.
         attrs = [f'android:name="{_esc(activity.get("name", ""))}"']
@@ -253,7 +301,9 @@ def manifest_xml(android_meta):
                 value = "user"
             if value is not None:
                 attrs.append(f'{attr}="{_esc(value)}"')
-        if activity.get("exported") is not None:
+        if is_proxy_target:
+            attrs.append('android:exported="false"')
+        elif activity.get("exported") is not None:
             attrs.append(f'android:exported="{"true" if activity["exported"] else "false"}"')
         lines.append(f'        <activity {" ".join(attrs)}>')
 
@@ -262,18 +312,30 @@ def manifest_xml(android_meta):
                 f'            <meta-data android:name="{_esc(meta["name"])}"'
                 f' android:value="{_esc(meta["value"])}" />'
             )
-        for intent_filter in _as_list(activity.get("intent_filter")):
-            lines.append("            <intent-filter>")
-            for action in intent_filter.get("actions", []):
-                lines.append(f'                <action android:name="{_esc(action)}" />')
-            for category in intent_filter.get("categories", []):
-                lines.append(f'                <category android:name="{_esc(category)}" />')
-            for data in intent_filter.get("data", []):
-                data_attrs = " ".join(
-                    f'{attr}="{_esc(data[key])}"' for key, attr in DATA_ATTRS if data.get(key) is not None
-                )
-                lines.append(f"                <data {data_attrs} />")
-            lines.append("            </intent-filter>")
+        if not is_proxy_target:
+            for intent_filter in _as_list(activity.get("intent_filter")):
+                emit_intent_filter(intent_filter)
+        lines.append("        </activity>")
+
+    if proxy_index is not None and proxy_target:
+        proxy_attrs = [
+            'android:name="com.anything.migration.LegacyConflictActivity"',
+            'android:hardwareAccelerated="true"',
+            'android:filterTouchesWhenObscured="true"',
+            'android:taskAffinity=""',
+            'android:exported="true"',
+            'android:launchMode="singleTop"',
+            'android:excludeFromRecents="true"',
+            'android:theme="@android:style/Theme.Translucent.NoTitleBar"',
+            'android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|density|layoutDirection|uiMode|fontScale|locale"',
+        ]
+        lines.append(f'        <activity {" ".join(proxy_attrs)}>')
+        lines.append(
+            '            <meta-data android:name="com.anything.migration.TARGET_ACTIVITY"'
+            f' android:value="{_esc(proxy_target)}" />'
+        )
+        for intent_filter in proxy_filters:
+            emit_intent_filter(intent_filter)
         lines.append("        </activity>")
 
     for service in _as_list(application.get("service")):

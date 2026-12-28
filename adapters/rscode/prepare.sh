@@ -2513,7 +2513,8 @@ fn prepare_user_data(override_dir: Option<&str>) -> anyhow::Result<PathBuf> {
         let home = home_dir();
         let dir = PathBuf::from(ANDROID_USER_DATA_DIR);
         if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(dir.join(".nomedia"), b"").is_ok() {
-            android_migrate_legacy_shared(Path::new(ANDROID_LEGACY_ARTCRAFT_DIR), &dir);
+            // com.artcraft.rscode is migrated only by the launcher conflict trampoline when the
+            // user chooses "Migrate data and uninstall"; never move it behind their back.
             android_migrate_legacy_shared(Path::new(ANDROID_LEGACY_SHARED_DIR), &dir);
             if let Some(home) = home.as_deref() {
                 android_migrate_user_data(&home.join(".rscode"), &dir);
@@ -2535,6 +2536,19 @@ fn prepare_user_data(override_dir: Option<&str>) -> anyhow::Result<PathBuf> {
         raise SystemExit(f"main.rs default_user_data anchor gone (count={t.count(anchor)})")
     main_path.write_text(t.replace(anchor, replacement, 1))
     print("main.rs: Android user data directory added")
+
+# Older builder revisions added an automatic migration from com.artcraft.rscode; that is now
+# owned by the conflict trampoline's explicit Migrate choice.
+try:
+    patched = main_path.read_text()
+except OSError:
+    patched = ""
+cleaned = patched.replace(
+    "            android_migrate_legacy_shared(Path::new(ANDROID_LEGACY_ARTCRAFT_DIR), &dir);\n",
+    "",
+)
+if cleaned != patched:
+    main_path.write_text(cleaned)
 
 t = log_levels_path.read_text()
 if "crate::ANDROID_USER_DATA_DIR" in t:

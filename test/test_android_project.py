@@ -99,6 +99,13 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn('<category android:name="android.intent.category.LAUNCHER" />', xml)
         self.assertIn('android:name="android.permission.REQUEST_DELETE_PACKAGES"', xml)
         self.assertIn('<package android:name="com.artcraft.testapp" />', xml)
+        # Launcher entry points move to the transparent conflict trampoline so the dialog
+        # appears before the real NativeActivity loads.
+        self.assertIn('android:name="com.anything.migration.LegacyConflictActivity"', xml)
+        self.assertIn('android:name="com.anything.migration.TARGET_ACTIVITY"', xml)
+        self.assertIn('android:value="com.anything.testapp.MainActivity"', xml)
+        target_line = next(line for line in xml.splitlines() if 'android:name="com.anything.testapp.MainActivity"' in line)
+        self.assertIn('android:exported="false"', target_line)
         self.assertEqual(android_project.legacy_package_name("com.anything.wordcraft"), "com.artcraft.wordcraft")
         self.assertEqual(android_project.legacy_package_name("com.anything.tracedraw"), "dev.tracedraw.app")
         self.assertIsNone(android_project.legacy_package_name("org.example.app"))

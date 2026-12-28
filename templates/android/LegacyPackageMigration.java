@@ -2,19 +2,15 @@ package com.anything.migration;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
-import android.os.Handler;
-import android.os.Looper;
-import android.view.View;
 import android.widget.Toast;
 
 import java.io.File;
@@ -24,24 +20,24 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 /**
- * Best-effort migration and conflict handling after the Android package rename from
+ * Data migration and uninstall helpers for the Android package rename from
  * {@code com.artcraft.<app>} (and {@code dev.tracedraw.app}) to
  * {@code com.anything.<app>}.
  *
- * <p>Android identifies an app by its package name, so installing the renamed APK cannot
- * replace the old package: both appear side by side. The new app therefore copies old data
- * (shared storage always; private directories when readable) and, while the old package is
- * still installed, offers to uninstall it.</p>
+ * <p>Android identifies an app by its package name, so the renamed APK cannot replace the
+ * old package: both appear side by side. {@link LegacyConflictActivity} runs before the app
+ * itself loads and offers to migrate the old data and remove the old package. Migration is
+ * deliberately only done when the user chooses it, never on normal startup.</p>
  *
- * <p>Everything here is best-effort: missing or unreadable legacy locations are skipped
- * silently, files that already exist in the new location are never overwritten, and conflict
- * UI failures never prevent the app from starting.</p>
+ * <p>Shared media/external files are moved (rename first, copying only when rename is not
+ * possible) so a large data directory does not double in size. Private app directories are
+ * copied best-effort when readable. Everything never throws into the caller.</p>
  */
 public final class LegacyPackageMigration {
     private LegacyPackageMigration() {}
 
-    private static final String DIALOG_PREFS = "com.anything.migration";
-    private static final String PREF_IGNORED_PACKAGE = "ignored_legacy_package";
+    static final String DIALOG_PREFS = "com.anything.migration";
+    static final String PREF_IGNORED_PACKAGE = "ignored_legacy_package";
 
     /** The package name used before the Android-Anything rename. */
     public static String legacyPackageName(String current) {
@@ -61,9 +57,58 @@ public final class LegacyPackageMigration {
         return null;
     }
 
+    /** True when the pre-rename package for this app is still installed. */
+    public static boolean isLegacyInstalled(Context context) {
+        if (context == null) {
+            return false;
+        }
+        final String legacy = legacyPackageName(context.getPackageName());
+        if (legacy == null || legacy.equals(context.getPackageName())) {
+            return false;
+        }
+        return isPackageInstalled(context, legacy);
+    }
+
+    static boolean isPackageInstalled(Context context, String packageName) {
+        if (context == null || packageName == null || packageName.isEmpty()) {
+            return false;
+        }
+        try {
+            PackageManager pm = context.getPackageManager();
+            return pm != null && pm.getPackageInfo(packageName, 0) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static boolean isIgnored(Context context, String legacy) {
+        if (context == null || legacy == null) {
+            return false;
+        }
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(DIALOG_PREFS, Context.MODE_PRIVATE);
+            return legacy.equals(prefs.getString(PREF_IGNORED_PACKAGE, ""));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static void markIgnored(Context context, String legacy) {
+        if (context == null || legacy == null) {
+            return;
+        }
+        try {
+            context.getSharedPreferences(DIALOG_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(PREF_IGNORED_PACKAGE, legacy)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
     /**
-     * Copy old-package external/media files (and private files when readable) into the new
-     * package's directories without overwriting anything that already exists.
+     * Move/copy the old package's data into the new package's directories. Call this from a
+     * background thread: large shared-storage trees can take a while.
      */
     public static void migrate(Context context) {
         if (context == null) {
@@ -78,100 +123,11 @@ public final class LegacyPackageMigration {
             migrateExternal(context, current, legacy);
             migrateInternal(context, legacy);
         } catch (Throwable ignored) {
-            // Migration must never prevent the app from starting.
+            // Migration must never crash the caller.
         }
     }
 
-    /** True when the pre-rename package for this app is still installed. */
-    public static boolean isLegacyInstalled(Context context) {
-        if (context == null) {
-            return false;
-        }
-        final String legacy = legacyPackageName(context.getPackageName());
-        if (legacy == null || legacy.equals(context.getPackageName())) {
-            return false;
-        }
-        return isPackageInstalled(context, legacy);
-    }
-
-    private static boolean isPackageInstalled(Context context, String packageName) {
-        if (context == null || packageName == null || packageName.isEmpty()) {
-            return false;
-        }
-        try {
-            PackageManager pm = context.getPackageManager();
-            return pm != null && pm.getPackageInfo(packageName, 0) != null;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    /**
-     * Called from every Activity's {@code onCreate}. If the old package is still installed,
-     * try a direct removal when this build is privileged enough (root/system/device owner),
-     * otherwise show a dialog letting the user ignore the conflict, uninstall the old app,
-     * or migrate its data and then uninstall it.
-     */
-    public static void showConflictDialogIfNeeded(final Activity activity) {
-        if (activity == null) {
-            return;
-        }
-        try {
-            final String legacy = legacyPackageName(activity.getPackageName());
-            if (legacy == null || legacy.equals(activity.getPackageName())) {
-                return;
-            }
-            if (!isPackageInstalled(activity, legacy)) {
-                return;
-            }
-            if (isIgnored(activity, legacy)) {
-                return;
-            }
-            // A root/system/device-owner build may hold DELETE_PACKAGES and can replace the
-            // old package without a system prompt. Normal installs fall through to the dialog.
-            if (canSilentlyUninstall(activity)) {
-                migrate(activity);
-                if (trySilentUninstall(activity, legacy)) {
-                    return;
-                }
-            }
-            final View decor = activity.getWindow() != null
-                    ? activity.getWindow().getDecorView()
-                    : null;
-            if (decor != null) {
-                decor.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        showDialog(activity, legacy);
-                    }
-                });
-            } else {
-                showDialog(activity, legacy);
-            }
-        } catch (Throwable ignored) {
-            // Conflict handling must never keep the app from starting.
-        }
-    }
-
-    private static boolean isIgnored(Context context, String legacy) {
-        try {
-            SharedPreferences prefs = context.getSharedPreferences(DIALOG_PREFS, Context.MODE_PRIVATE);
-            return legacy.equals(prefs.getString(PREF_IGNORED_PACKAGE, ""));
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static void markIgnored(Context context, String legacy) {
-        try {
-            context.getSharedPreferences(DIALOG_PREFS, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(PREF_IGNORED_PACKAGE, legacy)
-                    .apply();
-        } catch (Throwable ignored) {
-        }
-    }
-
+    /** True when this build can uninstall the old package directly without user UI. */
     private static boolean canSilentlyUninstall(Context context) {
         if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
             return false;
@@ -211,154 +167,66 @@ public final class LegacyPackageMigration {
         }
     }
 
-    private static void showDialog(final Activity activity, final String legacy) {
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-            return;
-        }
-        try {
-            final String current = activity.getPackageName();
-            String appName = current;
-            try {
-                CharSequence label = activity.getPackageManager().getApplicationLabel(
-                        activity.getPackageManager().getApplicationInfo(current, 0));
-                if (label != null && label.length() > 0) {
-                    appName = label.toString();
-                }
-            } catch (Throwable ignored) {
-            }
-            String message = "The old " + appName + " app (" + legacy + ") is still installed.\n\n"
-                    + "Android treats this new app (" + current + ") as a separate app because "
-                    + "its package name changed, so it cannot replace the old app automatically.\n\n"
-                    + "You can migrate the old app's data and uninstall it, uninstall the old app, "
-                    + "or ignore the conflict and keep both apps.";
-            new AlertDialog.Builder(activity)
-                    .setTitle("Old " + appName + " app detected")
-                    .setMessage(message)
-                    .setPositiveButton("Migrate data and uninstall", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface dialog, int which) {
-                            migrateAndUninstall(activity, legacy);
-                        }
-                    })
-                    .setNeutralButton("Uninstall old app", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface dialog, int which) {
-                            requestUninstall(activity, legacy);
-                        }
-                    })
-                    .setNegativeButton("Ignore", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface dialog, int which) {
-                            markIgnored(activity, legacy);
-                        }
-                    })
-                    .setOnCancelListener(new DialogInterface.OnCancelListener() {
-                        @Override
-                        public void onCancel(DialogInterface dialog) {
-                            markIgnored(activity, legacy);
-                        }
-                    })
-                    .show();
-        } catch (Throwable ignored) {
-            // Never let a missing window token or theme break app startup.
-        }
-    }
-
-    private static void migrateAndUninstall(final Activity activity, final String legacy) {
-        if (activity == null || legacy == null) {
-            return;
-        }
-        final Context appContext = activity.getApplicationContext();
-        try {
-            Toast.makeText(appContext, "Copying data from the old app\u2026", Toast.LENGTH_SHORT).show();
-        } catch (Throwable ignored) {
-        }
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    migrate(appContext);
-                } catch (Throwable ignored) {
-                }
-                new Handler(Looper.getMainLooper()).post(new Runnable() {
-                    @Override
-                    public void run() {
-                        try {
-                            if (isPackageInstalled(appContext, legacy)) {
-                                Toast.makeText(
-                                        appContext,
-                                        "Old app data copied. Confirm uninstalling the old app.",
-                                        Toast.LENGTH_LONG).show();
-                                requestUninstall(appContext, legacy);
-                            }
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                });
-            }
-        }, "legacy-package-migration").start();
-    }
-
-    private static void requestUninstall(Context context, String legacy) {
+    /**
+     * Ask Android to uninstall the old package. Returns true when a system uninstaller UI was
+     * started (so the caller can wait for its activity to resume before restarting the app);
+     * false when the package was already gone, silently removed, or no uninstaller could launch.
+     */
+    static boolean openUninstaller(Context context, String legacy) {
         if (context == null || legacy == null) {
-            return;
+            return false;
         }
         if (!isPackageInstalled(context, legacy)) {
-            return;
+            return false;
         }
-        // PackageInstaller.uninstall shows the system uninstall prompt when the app does not
-        // hold DELETE_PACKAGES; fall back to the classic uninstall intents if it is unavailable.
+        if (canSilentlyUninstall(context) && trySilentUninstall(context, legacy)) {
+            return false;
+        }
+        boolean fromActivity = context instanceof Activity;
         try {
-            if (canSilentlyUninstall(context)) {
-                if (trySilentUninstall(context, legacy)) {
-                    return;
-                }
+            Intent intent = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:" + legacy));
+            if (!fromActivity) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             }
+            context.startActivity(intent);
+            return true;
         } catch (Throwable ignored) {
         }
         try {
-            Intent intent = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, android.net.Uri.parse("package:" + legacy));
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Intent intent = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + legacy));
+            if (!fromActivity) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
             context.startActivity(intent);
-            return;
-        } catch (Throwable ignored) {
-        }
-        try {
-            Intent intent = new Intent(Intent.ACTION_DELETE, android.net.Uri.parse("package:" + legacy));
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(intent);
+            return true;
         } catch (Throwable error) {
             try {
-                Toast.makeText(context, "Could not open the uninstaller for the old app.", Toast.LENGTH_LONG).show();
+                Toast.makeText(context.getApplicationContext(),
+                        "Could not open the uninstaller for the old app.",
+                        Toast.LENGTH_LONG).show();
             } catch (Throwable ignored) {
             }
+            return false;
         }
     }
 
     private static void migrateExternal(Context context, String current, String legacy) {
         try {
             File newFiles = context.getExternalFilesDir(null);
-            if (newFiles == null) {
-                return;
-            }
-            File newPkgDir = newFiles.getParentFile();
-            if (newPkgDir == null) {
-                return;
-            }
-            File androidData = newPkgDir.getParentFile();
-            if (androidData != null) {
-                String dataName = androidData.getName();
-                File androidRoot = androidData.getParentFile();
-                File oldPkgDir = new File(androidData, legacy);
-                if (oldPkgDir.isDirectory()) {
-                    copyTree(oldPkgDir, newPkgDir, true);
-                }
-                if (androidRoot != null && "data".equals(dataName)) {
-                    File mediaRoot = new File(androidRoot, "media");
-                    File oldMedia = new File(mediaRoot, legacy);
-                    File newMedia = new File(mediaRoot, current);
-                    if (oldMedia.isDirectory()) {
-                        copyTree(oldMedia, newMedia, false);
+            if (newFiles != null) {
+                File newPkgDir = newFiles.getParentFile();
+                if (newPkgDir != null) {
+                    File androidData = newPkgDir.getParentFile();
+                    if (androidData != null) {
+                        File oldPkgDir = new File(androidData, legacy);
+                        if (oldPkgDir.isDirectory()) {
+                            moveTree(oldPkgDir, newPkgDir, true);
+                        }
+                        File androidRoot = androidData.getParentFile();
+                        if (androidRoot != null) {
+                            File mediaRoot = new File(androidRoot, "media");
+                            moveMediaDir(mediaRoot, legacy, current);
+                        }
                     }
                 }
             }
@@ -368,18 +236,31 @@ public final class LegacyPackageMigration {
         try {
             File primary = Environment.getExternalStorageDirectory();
             if (primary != null) {
-                File dataRoot = new File(primary, "Android/data");
-                File oldPkgDir = new File(dataRoot, legacy);
-                File newPkgDir = new File(dataRoot, current);
+                File androidRoot = new File(primary, "Android");
+                moveMediaDir(new File(androidRoot, "media"), legacy, current);
+                File oldPkgDir = new File(new File(androidRoot, "data"), legacy);
+                File newPkgDir = new File(new File(androidRoot, "data"), current);
                 if (oldPkgDir.isDirectory()) {
-                    copyTree(oldPkgDir, newPkgDir, true);
+                    moveTree(oldPkgDir, newPkgDir, true);
                 }
-                File mediaRoot = new File(primary, "Android/media");
-                File oldMedia = new File(mediaRoot, legacy);
-                File newMedia = new File(mediaRoot, current);
-                if (oldMedia.isDirectory()) {
-                    copyTree(oldMedia, newMedia, false);
-                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void moveMediaDir(File mediaRoot, String legacy, String current) {
+        try {
+            File oldMedia = new File(mediaRoot, legacy);
+            if (!oldMedia.isDirectory()) {
+                return;
+            }
+            File newMedia = new File(mediaRoot, current);
+            if (oldMedia.getCanonicalPath().equals(newMedia.getCanonicalPath())) {
+                return;
+            }
+            boolean ok = moveTree(oldMedia, newMedia, false);
+            if (ok) {
+                deleteIfEmpty(oldMedia);
             }
         } catch (Throwable ignored) {
         }
@@ -415,13 +296,13 @@ public final class LegacyPackageMigration {
             File oldPrefs = new File(oldData, "shared_prefs");
             File newPrefs = new File(dataDir, "shared_prefs");
             if (oldPrefs.isDirectory()) {
-                copySharedPrefs(oldPrefs, newPrefs, legacy, context.getPackageName());
+                copySharedPrefs(oldPrefs, newPrefs);
             }
         } catch (Throwable ignored) {
         }
     }
 
-    private static void copySharedPrefs(File oldDir, File newDir, String legacy, String current) {
+    private static void copySharedPrefs(File oldDir, File newDir) {
         try {
             File[] entries = oldDir.listFiles();
             if (entries == null) {
@@ -434,14 +315,84 @@ public final class LegacyPackageMigration {
                 if (!entry.isFile()) {
                     continue;
                 }
-                String name = entry.getName();
-                String targetName = name
+                String targetName = entry.getName()
                         .replace("com.artcraft.", "com.anything.")
                         .replace("dev.tracedraw.app", "com.anything.tracedraw");
-                File target = new File(newDir, targetName);
-                copyFileIfMissing(entry, target);
+                copyFileIfMissing(entry, new File(newDir, targetName));
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Move one tree onto another. A rename is attempted first so large shared-storage folders
+     * (RSCode's extensions, etc.) move in one step; existing destination trees are merged.
+     */
+    private static boolean moveTree(File src, File dst, boolean skipCaches) {
+        if (src == null || dst == null || !src.exists()) {
+            return true;
+        }
+        try {
+            String name = src.getName();
+            if (skipCaches && ("cache".equals(name) || "code_cache".equals(name))) {
+                return true;
+            }
+            if (src.isDirectory()) {
+                if (!dst.exists()) {
+                    File parent = dst.getParentFile();
+                    if (parent != null && !parent.exists()) {
+                        parent.mkdirs();
+                    }
+                    if (src.renameTo(dst)) {
+                        return true;
+                    }
+                }
+                if (dst.exists() && !dst.isDirectory()) {
+                    deleteRecursively(dst);
+                }
+                if (!dst.exists() && !dst.mkdirs()) {
+                    return false;
+                }
+                File[] entries = src.listFiles();
+                if (entries == null) {
+                    return false;
+                }
+                boolean ok = true;
+                for (File entry : entries) {
+                    if (!moveTree(entry, new File(dst, entry.getName()), skipCaches)) {
+                        ok = false;
+                    }
+                }
+                if (ok) {
+                    File[] remaining = src.listFiles();
+                    if (remaining == null || remaining.length == 0) {
+                        src.delete();
+                    }
+                }
+                return ok;
+            } else if (src.isFile()) {
+                if (dst.isDirectory()) {
+                    deleteRecursively(dst);
+                }
+                File parent = dst.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs();
+                }
+                if (dst.exists() && !dst.delete()) {
+                    return false;
+                }
+                if (src.renameTo(dst)) {
+                    return true;
+                }
+                if (copyFile(src, dst, false)) {
+                    return src.delete();
+                }
+                return false;
+            } else {
+                return src.delete();
+            }
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -477,6 +428,13 @@ public final class LegacyPackageMigration {
         if (src == null || dst == null || dst.exists() || !src.isFile()) {
             return;
         }
+        copyFile(src, dst, true);
+    }
+
+    private static boolean copyFile(File src, File dst, boolean removePartial) {
+        if (src == null || dst == null || !src.isFile()) {
+            return false;
+        }
         File tmp = null;
         try {
             File parent = dst.getParentFile();
@@ -499,16 +457,52 @@ public final class LegacyPackageMigration {
                     }
                 }
             }
-            if (dst.exists() || !tmp.renameTo(dst)) {
-                tmp.delete();
+            if (dst.exists()) {
+                dst.delete();
             }
+            if (tmp.renameTo(dst)) {
+                return true;
+            }
+            return false;
         } catch (Throwable ignored) {
-            if (tmp != null) {
-                try {
-                    tmp.delete();
-                } catch (Throwable ignored2) {
+            return false;
+        } finally {
+            if (tmp != null && tmp.exists()) {
+                if (removePartial || !dst.exists()) {
+                    try {
+                        tmp.delete();
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
+        }
+    }
+
+    private static void deleteIfEmpty(File dir) {
+        try {
+            File[] entries = dir.listFiles();
+            if (entries != null && entries.length == 0) {
+                dir.delete();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void deleteRecursively(File file) {
+        if (file == null || !file.exists()) {
+            return;
+        }
+        try {
+            if (file.isDirectory()) {
+                File[] entries = file.listFiles();
+                if (entries != null) {
+                    for (File entry : entries) {
+                        deleteRecursively(entry);
+                    }
+                }
+            }
+            file.delete();
+        } catch (Throwable ignored) {
         }
     }
 }
