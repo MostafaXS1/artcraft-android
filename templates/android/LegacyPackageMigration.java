@@ -444,18 +444,12 @@ public final class LegacyPackageMigration {
             tmp = new File(parent, dst.getName() + ".migration-tmp");
             try (InputStream in = new FileInputStream(src);
                  OutputStream out = new FileOutputStream(tmp)) {
-                byte[] buffer = new byte[64 * 1024];
+                byte[] buffer = new byte[256 * 1024];
                 int read;
                 while ((read = in.read(buffer)) > 0) {
                     out.write(buffer, 0, read);
                 }
                 out.flush();
-                if (out instanceof FileOutputStream) {
-                    try {
-                        ((FileOutputStream) out).getFD().sync();
-                    } catch (Throwable ignored) {
-                    }
-                }
             }
             if (dst.exists()) {
                 dst.delete();
