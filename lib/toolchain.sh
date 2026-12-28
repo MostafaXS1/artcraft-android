@@ -133,12 +133,13 @@ verify_android_bridge() {
     local manifest="$ROOT/adapters/$app/Cargo.toml"
     [[ -f "$manifest" ]] || manifest="$ROOT/source/$app/apps/$app-android/Cargo.toml"
     [[ -f "$manifest" ]] || { echo "WARNING: no manifest found for '$app'; skipping file-bridge verification." >&2; return 0; }
-    local pkg activity launcher
-    read -r pkg activity launcher < <(python3 - "$manifest" <<'PY'
+    local pkg activity launcher expected_launcher proxy
+    read -r pkg activity launcher expected_launcher proxy < <(python3 - "$manifest" <<'PY'
 import sys, tomllib
 from pathlib import Path
 data = tomllib.loads(Path(sys.argv[1]).read_text())
 android = data["package"]["metadata"]["android"]
+pkg = android.get("package", "")
 acts = android.get("application", {}).get("activity", [])
 if isinstance(acts, dict):
     acts = [acts]
@@ -150,7 +151,9 @@ for a in acts:
             launches = True
     if name:
         break
-print(android["package"], name.lstrip("."), "1" if launches else "0")
+proxy = pkg.startswith("com.anything.") and bool(name) and name != "android.app.NativeActivity"
+launcher_component = "com.anything.migration.LegacyConflictActivity" if proxy else f"{pkg}.{name.lstrip('.')}"
+print(pkg, name.lstrip("."), "1" if launches else "0", launcher_component, "1" if proxy else "0")
 PY
 )
     [[ -n "$pkg" && -n "$activity" ]] || { echo "WARNING: could not read the manifest for '$app'; skipping file-bridge verification." >&2; return 0; }
@@ -160,22 +163,25 @@ PY
     if command -v aapt2 >/dev/null 2>&1; then
         local badging
         badging="$(aapt2 dump badging "$apk" 2>/dev/null || true)"
-        if ! grep -q "launchable-activity: name='$pkg.$activity'" <<<"$badging"; then
-            fail "The built APK has no launcher activity '$pkg.$activity' (its manifest is missing the MAIN/LAUNCHER intent-filter), so it could not be started from the home screen."
+        if ! grep -q "launchable-activity: name='$expected_launcher'" <<<"$badging"; then
+            fail "The built APK has no launcher activity '$expected_launcher' (its manifest is missing the MAIN/LAUNCHER intent-filter), so it could not be started from the home screen."
         fi
     fi
-    if ! python3 - "$apk" "$activity" <<'PY'
+    if ! python3 - "$apk" "$activity" "$pkg" <<'PY'
 import sys, zipfile
-apk, activity = sys.argv[1], sys.argv[2]
-needle = activity.encode()
+apk, activity, pkg = sys.argv[1], sys.argv[2], sys.argv[3]
+needles = [activity.encode()]
+if pkg.startswith("com.anything."):
+    needles.append(b"LegacyConflictActivity")
 with zipfile.ZipFile(apk) as z:
     names = z.namelist()
-    in_dex = any(n.endswith(".dex") and needle in z.read(n) for n in names)
+    dex_files = [z.read(n) for n in names if n.endswith(".dex")]
+    in_dex = all(any(needle in dex for dex in dex_files) for needle in needles)
     libs = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
 sys.exit(0 if (in_dex and libs) else 1)
 PY
     then
-        fail "The built APK is missing the compiled Activity '$activity' or its native library, so the Java SAF file picker is not in the APK."
+        fail "The built APK is missing the compiled Activity '$activity' (or conflict launcher) or its native library, so the Java SAF file picker is not in the APK."
     fi
     echo "Verified the Android file bridge: $pkg.$activity launches the app and is compiled into the APK."
 }
