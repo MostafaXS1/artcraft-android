@@ -642,7 +642,7 @@ impl PlatformWindow for AndroidWindow {
                 callback(logical, scale);
             }
             drop(callbacks);
-            self.request_frame(true);
+            self.inner.request_frame(true);
         }
     }
 

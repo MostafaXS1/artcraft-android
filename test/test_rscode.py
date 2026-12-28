@@ -178,9 +178,49 @@ class TestRSCodeInput(unittest.TestCase):
 
     def test_pointer_events(self):
         """Mouse and trackpad dispatch real pointer events (GPUI drag-and-drop, context menus)."""
-        for needle in ("Source::Mouse", "ToolType::Mouse", "fn handle_mouse_motion", "MouseDownEvent",
+        for needle in ("SOURCE_MOUSE_TYPE", "ToolType::Mouse", "fn handle_mouse_motion", "MouseDownEvent",
                        "MotionAction::ButtonPress", "MotionAction::ButtonRelease", "MotionAction::Scroll"):
             self.assertIn(needle, self.events)
+
+    def test_touchpad_two_finger_scroll_is_not_a_drag(self):
+        """Android 14+ touchpad scroll is a buttonless DOWN/MOVE/UP stream: never a mouse drag."""
+        # RSCode builds against crates.io android-activity 0.6 (not the builder's vendored copy),
+        # which has no getClassification binding; detect the stream by pointer shape and axes.
+        self.assertNotIn("Classification", self.events)
+        self.assertNotIn("classification()", self.events)
+        self.assertIn("fn is_touchpad_pointer", self.events)
+        self.assertIn("fn handle_touchpad_gesture", self.events)
+        self.assertIn("ToolType::Finger | ToolType::Mouse", self.events)
+        self.assertIn("if motion_event.button_state().0 != 0 {", self.events)
+        self.assertIn("anchor.set(Some((f32::from(position.x), f32::from(position.y))))", self.events)
+        for needle in ("const AXIS_GESTURE_SCROLL_X_DISTANCE: u32 = 50;",
+                       "const AXIS_GESTURE_SCROLL_Y_DISTANCE: u32 = 51;",
+                       "Axis::from(AXIS_GESTURE_SCROLL_Y_DISTANCE)",
+                       "pointer.history()", "ScrollDelta::Pixels",
+                       "ScrollDelta::Pixels(point(px(-dx / scale), px(-dy / scale)))",
+                       "ScrollSource::Pointer", "TouchPhase::Moved"):
+            self.assertIn(needle, self.events)
+        # Handled before the generic mouse path and before the gesture's moving pointer
+        # coordinates overwrite the cursor position (the scroll anchors at the cursor).
+        input_fn = self.events.split("pub(crate) fn handle_input_event(", 1)[1]
+        self.assertLess(
+            input_fn.index("handle_touchpad_gesture(motion_event, window, position)"),
+            input_fn.index("window.state.borrow_mut().mouse_position = position;"),
+        )
+        self.assertLess(
+            input_fn.index("handle_touchpad_gesture(motion_event, window, position)"),
+            input_fn.index("is_mouse_motion(motion_event)"),
+        )
+        gesture_fn = self.events.split("fn handle_touchpad_gesture(", 1)[1]
+        # No anchor and no scroll distance: the event falls through to the normal pointer path.
+        self.assertLess(
+            gesture_fn.index("MotionAction::Down =>"),
+            gesture_fn.index("MotionAction::Up | MotionAction::Cancel if anchor.is_some()"),
+        )
+        # A buttoned touchpad event (click/drag) drops any stale gesture anchor and is not eaten.
+        buttoned = gesture_fn.split("if motion_event.button_state().0 != 0 {", 1)[1]
+        self.assertIn("TOUCHPAD_GESTURE_ANCHOR.with(|anchor| anchor.set(None));", buttoned)
+        self.assertLess(buttoned.index("anchor.set(None)"), buttoned.index("return None;"))
 
 
 class TestRSCodeJava(unittest.TestCase):
@@ -672,7 +712,7 @@ class TestRSCodeBuiltinBackend(unittest.TestCase):
         self.assertIn('call_activity_int(app, "getSafeInsetBottom")', platform)
         self.assertIn("ime_bottom.unwrap_or(0).max(safe_bottom.unwrap_or(0))", platform)
         self.assertIn("if pending_resize.is_none() {\n                state.renderer.draw(scene);\n            }", window)
-        self.assertIn("self.request_frame(true);", window)
+        self.assertIn("self.inner.request_frame(true);", window)
 
 
 if __name__ == "__main__":
