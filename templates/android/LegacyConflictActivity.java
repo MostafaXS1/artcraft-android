@@ -9,12 +9,15 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
+import android.provider.Settings;
+import android.os.Environment;
 
 /**
  * Transparent launcher trampoline installed in front of every generated app.
@@ -37,6 +40,8 @@ public final class LegacyConflictActivity extends Activity {
     private boolean dispatched;
     private int waitingForUninstallAction = WAIT_NONE;
     private boolean migrating;
+    private boolean waitingForStoragePermission;
+    private String pendingLegacy;
     private AlertDialog progressDialog;
     private String targetActivity;
 
@@ -167,6 +172,54 @@ public final class LegacyConflictActivity extends Activity {
         if (migrating) {
             return;
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            requestStoragePermission(legacy);
+            return;
+        }
+        startMigration(legacy);
+    }
+
+    private void requestStoragePermission(final String legacy) {
+        pendingLegacy = legacy;
+        try {
+            new AlertDialog.Builder(this)
+                    .setTitle("File access needed")
+                    .setMessage("To copy the old app's data, allow \"All files access\" for this app in Settings, then return here to continue.\n\nThe old app is not changed or uninstalled until the copy finishes.")
+                    .setCancelable(false)
+                    .setPositiveButton("Open settings", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            waitingForStoragePermission = true;
+                            try {
+                                Intent intent = new Intent(
+                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        Uri.parse("package:" + getPackageName()));
+                                startActivity(intent);
+                            } catch (Throwable ignored) {
+                                try {
+                                    startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                                } catch (Throwable ignored2) {
+                                    waitingForStoragePermission = false;
+                                }
+                            }
+                        }
+                    })
+                    .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            showConflictDialog(legacy);
+                        }
+                    })
+                    .show();
+        } catch (Throwable ignored) {
+            startMigration(legacy);
+        }
+    }
+
+    private void startMigration(final String legacy) {
+        if (migrating) {
+            return;
+        }
         migrating = true;
         final Context appContext = getApplicationContext();
         try {
@@ -239,6 +292,20 @@ public final class LegacyConflictActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (waitingForStoragePermission) {
+            waitingForStoragePermission = false;
+            String legacy = pendingLegacy;
+            pendingLegacy = null;
+            if (legacy != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                        && Environment.isExternalStorageManager()) {
+                    startMigration(legacy);
+                } else {
+                    showConflictDialog(legacy);
+                }
+            }
+            return;
+        }
         if (waitingForUninstallAction == WAIT_NONE) {
             return;
         }

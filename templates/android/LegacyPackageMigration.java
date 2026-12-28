@@ -248,11 +248,7 @@ public final class LegacyPackageMigration {
                     if (androidData != null) {
                         File oldPkgDir = new File(androidData, legacy);
                         if (oldPkgDir.isDirectory()) {
-                            if (state.allowMove) {
-                                moveTree(oldPkgDir, newPkgDir, true, state);
-                            } else {
-                                copyExternalTree(oldPkgDir, newPkgDir, true, progress);
-                            }
+                            copyExternalTree(oldPkgDir, newPkgDir, true, progress);
                         }
                         File androidRoot = androidData.getParentFile();
                         if (androidRoot != null) {
@@ -273,11 +269,7 @@ public final class LegacyPackageMigration {
                 File oldPkgDir = new File(new File(androidRoot, "data"), legacy);
                 File newPkgDir = new File(new File(androidRoot, "data"), current);
                 if (oldPkgDir.isDirectory()) {
-                    if (state.allowMove) {
-                        moveTree(oldPkgDir, newPkgDir, true, state);
-                    } else {
-                        copyExternalTree(oldPkgDir, newPkgDir, true, progress);
-                    }
+                    copyExternalTree(oldPkgDir, newPkgDir, true, progress);
                 }
             }
         } catch (Throwable ignored) {
@@ -295,14 +287,28 @@ public final class LegacyPackageMigration {
             if (oldMedia.getCanonicalPath().equals(newMedia.getCanonicalPath())) {
                 return;
             }
-            if (state.allowMove) {
-                boolean ok = moveTree(oldMedia, newMedia, false, state);
-                if (ok && state.allowMove) {
-                    deleteIfEmpty(oldMedia);
+            if (state.allowMove && !newMedia.exists()) {
+                File parent = newMedia.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs();
                 }
-            } else {
-                copyExternalTree(oldMedia, newMedia, false, progress);
+                if (oldMedia.renameTo(newMedia)) {
+                    return;
+                }
+                state.allowMove = false;
             }
+            if (!newMedia.exists()) {
+                newMedia.mkdirs();
+            }
+            // Keep the media scanner out while thousands of extension files are copied.
+            try {
+                File nomedia = new File(newMedia, ".nomedia");
+                if (!nomedia.exists()) {
+                    nomedia.createNewFile();
+                }
+            } catch (Throwable ignored) {
+            }
+            copyExternalTree(oldMedia, newMedia, false, progress);
         } catch (Throwable ignored) {
         }
     }
@@ -478,87 +484,6 @@ public final class LegacyPackageMigration {
                 copyFileIfMissing(entry, new File(newDir, targetName));
             }
         } catch (Throwable ignored) {
-        }
-    }
-
-    /**
-     * Copy/move one tree onto another. A rename is tried only while writes to the old package
-     * tree are permitted (all-files/legacy storage); the first failure switches the whole
-     * migration to read-only copy without touching the old files. That matters on Android 11+
-     * where FUSE rejects every rename/delete in the old package's Android/media tree (with a
-     * slow MediaProvider round-trip per path), which would otherwise make migration crawl.
-     */
-    private static boolean moveTree(File src, File dst, boolean skipCaches, MoveState state) {
-        if (src == null || dst == null || !src.exists()) {
-            return true;
-        }
-        try {
-            String name = src.getName();
-            if (skipCaches && ("cache".equals(name) || "code_cache".equals(name))) {
-                return true;
-            }
-            if (src.isDirectory()) {
-                if (state.allowMove && !dst.exists()) {
-                    File parent = dst.getParentFile();
-                    if (parent != null && !parent.exists()) {
-                        parent.mkdirs();
-                    }
-                    if (src.renameTo(dst)) {
-                        return true;
-                    }
-                    state.allowMove = false;
-                }
-                if (dst.exists() && !dst.isDirectory()) {
-                    if (!state.allowMove) {
-                        return false;
-                    }
-                    deleteRecursively(dst);
-                }
-                if (!dst.exists() && !dst.mkdirs()) {
-                    return false;
-                }
-                File[] entries = src.listFiles();
-                if (entries == null) {
-                    return false;
-                }
-                boolean ok = true;
-                for (File entry : entries) {
-                    if (!moveTree(entry, new File(dst, entry.getName()), skipCaches, state)) {
-                        ok = false;
-                    }
-                }
-                if (ok && state.allowMove) {
-                    File[] remaining = src.listFiles();
-                    if (remaining == null || remaining.length == 0) {
-                        src.delete();
-                    }
-                }
-                return ok;
-            } else if (src.isFile()) {
-                if (state.allowMove && !dst.isDirectory() && !dst.exists() && src.renameTo(dst)) {
-                    return true;
-                }
-                if (!state.allowMove && dst.isDirectory()) {
-                    return false;
-                }
-                if (dst.isDirectory()) {
-                    deleteRecursively(dst);
-                }
-                if (copyFile(src, dst, true)) {
-                    if (state.allowMove) {
-                        src.delete();
-                    }
-                    return true;
-                }
-                return false;
-            } else {
-                if (state.allowMove) {
-                    return src.delete();
-                }
-                return true;
-            }
-        } catch (Throwable ignored) {
-            return false;
         }
     }
 

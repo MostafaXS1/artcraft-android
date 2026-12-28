@@ -117,7 +117,9 @@ class TestAnythingPackageScheme(unittest.TestCase):
         for snippet in (
             "isLegacyInstalled(",
             "openUninstaller(",
-            "moveTree(",
+            "copyExternalTree(",
+            "ForkJoinPool",
+            "isExternalStorageManager",
             "ACTION_UNINSTALL_PACKAGE",
             "ACTION_DELETE",
             "DELETE_PACKAGES",
@@ -132,6 +134,8 @@ class TestAnythingPackageScheme(unittest.TestCase):
             "Process.killProcess",
             "AlarmManager",
             "META_TARGET",
+            "File access needed",
+            "ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION",
         ):
             self.assertIn(snippet, proxy)
         project = (ROOT / "lib/android_project.py").read_text()
