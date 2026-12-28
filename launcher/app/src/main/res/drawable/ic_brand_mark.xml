@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android Anything brand mark: upright stylized "A" with collinear trapezium cutout under separated Android head (#34A853). -->
+<!-- Android Anything brand mark: upright stylized "A" with collinear trapezium cutout, IMG_0237 dome with white eyes, banner palette (#34A853). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="100dp"
     android:height="100dp"
@@ -7,22 +7,24 @@
     android:viewportHeight="1000">
     <path
         android:fillColor="#FF34A853"
-        android:fillType="evenOdd"
-        android:pathData="M 256.00,340.00 C 256.00,178.88 363.36,128.00 500.00,128.00 C 636.64,128.00 744.00,178.88 744.00,340.00 Z M 367,244 a 29,29 0 1,0 58,0 a 29,29 0 1,0 -58,0 M 575,244 a 29,29 0 1,0 58,0 a 29,29 0 1,0 -58,0" />
+        android:pathData="M 256.00,340.00 A 254.17,254.17 0 0,1 744.00,340.00 Z" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FF34A853"
-        android:strokeWidth="28"
+        android:strokeWidth="21"
         android:strokeLineCap="round"
-        android:pathData="M 382,168 L 322,68" />
+        android:pathData="M 386.31,197.35 L 344.06,117.88" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FF34A853"
-        android:strokeWidth="28"
+        android:strokeWidth="21"
         android:strokeLineCap="round"
-        android:pathData="M 618,168 L 678,68" />
+        android:pathData="M 613.69,197.35 L 655.94,117.88" />
     <path
         android:fillColor="#FF34A853"
         android:fillType="evenOdd"
         android:pathData="M 246.58,387.25 Q 252.00,368.00 272.00,368.00 L 728.00,368.00 Q 748.00,368.00 753.42,387.25 L 873.33,813.43 Q 896.00,894.00 812.30,894.00 L 780.12,894.00 Q 710.00,894.00 691.01,826.50 L 674.84,769.03 Q 667.79,744.00 641.79,744.00 L 358.21,744.00 Q 332.21,744.00 325.16,769.03 L 308.99,826.50 Q 290.00,894.00 219.88,894.00 L 187.70,894.00 Q 104.00,894.00 126.67,813.43 Z M 421.85,425.40 Q 426.18,410.00 442.18,410.00 L 557.82,410.00 Q 573.82,410.00 578.15,425.40 L 623.51,586.60 Q 627.84,602.00 611.84,602.00 L 388.16,602.00 Q 372.16,602.00 376.49,586.60 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 379,248 a 22,22 0 1,0 44,0 a 22,22 0 1,0 -44,0 M 577,248 a 22,22 0 1,0 44,0 a 22,22 0 1,0 -44,0" />
 </vector>

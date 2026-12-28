@@ -148,26 +148,28 @@ class TestAnythingPackageScheme(unittest.TestCase):
         self.assertIn('"com.anything.rustgis" ->', icons)
 
     def test_android_anything_brand_logo_and_launcher_icons(self):
-        """The final Android-Anything mark (upright separated Android-head A, banner palette) is wired as the launcher icon/header."""
+        """The final Android-Anything mark (upright A with collinear trapezium, IMG_0237 dome with white eyes, banner palette) is wired as the launcher icon/header."""
         mark = (ROOT / "docs/brand/android-anything-mark.svg").read_text()
         self.assertIn('fill="#34A853"', mark)
+        self.assertIn('fill="#FFFFFF"', mark)
         self.assertIn('fill-rule="evenodd"', mark)
-        # Head dome bottom at y=340 and upright A body top at y=368 (clean horizontal gap like IMG_0237).
-        self.assertIn("256.00,340.00", mark)
+        # Circular-arc head bottom at y=340 and upright A body top at y=368 (clean horizontal gap like IMG_0237).
+        self.assertIn("256.00,340.00 A 254.17,254.17", mark)
         self.assertIn("272.00,368.00", mark)
         self.assertTrue((ROOT / "docs/brand/android-anything-logo-dark.svg").is_file())
         logo_dark = (ROOT / "docs/brand/android-anything-logo-dark.svg").read_text()
-        self.assertIn("256.00,340.00", logo_dark)
-        self.assertIn("272.00,368.00", logo_dark)
+        self.assertIn("256.00,340.00 A 254.17,254.17", logo_dark)
+        self.assertIn('fill="#FFFFFF"', logo_dark)
         self.assertIn('fill="#202124"', logo_dark)
 
         vector = (
             ROOT / "launcher/app/src/main/res/drawable/ic_brand_mark.xml"
         ).read_text()
         self.assertIn("#FF34A853", vector)
+        self.assertIn("#FFFFFFFF", vector)
         self.assertIn('android:viewportWidth="1000"', vector)
         self.assertIn('android:fillType="evenOdd"', vector)
-        self.assertIn("256.00,340.00", vector)
+        self.assertIn("256.00,340.00 A 254.17,254.17", vector)
         self.assertIn("272.00,368.00", vector)
         background = (
             ROOT / "launcher/app/src/main/res/values/ic_launcher_background.xml"
