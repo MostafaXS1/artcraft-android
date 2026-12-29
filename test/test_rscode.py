@@ -113,6 +113,7 @@ class TestRSCodePrepare(unittest.TestCase):
         """The editor and terminal resolve a real monospace face, not proportional Roboto."""
         platform = read(GPUI_ANDROID / "platform.rs")
         self.assertIn("DroidSansMono", platform)
+        self.assertIn('name == "NotoSansCJK-Regular.ttc"', platform)
         prep = read(ADAPTER / "prepare.sh")
         self.assertIn("ANDROID_MONOSPACE_FAMILIES", prep)
         self.assertIn('"Droid Sans Mono", "Roboto Mono"', prep)
