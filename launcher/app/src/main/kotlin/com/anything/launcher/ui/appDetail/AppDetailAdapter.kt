@@ -461,6 +461,7 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
     }
 
     private class DownloadStatusViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        val content = itemView.findViewById<View>(R.id.download_status_content)!!
         val statusText = itemView.findViewById<TextView>(R.id.status)!!
         val progress = itemView.findViewById<LinearProgressIndicator>(R.id.progress)!!
     }
@@ -1494,9 +1495,19 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                     appAccent,
                     if (StudioThemeUtils.isDarkSurface(context)) 55 else 38,
                 )
-                holder.itemView.isVisible = status != Status.Idle
-                holder.statusText.isVisible = status != Status.Idle
-                holder.progress.isVisible = status != Status.Idle
+                val active = status != Status.Idle
+                holder.itemView.layoutParams = (
+                    holder.itemView.layoutParams ?: RecyclerView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                ).apply {
+                    height = if (active) ViewGroup.LayoutParams.WRAP_CONTENT else 0
+                }
+                holder.itemView.isVisible = true
+                holder.content.isVisible = active
+                holder.statusText.isVisible = active
+                holder.progress.isVisible = active
                 if (status != Status.Idle) {
                     when (status) {
                         is Status.Pending -> {
