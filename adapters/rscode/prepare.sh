@@ -3022,8 +3022,426 @@ t = t.replace(open_old, open_new, 1)
 assert '"primary:Documents"' in t, "folder picker initial URI gone"
 t = t.replace('"primary:Documents"', '"primary:"', 1)
 
+# 5. Open folders picked from Termux's DocumentsProvider (com.termux.documents, #315) by
+#    mirroring into files/termux-workspaces/<slug>, registering <mirror>\t<termux>\t<treeUri>
+#    in files/coiman-termux/mounts.tsv for termux_shim.c, and syncing edits both ways.
+if "TERMUX_AUTHORITY.equals(tree.getAuthority())" not in t:
+    folder_old = """        if (requestCode == REQ_FOLDER) {
+            Uri tree = data.getData();
+            String path = tree == null ? null : treeToPath(tree);
+            if (path == null) {
+                enqueueError(id, kind, "Only folders on device storage can be opened");
+                return;
+            }"""
+    folder_new = """        if (requestCode == REQ_FOLDER) {
+            Uri tree = data.getData();
+            if (tree != null && TERMUX_AUTHORITY.equals(tree.getAuthority())) {
+                persistPermission(tree, data);
+                io.execute(() -> openTermuxTree(id, tree));
+                return;
+            }
+            String path = tree == null ? null : treeToPath(tree);
+            if (path == null) {
+                enqueueError(id, kind, "Only folders on device storage or Termux can be opened");
+                return;
+            }"""
+    assert folder_old in t, "REQ_FOLDER branch gone"
+    t = t.replace(folder_old, folder_new, 1)
+
+if "loadTermuxMounts();" not in t:
+    broker_start = "        termuxBroker.start();\n"
+    assert broker_start in t, "termuxBroker.start() anchor gone"
+    t = t.replace(broker_start, broker_start + "        loadTermuxMounts();\n", 1)
+
+if "startTermuxMountSyncLoop();" not in t:
+    resume_anchor = "        if (termuxBroker != null) termuxBroker.onActivityResumed();\n"
+    assert resume_anchor in t, "termuxBroker.onActivityResumed() anchor gone"
+    t = t.replace(
+        resume_anchor,
+        resume_anchor + "        startTermuxMountSyncLoop();\n",
+        1,
+    )
+
+if "private void openTermuxTree(long id, Uri tree)" not in t:
+    t_stripped = t.rstrip()
+    assert t_stripped.endswith("}"), "RSCodeActivity.java no longer ends with }"
+    t = t_stripped[:-1] + r"""
+    private static final String TERMUX_AUTHORITY = "com.termux.documents";
+    private static final String TERMUX_HOME_DOC_ID = "/data/data/com.termux/files/home";
+
+    private static class TermuxMount {
+        final File mirrorRoot;
+        final String termuxRoot;
+        final Uri treeUri;
+        final String treeDocId;
+        final java.util.Map<String, String> dirDocIds = new java.util.HashMap<>();
+        final java.util.Map<String, TermuxEntry> files = new java.util.HashMap<>();
+        long lastPullMs = 0L;
+
+        TermuxMount(File mirrorRoot, String termuxRoot, Uri treeUri, String treeDocId) {
+            this.mirrorRoot = mirrorRoot;
+            this.termuxRoot = termuxRoot;
+            this.treeUri = treeUri;
+            this.treeDocId = treeDocId;
+            this.dirDocIds.put("", treeDocId);
+        }
+    }
+
+    private static class TermuxEntry {
+        Uri docUri;
+        String docId;
+        long localMtime;
+        long localSize;
+        long remoteMtime;
+        long remoteSize;
+
+        TermuxEntry(Uri docUri, String docId, long lm, long ls, long rm, long rs) {
+            this.docUri = docUri;
+            this.docId = docId;
+            this.localMtime = lm;
+            this.localSize = ls;
+            this.remoteMtime = rm;
+            this.remoteSize = rs;
+        }
+    }
+
+    private final java.util.Map<String, TermuxMount> termuxMounts = new java.util.LinkedHashMap<>();
+    private final java.util.concurrent.atomic.AtomicBoolean termuxSyncBusy =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private java.util.concurrent.ScheduledExecutorService termuxSyncScheduler;
+    private java.util.concurrent.ScheduledFuture<?> termuxSyncFuture;
+
+    @Override
+    protected void onPause() {
+        stopTermuxMountSyncLoop();
+        syncTermuxMounts();
+        super.onPause();
+    }
+
+    private void startTermuxMountSyncLoop() {
+        if (termuxSyncScheduler == null || termuxSyncScheduler.isShutdown()) {
+            termuxSyncScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        }
+        if (termuxSyncFuture != null && !termuxSyncFuture.isCancelled()) return;
+        termuxSyncFuture = termuxSyncScheduler.scheduleWithFixedDelay(
+                this::syncTermuxMounts, 2L, 3L, TimeUnit.SECONDS);
+    }
+
+    private void stopTermuxMountSyncLoop() {
+        if (termuxSyncFuture != null) {
+            termuxSyncFuture.cancel(false);
+            termuxSyncFuture = null;
+        }
+    }
+
+    private static boolean shouldSkipTermuxSubdir(String relPath, String name) {
+        if ("target".equals(name) || "node_modules".equals(name) || ".venv".equals(name)
+                || "__pycache__".equals(name) || ".gradle".equals(name)) {
+            return true;
+        }
+        return relPath.equals(".git/objects") || relPath.startsWith(".git/objects/");
+    }
+
+    private static boolean shouldSkipLocalPushDir(String name) {
+        return ".git".equals(name) || "target".equals(name) || "node_modules".equals(name)
+                || ".venv".equals(name) || "__pycache__".equals(name) || ".gradle".equals(name);
+    }
+
+    private static String termuxSlug(String termuxPath) {
+        String base = new File(termuxPath).getName();
+        if (base == null || base.isEmpty()) base = "termux";
+        String safe = base.replaceAll("[^A-Za-z0-9._-]", "_");
+        return safe + "-" + Integer.toHexString(termuxPath.hashCode());
+    }
+
+    private void openTermuxTree(long id, Uri tree) {
+        try {
+            String treeDocId = android.provider.DocumentsContract.getTreeDocumentId(tree);
+            if (treeDocId == null || treeDocId.isEmpty()) {
+                enqueueError(id, "folder", "Could not resolve Termux folder path");
+                return;
+            }
+            String termuxRoot = treeDocId.startsWith("/") ? treeDocId : TERMUX_HOME_DOC_ID;
+            File mirrorRoot = new File(new File(getFilesDir(), "termux-workspaces"), termuxSlug(termuxRoot));
+            mirrorRoot.mkdirs();
+            TermuxMount mount = new TermuxMount(mirrorRoot, termuxRoot, tree, treeDocId);
+            pullTermuxSubtree(mount, "", treeDocId, false);
+            mount.lastPullMs = System.currentTimeMillis();
+            synchronized (termuxMounts) {
+                termuxMounts.put(mirrorRoot.getAbsolutePath(), mount);
+            }
+            writeTermuxMountsTsv();
+            ALogger.i(TAG, "Opened Termux folder " + termuxRoot + " -> " + mirrorRoot.getAbsolutePath());
+            JSONArray paths = new JSONArray();
+            paths.put(mirrorRoot.getAbsolutePath());
+            JSONObject result = base(id, "folder", "ok");
+            result.put("paths", paths);
+            results.offer(result.toString());
+        } catch (Throwable t) {
+            ALogger.e(TAG, "Failed to open Termux tree", t);
+            enqueueError(id, "folder", "Could not open Termux folder: " + t.getMessage());
+        }
+    }
+
+    private void writeTermuxMountsTsv() {
+        File reqDir = new File(getFilesDir(), "coiman-termux");
+        reqDir.mkdirs();
+        File mountsFile = new File(reqDir, "mounts.tsv");
+        java.util.LinkedHashSet<String> seenMirrors = new java.util.LinkedHashSet<>();
+        StringBuilder sb = new StringBuilder();
+        synchronized (termuxMounts) {
+            for (TermuxMount m : termuxMounts.values()) {
+                String mirror = m.mirrorRoot.getAbsolutePath();
+                seenMirrors.add(mirror);
+                sb.append(mirror)
+                        .append('\t')
+                        .append(m.termuxRoot)
+                        .append('\t')
+                        .append(m.treeUri.toString())
+                        .append('\n');
+            }
+        }
+        if (mountsFile.isFile()) {
+            try {
+                byte[] existing = java.nio.file.Files.readAllBytes(mountsFile.toPath());
+                for (String line : new String(existing, java.nio.charset.StandardCharsets.UTF_8).split("\\r?\\n")) {
+                    String trimmed = line.trim();
+                    if (trimmed.isEmpty()) continue;
+                    String[] parts = trimmed.split("\\t");
+                    if (parts.length >= 2 && !seenMirrors.contains(parts[0]) && parts.length < 3) {
+                        sb.append(trimmed).append('\n');
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        try (FileOutputStream out = new FileOutputStream(mountsFile)) {
+            out.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            ALogger.w(TAG, "Could not write mounts.tsv", e);
+        }
+    }
+
+    private void loadTermuxMounts() {
+        File mountsFile = new File(new File(getFilesDir(), "coiman-termux"), "mounts.tsv");
+        if (!mountsFile.isFile()) return;
+        io.execute(() -> {
+            try {
+                byte[] bytes = java.nio.file.Files.readAllBytes(mountsFile.toPath());
+                String content = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+                for (String line : content.split("\\r?\\n")) {
+                    String[] parts = line.split("\\t");
+                    if (parts.length < 3) continue;
+                    File mirrorRoot = new File(parts[0]);
+                    String termuxRoot = parts[1];
+                    Uri tree = Uri.parse(parts[2]);
+                    String treeDocId = android.provider.DocumentsContract.getTreeDocumentId(tree);
+                    if (treeDocId == null || treeDocId.isEmpty()) continue;
+                    TermuxMount mount = new TermuxMount(mirrorRoot, termuxRoot, tree, treeDocId);
+                    pullTermuxSubtree(mount, "", treeDocId, true);
+                    mount.lastPullMs = System.currentTimeMillis();
+                    synchronized (termuxMounts) {
+                        termuxMounts.put(mirrorRoot.getAbsolutePath(), mount);
+                    }
+                }
+            } catch (Throwable t) {
+                ALogger.w(TAG, "Could not restore Termux mounts", t);
+            }
+        });
+    }
+
+    private void pullTermuxSubtree(TermuxMount mount, String relPrefix, String parentDocId, boolean isRestore) {
+        android.content.ContentResolver resolver = getContentResolver();
+        Uri childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(
+                mount.treeUri, parentDocId);
+        String[] proj = new String[] {
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE
+        };
+        try (android.database.Cursor c = resolver.query(childrenUri, proj, null, null, null)) {
+            if (c == null) return;
+            while (c.moveToNext()) {
+                String docId = c.getString(0);
+                String name = c.getString(1);
+                String mime = c.getString(2);
+                long remoteMtime = c.isNull(3) ? 0L : c.getLong(3);
+                long remoteSize = c.isNull(4) ? 0L : c.getLong(4);
+                if (docId == null || name == null) continue;
+                String rel = relPrefix.isEmpty() ? name : (relPrefix + "/" + name);
+                boolean isDir = android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                if (isDir) {
+                    if (shouldSkipTermuxSubdir(rel, name)) continue;
+                    new File(mount.mirrorRoot, rel).mkdirs();
+                    mount.dirDocIds.put(rel, docId);
+                    pullTermuxSubtree(mount, rel, docId, isRestore);
+                    continue;
+                }
+                if (remoteSize > 16L * 1024L * 1024L) continue;
+                File local = new File(mount.mirrorRoot, rel);
+                Uri docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                        mount.treeUri, docId);
+                if (isRestore && local.exists()) {
+                    long lm = local.lastModified();
+                    long ls = local.length();
+                    if (lm > remoteMtime) {
+                        // Keep newer unsynced local edits; next push will send them back to Termux.
+                        mount.files.put(rel, new TermuxEntry(docUri, docId, lm - 1L, ls, remoteMtime, remoteSize));
+                        continue;
+                    }
+                    if (lm == remoteMtime && ls == remoteSize) {
+                        mount.files.put(rel, new TermuxEntry(docUri, docId, lm, ls, remoteMtime, remoteSize));
+                        continue;
+                    }
+                }
+                TermuxEntry prev = mount.files.get(rel);
+                if (prev != null && local.exists()
+                        && (local.lastModified() != prev.localMtime || local.length() != prev.localSize)) {
+                    continue;
+                }
+                if (prev != null && local.exists()
+                        && remoteMtime == prev.remoteMtime && remoteSize == prev.remoteSize) {
+                    continue;
+                }
+                try {
+                    if (local.getParentFile() != null) local.getParentFile().mkdirs();
+                    try (InputStream in = resolver.openInputStream(docUri)) {
+                        if (in == null) continue;
+                        try (OutputStream out = new FileOutputStream(local)) {
+                            byte[] buf = new byte[64 * 1024];
+                            int n;
+                            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                        }
+                    }
+                    mount.files.put(rel, new TermuxEntry(
+                            docUri, docId, local.lastModified(), local.length(), remoteMtime, remoteSize));
+                } catch (Exception e) {
+                    ALogger.w(TAG, "Skipping unreadable Termux file " + rel + ": " + e.getMessage());
+                }
+            }
+        } catch (Throwable t) {
+            ALogger.w(TAG, "Could not list Termux directory " + relPrefix + ": " + t.getMessage());
+        }
+    }
+
+    private String ensureTermuxDirDocId(TermuxMount mount, String relDir) throws Exception {
+        String existing = mount.dirDocIds.get(relDir);
+        if (existing != null) return existing;
+        int slash = relDir.lastIndexOf('/');
+        String parentRel = slash > 0 ? relDir.substring(0, slash) : "";
+        String name = slash > 0 ? relDir.substring(slash + 1) : relDir;
+        String parentDocId = ensureTermuxDirDocId(mount, parentRel);
+        Uri parentUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                mount.treeUri, parentDocId);
+        Uri created = android.provider.DocumentsContract.createDocument(
+                getContentResolver(), parentUri, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, name);
+        if (created == null) throw new java.io.IOException("createDocument returned null for " + relDir);
+        String docId = android.provider.DocumentsContract.getDocumentId(created);
+        mount.dirDocIds.put(relDir, docId);
+        return docId;
+    }
+
+    private void pushLocalChanges(TermuxMount mount, File dir, String relPrefix) {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        android.content.ContentResolver resolver = getContentResolver();
+        for (File child : children) {
+            String name = child.getName();
+            if (child.isDirectory()) {
+                if (shouldSkipLocalPushDir(name)) continue;
+                String rel = relPrefix.isEmpty() ? name : (relPrefix + "/" + name);
+                pushLocalChanges(mount, child, rel);
+                continue;
+            }
+            if (!child.isFile()) continue;
+            String rel = relPrefix.isEmpty() ? name : (relPrefix + "/" + name);
+            long lm = child.lastModified();
+            long ls = child.length();
+            TermuxEntry entry = mount.files.get(rel);
+            if (entry != null && lm == entry.localMtime && ls == entry.localSize) {
+                continue;
+            }
+            try {
+                Uri docUri = entry != null ? entry.docUri : null;
+                String docId = entry != null ? entry.docId : null;
+                if (docUri == null) {
+                    int slash = rel.lastIndexOf('/');
+                    String parentRel = slash > 0 ? rel.substring(0, slash) : "";
+                    String parentDocId = ensureTermuxDirDocId(mount, parentRel);
+                    Uri parentUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                            mount.treeUri, parentDocId);
+                    docUri = android.provider.DocumentsContract.createDocument(
+                            resolver, parentUri, mimeFor(name), name);
+                    if (docUri == null) continue;
+                    docId = android.provider.DocumentsContract.getDocumentId(docUri);
+                }
+                OutputStream out = openSafOutputStream(docUri);
+                if (out == null) continue;
+                try (InputStream in = new FileInputStream(child); OutputStream target = out) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) != -1) target.write(buf, 0, n);
+                    target.flush();
+                }
+                long[] remoteMeta = queryDocStamp(docUri);
+                mount.files.put(rel, new TermuxEntry(docUri, docId, lm, ls, remoteMeta[0], remoteMeta[1]));
+            } catch (Exception e) {
+                ALogger.w(TAG, "Could not push " + rel + " to Termux: " + e.getMessage());
+            }
+        }
+    }
+
+    private long[] queryDocStamp(Uri docUri) {
+        String[] proj = new String[] {
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE
+        };
+        try (android.database.Cursor c = getContentResolver().query(docUri, proj, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                return new long[] {
+                        c.isNull(0) ? 0L : c.getLong(0),
+                        c.isNull(1) ? 0L : c.getLong(1)
+                };
+            }
+        } catch (Throwable ignored) {
+        }
+        return new long[] { 0L, 0L };
+    }
+
+    public void syncTermuxMounts() {
+        boolean hasMounts;
+        synchronized (termuxMounts) {
+            hasMounts = !termuxMounts.isEmpty();
+        }
+        if (!hasMounts || !termuxSyncBusy.compareAndSet(false, true)) return;
+        io.execute(() -> {
+            try {
+                java.util.List<TermuxMount> snapshot;
+                synchronized (termuxMounts) {
+                    snapshot = new java.util.ArrayList<>(termuxMounts.values());
+                }
+                long now = System.currentTimeMillis();
+                for (TermuxMount mount : snapshot) {
+                    pushLocalChanges(mount, mount.mirrorRoot, "");
+                    if (now - mount.lastPullMs >= 2500L) {
+                        pullTermuxSubtree(mount, "", mount.treeDocId, false);
+                        mount.lastPullMs = System.currentTimeMillis();
+                    }
+                }
+            } catch (Throwable t) {
+                ALogger.w(TAG, "Termux mount sync failed", t);
+            } finally {
+                termuxSyncBusy.set(false);
+            }
+        });
+    }
+}
+"""
+
 java.write_text(t)
-print("RSCodeActivity.java: SAF all-files gate + real-path returns")
+print("RSCodeActivity.java: SAF all-files gate + real-path returns + Termux SAF folder mirror (#315)")
 
 # The packaged AndroidManifest.xml is rendered from this Cargo.toml's
 # [package.metadata.android] (lib/android_project.py), so the Termux declarations go here:

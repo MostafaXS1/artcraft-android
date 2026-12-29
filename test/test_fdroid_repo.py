@@ -34,11 +34,14 @@ class TestFdroidRepoGenerator(unittest.TestCase):
                 self.assertTrue(app.get("license"))
                 self.assertTrue(app.get("upstream", "").startswith("https://github.com/"))
                 self.assertTrue((ROOT / "fdroid" / "icons" / app["image"]).is_file(), app["id"])
-        self.assertIn("launcher", self.catalog)
+        self.assertNotIn("launcher", self.catalog)
+        self.assertTrue((ROOT / "fdroid" / "icons" / "launcher.png").is_file())
 
-    def test_catalog_asset_mapping_handles_hyphenated_ids_and_launcher(self):
-        self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "Android-Anything-launcher.apk")[0], "launcher")
-        self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "Artcraft-launcher.apk")[0], "launcher")
+    def test_catalog_asset_mapping_handles_hyphenated_ids_and_excludes_launcher(self):
+        self.assertIsNone(gen.catalog_meta_for_asset(self.catalog, "Android-Anything-launcher.apk"))
+        self.assertIsNone(gen.catalog_meta_for_asset(self.catalog, "Artcraft-launcher.apk"))
+        self.assertTrue(gen.is_launcher_asset("Android-Anything-launcher.apk"))
+        self.assertTrue(gen.is_launcher_asset("Artcraft-launcher.apk"))
         self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "photocraft-0.24.1.apk")[0], "photocraft")
         self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "coiman-tablet-0.11.0.apk")[0], "coiman-tablet")
         self.assertEqual(gen.catalog_meta_for_asset(self.catalog, "photocraft-0.24.1-arm64-v8a.apk")[0], "photocraft")

@@ -332,4 +332,15 @@
     <string name="accent_amber">Amber</string>
     <string name="accent_rose">Rose</string>
     <string name="accent_crimson">Crimson</string>
+
+    <string name="launcher_update_check">Check for launcher updates</string>
+    <string name="launcher_update_checking">Checking for updates…</string>
+    <string name="launcher_update_available_FORMAT">Launcher %1$s available</string>
+    <string name="launcher_update_banner_subtitle">Direct update from GitHub Releases</string>
+    <string name="launcher_update_downloading">Downloading launcher update…</string>
+    <string name="launcher_update_up_to_date_FORMAT">Launcher is up to date (v%1$s)</string>
+    <string name="launcher_update_failed_FORMAT">Could not check for updates: %1$s</string>
+    <string name="launcher_update_current_FORMAT">Release v%1$s · Launcher v%2$s</string>
+    <string name="launcher_update_ready_summary_FORMAT">Update %1$s available — tap to install</string>
+    <string name="launcher_update_action">Update</string>
 </resources>

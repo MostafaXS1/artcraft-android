@@ -352,6 +352,17 @@ class TestAppCrashes(unittest.TestCase):
         solidcraft_lib = (ROOT / "adapters" / "solidcraft" / "src" / "lib.rs").read_text()
         self.assertIn("std::sync::Mutex::new", solidcraft_lib)
 
+    def test_rscode_opens_termux_folders_via_saf_mirror(self):
+        prepare_sh = (ROOT / "adapters" / "rscode" / "prepare.sh").read_text()
+        self.assertIn("com.termux.documents", prepare_sh)
+        self.assertIn("TERMUX_AUTHORITY.equals(tree.getAuthority())", prepare_sh)
+        self.assertIn("openTermuxTree(id, tree)", prepare_sh)
+        self.assertIn("mounts.tsv", prepare_sh)
+        self.assertIn("syncTermuxMounts()", prepare_sh)
+        self.assertIn("loadTermuxMounts();", prepare_sh)
+        shim = (ROOT / "adapters" / "rscode" / "shim" / "termux_shim.c").read_text()
+        self.assertIn("mounts.tsv", shim)
+
 
 class TestBuildPatches(unittest.TestCase):
     def test_vendored_egui_winit_reports_mouse_motion_repaint(self):

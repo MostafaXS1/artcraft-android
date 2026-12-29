@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
@@ -15,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -50,6 +52,7 @@ import com.anything.launcher.ui.studio.BlueprintGridDrawable
 import com.anything.launcher.ui.studio.StudioThemeUtils
 import com.anything.launcher.ui.tabsFragment.TabsFragment
 import com.anything.launcher.ui.theme.themeOverlayRes
+import com.anything.launcher.updater.LauncherUpdateChecker
 import com.anything.launcher.utility.common.DeeplinkType
 import com.anything.launcher.utility.common.deeplinkType
 import com.anything.launcher.utility.common.extension.dp
@@ -64,6 +67,9 @@ import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -136,6 +142,13 @@ class MainActivity : AppCompatActivity() {
     private var detailDivider: View? = null
     private var detailEmptyPlaceholder: View? = null
     private var navContainer: LinearLayout? = null
+
+    private val _availableLauncherUpdate = MutableStateFlow<LauncherUpdateChecker.AvailableUpdate?>(null)
+    val availableLauncherUpdate: StateFlow<LauncherUpdateChecker.AvailableUpdate?> =
+        _availableLauncherUpdate.asStateFlow()
+
+    private val _launcherUpdateDownloading = MutableStateFlow(false)
+    val launcherUpdateDownloading: StateFlow<Boolean> = _launcherUpdateDownloading.asStateFlow()
 
     private val currentFragment: Fragment?
         get() {
@@ -246,6 +259,55 @@ class MainActivity : AppCompatActivity() {
         }
 
         backHandler()
+        checkForLauncherUpdate(force = false)
+    }
+
+    internal fun checkForLauncherUpdate(
+        force: Boolean,
+        onResult: ((LauncherUpdateChecker.CheckResult) -> Unit)? = null,
+    ) {
+        lifecycleScope.launch {
+            val result = LauncherUpdateChecker.check(applicationContext, force = force)
+            if (result is LauncherUpdateChecker.CheckResult.UpdateAvailable) {
+                _availableLauncherUpdate.value = result.update
+            } else if (force && result is LauncherUpdateChecker.CheckResult.UpToDate) {
+                _availableLauncherUpdate.value = null
+            }
+            onResult?.invoke(result)
+        }
+    }
+
+    internal fun dismissLauncherUpdate() {
+        val current = _availableLauncherUpdate.value ?: return
+        LauncherUpdateChecker.dismiss(applicationContext, current.tagName)
+        _availableLauncherUpdate.value = null
+    }
+
+    internal fun installLauncherUpdate(update: LauncherUpdateChecker.AvailableUpdate) {
+        if (_launcherUpdateDownloading.value) return
+        _launcherUpdateDownloading.value = true
+        Toast.makeText(this, R.string.launcher_update_downloading, Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            try {
+                val cacheFileName = LauncherUpdateChecker.downloadApk(applicationContext, update)
+                val installItem = InstallItem(
+                    packageName = BuildConfig.APPLICATION_ID.toPackageName(),
+                    installFileName = cacheFileName,
+                )
+                installer install installItem
+            } catch (t: Throwable) {
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.htmlUrl)))
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.launcher_update_failed_FORMAT, t.message ?: t.javaClass.simpleName),
+                    Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                _launcherUpdateDownloading.value = false
+            }
+        }
     }
 
     private fun buildAdaptiveShell(): View {
@@ -691,6 +753,55 @@ class MainActivity : AppCompatActivity() {
         }
         replaceFragment(fragment, true)
         backHandler()
+        checkForLauncherUpdate(force = false)
+    }
+
+    internal fun checkForLauncherUpdate(
+        force: Boolean,
+        onResult: ((LauncherUpdateChecker.CheckResult) -> Unit)? = null,
+    ) {
+        lifecycleScope.launch {
+            val result = LauncherUpdateChecker.check(applicationContext, force = force)
+            if (result is LauncherUpdateChecker.CheckResult.UpdateAvailable) {
+                _availableLauncherUpdate.value = result.update
+            } else if (force && result is LauncherUpdateChecker.CheckResult.UpToDate) {
+                _availableLauncherUpdate.value = null
+            }
+            onResult?.invoke(result)
+        }
+    }
+
+    internal fun dismissLauncherUpdate() {
+        val current = _availableLauncherUpdate.value ?: return
+        LauncherUpdateChecker.dismiss(applicationContext, current.tagName)
+        _availableLauncherUpdate.value = null
+    }
+
+    internal fun installLauncherUpdate(update: LauncherUpdateChecker.AvailableUpdate) {
+        if (_launcherUpdateDownloading.value) return
+        _launcherUpdateDownloading.value = true
+        Toast.makeText(this, R.string.launcher_update_downloading, Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            try {
+                val cacheFileName = LauncherUpdateChecker.downloadApk(applicationContext, update)
+                val installItem = InstallItem(
+                    packageName = BuildConfig.APPLICATION_ID.toPackageName(),
+                    installFileName = cacheFileName,
+                )
+                installer install installItem
+            } catch (t: Throwable) {
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.htmlUrl)))
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.launcher_update_failed_FORMAT, t.message ?: t.javaClass.simpleName),
+                    Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                _launcherUpdateDownloading.value = false
+            }
+        }
     }
 
     private fun popFragment(): Boolean {

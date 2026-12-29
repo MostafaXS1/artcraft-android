@@ -1061,25 +1061,5 @@
       ],
       "upstream": "https://github.com/erythrofr/ClothCraft"
     }
-  ],
-  "launcher": {
-    "id": "launcher",
-    "name": "ArtCraft Launcher",
-    "tagline": "App store and updater for ArtCraft Android",
-    "repo": "MostafaXS1/artcraft-android",
-    "builder": "ArtCraft",
-    "publisher": "ArtCraft",
-    "license": "GPL-3.0-or-later",
-    "categories": [
-      "Official",
-      "Utility"
-    ],
-    "image": "launcher.png",
-    "upstream": "https://github.com/MostafaXS1/artcraft-android",
-    "color": [
-      52,
-      168,
-      83
-    ]
-  }
+  ]
 }

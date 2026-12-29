@@ -73,6 +73,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun showSnackbar(message: String) {
+        viewModelScope.launch {
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
     fun setLanguage(language: String) {
         viewModelScope.launch {
             val appLocale = LocaleListCompat.create(Locale.forLanguageTag(language))

@@ -25,6 +25,16 @@ val artcraftFdroidRepoFingerprint: String =
 
 val artcraftReleaseBuild = (System.getenv("RELEASE_BUILD") ?: "0").toIntOrNull()?.coerceAtLeast(0) ?: 0
 val artcraftVersionName = "0.15.9" + if (artcraftReleaseBuild > 0) "-$artcraftReleaseBuild" else ""
+val artcraftBuilderVersion: String = run {
+    val buildCommon = rootProject.file("../lib/build-common.sh")
+    if (buildCommon.isFile) {
+        val match = Regex("""^BUILDER_VERSION="([^"]+)"""", RegexOption.MULTILINE)
+            .find(buildCommon.readText())
+        match?.groupValues?.get(1) ?: "0.9.0"
+    } else {
+        "0.9.0"
+    }
+}
 
 android {
     namespace = "com.anything.launcher"
@@ -44,6 +54,17 @@ android {
         versionCode = 2_000_009 + artcraftReleaseBuild
         buildConfigField("String", "FDROID_REPO_ADDRESS", artcraftFdroidRepoAddress.quoted())
         buildConfigField("String", "FDROID_REPO_FINGERPRINT", artcraftFdroidRepoFingerprint.quoted())
+        buildConfigField("String", "BUILDER_VERSION", artcraftBuilderVersion.quoted())
+        buildConfigField(
+            "String",
+            "LAUNCHER_RELEASE_API_URL",
+            "https://api.github.com/repos/MostafaXS1/artcraft-android/releases/latest".quoted(),
+        )
+        buildConfigField(
+            "String",
+            "LAUNCHER_RELEASE_PAGE_URL",
+            "https://github.com/MostafaXS1/artcraft-android/releases/latest".quoted(),
+        )
 
         testInstrumentationRunner = "com.anything.launcher.TestRunner"
     }

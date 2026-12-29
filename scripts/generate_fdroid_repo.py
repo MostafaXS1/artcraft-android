@@ -237,18 +237,19 @@ def load_about(path: Path) -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in data.get("about", []) if "id" in entry}
 
 
+def is_launcher_asset(filename: str) -> bool:
+    """True for self-updated launcher APKs that should not be indexed in the app catalog."""
+    return filename.lower() in ("android-anything-launcher.apk", "artcraft-launcher.apk")
+
+
 def catalog_meta_for_asset(catalog: dict[str, Any], filename: str) -> tuple[str, dict[str, Any]] | None:
     """Map a release APK filename to the preserved catalog entry."""
-    if filename.lower() in ("android-anything-launcher.apk", "artcraft-launcher.apk"):
-        launcher = catalog.get("launcher")
-        if launcher:
-            return "launcher", launcher
+    if is_launcher_asset(filename):
+        return None
     entries: list[tuple[str, dict[str, Any]]] = []
     for section in ("official_apps", "community_apps"):
         for app in catalog.get(section, []):
             entries.append((app["id"], app))
-    if "launcher" in catalog:
-        entries.append(("launcher", catalog["launcher"]))
     entries.sort(key=lambda item: len(item[0]), reverse=True)
     stem = filename[:-4] if filename.lower().endswith(".apk") else filename
     for app_id, app in entries:
@@ -716,14 +717,15 @@ def generate(args: argparse.Namespace) -> int:
         filename = asset.get("name") or ""
         if not filename.lower().endswith(".apk"):
             continue
+        if is_launcher_asset(filename):
+            log(f"  skipping self-updated launcher asset {filename}")
+            continue
         mapped = catalog_meta_for_asset(catalog, filename)
         if not mapped:
             log(f"  warning: skipping unrecognized release asset {filename}")
             continue
         app_id, app = mapped
         section = "official" if any(app is x for x in catalog.get("official_apps", [])) else "community"
-        if app is catalog.get("launcher"):
-            section = "official"
         matched_ids.add(app_id)
         matched.append((asset, app_id, app | {"_section": section}, args.github_repo, tag, release))
     if not matched:

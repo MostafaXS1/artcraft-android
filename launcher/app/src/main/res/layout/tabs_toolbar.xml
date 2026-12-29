@@ -86,6 +86,66 @@
         android:layout_height="1dp"
         android:background="?attr/colorOutline" />
 
+    <!-- Self-update banner (shown when a newer launcher APK is on GitHub Releases) -->
+    <LinearLayout
+        android:id="@+id/launcher_update_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?colorSurfaceContainer"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="10dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/launcher_update_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/archivo_variable"
+                android:textColor="?android:attr/textColorPrimary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/launcher_update_subtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:fontFamily="@font/geist_mono_variable"
+                android:text="@string/launcher_update_banner_subtitle"
+                android:textColor="?android:attr/textColorSecondary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/launcher_update_button"
+            style="@style/PrimaryActionButton"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="10dp"
+            android:minHeight="32dp"
+            android:paddingHorizontal="12dp"
+            android:text="@string/launcher_update_action"
+            android:textSize="11.5sp" />
+
+        <ImageButton
+            android:id="@+id/launcher_update_dismiss"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cancel"
+            android:padding="6dp"
+            android:src="@drawable/ic_cancel" />
+    </LinearLayout>
+
     <com.google.android.material.progressindicator.LinearProgressIndicator
         android:id="@+id/sync_state"
         android:layout_width="match_parent"

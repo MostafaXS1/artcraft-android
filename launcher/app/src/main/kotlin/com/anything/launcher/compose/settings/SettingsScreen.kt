@@ -17,7 +17,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -25,7 +27,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anything.launcher.BuildConfig
+import com.anything.launcher.MainActivity
 import com.anything.launcher.R
+import com.anything.launcher.updater.LauncherUpdateChecker
 import com.anything.launcher.compose.components.BackButton
 import com.anything.launcher.compose.settings.SettingsViewModel.Companion.cleanUpIntervals
 import com.anything.launcher.compose.settings.SettingsViewModel.Companion.localeCodesList
@@ -367,6 +371,74 @@ fun SettingsScreen(
             }
 
             item { SettingHeader(title = stringResource(R.string.credits)) }
+
+            item {
+                val currentVersion = remember {
+                    context.packageManager
+                        .getPackageInfoCompat(context.packageName)!!
+                        .versionName
+                        .orEmpty()
+                }
+                val hostActivity = context as? MainActivity
+                val availableUpdate by (hostActivity?.availableLauncherUpdate
+                    ?: remember { kotlinx.coroutines.flow.MutableStateFlow<LauncherUpdateChecker.AvailableUpdate?>(null) })
+                    .collectAsStateWithLifecycle()
+                val isDownloadingUpdate by (hostActivity?.launcherUpdateDownloading
+                    ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) })
+                    .collectAsStateWithLifecycle()
+                var isCheckingUpdate by remember { mutableStateOf(false) }
+
+                val description = when {
+                    isDownloadingUpdate -> stringResource(R.string.launcher_update_downloading)
+                    isCheckingUpdate -> stringResource(R.string.launcher_update_checking)
+                    availableUpdate != null -> stringResource(
+                        R.string.launcher_update_ready_summary_FORMAT,
+                        availableUpdate!!.versionLabel,
+                    )
+                    else -> stringResource(
+                        R.string.launcher_update_current_FORMAT,
+                        BuildConfig.BUILDER_VERSION,
+                        currentVersion,
+                    )
+                }
+
+                ActionSettingItem(
+                    title = stringResource(R.string.launcher_update_check),
+                    description = description,
+                    onClick = {
+                        val pending = availableUpdate
+                        if (pending != null) {
+                            hostActivity?.installLauncherUpdate(pending)
+                        } else if (!isCheckingUpdate && hostActivity != null) {
+                            isCheckingUpdate = true
+                            hostActivity.checkForLauncherUpdate(force = true) { result ->
+                                isCheckingUpdate = false
+                                when (result) {
+                                    is LauncherUpdateChecker.CheckResult.UpdateAvailable -> {
+                                        hostActivity.installLauncherUpdate(result.update)
+                                    }
+                                    is LauncherUpdateChecker.CheckResult.UpToDate -> {
+                                        viewModel.showSnackbar(
+                                            context.getString(
+                                                R.string.launcher_update_up_to_date_FORMAT,
+                                                result.currentVersion,
+                                            ),
+                                        )
+                                    }
+                                    is LauncherUpdateChecker.CheckResult.Failed -> {
+                                        viewModel.showSnackbar(
+                                            context.getString(
+                                                R.string.launcher_update_failed_FORMAT,
+                                                result.message,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                )
+            }
 
             item {
                 val currentVersion = remember {

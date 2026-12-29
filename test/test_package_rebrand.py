@@ -133,7 +133,7 @@ class TestAnythingPackageScheme(unittest.TestCase):
             r'"(com\.[^"]+|app\.[^"]+|io\.[^"]+)"\s+to\s+0x([0-9A-Fa-f]{8})\.toInt\(\)',
             accents,
         ))
-        apps = catalog["official_apps"] + catalog["community_apps"] + [catalog["launcher"]]
+        apps = catalog["official_apps"] + catalog["community_apps"]
         for app in apps:
             package = app.get("package") or f"com.anything.{app['id']}"
             expected = "FF%02X%02X%02X" % tuple(app["color"])
@@ -209,9 +209,8 @@ class TestAnythingPackageScheme(unittest.TestCase):
         self.assertEqual(png_size(res / "drawable-nodpi/app_icon_com_artcraft_launcher.png"), (192, 192))
         self.assertEqual(png_size(ROOT / "launcher/app/src/main/ic_launcher-playstore.png"), (512, 512))
         self.assertEqual(png_size(ROOT / "fdroid/icons/launcher.png"), (512, 512))
-
         catalog = json.loads((ROOT / "fdroid/catalog.json").read_text())
-        self.assertEqual(catalog["launcher"]["color"], [52, 168, 83])
+        self.assertNotIn("launcher", catalog)
 
     def test_launcher_accent_defaults_to_logo_green_and_is_configurable(self):
         """Launcher accent defaults to #34A853 and can be changed from Settings."""

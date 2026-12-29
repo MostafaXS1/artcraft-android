@@ -232,6 +232,12 @@ class TabsFragment : ScreenFragment() {
         setSearchQuery(searchQuery)
 
         tabsBinding.headerUpdateAll.setOnClickListener { updateAll() }
+        tabsBinding.launcherUpdateButton.setOnClickListener {
+            mainActivity.availableLauncherUpdate.value?.let(mainActivity::installLauncherUpdate)
+        }
+        tabsBinding.launcherUpdateDismiss.setOnClickListener {
+            mainActivity.dismissLauncherUpdate()
+        }
 
         val toolbarExtra = fragmentBinding.toolbarExtra
         toolbarExtra.removeAllViews()
@@ -298,6 +304,43 @@ class TabsFragment : ScreenFragment() {
                 launch {
                     viewModel.backAction.collect {
                         onBackPressedCallback?.isEnabled = it != BackAction.None
+                    }
+                }
+                launch {
+                    mainActivity.availableLauncherUpdate.collect { update ->
+                        val binding = _tabsBinding ?: return@collect
+                        if (update == null) {
+                            binding.launcherUpdateBanner.isVisible = false
+                        } else {
+                            val ctx = requireContext()
+                            val accent = StudioThemeUtils.accentColor(ctx)
+                            val isDark = StudioThemeUtils.isDarkSurface(ctx)
+                            binding.launcherUpdateBanner.isVisible = true
+                            binding.launcherUpdateBanner.setBackgroundColor(
+                                AppAccentColors.withAlpha(accent, if (isDark) 36 else 22),
+                            )
+                            binding.launcherUpdateTitle.text = getString(
+                                stringRes.launcher_update_available_FORMAT,
+                                update.versionLabel,
+                            )
+                            binding.launcherUpdateButton.backgroundTintList =
+                                ColorStateList.valueOf(accent)
+                            binding.launcherUpdateDismiss.imageTintList =
+                                ColorStateList.valueOf(StudioThemeUtils.textSecondaryColor(ctx))
+                        }
+                    }
+                }
+                launch {
+                    mainActivity.launcherUpdateDownloading.collect { downloading ->
+                        val binding = _tabsBinding ?: return@collect
+                        binding.launcherUpdateButton.isEnabled = !downloading
+                        binding.launcherUpdateSubtitle.setText(
+                            if (downloading) {
+                                stringRes.launcher_update_downloading
+                            } else {
+                                stringRes.launcher_update_banner_subtitle
+                            },
+                        )
                     }
                 }
                 launch {

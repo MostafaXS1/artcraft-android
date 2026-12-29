@@ -649,7 +649,8 @@ object Database {
             }
 
             builder += """WHERE repository.${Schema.Repository.ROW_ENABLED} != 0 AND
-        repository.${Schema.Repository.ROW_DELETED} == 0"""
+        repository.${Schema.Repository.ROW_DELETED} == 0 AND
+        product.${Schema.Product.ROW_PACKAGE_NAME} NOT IN ('com.anything.launcher', 'com.artcraft.launcher')"""
 
             if (section is ProductItem.Section.Category) {
                 builder += "AND category.${Schema.Category.ROW_NAME} = ?"
