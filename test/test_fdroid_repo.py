@@ -246,15 +246,37 @@ class TestFdroidRepoGenerator(unittest.TestCase):
             self.assertIn("Storytold", html)
             self.assertIn("GPL-3.0-or-later", html)
 
-    def test_external_release_specs_includes_missing_old_launcher_apps(self):
-        specs = gen.external_release_specs(self.catalog, {"rustgis"})
-        ids = {app_id for app_id, _, _, _ in specs}
+    def test_external_release_specs_include_pdfcraftx_and_other_outside_apps(self):
+        specs = gen.external_release_specs(self.catalog, set())
+        by_id = {app_id: (app, repo, asset) for app_id, app, repo, asset in specs}
         self.assertEqual(
-            ids,
-            {"keydeck", "values", "letters", "procraft", "capcraft", "concat", "shapecraft"},
+            set(by_id),
+            {"keydeck", "values", "letters", "procraft", "capcraft", "concat", "pdfcraftx", "shapecraft"},
         )
-        # RustGIS was in already_matched_ids so it is not duplicated.
-        self.assertNotIn("rustgis", ids)
+        # RustGIS is built by this repository, so it must never be indexed from upstream.
+        self.assertNotIn("rustgis", by_id)
+        pdfcraftx, pdfcraftx_repo, pdfcraftx_asset = by_id["pdfcraftx"]
+        self.assertEqual(pdfcraftx["package"], "io.github.mohamedref.pdfcraft")
+        self.assertEqual(pdfcraftx_repo, "MohamedRef/pdfcraft-android")
+        self.assertEqual(pdfcraftx_asset, "pdfcraft-android-*.apk")
+
+    def test_pdfcraftx_and_external_catalog_metadata(self):
+        community = {app["id"]: app for app in self.catalog["community_apps"]}
+        for app_id in ("concat", "keydeck", "values", "letters", "procraft", "capcraft", "shapecraft"):
+            self.assertIn(app_id, community)
+        pdfcraftx = community["pdfcraftx"]
+        self.assertEqual(pdfcraftx["name"], "PdfCraft X")
+        self.assertEqual(pdfcraftx["package"], "io.github.mohamedref.pdfcraft")
+        self.assertEqual(pdfcraftx["repo"], "MohamedRef/pdfcraft-android")
+        self.assertEqual(pdfcraftx["upstream"], "https://github.com/MohamedRef/pdfcraft-android")
+        self.assertTrue((ROOT / "fdroid/icons" / pdfcraftx["image"]).is_file())
+        self.assertTrue(any(entry.get("id") == "pdfcraftx" for entry in self.abouts.values()))
+
+        rustgis = community["rustgis"]
+        self.assertEqual(rustgis["package"], "com.anything.rustgis")
+        self.assertNotIn("release", rustgis)
+        self.assertEqual(community["rscode"]["color"], [245, 124, 0])
+        self.assertEqual(rustgis["color"], [245, 124, 0])
 
     def test_build_index_preserves_external_source_tag_and_repo(self):
         values_meta = next(a for a in self.catalog["community_apps"] if a["id"] == "values")

@@ -605,9 +605,9 @@
       "name": "RustGIS",
       "tagline": "Geospatial maps and analysis",
       "color": [
-        184,
-        74,
-        44
+        245,
+        124,
+        0
       ],
       "repo": "opengeos/RustGIS",
       "publisher": "opengeos",
@@ -615,10 +615,6 @@
       "package": "com.anything.rustgis",
       "bundle": "com.anything.rustgis",
       "image": "rustgis.png",
-      "release": {
-        "repo": "opengeos/RustGIS",
-        "asset": "RustGIS-*-android-arm64.apk"
-      },
       "builder": "opengeos",
       "license": "Apache-2.0",
       "categories": [
@@ -722,9 +718,9 @@
       "name": "RSCode",
       "tagline": "VS Code, rebuilt in Rust",
       "color": [
-        39,
-        174,
-        96
+        245,
+        124,
+        0
       ],
       "repo": "rokartur/rscode",
       "publisher": "rokartur",
@@ -900,6 +896,33 @@
         "Video"
       ],
       "upstream": "https://github.com/jub0t/Concat"
+    },
+    {
+      "id": "pdfcraftx",
+      "name": "PdfCraft X",
+      "tagline": "Independent PDF reader, pen annotator, editor and scanner",
+      "color": [
+        240,
+        189,
+        74
+      ],
+      "repo": "MohamedRef/pdfcraft-android",
+      "publisher": "MohamedRef",
+      "site": "https://github.com/MohamedRef/pdfcraft-android",
+      "bundle": null,
+      "release": {
+        "repo": "MohamedRef/pdfcraft-android",
+        "asset": "pdfcraft-android-*.apk"
+      },
+      "package": "io.github.mohamedref.pdfcraft",
+      "image": "pdfcraftx.png",
+      "builder": "MohamedRef",
+      "license": "Apache-2.0",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/MohamedRef/pdfcraft-android"
     },
     {
       "id": "shapecraft",

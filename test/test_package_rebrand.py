@@ -119,8 +119,12 @@ class TestAnythingPackageScheme(unittest.TestCase):
         self.assertEqual(packages["coiman-mobile"]["package"], "com.anything.coimanmobile")
         self.assertEqual(packages["rscode"]["package"], "com.anything.rscode")
         self.assertEqual(packages["tracedraw"]["package"], "com.anything.tracedraw")
+        self.assertEqual(packages["pdfcraftx"]["package"], "io.github.mohamedref.pdfcraft")
+        self.assertEqual(packages["pdfcraftx"]["release"]["repo"], "MohamedRef/pdfcraft-android")
         self.assertEqual(packages["rustgis"]["package"], "com.anything.rustgis")
         self.assertEqual(packages["rustgis"]["bundle"], "com.anything.rustgis")
+        # RustGIS stays a repository-built app; it must not fall back to upstream releases.
+        self.assertNotIn("release", packages["rustgis"])
 
     def test_launcher_accent_colors_cover_the_catalog(self):
         """Every catalog app, including the launcher and RustGIS, has its exact catalog accent."""
@@ -140,6 +144,9 @@ class TestAnythingPackageScheme(unittest.TestCase):
             self.assertEqual(color_map.get(package), expected, app["id"])
         self.assertIn("com.anything.launcher", color_map)
         self.assertIn("com.anything.rustgis", color_map)
+        self.assertEqual(color_map["com.anything.rscode"], "FFF57C00")
+        self.assertEqual(color_map["com.anything.rustgis"], "FFF57C00")
+        self.assertEqual(color_map["io.github.mohamedref.pdfcraft"], "FFF0BD4A")
         icons = (
             ROOT
             / "launcher/app/src/main/kotlin/com/anything/launcher/ui/appList/AppIconResources.kt"

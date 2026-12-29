@@ -36,20 +36,23 @@ object AppAccentColors {
         "com.anything.paintcraft" to 0xFFFF9219.toInt(), // PaintCraft
         "com.anything.picassosuite" to 0xFF1AAFFF.toInt(), // PicassoSuite
         "com.anything.prowave" to 0xFF1AE6FC.toInt(), // ProWave
-        "com.anything.rustgis" to 0xFFB84A2C.toInt(), // RustGIS
-        "org.rustgis.mobile" to 0xFFB84A2C.toInt(), // RustGIS (legacy package id)
+        "com.anything.rustgis" to 0xFFF57C00.toInt(), // RustGIS
+        "com.artcraft.rustgis" to 0xFFF57C00.toInt(), // RustGIS (legacy package id)
+        "org.rustgis.mobile" to 0xFFF57C00.toInt(), // RustGIS (upstream package id)
         "com.anything.launcher" to 0xFF34A853.toInt(), // Android-Anything
         "com.anything.tracedraw" to 0xFF53C6FF.toInt(), // TraceDraw
         "com.anything.transit" to 0xFF4FBAFC.toInt(), // Transit
         "com.anything.coimantablet" to 0xFF2F8CFF.toInt(), // Coiman IDE Tablet
         "com.anything.coimanmobile" to 0xFF2F8CFF.toInt(), // Coiman IDE Mobile
-        "com.anything.rscode" to 0xFF27AE60.toInt(), // RSCode
+        "com.anything.rscode" to 0xFFF57C00.toInt(), // RSCode
+        "com.artcraft.rscode" to 0xFFF57C00.toInt(), // RSCode (legacy package id)
         "app.bramble.keydeck" to 0xFFC2306A.toInt(), // Keydeck
         "app.bramble.values" to 0xFF8E3A8A.toInt(), // Values
         "app.bramble.letters" to 0xFF5A7F3C.toInt(), // Letters
         "io.github.artcraftandroid.procraft" to 0xFFFFA337.toInt(), // ProCraft
         "io.github.artcraftandroid.capcraft" to 0xFF191919.toInt(), // CapCraft
         "app.concat.editor" to 0xFF0568FD.toInt(), // Concat
+        "io.github.mohamedref.pdfcraft" to 0xFFF0BD4A.toInt(), // PdfCraft X
         "com.jackharvest.shapecraft" to 0xFF4D85FB.toInt(), // ShapeCraft
         "com.anything.pcbcraft" to 0xFF188A44.toInt(), // PCBCraft
         "com.anything.fieldcraft" to 0xFF266ED7.toInt(), // FieldCraft

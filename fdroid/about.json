@@ -810,6 +810,31 @@
       ],
       "shots": [],
       "platforms": "Android, macOS, Windows, Linux"
+    },
+    {
+      "id": "pdfcraftx",
+      "headline": "Independent PDF reader, pen annotator, editor and document scanner.",
+      "about": "An unofficial, independent fork of PdfCraft Android: a native, open-source PDF reader, pen annotator, editor and document scanner built on the Rust PdfCraft engine with a Kotlin/Jetpack Compose UI. Not affiliated with or endorsed by the ArtCraft Team. Everything runs on the device: no account, no ads, no analytics and no Google Play services.",
+      "features": [
+        {
+          "title": "Pens and annotations",
+          "text": "Six pens with their own nibs, eraser, lasso, colours, shapes and guides; highlight, comment, fill and sign PDFs."
+        },
+        {
+          "title": "Reading and navigation",
+          "text": "Continuous or single-page reading, Reading Mode, Night Mode, text selection, links, bookmarks, outlines, attachments and read-aloud."
+        },
+        {
+          "title": "Edit and scan",
+          "text": "Edit and redact pages, scan documents with the camera, search scans and documents, and fill and sign forms."
+        },
+        {
+          "title": "Local and private",
+          "text": "All processing stays on the device with no account, ads, analytics or Google Play services."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
     }
   ]
 }
