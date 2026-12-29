@@ -8,15 +8,12 @@
 
 <p align="center">
   <strong>Desktop apps. Native on Android.</strong><br>
-  A community effort to port open-source desktop apps natively to Android: zero ads, zero trackers, verified APKs via GitHub Releases, F-Droid repo, and the self-updating <strong>Android-Anything Launcher</strong>.
+  An open-source effort to port desktop applications natively to Android: zero ads, zero trackers, verified APKs via GitHub Releases, F-Droid repo, and the self-updating <strong>Android-Anything Launcher</strong>.
 </p>
 
 [Website](https://mostafaxs1.github.io/artcraft-android/) · [Download Releases](https://github.com/MostafaXS1/artcraft-android/releases/) · [Discord](https://discord.gg/xU6hGWUTe) · [F-Droid Repo](https://raw.githubusercontent.com/MostafaXS1/artcraft-android/fdroid-repo)
 
 ![Android-Anything](artcraft-android-1.png)
-
-> [!NOTE]
-> **About this project:** Android-Anything is an independent community effort to port open-source desktop applications natively to Android. The ArtCraft / Storytold suite ports are independent and unofficial; this project is not affiliated with, related to, or endorsed by ArtCraft / Storytold. The **Android-Anything Launcher** is a modified fork of [Droid-ify](https://github.com/Droid-ify/client) licensed under `GPL-3.0-or-later`.
 
 Android-Anything compiles desktop applications straight from their upstream source code as separate native `arm64-v8a` and `x86_64` APKs (never universal APKs), paired with shared platform integrations and thin app-specific adapters. Whether you are on a phone, tablet, or an Android device with a keyboard, mouse, or trackpad, the apps retain their desktop capabilities while fitting Android's storage, input, display, and printing systems.
 
@@ -68,21 +65,21 @@ Video editing and timeline apps require throughput beyond software CPU decoding 
 
 ## Ecosystem & Catalog
 
-Android-Anything combines **41 directly buildable apps**, **8 external community apps** indexed in the launcher catalog (**49 apps total** in `fdroid/catalog.json`), and the **Android-Anything Launcher**:
+Android-Anything brings together **41 directly buildable apps**, **8 additional externally distributed apps** indexed in the launcher catalog (**49 apps total** in `fdroid/catalog.json`), and the **Android-Anything Launcher**:
 
-- **41 directly buildable apps:** `17` Official Suite apps plus `24` Community In-Tree Adapters built directly from source by `build.sh` / `build-debug.sh` and GitHub Actions.
-- **8 external community apps:** indexed and tracked in the launcher catalog via [`docs/ported-apps.md`](docs/ported-apps.md).
-- **Android-Anything Launcher:** built with `bash build-launcher.sh`, based on Droid-ify (`GPL-3.0-or-later`), with per-app accent colors, bundled icons, Markdown changelogs, F-Droid index updates, and direct self-updates from GitHub Releases.
+- **41 directly buildable apps:** built directly from source by `build.sh` / `build-debug.sh` and GitHub Actions.
+- **8 additional externally distributed apps:** indexed and tracked in the launcher catalog.
+- **Android-Anything Launcher:** built with `bash build-launcher.sh`, offering per-app accent colors, bundled icons, Markdown changelogs, F-Droid index updates, and direct self-updates from GitHub Releases.
 
 ---
 
-## Community Apps & Getting Listed
+## Adding Apps to Android-Anything
 
-If you maintain an open-source creative tool, engineering app, or utility (especially Rust/egui or desktop-native apps) and want it distributed on Android:
+If you maintain an open-source desktop creative tool, engineering app, or utility (especially Rust/egui or native desktop apps) and want it distributed on Android:
 
 - **Get listed in the launcher:** Add your app to the catalog (`fdroid/catalog.json`) so Android users can discover it, install it, and receive release updates directly.
 - **Porting assistance:** Reuse shared Android integration components, SAF document bridges, soft-keyboard IME handling, and touch/trackpad patches in [porting-guide.md](docs/porting-guide.md) and [ci-workflow.md](docs/ci-workflow.md#9-adding-new-android-ports-to-the-build-system--ci).
-- **How to apply:** Contact us on **[Discord](https://discord.gg/xU6hGWUTe)**. Project maintainers are welcome to join and request their own channel.
+- **Get in touch:** Contact us on **[Discord](https://discord.gg/xU6hGWUTe)**.
 - **Security audit:** Every app submitted for inclusion undergoes a security audit for vulnerabilities before being added.
 
 ---
@@ -118,78 +115,57 @@ bash build-launcher.sh
 
 Replace `-pdfcraft` with any supported application flag listed below.
 
-### Supported Build Targets
+### Supported Apps (41)
 
-App flags are passed with a leading hyphen, such as `-photocraft` or `-diacraft`.
-
-> [!IMPORTANT]
-> **Build target counts:** Derived from `fdroid/catalog.json` and `.github/workflows/build.yml` (`ALL_APPS`), there are **41 directly buildable apps** (`17` Official Suite + `24` Community In-Tree Adapters). **RSCode** (`-rscode`) bundles `arm64`-only tools and builds for **`arm64-v8a` only** (no `x86_64` build). An additional **8 external community apps** are indexed in the launcher catalog via [`docs/ported-apps.md`](docs/ported-apps.md).
-
-#### Official Suite (17 apps)
+App flags are passed with a leading hyphen. All 41 directly buildable apps are listed alphabetically below (`ALL_APPS` in `.github/workflows/build.yml`):
 
 | App | Flag | Description |
 | :--- | :--- | :--- |
 | **AniCraft** | `-anicraft` | Frame-by-frame 2D animation |
-| **CadCraft** | `-cadcraft` | 2D and 3D CAD drawings |
-| **DeckCraft** | `-deckcraft` | Presentations and slide decks |
-| **DesignCraft** | `-designcraft` | Graphic design and layout |
-| **EffectCraft** | `-effectcraft` | Image effects and filters |
-| **FigCraft** | `-figcraft` | Diagramming and whiteboarding |
-| **FilmCraft** | `-filmcraft` | Video editing, color and sound (MediaCodec accelerated) |
-| **GridCraft** | `-gridcraft` | Spreadsheets and tables |
-| **LightCraft** | `-lightcraft` | Photo library and raw development |
-| **MaterialCraft** | `-materialcraft` | Materials and textures for 3D work |
-| **NoteCraft** | `-notecraft` | Notebooks and notes on local files |
-| **PdfCraft** | `-pdfcraft` | Reading, organizing and protecting PDFs |
-| **PhotoCraft** | `-photocraft` | Image editing |
-| **SoundCraft** | `-soundcraft` | Audio recording and editing |
-| **TextureCraft** | `-texturecraft` | 3D texture painting |
-| **VectorCraft** | `-vectorcraft` | Vector illustration |
-| **WordCraft** | `-wordcraft` | Writing and word processing |
-
-#### Community In-Tree Adapters (24 apps)
-
-| App | Flag | Description |
-| :--- | :--- | :--- |
 | **BIMCraft** | `-bimcraft` | Building information modeling |
+| **CadCraft** | `-cadcraft` | 2D and 3D CAD drawings |
 | **CapsuleCraft** | `-capsulecraft` | Notes as plain `.eml` files |
 | **ClothCraft** | `-clothcraft` | Native garment editor and CPU FEM drape simulation |
 | **Coiman IDE Mobile** | `-coiman-mobile` | Code editor with language servers and Git (phone UI) |
 | **Coiman IDE Tablet** | `-coiman-tablet` | Code editor with language servers and Git (tablet UI) |
+| **DeckCraft** | `-deckcraft` | Presentations and slide decks |
+| **DesignCraft** | `-designcraft` | Graphic design and layout |
 | **DiaCraft** | `-diacraft` | Diagramming, stencils and ShapeSheet formulas |
 | **DiagramCraft** | `-diagramcraft` | Visio-style diagrams and stencils |
 | **EarthCraft** | `-earthcraft` | 3D globe explorer |
+| **EffectCraft** | `-effectcraft` | Image effects and filters |
 | **Ferrite** | `-ferrite` | Fast, lightweight text editor for Markdown and JSON |
 | **FieldCraft** | `-fieldcraft` | Finite element analysis and physics simulation |
+| **FigCraft** | `-figcraft` | Diagramming and whiteboarding |
+| **FilmCraft** | `-filmcraft` | Video editing, color and sound (MediaCodec accelerated) |
+| **GridCraft** | `-gridcraft` | Spreadsheets and tables |
 | **HumanMotionCraft** | `-humanmotioncraft` | Humanoid pose and animation |
+| **LightCraft** | `-lightcraft` | Photo library and raw development |
 | **MapCraft** | `-mapcraft` | Brush-based 3D level editor |
+| **MaterialCraft** | `-materialcraft` | Materials and textures for 3D work |
+| **NoteCraft** | `-notecraft` | Notebooks and notes on local files |
 | **PaintCraft** | `-paintcraft` | Painting and image editing |
 | **PaperCraft** | `-papercraft` | Local design canvas built in Rust and egui |
 | **PCBCraft** | `-pcbcraft` | Printed circuit board design and layout |
+| **PdfCraft** | `-pdfcraft` | Reading, organizing and protecting PDFs |
+| **PhotoCraft** | `-photocraft` | Image editing |
 | **PicassoSuite** | `-picassosuite` | Video editing on Resolve-style pages (MediaCodec accelerated) |
 | **PixelCraft** | `-pixelcraft` | Fast, native pixel art editor and animator |
 | **ProWave** | `-prowave` | Music production and DAW |
 | **RSCode** | `-rscode` | VS Code rebuilt in Rust (`arm64-v8a` only) |
 | **RustGIS** | `-rustgis` | Geospatial maps and analysis |
 | **SolidCraft** | `-solidcraft` | Parametric 3D CAD |
+| **SoundCraft** | `-soundcraft` | Audio recording and editing |
 | **SubCraft** | `-subcraft` | 3D texture painting on models |
+| **TextureCraft** | `-texturecraft` | 3D texture painting |
 | **TraceDraw** | `-tracedraw` | Vector illustration and print |
 | **Transit** | `-transit` | Digital audio workstation |
+| **VectorCraft** | `-vectorcraft` | Vector illustration |
+| **WordCraft** | `-wordcraft` | Writing and word processing |
 
-#### External Community Catalog (8 apps)
+8 additional externally distributed apps are indexed in the launcher catalog (see [`docs/ported-apps.md`](docs/ported-apps.md) for details).
 
-Indexed in `fdroid/catalog.json` and distributed through the Android-Anything Launcher (see [`docs/ported-apps.md`](docs/ported-apps.md) for details):
-
-- **CapCraft** ([`bearcraft-studios/capcraft-android`](https://github.com/bearcraft-studios/capcraft-android)): Mobile video editing with filters, effects, transitions, and captions
-- **Concat** ([`jub0t/Concat`](https://github.com/jub0t/Concat)): Local-first video editor, scriptable through JSON-RPC
-- **Keydeck** ([`bramble-apps/bramble-office`](https://github.com/bramble-apps/bramble-office)): Presentations for Keynote and PowerPoint files
-- **Letters** ([`bramble-apps/bramble-office`](https://github.com/bramble-apps/bramble-office)): Word processing and page layout
-- **PdfCraft X** ([`MohamedRef/pdfcraft-android`](https://github.com/MohamedRef/pdfcraft-android)): Independent PDF reader, pen annotator, editor, and scanner
-- **ProCraft** ([`bearcraft-studios/procraft`](https://github.com/bearcraft-studios/procraft)): Digital painting and illustration with pressure-sensitive brushes and layers
-- **ShapeCraft** ([`jackharvest/shapecraft`](https://github.com/jackharvest/shapecraft)): Direct-modeling CAD for STEP, IGES, STL, OBJ, and `.shapr` files
-- **Values** ([`bramble-apps/bramble-office`](https://github.com/bramble-apps/bramble-office)): Spreadsheets for Numbers and Excel files
-
-#### Suite Dashboard / Launcher
+#### Android-Anything Launcher
 
 - **Android-Anything Launcher** (`bash build-launcher.sh`): Centralized Android dashboard for discovering, launching, and self-updating apps from GitHub Releases (`output/Android-Anything-launcher.apk`). Supports `PROFILE=debug bash build-launcher.sh` for debug builds and `RELEASE_BUILD=<n>` for repeat release builds.
 
@@ -295,3 +271,9 @@ See [`docs/faq.md`](docs/faq.md) for answers covering file storage, input device
 ## Security
 
 We take security seriously across all Android-Anything ports and the launcher. For vulnerability disclosure guidelines, see [`SECURITY.md`](SECURITY.md).
+
+---
+
+## License & Credits
+
+Android-Anything Launcher is based on [Droid-ify](https://github.com/Droid-ify/client), licensed under `GPL-3.0-or-later`. All ported applications remain under their respective upstream licenses.
