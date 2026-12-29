@@ -170,12 +170,21 @@ class TestRSCodeInput(unittest.TestCase):
         for needle in ('F1 => "f1"', 'F5 => "f5"', 'F12 => "f12"', 'Insert => "insert"',
                        'Numpad0 => "0"', 'NumpadDot => "."', 'NumpadAdd | Plus => "+"'):
             self.assertIn(needle, self.events)
+        self.assertIn("is_held: key_event.repeat_count() > 0,", self.events)
 
     def test_held_modifiers(self):
         """Ctrl/Alt key events without meta state on the next key (input keycombination, IMEs)."""
         self.assertIn("track_held_modifier(keycode, key_event.action());", self.events)
         self.assertGreaterEqual(self.events.count("with_held_modifiers(modifiers_from_meta_state("), 3)
         self.assertIn("events::clear_held_modifiers();", read(GPUI_ANDROID / "platform.rs"))
+        for key, bit in (("CtrlLeft", "CTRL_LEFT"), ("CtrlRight", "CTRL_RIGHT"),
+                         ("AltLeft", "ALT_LEFT"), ("AltRight", "ALT_RIGHT"),
+                         ("ShiftLeft", "SHIFT_LEFT"), ("ShiftRight", "SHIFT_RIGHT"),
+                         ("MetaLeft", "META_LEFT"), ("MetaRight", "META_RIGHT")):
+            self.assertIn(f"Keycode::{key} => {bit},", self.events)
+        self.assertIn("modifiers.shift |= held & (SHIFT_LEFT | SHIFT_RIGHT) != 0;", self.events)
+        self.assertIn("MetaState(meta_state.0 | AMETA_SHIFT_ON)", self.events)
+        self.assertIn("key_char_for(key_event.device_id(), keycode, effective_meta_state(meta_state), key_maps, app)", self.events)
 
     def test_pointer_events(self):
         """Mouse and trackpad dispatch real pointer events (GPUI drag-and-drop, context menus)."""

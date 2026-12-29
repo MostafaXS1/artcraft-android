@@ -592,7 +592,7 @@ pub(crate) fn handle_input_event(
                 return InputStatus::Handled;
             }
 
-            let key_char = key_char_for(key_event.device_id(), keycode, meta_state, key_maps, app);
+            let key_char = key_char_for(key_event.device_id(), keycode, effective_meta_state(meta_state), key_maps, app);
             let keystroke = Keystroke {
                 modifiers,
                 key: key.to_owned(),
@@ -603,7 +603,7 @@ pub(crate) fn handle_input_event(
                 KeyAction::Down => {
                     let result = window.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
                         keystroke,
-                        is_held: false,
+                        is_held: key_event.repeat_count() > 0,
                         prefer_character_input: false,
                     }));
 
@@ -676,20 +676,38 @@ fn key_char_for(
     }
 }
 
+const CTRL_LEFT: u8 = 1 << 0;
+const CTRL_RIGHT: u8 = 1 << 1;
+const ALT_LEFT: u8 = 1 << 2;
+const ALT_RIGHT: u8 = 1 << 3;
+const SHIFT_LEFT: u8 = 1 << 4;
+const SHIFT_RIGHT: u8 = 1 << 5;
+const META_LEFT: u8 = 1 << 6;
+const META_RIGHT: u8 = 1 << 7;
+const AMETA_SHIFT_ON: u32 = 1;
+
 thread_local! {
-    /// Modifier keys whose key-down arrived without a matching key-up, as a bit set
-    /// (1 ctrl, 2 alt, 4 shift, 8 meta).
+    /// Modifier keys whose key-down arrived without a matching key-up, as a bit set with a
+    /// distinct bit for each left/right key.
     static HELD_MODIFIERS: Cell<u8> = const { Cell::new(0) };
 }
 
 fn modifier_bit(keycode: Keycode) -> u8 {
     match keycode {
-        Keycode::CtrlLeft | Keycode::CtrlRight => 1,
-        Keycode::AltLeft | Keycode::AltRight => 2,
-        Keycode::ShiftLeft | Keycode::ShiftRight => 4,
-        Keycode::MetaLeft | Keycode::MetaRight => 8,
+        Keycode::CtrlLeft => CTRL_LEFT,
+        Keycode::CtrlRight => CTRL_RIGHT,
+        Keycode::AltLeft => ALT_LEFT,
+        Keycode::AltRight => ALT_RIGHT,
+        Keycode::ShiftLeft => SHIFT_LEFT,
+        Keycode::ShiftRight => SHIFT_RIGHT,
+        Keycode::MetaLeft => META_LEFT,
+        Keycode::MetaRight => META_RIGHT,
         _ => 0,
     }
+}
+
+fn held_modifiers() -> u8 {
+    HELD_MODIFIERS.with(|held| held.get())
 }
 
 /// Some sources send the modifier key events but leave the meta state of the next key empty:
@@ -708,12 +726,20 @@ fn track_held_modifier(keycode: Keycode, action: KeyAction) {
 }
 
 fn with_held_modifiers(mut modifiers: Modifiers) -> Modifiers {
-    let held = HELD_MODIFIERS.with(|held| held.get());
-    modifiers.control |= held & 1 != 0;
-    modifiers.alt |= held & 2 != 0;
-    modifiers.shift |= held & 4 != 0;
-    modifiers.platform |= held & 8 != 0;
+    let held = held_modifiers();
+    modifiers.control |= held & (CTRL_LEFT | CTRL_RIGHT) != 0;
+    modifiers.alt |= held & (ALT_LEFT | ALT_RIGHT) != 0;
+    modifiers.shift |= held & (SHIFT_LEFT | SHIFT_RIGHT) != 0;
+    modifiers.platform |= held & (META_LEFT | META_RIGHT) != 0;
     modifiers
+}
+
+fn effective_meta_state(meta_state: MetaState) -> MetaState {
+    if held_modifiers() & (SHIFT_LEFT | SHIFT_RIGHT) != 0 {
+        MetaState(meta_state.0 | AMETA_SHIFT_ON)
+    } else {
+        meta_state
+    }
 }
 
 /// Forgets held modifier keys; their key-up may never arrive once the window loses focus.
