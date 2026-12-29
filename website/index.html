@@ -5,6 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Android-Anything - Open-Source Desktop Apps, Native on Android</title>
   <meta name="description" content="Android-Anything is a community effort to port open-source desktop apps natively to Android. Zero ads, zero trackers, verified APKs via F-Droid and our self-updating launcher." />
+  <meta property="og:title" content="Android-Anything - Open-Source Desktop Apps, Native on Android" />
+  <meta property="og:description" content="Port open-source desktop apps natively to Android. Native arm64-v8a and x86_64 builds, zero ads, zero trackers, verified APKs and the self-updating Android-Anything Launcher." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://mostafaxs1.github.io/artcraft-android/" />
+  <meta property="og:image" content="https://mostafaxs1.github.io/artcraft-android/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Android-Anything - Open-Source Desktop Apps, Native on Android" />
+  <meta name="twitter:description" content="Port open-source desktop apps natively to Android. Native arm64-v8a and x86_64 builds, zero ads, zero trackers, verified APKs and the self-updating Android-Anything Launcher." />
+  <meta name="twitter:image" content="https://mostafaxs1.github.io/artcraft-android/og-image.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 1000' width='1000' height='1000'>  <g fill='%2334A853'>    <path d='M 256.00,340.00 A 254.17,254.17 0 0,1 744.00,340.00 Z'/>    <path d='M 386.31,197.35 L 344.06,117.88' fill='none' stroke='%2334A853' stroke-width='21' stroke-linecap='round'/>    <path d='M 613.69,197.35 L 655.94,117.88' fill='none' stroke='%2334A853' stroke-width='21' stroke-linecap='round'/>    <path fill-rule='evenodd' d='M 246.58,387.25 Q 252.00,368.00 272.00,368.00 L 728.00,368.00 Q 748.00,368.00 753.42,387.25 L 873.33,813.43 Q 896.00,894.00 812.30,894.00 L 780.12,894.00 Q 710.00,894.00 691.01,826.50 L 674.84,769.03 Q 667.79,744.00 641.79,744.00 L 358.21,744.00 Q 332.21,744.00 325.16,769.03 L 308.99,826.50 Q 290.00,894.00 219.88,894.00 L 187.70,894.00 Q 104.00,894.00 126.67,813.43 Z M 421.85,425.40 Q 426.18,410.00 442.18,410.00 L 557.82,410.00 Q 573.82,410.00 578.15,425.40 L 623.51,586.60 Q 627.84,602.00 611.84,602.00 L 388.16,602.00 Q 372.16,602.00 376.49,586.60 Z'/>    <path fill='%23FFFFFF' d='M 379,248 a 22,22 0 1,0 44,0 a 22,22 0 1,0 -44,0 M 577,248 a 22,22 0 1,0 44,0 a 22,22 0 1,0 -44,0'/>  </g></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -38,7 +49,7 @@
       --border-strong: #2E3A47;
       --grid-line: rgba(148, 175, 199, 0.055);
       --grid-dot: rgba(52, 168, 83, 0.18);
-      --nav-bg: rgba(10, 13, 16, 0.78);
+      --nav-bg: rgba(10, 13, 16, 0.56);
       --hero-glow: rgba(52, 168, 83, 0.18);
       --hero-glow-2: rgba(47, 123, 245, 0.10);
       --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.42);
@@ -62,7 +73,7 @@
       --border-strong: #C3CCD2;
       --grid-line: rgba(22, 26, 29, 0.05);
       --grid-dot: rgba(52, 168, 83, 0.25);
-      --nav-bg: rgba(245, 247, 246, 0.82);
+      --nav-bg: rgba(245, 247, 246, 0.60);
       --hero-glow: rgba(52, 168, 83, 0.15);
       --hero-glow-2: rgba(47, 123, 245, 0.07);
       --shadow-card: 0 12px 30px rgba(22, 26, 29, 0.08);
@@ -146,8 +157,8 @@
       top: 0;
       z-index: 40;
       background: var(--nav-bg);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
     }
     .nav-inner {
@@ -343,7 +354,33 @@
       justify-content: center;
       flex-wrap: wrap;
       gap: 12px;
-      margin-bottom: 48px;
+      margin-bottom: 10px;
+    }
+    .hero-aux {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 36px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-subtle);
+    }
+    .hero-aux a, .text-link-btn {
+      color: var(--text-muted);
+      background: none;
+      border: 0;
+      padding: 0;
+      font: inherit;
+      cursor: pointer;
+      text-decoration: underline;
+      text-decoration-color: transparent;
+      text-underline-offset: 3px;
+      transition: color 0.15s, text-decoration-color 0.15s;
+    }
+    .hero-aux a:hover, .text-link-btn:hover {
+      color: var(--accent);
+      text-decoration-color: var(--accent);
     }
 
     /* Interactive tauri.app-style Workbench / Launcher Preview */
@@ -790,6 +827,108 @@
     }
     .cta-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 
+    /* On Device Screenshots */
+    .shot-frame {
+      margin: 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface-card);
+      overflow: hidden;
+      box-shadow: var(--shadow-card);
+    }
+    .shot-btn {
+      display: block;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: zoom-in;
+    }
+    .shot-btn img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-bottom: 1px solid var(--border);
+    }
+    .shot-caption {
+      padding: 12px 16px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-subtle);
+      text-align: left;
+    }
+
+    /* FAQ accordion */
+    .faq-list {
+      display: flex;
+      flex-direction: column;
+      border-top: 1px solid var(--border);
+    }
+    .faq-item {
+      border-bottom: 1px solid var(--border);
+    }
+    .faq-item summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 4px;
+      cursor: pointer;
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--text);
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .faq-item summary::-webkit-details-marker { display: none; }
+    .faq-icon {
+      position: relative;
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+    .faq-icon::before, .faq-icon::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      background: var(--accent);
+      transition: transform 0.18s var(--ease), opacity 0.18s var(--ease);
+    }
+    .faq-icon::before {
+      width: 12px;
+      height: 2px;
+      transform: translate(-50%, -50%);
+    }
+    .faq-icon::after {
+      width: 2px;
+      height: 12px;
+      transform: translate(-50%, -50%) scaleY(1);
+    }
+    .faq-item[open] .faq-icon::after {
+      transform: translate(-50%, -50%) scaleY(0);
+      opacity: 0;
+    }
+    .faq-body {
+      padding: 0 4px 18px;
+      color: var(--text-muted);
+      font-size: 14.5px;
+      line-height: 1.65;
+      max-width: 780px;
+    }
+    .faq-body code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      padding: 1px 5px;
+      border-radius: 2px;
+      border: 1px solid var(--border);
+      background: var(--surface-card);
+      color: var(--text);
+    }
+
     /* Footer */
     footer {
       position: relative;
@@ -808,6 +947,15 @@
     }
     .foot-links { display: flex; gap: 20px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 12px; }
     .foot-links a:hover { color: var(--accent); }
+    .foot-btn {
+      background: none;
+      border: 0;
+      padding: 0;
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+    .foot-btn:hover { color: var(--accent); }
     .foot-note {
       margin-top: 14px;
       font-family: var(--font-mono);
@@ -890,8 +1038,101 @@
     .kv-row:last-child { border-bottom: 0; }
     .kv-row span:first-child { color: var(--text-subtle); }
     .kv-row span:last-child { color: var(--text); word-break: break-all; }
+    .modal-downloads { margin-bottom: 14px; }
+    .dl-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+    .dl-btn { flex: 1 1 180px; height: 34px; font-size: 12px; font-family: var(--font-mono); }
+    .dl-note { margin-top: 7px; font-family: var(--font-mono); font-size: 11px; color: var(--text-subtle); }
+    .dl-fallback { font-family: var(--font-mono); font-size: 11.5px; }
+    .dl-fallback a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
     .modal-actions { display: flex; gap: 10px; flex-wrap: wrap; }
     .modal-actions .btn-primary { flex: 1; background: var(--m-accent, var(--accent)); border-color: var(--m-accent, var(--accent)); color: #FFFFFF; }
+
+    /* Lightbox */
+    .lightbox-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: var(--modal-backdrop);
+      backdrop-filter: blur(8px);
+    }
+    .lightbox-backdrop.open { display: flex; }
+    .lightbox-inner {
+      position: relative;
+      width: min(1100px, 100%);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--surface-card);
+      padding: 10px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+    }
+    .lightbox-inner img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: var(--radius-xs);
+    }
+    .lightbox-close {
+      position: absolute;
+      top: -14px;
+      right: -14px;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-card);
+      color: var(--text);
+      font-size: 18px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* What's New modal content */
+    .wn-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent);
+      margin-bottom: 12px;
+    }
+    .wn-content {
+      max-height: 340px;
+      overflow-y: auto;
+      padding-right: 6px;
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: var(--text-muted);
+    }
+    .wn-content p { margin: 0 0 10px; }
+    .wn-heading {
+      margin: 12px 0 6px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .wn-list {
+      margin: 0 0 10px;
+      padding-left: 18px;
+    }
+    .wn-list li { margin-bottom: 5px; }
+    .wn-content code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 1px 5px;
+      border-radius: 2px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      color: var(--text);
+    }
+    .wn-content a {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
 
     /* Reveal animation */
     .reveal { opacity: 0; transform: translateY(14px); transition: opacity 0.5s var(--ease), transform 0.5s var(--ease); }
@@ -940,7 +1181,8 @@
       .hero { padding: 32px 0 24px; }
       .hero-logo { margin-bottom: 10px; }
       .hero-logo-svg { width: 136px; height: 136px; }
-      .hero-cta { margin-bottom: 28px; }
+      .hero-cta { margin-bottom: 8px; }
+      .hero-aux { margin-bottom: 24px; font-size: 11px; }
     }
     @media (max-width: 520px) {
       .nav-gh { display: none; }
@@ -997,7 +1239,7 @@
           </svg>
         </button>
         <a class="btn nav-gh" href="https://github.com/MostafaXS1/artcraft-android" target="_blank" rel="noopener">GitHub</a>
-        <a class="btn btn-primary" href="https://github.com/MostafaXS1/artcraft-android/releases/latest" target="_blank" rel="noopener">Get Launcher</a>
+        <a class="btn btn-primary" id="navGetLauncher" href="https://github.com/MostafaXS1/artcraft-android/releases/latest" target="_blank" rel="noopener">Get Launcher</a>
       </div>
     </div>
   </header>
@@ -1008,16 +1250,16 @@
       <div class="hero-logo" id="heroLogo" aria-hidden="true">
         <svg class="hero-logo-svg" viewBox="0 0 1000 1000" role="img" aria-label="Android-Anything mark">
           <g class="logo-paths" fill="none" stroke="var(--logo-stroke, #26803E)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
-            <path class="logo-path" d="M 256.00,340.00 A 254.17,254.17 0 0,1 744.00,340.00" />
-            <path class="logo-path" d="M 386.31,197.35 L 344.06,117.88" />
-            <path class="logo-path" d="M 613.69,197.35 L 655.94,117.88" />
+            <path class="logo-path" d="M 256.00,340.00 A 254.17,254.17 0 0,1 744.00,340.00 Z" />
+            <path class="logo-path" d="M 380.68,186.76 L 344.06,117.88" />
+            <path class="logo-path" d="M 619.32,186.76 L 655.94,117.88" />
             <path class="logo-path" d="M 246.58,387.25 Q 252.00,368.00 272.00,368.00 L 728.00,368.00 Q 748.00,368.00 753.42,387.25 L 873.33,813.43 Q 896.00,894.00 812.30,894.00 L 780.12,894.00 Q 710.00,894.00 691.01,826.50 L 674.84,769.03 Q 667.79,744.00 641.79,744.00 L 358.21,744.00 Q 332.21,744.00 325.16,769.03 L 308.99,826.50 Q 290.00,894.00 219.88,894.00 L 187.70,894.00 Q 104.00,894.00 126.67,813.43 Z" />
             <path class="logo-path" d="M 421.85,425.40 Q 426.18,410.00 442.18,410.00 L 557.82,410.00 Q 573.82,410.00 578.15,425.40 L 623.51,586.60 Q 627.84,602.00 611.84,602.00 L 388.16,602.00 Q 372.16,602.00 376.49,586.60 Z" />
              <circle class="logo-path logo-eye" cx="401" cy="248" r="22" />
  <circle class="logo-path logo-eye" cx="599" cy="248" r="22" />
           </g>
           <g class="logo-sheen" fill="none" stroke="var(--logo-sheen, #46A860)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
-            <path class="logo-sheen-path" d="M 256.00,340.00 A 254.17,254.17 0 0,1 744.00,340.00" pathLength="100" />
+            <path class="logo-sheen-path" d="M 256.00,340.00 A 254.17,254.17 0 0,1 744.00,340.00 Z" pathLength="100" />
             <path class="logo-sheen-path" d="M 246.58,387.25 Q 252.00,368.00 272.00,368.00 L 728.00,368.00 Q 748.00,368.00 753.42,387.25 L 873.33,813.43 Q 896.00,894.00 812.30,894.00 L 780.12,894.00 Q 710.00,894.00 691.01,826.50 L 674.84,769.03 Q 667.79,744.00 641.79,744.00 L 358.21,744.00 Q 332.21,744.00 325.16,769.03 L 308.99,826.50 Q 290.00,894.00 219.88,894.00 L 187.70,894.00 Q 104.00,894.00 126.67,813.43 Z" pathLength="100" />
           </g>
         </svg>
@@ -1027,11 +1269,16 @@
         Android-Anything is a community effort to port as many open-source desktop apps as we can to Android: real native builds, verified APKs, zero ads, zero trackers.
       </p>
       <div class="hero-cta">
-        <a class="btn btn-primary btn-lg" href="https://github.com/MostafaXS1/artcraft-android/releases/latest" target="_blank" rel="noopener">
+        <a class="btn btn-primary btn-lg" id="heroDownloadBtn" href="https://github.com/MostafaXS1/artcraft-android/releases/latest" target="_blank" rel="noopener">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-          Download Launcher
+          <span id="heroDownloadLabel">Download Launcher</span>
         </a>
         <a class="btn btn-lg" href="#workbench">Browse 41 Apps</a>
+      </div>
+      <div class="hero-aux">
+        <a href="fdroidrepos://raw.githubusercontent.com/MostafaXS1/artcraft-android/fdroid-repo?fingerprint=8D440D7DC05E00CBD0F122DE08FC4D17DD86CD4E18F02FB21C2E847CC67B31AC">Add via F-Droid</a>
+        <span aria-hidden="true">·</span>
+        <button type="button" class="text-link-btn" id="heroWhatsNewBtn">What's New</button>
       </div>
 
       <!-- Interactive tauri.app + Launcher Workbench -->
@@ -1161,6 +1408,55 @@
       </div>
     </section>
 
+    <!-- On Device Screenshots -->
+    <section id="screenshots" class="reveal">
+      <div class="sec-head">
+        <div>
+          <div class="sec-kicker">On Device</div>
+          <h2 class="sec-title">Real desktop apps, running native on Android.</h2>
+          <p class="sec-desc">A look at the suite running on real hardware: native builds, zero web wrappers, adaptive touch and desktop layouts.</p>
+        </div>
+      </div>
+      <figure class="shot-frame">
+        <button class="shot-btn" id="screenshotLightboxBtn" type="button" aria-label="Enlarge screenshot">
+          <img src="screenshots/apps-showcase.png" alt="Android-Anything desktop apps running natively on Android" loading="lazy" />
+        </button>
+        <figcaption class="shot-caption">Android-Anything running on device. Tap or click the image to enlarge.</figcaption>
+      </figure>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq" class="reveal">
+      <div class="sec-head">
+        <div>
+          <div class="sec-kicker">FAQ</div>
+          <h2 class="sec-title">Common questions.</h2>
+        </div>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item">
+          <summary>arm64-v8a vs x86_64: which APK should I install?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">Almost every modern Android phone and tablet uses <code>arm64-v8a</code>. Pick <code>x86_64</code> only for x86_64 emulators, Chromebooks, or tablets running an x86_64 Android runtime. APKs are split per ABI and never shipped as a universal bundle. RSCode builds for <code>arm64-v8a</code> only.</div>
+        </details>
+        <details class="faq-item">
+          <summary>How do updates work?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">The Android-Anything Launcher self-updates directly from GitHub Releases and checks app updates through the F-Droid repository. You can also install a new APK over an existing one when signed with the same release key.</div>
+        </details>
+        <details class="faq-item">
+          <summary>Why does Android show an unknown-app install warning?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">APKs are sideloaded directly from GitHub Releases rather than a store. Every build is signed with our release key across v1, v2, and v3 signature schemes and built in public CI, so each artifact can be verified against its workflow run.</div>
+        </details>
+        <details class="faq-item">
+          <summary>How does RSCode open folders in Termux?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">RSCode connects to Termux&apos;s <code>com.termux.documents</code> SAF provider using a <code>mounts.tsv</code> mirror with bidirectional file sync, so folders stay editable from both RSCode and the Termux shell.</div>
+        </details>
+        <details class="faq-item">
+          <summary>What if I have an older install?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">A built-in migration dialog copies your existing app data cleanly to the current <code>com.anything.*</code> package ID when updating from an older build.</div>
+        </details>
+      </div>
+    </section>
+
     <!-- Contribute -->
     <section id="contribute" class="reveal">
       <div class="cta-panel">
@@ -1174,6 +1470,7 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.369a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.099.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.891.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028ZM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418Zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418Z"/></svg>
             Join Discord
           </a>
+          <a class="btn btn-lg" href="fdroidrepos://raw.githubusercontent.com/MostafaXS1/artcraft-android/fdroid-repo?fingerprint=8D440D7DC05E00CBD0F122DE08FC4D17DD86CD4E18F02FB21C2E847CC67B31AC">Add F-Droid Repo</a>
           <a class="btn btn-primary btn-lg" href="https://github.com/MostafaXS1/artcraft-android/issues/new" target="_blank" rel="noopener">Suggest an App</a>
           <a class="btn btn-lg" href="https://github.com/MostafaXS1/artcraft-android" target="_blank" rel="noopener">View Source</a>
         </div>
@@ -1202,6 +1499,7 @@
           <a href="https://github.com/MostafaXS1/artcraft-android/releases/latest" target="_blank" rel="noopener">Releases</a>
           <a href="https://raw.githubusercontent.com/MostafaXS1/artcraft-android/fdroid-repo" target="_blank" rel="noopener">F-Droid Repo</a>
           <a href="https://github.com/MostafaXS1/artcraft-android/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+          <button type="button" class="foot-btn" id="footWhatsNewBtn">What's New</button>
         </div>
       </div>
       <div class="foot-note">
@@ -1235,9 +1533,46 @@
           <div class="kv-row"><span>License</span><span id="mLicense"></span></div>
           <div class="kv-row"><span>Repository</span><span id="mRepo"></span></div>
         </div>
+        <div class="modal-downloads" id="mDownloads"></div>
         <div class="modal-actions">
           <a class="btn btn-primary" id="mUpstream" href="#" target="_blank" rel="noopener">View Upstream Repo</a>
+          <button class="btn" id="mCopyLink" type="button">Copy link</button>
           <a class="btn" href="https://github.com/MostafaXS1/artcraft-android/releases/latest" target="_blank" rel="noopener">Get via Releases</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Screenshot Lightbox -->
+  <div class="lightbox-backdrop" id="lightboxBackdrop" role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <div class="lightbox-inner">
+      <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Close">×</button>
+      <img src="screenshots/apps-showcase.png" alt="Android-Anything desktop apps running natively on Android" />
+    </div>
+  </div>
+
+  <!-- What's New Modal -->
+  <div class="modal-backdrop" id="whatsNewBackdrop" role="dialog" aria-modal="true" aria-labelledby="wnTitle">
+    <div class="modal">
+      <div class="modal-accent-bar"></div>
+      <div class="modal-header">
+        <div class="modal-top-row">
+          <span class="modal-eyebrow">Release Notes</span>
+          <button class="modal-close" id="wnClose" type="button" aria-label="Close">×</button>
+        </div>
+        <div class="modal-app-row">
+          <img src="docs/brand/android-anything-mark.svg" alt="" aria-hidden="true" />
+          <div>
+            <h3 id="wnTitle">What's New</h3>
+            <div class="modal-pub" id="wnMeta"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="wn-content" id="wnBody"></div>
+        <div class="modal-actions" style="margin-top:14px;">
+          <a class="btn btn-primary" href="https://github.com/MostafaXS1/artcraft-android/releases/latest" target="_blank" rel="noopener">View Latest Release</a>
+          <a class="btn" href="https://github.com/MostafaXS1/artcraft-android/blob/testing/CHANGELOG.md" target="_blank" rel="noopener">Full Changelog</a>
         </div>
       </div>
     </div>
@@ -1292,6 +1627,299 @@
       }
     }
 
+    // Live GitHub release fetch (cached 1h in localStorage)
+    const RELEASE_CACHE_KEY = "aa_latest_release_v1";
+    const RELEASE_CACHE_TTL = 3600 * 1000;
+    const RELEASES_LATEST_URL = "https://github.com/MostafaXS1/artcraft-android/releases/latest";
+    let latestRelease = null;
+    let launcherAsset = null;
+    let appAssetsById = {};
+    let currentModalApp = null;
+
+    function formatBytes(bytes) {
+      if (bytes === null || bytes === undefined || bytes < 0) return "";
+      if (bytes < 1024) return `${Math.round(bytes)} B`;
+      const units = ["KB", "MB", "GB"];
+      let val = bytes / 1024;
+      let idx = 0;
+      while (val >= 1024 && idx < units.length - 1) {
+        val /= 1024;
+        idx += 1;
+      }
+      return `${val >= 10 ? Math.round(val) : val.toFixed(1)} ${units[idx]}`;
+    }
+
+    function loadCachedRelease() {
+      try {
+        const raw = localStorage.getItem(RELEASE_CACHE_KEY);
+        if (!raw) return null;
+        const data = JSON.parse(raw);
+        if (!data || typeof data.ts !== "number" || !Array.isArray(data.assets)) return null;
+        return data;
+      } catch {
+        return null;
+      }
+    }
+
+    function saveCachedRelease(data) {
+      try {
+        localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify(data));
+      } catch {}
+    }
+
+    function indexReleaseAssets(rel) {
+      launcherAsset = null;
+      appAssetsById = {};
+      if (!rel || !Array.isArray(rel.assets)) return;
+      const sortedApps = APPS.map((a) => a.id).sort((a, b) => b.length - a.length);
+      sortedApps.forEach((id) => { appAssetsById[id] = {}; });
+
+      rel.assets.forEach((asset) => {
+        const name = String(asset.name || "");
+        const low = name.toLowerCase();
+        if (!low.endsWith(".apk")) return;
+        const url = asset.url || "";
+        const size = Number(asset.size || 0);
+        if (!url) return;
+
+        if (low.includes("android-anything-launcher") || low.includes("artcraft-launcher")) {
+          if (!launcherAsset) launcherAsset = { name, url, size };
+          return;
+        }
+
+        const stem = low.replace(/\.apk$/, "");
+        const matchedId = sortedApps.find((id) => stem === id || stem.startsWith(id + "-"));
+        if (!matchedId) return;
+
+        let abi = "";
+        if (low.includes("arm64-v8a") || low.includes("arm64") || low.includes("aarch64")) abi = "arm64-v8a";
+        else if (low.includes("x86_64") || low.includes("x64") || low.includes("amd64")) abi = "x86_64";
+        if (!abi) return;
+
+        if (!appAssetsById[matchedId][abi]) {
+          appAssetsById[matchedId][abi] = { name, url, size };
+        }
+      });
+    }
+
+    function renderModalDownloads(app) {
+      const box = document.getElementById("mDownloads");
+      if (!box) return;
+      box.textContent = "";
+      const assets = appAssetsById[app.id] || {};
+      const arm = assets["arm64-v8a"];
+      const x86 = assets["x86_64"];
+
+      if (arm || x86) {
+        const grid = document.createElement("div");
+        grid.className = "dl-grid";
+        if (arm) {
+          const a = document.createElement("a");
+          a.className = "btn btn-primary dl-btn";
+          a.href = arm.url;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = `Download arm64-v8a${arm.size ? ` (${formatBytes(arm.size)})` : ""}`;
+          grid.appendChild(a);
+        }
+        if (x86) {
+          const a = document.createElement("a");
+          a.className = "btn dl-btn";
+          a.href = x86.url;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = `Download x86_64${x86.size ? ` (${formatBytes(x86.size)})` : ""}`;
+          grid.appendChild(a);
+        }
+        box.appendChild(grid);
+        if (arm && !x86) {
+          const note = document.createElement("div");
+          note.className = "dl-note";
+          note.textContent = app.id === "rscode" ? "arm64-v8a only (no x86_64 build)" : "arm64-v8a only";
+          box.appendChild(note);
+        } else if (!arm && x86) {
+          const note = document.createElement("div");
+          note.className = "dl-note";
+          note.textContent = "x86_64 only";
+          box.appendChild(note);
+        }
+      } else {
+        const fallback = document.createElement("div");
+        fallback.className = "dl-fallback";
+        const link = document.createElement("a");
+        link.href = RELEASES_LATEST_URL;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.textContent = latestRelease ? "View latest release on GitHub" : "Download via GitHub Releases";
+        fallback.appendChild(link);
+        box.appendChild(fallback);
+      }
+    }
+
+    function appendFormattedText(parent, text) {
+      const str = String(text || "");
+      const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+      let last = 0;
+      let m;
+      while ((m = re.exec(str)) !== null) {
+        if (m.index > last) parent.appendChild(document.createTextNode(str.slice(last, m.index)));
+        const tok = m[0];
+        if (tok.startsWith("**") && tok.endsWith("**")) {
+          const strong = document.createElement("strong");
+          strong.textContent = tok.slice(2, -2);
+          parent.appendChild(strong);
+        } else if (tok.startsWith("`") && tok.endsWith("`")) {
+          const code = document.createElement("code");
+          code.textContent = tok.slice(1, -1);
+          parent.appendChild(code);
+        } else {
+          const lm = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(tok);
+          if (lm) {
+            const a = document.createElement("a");
+            a.href = lm[2];
+            a.target = "_blank";
+            a.rel = "noopener";
+            a.textContent = lm[1];
+            parent.appendChild(a);
+          } else {
+            parent.appendChild(document.createTextNode(tok));
+          }
+        }
+        last = m.index + tok.length;
+      }
+      if (last < str.length) parent.appendChild(document.createTextNode(str.slice(last)));
+    }
+
+    function renderWhatsNewContent() {
+      const titleEl = document.getElementById("wnTitle");
+      const metaEl = document.getElementById("wnMeta");
+      const bodyEl = document.getElementById("wnBody");
+      if (!titleEl || !metaEl || !bodyEl) return;
+
+      titleEl.textContent = latestRelease && latestRelease.tag ? `What's New in ${latestRelease.tag}` : "What's New";
+      metaEl.textContent = latestRelease
+        ? `Latest GitHub release${latestRelease.tag ? `: ${latestRelease.tag}` : ""}`
+        : "Release notes load live from GitHub Releases when online.";
+
+      bodyEl.textContent = "";
+      const rawBody = latestRelease && latestRelease.body ? latestRelease.body.trim() : "";
+      if (!rawBody) {
+        const p = document.createElement("p");
+        p.textContent = "Check the full changelog and GitHub Releases for the latest updates across Android-Anything apps and the launcher.";
+        bodyEl.appendChild(p);
+        return;
+      }
+
+      let currentList = null;
+      rawBody.split(/\r?\n/).forEach((rawLine) => {
+        const line = rawLine.trim();
+        if (!line) {
+          currentList = null;
+          return;
+        }
+        if (line.startsWith("#")) {
+          currentList = null;
+          const h = document.createElement("div");
+          h.className = "wn-heading";
+          appendFormattedText(h, line.replace(/^#+\s*/, ""));
+          bodyEl.appendChild(h);
+          return;
+        }
+        if (line.startsWith("- ") || line.startsWith("* ")) {
+          if (!currentList) {
+            currentList = document.createElement("ul");
+            currentList.className = "wn-list";
+            bodyEl.appendChild(currentList);
+          }
+          const li = document.createElement("li");
+          appendFormattedText(li, line.slice(2));
+          currentList.appendChild(li);
+          return;
+        }
+        currentList = null;
+        const p = document.createElement("p");
+        appendFormattedText(p, line);
+        bodyEl.appendChild(p);
+      });
+    }
+
+    function applyReleaseUI() {
+      const heroBtn = document.getElementById("heroDownloadBtn");
+      const heroLabel = document.getElementById("heroDownloadLabel");
+      const navBtn = document.getElementById("navGetLauncher");
+
+      if (latestRelease && launcherAsset) {
+        const tagPart = latestRelease.tag ? ` · ${latestRelease.tag}` : "";
+        const sizePart = launcherAsset.size ? ` (${formatBytes(launcherAsset.size)})` : "";
+        if (heroLabel) heroLabel.textContent = `Download Launcher${tagPart}${sizePart}`;
+        if (heroBtn) heroBtn.href = launcherAsset.url;
+        if (navBtn) navBtn.href = launcherAsset.url;
+      } else if (latestRelease && latestRelease.tag) {
+        if (heroLabel) heroLabel.textContent = `Download Launcher · ${latestRelease.tag}`;
+      }
+
+      if (currentModalApp) renderModalDownloads(currentModalApp);
+      renderWhatsNewContent();
+    }
+
+    function fetchLatestRelease() {
+      const cached = loadCachedRelease();
+      if (cached) {
+        latestRelease = cached;
+        indexReleaseAssets(latestRelease);
+        applyReleaseUI();
+        if (Date.now() - cached.ts < RELEASE_CACHE_TTL) return;
+      }
+
+      if (typeof fetch !== "function") {
+        if (!latestRelease) applyReleaseUI();
+        return;
+      }
+
+      fetch("https://api.github.com/repos/MostafaXS1/artcraft-android/releases/latest", {
+        headers: { Accept: "application/vnd.github+json" },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json) => {
+          if (!json || !json.tag_name) return;
+          const data = {
+            ts: Date.now(),
+            tag: String(json.tag_name || ""),
+            htmlUrl: String(json.html_url || RELEASES_LATEST_URL),
+            body: String(json.body || ""),
+            assets: (Array.isArray(json.assets) ? json.assets : []).map((a) => ({
+              name: String(a.name || ""),
+              url: String(a.browser_download_url || ""),
+              size: Number(a.size || 0),
+            })),
+          };
+          latestRelease = data;
+          saveCachedRelease(data);
+          indexReleaseAssets(data);
+          applyReleaseUI();
+        })
+        .catch(() => {
+          if (!latestRelease) applyReleaseUI();
+        });
+    }
+
+    function syncUrlState(appId) {
+      try {
+        const url = new URL(window.location.href);
+        if (activeCategory && activeCategory !== "All") {
+          url.searchParams.set("category", activeCategory);
+        } else {
+          url.searchParams.delete("category");
+        }
+        if (appId) {
+          url.searchParams.set("app", appId);
+        } else {
+          url.searchParams.delete("app");
+        }
+        window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      } catch {}
+    }
+
     // Mini Launcher Preview: search + category chips + scrollable 6-card viewport
     const previewGrid = document.getElementById("previewGrid");
     const previewSearch = document.getElementById("previewSearch");
@@ -1313,6 +1941,7 @@
           activeCategory = name;
           renderPreviewChips();
           renderPreview();
+          syncUrlState(currentModalApp ? currentModalApp.id : null);
         });
         previewChips.appendChild(btn);
       });
@@ -1397,6 +2026,7 @@
     const modalBackdrop = document.getElementById("modalBackdrop");
     const modalCard = document.getElementById("modalCard");
     function openModal(app) {
+      currentModalApp = app;
       modalCard.style.setProperty("--m-accent", app.color);
       document.getElementById("mEyebrow").textContent = app.official ? "ARTCRAFT SUITE" : (app.categories[0] || "COMMUNITY").toUpperCase();
       document.getElementById("mIcon").src = app.icon;
@@ -1409,12 +2039,77 @@
       document.getElementById("mLicense").textContent = app.license;
       document.getElementById("mRepo").textContent = app.repo || "N/A";
       document.getElementById("mUpstream").href = app.upstream || "https://github.com/MostafaXS1/artcraft-android";
+      renderModalDownloads(app);
+      const copyBtn = document.getElementById("mCopyLink");
+      if (copyBtn) copyBtn.textContent = "Copy link";
       modalBackdrop.classList.add("open");
+      syncUrlState(app.id);
     }
-    function closeModal() { modalBackdrop.classList.remove("open"); }
+    function closeModal() {
+      modalBackdrop.classList.remove("open");
+      currentModalApp = null;
+      syncUrlState(null);
+    }
     document.getElementById("modalClose").addEventListener("click", closeModal);
     modalBackdrop.addEventListener("click", (e) => { if (e.target === modalBackdrop) closeModal(); });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+    const mCopyLink = document.getElementById("mCopyLink");
+    if (mCopyLink) {
+      mCopyLink.addEventListener("click", async () => {
+        if (!currentModalApp) return;
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("category");
+          url.searchParams.set("app", currentModalApp.id);
+          url.hash = "";
+          await navigator.clipboard.writeText(url.toString());
+          mCopyLink.textContent = "Copied!";
+        } catch {
+          mCopyLink.textContent = "Copy failed";
+        }
+        setTimeout(() => (mCopyLink.textContent = "Copy link"), 1500);
+      });
+    }
+
+    // Screenshot lightbox
+    const lightboxBackdrop = document.getElementById("lightboxBackdrop");
+    const screenshotLightboxBtn = document.getElementById("screenshotLightboxBtn");
+    if (lightboxBackdrop && screenshotLightboxBtn) {
+      screenshotLightboxBtn.addEventListener("click", () => {
+        lightboxBackdrop.classList.add("open");
+      });
+      lightboxBackdrop.addEventListener("click", (e) => {
+        if (e.target === lightboxBackdrop || e.target.id === "lightboxClose") {
+          lightboxBackdrop.classList.remove("open");
+        }
+      });
+    }
+
+    // What's New modal
+    const whatsNewBackdrop = document.getElementById("whatsNewBackdrop");
+    function openWhatsNew() {
+      if (whatsNewBackdrop) whatsNewBackdrop.classList.add("open");
+    }
+    function closeWhatsNew() {
+      if (whatsNewBackdrop) whatsNewBackdrop.classList.remove("open");
+    }
+    ["heroWhatsNewBtn", "footWhatsNewBtn"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("click", openWhatsNew);
+    });
+    if (whatsNewBackdrop) {
+      whatsNewBackdrop.addEventListener("click", (e) => {
+        if (e.target === whatsNewBackdrop || e.target.id === "wnClose") closeWhatsNew();
+      });
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeModal();
+        if (lightboxBackdrop) lightboxBackdrop.classList.remove("open");
+        closeWhatsNew();
+      }
+    });
 
     // Scroll reveal
     const io = new IntersectionObserver((entries) => {
@@ -1424,6 +2119,35 @@
 
     renderPreviewChips();
     renderPreview();
+    renderWhatsNewContent();
+    fetchLatestRelease();
+
+    // Deep links: ?category=<name> and ?app=<id>
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const catParam = params.get("category");
+      if (catParam) {
+        const matchedCat = filters.find((f) => f.toLowerCase() === catParam.trim().toLowerCase());
+        if (matchedCat) {
+          activeCategory = matchedCat;
+          renderPreviewChips();
+          renderPreview();
+          const wb = document.getElementById("workbench");
+          if (wb) wb.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+      const appParam = params.get("app");
+      if (appParam) {
+        const matchedApp = APPS.find((a) => a.id.toLowerCase() === appParam.trim().toLowerCase());
+        if (matchedApp) {
+          openModal(matchedApp);
+        } else {
+          syncUrlState(null);
+        }
+      } else if (catParam) {
+        syncUrlState(null);
+      }
+    } catch {}
   </script>
 </body>
 </html>
