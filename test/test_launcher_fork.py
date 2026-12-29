@@ -298,6 +298,8 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn("default: '82'", publish)
         self.assertIn("default: '42'", publish)
         self.assertIn("expected_artifacts = int(os.environ.get", publish)
+        self.assertIn("launcher_override", publish)
+        self.assertIn('"artcraft-launcher.apk"', publish)
 
     def test_absolute_github_release_download_urls_are_supported(self):
         release = (LAUNCHER / "app/src/main/kotlin/com/anything/launcher/model/Release.kt").read_text()

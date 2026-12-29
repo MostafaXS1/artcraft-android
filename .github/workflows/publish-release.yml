@@ -193,11 +193,18 @@ jobs:
                       (name[:-4] if name.endswith("-apk") else name).lower() + "-"
                       for name in overrides
                   )
+                  launcher_override = any(
+                      name.lower() in ("android-anything-launcher-apk", "android-anything-launcher")
+                      for name in overrides
+                  )
                   keep_assets = []
                   for asset in sorted(base_info["assets"], key=lambda a: a["name"].lower()):
                       aname = asset["name"]
                       low = aname.lower()
-                      if any(low.startswith(p) for p in replace_prefixes):
+                      if any(low.startswith(p) for p in replace_prefixes) or (
+                          launcher_override
+                          and low in ("artcraft-launcher.apk", "android-anything-launcher.apk")
+                      ):
                           print(f"REPLACE {aname} from {base_release_tag}")
                           continue
                       keep_assets.append(aname)
