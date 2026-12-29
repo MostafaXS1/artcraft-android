@@ -771,55 +771,6 @@ class MainActivity : AppCompatActivity() {
         }
         replaceFragment(fragment, true)
         backHandler()
-        checkForLauncherUpdate(force = false)
-    }
-
-    internal fun checkForLauncherUpdate(
-        force: Boolean,
-        onResult: ((LauncherUpdateChecker.CheckResult) -> Unit)? = null,
-    ) {
-        lifecycleScope.launch {
-            val result = LauncherUpdateChecker.check(applicationContext, force = force)
-            if (result is LauncherUpdateChecker.CheckResult.UpdateAvailable) {
-                _availableLauncherUpdate.value = result.update
-            } else if (force && result is LauncherUpdateChecker.CheckResult.UpToDate) {
-                _availableLauncherUpdate.value = null
-            }
-            onResult?.invoke(result)
-        }
-    }
-
-    internal fun dismissLauncherUpdate() {
-        val current = _availableLauncherUpdate.value ?: return
-        LauncherUpdateChecker.dismiss(applicationContext, current.tagName)
-        _availableLauncherUpdate.value = null
-    }
-
-    internal fun installLauncherUpdate(update: LauncherUpdateChecker.AvailableUpdate) {
-        if (_launcherUpdateDownloading.value) return
-        _launcherUpdateDownloading.value = true
-        Toast.makeText(this, R.string.launcher_update_downloading, Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            try {
-                val cacheFileName = LauncherUpdateChecker.downloadApk(applicationContext, update)
-                val installItem = InstallItem(
-                    packageName = BuildConfig.APPLICATION_ID.toPackageName(),
-                    installFileName = cacheFileName,
-                )
-                installer install installItem
-            } catch (t: Throwable) {
-                runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.htmlUrl)))
-                }
-                Toast.makeText(
-                    this@MainActivity,
-                    getString(R.string.launcher_update_failed_FORMAT, t.message ?: t.javaClass.simpleName),
-                    Toast.LENGTH_LONG,
-                ).show()
-            } finally {
-                _launcherUpdateDownloading.value = false
-            }
-        }
     }
 
     private fun popFragment(): Boolean {
