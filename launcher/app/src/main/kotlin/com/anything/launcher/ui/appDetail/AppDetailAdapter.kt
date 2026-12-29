@@ -471,8 +471,8 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
 
         val actionTintNormal = button.context.getColorFromAttr(android.R.attr.colorPrimary)
         val actionTintOnNormal = button.context.getColorFromAttr(MaterialR.attr.colorOnPrimary)
-        val actionTintCancel = button.context.getColorFromAttr(R.attr.colorError)
-        val actionTintOnCancel = button.context.getColorFromAttr(MaterialR.attr.colorOnError)
+        val actionTintCancel = ColorStateList.valueOf(0xFFDC2626.toInt())
+        val actionTintOnCancel = ColorStateList.valueOf(Color.WHITE)
         val actionTintDisabled = button.context.getColorFromAttr(MaterialR.attr.colorOutline)
         val actionTintOnDisabled = button.context.getColorFromAttr(android.R.attr.colorBackground)
 
@@ -1370,6 +1370,16 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
         }
     }
 
+    private fun detailHeaderColors(context: Context, packageName: String): Pair<Int, Int> {
+        val isDark = StudioThemeUtils.isDarkSurface(context)
+        val fallbackAccent = StudioThemeUtils.accentColor(context)
+        val rawAccent = AppAccentColors.colorFor(packageName, fallbackAccent)
+        val appAccent = AppAccentColors.readableAccent(rawAccent, isDark)
+        val surface = StudioThemeUtils.surfaceColor(context)
+        val headerBg = AppAccentColors.blend(surface, appAccent, if (isDark) 0.12f else 0.06f)
+        return appAccent to headerBg
+    }
+
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         onBindViewHolder(holder, position, emptyList())
     }
@@ -1423,16 +1433,12 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                 }
                 holder.name.text = item.product.name
 
-                // Style 06 per-app accent header bar, tint, eyebrow, icon ring, and metadata box.
+                // Style 06 per-app accent header bar, tint, eyebrow, and metadata box (no icon border).
                 val isDark = StudioThemeUtils.isDarkSurface(context)
-                val fallbackAccent = StudioThemeUtils.accentColor(context)
-                val rawAccent = AppAccentColors.colorFor(item.product.packageName, fallbackAccent)
-                val appAccent = AppAccentColors.readableAccent(rawAccent, isDark)
+                val (appAccent, headerBg) = detailHeaderColors(context, item.product.packageName)
                 val surface = StudioThemeUtils.surfaceColor(context)
                 holder.accentBar.setBackgroundColor(appAccent)
-                holder.headerBody.setBackgroundColor(
-                    AppAccentColors.blend(surface, appAccent, if (isDark) 0.12f else 0.06f),
-                )
+                holder.headerBody.setBackgroundColor(headerBg)
                 holder.eyebrow.text = if (AppAccentColors.isArtCraft(item.product.packageName)) {
                     context.getString(R.string.artcraft_suite_eyebrow)
                 } else {
@@ -1441,13 +1447,7 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                         ?: item.product.packageName
                 }
                 holder.eyebrow.setTextColor(appAccent)
-                holder.iconRing.background = StudioThemeUtils.makeSharpRect(
-                    context = context,
-                    fillColor = surface,
-                    strokeColor = appAccent,
-                    strokeWidthDp = 1.5f,
-                    radiusDp = 8f,
-                )
+                holder.iconRing.background = null
                 holder.releaseInfo.background = StudioThemeUtils.makeSharpRect(
                     context = context,
                     fillColor = surface,
@@ -1487,6 +1487,13 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                 holder as DownloadStatusViewHolder
                 item as Item.DownloadStatusItem
                 val status = status
+                val (appAccent, headerBg) = detailHeaderColors(context, product?.packageName.orEmpty())
+                holder.itemView.setBackgroundColor(headerBg)
+                holder.progress.setIndicatorColor(appAccent)
+                holder.progress.trackColor = AppAccentColors.withAlpha(
+                    appAccent,
+                    if (StudioThemeUtils.isDarkSurface(context)) 55 else 38,
+                )
                 holder.itemView.isVisible = status != Status.Idle
                 holder.statusText.isVisible = status != Status.Idle
                 holder.progress.isVisible = status != Status.Idle
@@ -1538,6 +1545,8 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
             ViewType.INSTALL_BUTTON -> {
                 holder as InstallButtonViewHolder
                 item as Item.InstallButtonItem
+                val (_, headerBg) = detailHeaderColors(context, product?.packageName.orEmpty())
+                holder.itemView.setBackgroundColor(headerBg)
 
                 holder.incompatibleText.isVisible = incompatibilityReason != null
                 holder.incompatibleText.text = incompatibilityReason ?: ""
@@ -1560,6 +1569,11 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                         } else {
                             holder.actionTintNormal
                         }
+                        strokeColor = if (action == Action.CANCEL) {
+                            holder.actionTintCancel
+                        } else {
+                            holder.actionTintNormal
+                        }
                         iconTint = if (action == Action.CANCEL) {
                             holder.actionTintOnCancel
                         } else {
@@ -1570,6 +1584,7 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                         setText(stringRes.cancel)
                         setTextColor(holder.actionTintOnDisabled)
                         backgroundTintList = holder.actionTintDisabled
+                        strokeColor = holder.actionTintDisabled
                         iconTint = holder.actionTintOnDisabled
                     }
                 }

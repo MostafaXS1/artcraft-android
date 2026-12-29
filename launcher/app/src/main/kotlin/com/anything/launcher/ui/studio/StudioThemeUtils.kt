@@ -106,30 +106,13 @@ object StudioThemeUtils {
                 },
             )
             addView(
-                LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(
-                        TextView(context).apply {
-                            text = context.getString(R.string.application_name)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCompact) 16f else 19f)
-                            typeface = Typeface.create(archivo, Typeface.BOLD)
-                            letterSpacing = -0.025f
-                            setTextColor(textPrimaryColor(context))
-                            maxLines = 1
-                        },
-                    )
-                    addView(
-                        TextView(context).apply {
-                            text = context.getString(R.string.app_directory_subtitle)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCompact) 8.5f else 9.5f)
-                            typeface = geistMono
-                            letterSpacing = 0.14f
-                            setTextColor(accentColor(context))
-                            setPadding(0, 1.dp, 0, 0)
-                            maxLines = 1
-                        },
-                    )
+                TextView(context).apply {
+                    text = context.getString(R.string.application_name)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCompact) 16f else 19f)
+                    typeface = Typeface.create(archivo, Typeface.BOLD)
+                    letterSpacing = -0.025f
+                    setTextColor(textPrimaryColor(context))
+                    maxLines = 1
                 },
             )
         }

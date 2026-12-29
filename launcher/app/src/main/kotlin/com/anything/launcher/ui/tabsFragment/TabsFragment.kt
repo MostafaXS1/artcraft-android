@@ -67,7 +67,6 @@ class TabsFragment : ScreenFragment() {
         private const val STATE_CURRENT_TAB = "currentTab"
     }
 
-    private var favouritesItem: MenuItem? = null
     private var searchMenuItem: MenuItem? = null
     private var sortOrderMenu: Pair<MenuItem, List<MenuItem>>? = null
     private var syncRepositoriesMenuItem: MenuItem? = null
@@ -190,25 +189,6 @@ class TabsFragment : ScreenFragment() {
                     }
                     menu.setGroupCheckable(0, true, true)
                     Pair(menu.item, menuItems)
-                }
-
-            favouritesItem = add(1, 0, 0, stringRes.favourites)
-                .setIcon(toolbar.context.getMutatedIcon(R.drawable.ic_favourite_checked))
-                .setOnMenuItemClickListener {
-                    view.post { mainActivity.navigateFavourites() }
-                    true
-                }
-
-            add(1, 0, 0, stringRes.repositories)
-                .setOnMenuItemClickListener {
-                    view.post { mainActivity.navigateRepositories() }
-                    true
-                }
-
-            add(1, 0, 0, stringRes.settings)
-                .setOnMenuItemClickListener {
-                    view.post { mainActivity.navigatePreferences() }
-                    true
                 }
         }
 
@@ -499,7 +479,6 @@ class TabsFragment : ScreenFragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        favouritesItem = null
         searchMenuItem = null
         sortOrderMenu = null
         syncRepositoriesMenuItem = null

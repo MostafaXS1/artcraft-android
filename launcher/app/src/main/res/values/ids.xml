@@ -9,7 +9,9 @@
     <item name="toolbar_sync" type="id" />
     <item name="nav_apps" type="id" />
     <item name="nav_updates" type="id" />
+    <item name="nav_favourites" type="id" />
     <item name="nav_installed" type="id" />
+    <item name="nav_settings" type="id" />
     <item name="nav_repos" type="id" />
     <item name="main_root_container" type="id" />
     <item name="main_nav_rail" type="id" />

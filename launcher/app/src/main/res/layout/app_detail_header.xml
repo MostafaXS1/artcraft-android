@@ -19,7 +19,7 @@
         android:layout_height="wrap_content"
         android:paddingHorizontal="20dp"
         android:paddingTop="14dp"
-        android:paddingBottom="16dp">
+        android:paddingBottom="12dp">
 
         <TextView
             android:id="@+id/detail_eyebrow"
@@ -39,10 +39,9 @@
 
         <FrameLayout
             android:id="@+id/app_icon_ring"
-            android:layout_width="76dp"
-            android:layout_height="76dp"
+            android:layout_width="72dp"
+            android:layout_height="72dp"
             android:layout_marginTop="8dp"
-            android:padding="3dp"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/detail_eyebrow">
 
@@ -109,8 +108,17 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:checkable="true"
-            android:padding="8dp"
+            android:gravity="center"
+            android:insetLeft="0dp"
+            android:insetTop="0dp"
+            android:insetRight="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
             app:icon="@drawable/favourite_icon"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
             app:iconSize="20dp"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
@@ -230,9 +238,4 @@
             </LinearLayout>
         </LinearLayout>
     </androidx.constraintlayout.widget.ConstraintLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="?attr/colorOutline" />
 </LinearLayout>

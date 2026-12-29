@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -98,8 +99,9 @@ class MainActivity : AppCompatActivity() {
     ) {
         APPS(R.string.apps, R.drawable.ic_apps_grid, R.id.nav_apps),
         UPDATES(R.string.updates, R.drawable.ic_updates_nav, R.id.nav_updates),
+        FAVOURITES(R.string.favourites, R.drawable.ic_favourite, R.id.nav_favourites),
         INSTALLED(R.string.installed, R.drawable.ic_installed_nav, R.id.nav_installed),
-        REPOS(R.string.repos, R.drawable.ic_repos_nav, R.id.nav_repos),
+        SETTINGS(R.string.settings, R.drawable.ic_settings_nav, R.id.nav_settings),
     }
 
     private class NavItemViews(
@@ -491,11 +493,12 @@ class MainActivity : AppCompatActivity() {
                 val label = TextView(this@MainActivity).apply {
                     text = getString(dest.labelResId)
                     typeface = Typeface.create(archivo, Typeface.BOLD)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isVertical) 10f else 10.5f)
-                    letterSpacing = 0.02f
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isVertical) 9.5f else 9.5f)
+                    letterSpacing = 0.01f
                     gravity = Gravity.CENTER_HORIZONTAL
                     textAlignment = View.TEXT_ALIGNMENT_CENTER
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                     setPadding(0, 4.dp, 0, 0)
                 }
 
@@ -503,9 +506,9 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(
-                        if (isVertical) 4.dp else 4.dp,
-                        if (isVertical) 10.dp else 10.dp,
-                        if (isVertical) 4.dp else 4.dp,
+                        2.dp,
+                        10.dp,
+                        2.dp,
                         if (isVertical) 10.dp else 8.dp,
                     )
                     addView(
@@ -593,9 +596,24 @@ class MainActivity : AppCompatActivity() {
             NavDestination.APPS -> openPrimaryTab(AppListFragment.Source.APPS)
             NavDestination.UPDATES -> openPrimaryTab(AppListFragment.Source.UPDATES)
             NavDestination.INSTALLED -> openPrimaryTab(AppListFragment.Source.INSTALLED)
-            NavDestination.REPOS -> {
-                if (currentFragment !is RepositoriesFragment) {
-                    navigateRepositories()
+            NavDestination.FAVOURITES -> {
+                if (currentFragment !is FavouritesFragment) {
+                    if (currentFragment !is TabsFragment) {
+                        fragmentStack.clear()
+                        replaceFragment(TabsFragment(), null)
+                        supportFragmentManager.executePendingTransactions()
+                    }
+                    navigateFavourites()
+                }
+            }
+            NavDestination.SETTINGS -> {
+                if (currentFragment !is SettingsFragment) {
+                    if (currentFragment !is TabsFragment) {
+                        fragmentStack.clear()
+                        replaceFragment(TabsFragment(), null)
+                        supportFragmentManager.executePendingTransactions()
+                    }
+                    navigatePreferences()
                 }
             }
         }
@@ -900,7 +918,11 @@ class MainActivity : AppCompatActivity() {
         tabsFragment.activateSearch(query)
     }
 
-    fun navigateFavourites() = pushFragment(FavouritesFragment())
+    fun navigateFavourites() {
+        activeNav = NavDestination.FAVOURITES
+        updateNavSelectionUI()
+        pushFragment(FavouritesFragment())
+    }
 
     fun navigateProduct(packageName: String, repoAddress: String? = null) {
         selectedPackageName = packageName
@@ -912,12 +934,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun navigateRepositories() {
-        activeNav = NavDestination.REPOS
+        activeNav = NavDestination.SETTINGS
         updateNavSelectionUI()
         pushFragment(RepositoriesFragment())
     }
 
-    fun navigatePreferences() = pushFragment(SettingsFragment.newInstance())
+    fun navigatePreferences() {
+        activeNav = NavDestination.SETTINGS
+        updateNavSelectionUI()
+        pushFragment(SettingsFragment.newInstance())
+    }
     fun navigateCredits() = pushFragment(CreditsFragment())
     fun navigateAddRepository(repoAddress: String? = null) =
         pushFragment(EditRepositoryFragment(null, repoAddress))
