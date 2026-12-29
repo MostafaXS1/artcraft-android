@@ -877,6 +877,8 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("epaint_default_fonts::HACK_REGULAR", prepare_sh)
         self.assertIn("epaint_default_fonts::UBUNTU_LIGHT", prepare_sh)
         self.assertIn("file_associations.patch_cargo_toml", prepare_sh)
+        self.assertIn("compat.rs", prepare_sh)
+        self.assertIn("request_focus(id)", prepare_sh)
 
 
 if __name__ == "__main__":

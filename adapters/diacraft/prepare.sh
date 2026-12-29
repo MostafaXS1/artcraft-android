@@ -55,7 +55,9 @@ ui_toml.write_text(ui_text, encoding="utf-8")
 PY
 
 # The storytold egui fork exposes the bundled faces as constants (the intergrado fork
-# also wraps them in accessor functions).
+# also wraps them in accessor functions), and lacks a few focus/accessibility/layer
+# helpers that intergrado's DiaCraft branch added to egui. Keep the UI crate on the
+# Android-supported fork with small source-compatible shims.
 python3 - "$SRC_ABS" <<'PY'
 from pathlib import Path
 import sys
@@ -69,6 +71,86 @@ for rel in ("crates/ui-egui/src/window/fonts.rs", "crates/fonts/src/db.rs"):
     text = text.replace("epaint_default_fonts::hack_regular()", "epaint_default_fonts::HACK_REGULAR")
     text = text.replace("epaint_default_fonts::ubuntu_light()", "epaint_default_fonts::UBUNTU_LIGHT")
     path.write_text(text, encoding="utf-8")
+
+ui = src / "crates" / "ui-egui" / "src"
+compat = ui / "compat.rs"
+compat.write_text(
+    """//! Android builder compatibility shims for APIs carried only by the intergrado egui fork.
+
+use egui::{Response, accesskit::Role};
+
+pub(crate) trait DescribeForAccessibility {
+    fn describe_for_accessibility(&self, text: &str);
+}
+
+impl DescribeForAccessibility for Response {
+    fn describe_for_accessibility(&self, text: &str) {
+        if self.ctx.has_accesskit_node(self.id) {
+            self.ctx.accesskit_node_builder(self.id, |node| {
+                if node.description().is_none() {
+                    node.set_description(text);
+                }
+                if node.role() != Role::Label
+                    && node.labelled_by().is_empty()
+                    && node.label().is_none_or(str::is_empty)
+                {
+                    node.set_label(text);
+                }
+            });
+        }
+    }
+}
+""",
+    encoding="utf-8",
+)
+lib_rs = ui / "lib.rs"
+lib_text = lib_rs.read_text(encoding="utf-8")
+if "mod compat;" not in lib_text:
+    lib_rs.write_text(lib_text.rstrip() + "\nmod compat;\n", encoding="utf-8")
+
+for rel in ("stencils/shapes_window.rs", "help/tips.rs"):
+    path = ui / rel
+    text = path.read_text(encoding="utf-8")
+    import_line = "use crate::compat::DescribeForAccessibility as _;"
+    if import_line not in text:
+        anchor = "use crate::app::DiacraftApp;"
+        if anchor in text:
+            text = text.replace(anchor, anchor + "\n" + import_line, 1)
+        else:
+            text = import_line + "\n" + text
+        path.write_text(text, encoding="utf-8")
+
+over = ui / "help" / "over_dialog.rs"
+over_text = over.read_text(encoding="utf-8")
+old_layer_order = """        // Above the dialog on view, and above that the menus the dialog has open.
+        let dialog = ctx.memory(|m| m.top_modal_layer());
+        let mut order: Vec<LayerId> = dialog.into_iter().chain([layer()]).collect();
+        if let Some(dialog) = dialog {
+            order.extend(ctx.memory(|m| m.areas().child_layers(dialog).collect::<Vec<_>>()));
+        }
+        ctx.set_layer_order(&order);
+"""
+if old_layer_order in over_text:
+    over_text = over_text.replace(
+        old_layer_order,
+        "        // This egui fork has no per-frame layer-order override; the Help pane is\n"
+        "        // still drawn as a Foreground area above the dialog.\n",
+        1,
+    )
+    over.write_text(over_text, encoding="utf-8")
+
+view = ui / "help" / "search" / "view.rs"
+view_text = view.read_text(encoding="utf-8")
+view_text = view_text.replace(
+    "ui.memory_mut(|m| m.request_focus_with_filter(id, filter()));",
+    "ui.memory_mut(|m| m.request_focus(id));",
+)
+view_text = view_text.replace(
+    "        ui.memory_mut(|m| m.set_focus_surrender(id, SurrenderFocusOn::Never));\n",
+    "",
+)
+view_text = view_text.replace(", SurrenderFocusOn, TextEdit", ", TextEdit")
+view.write_text(view_text, encoding="utf-8")
 PY
 
 # The workspace wildcard `apps/*` already includes apps/diacraft-android. Make sure
