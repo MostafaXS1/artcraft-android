@@ -36,7 +36,7 @@ App names:
   designcraft figcraft wordcraft soundcraft deckcraft cadcraft gridcraft
   subcraft solidcraft materialcraft texturecraft
   notecraft diagramcraft paintcraft bimcraft tracedraw picassosuite capsulecraft humanmotioncraft
-  rustgis earthcraft mapcraft prowave transit anicraft coiman-tablet coiman-mobile pcbcraft clothcraft rscode fieldcraft papercraft ferrite pixelcraft
+  rustgis earthcraft mapcraft prowave transit anicraft coiman-tablet coiman-mobile pcbcraft clothcraft mailcraft rscode fieldcraft papercraft ferrite pixelcraft
 
 Examples:
   bash build.sh -photocraft
@@ -205,20 +205,20 @@ bash "$ROOT/lib/about_dialog.sh" "$ROOT/$SRC" "$APP" "$TITLE"
 bash "$ROOT/lib/fullscreen_toggle.sh" --patch-src "$ROOT/$SRC" "$APP" "$TITLE"
 
 # 5. Generate or prepare NativeActivity launcher
-ANDROID_DIR="$ROOT/$SRC/apps/$APP-android"
+ANDROID_DIR="$ROOT/$SRC/apps/${APP_ANDROID_DIR:-$APP-android}"
 say 4 "Preparing the NativeActivity launcher..."
 if [[ -x "$ROOT/adapters/$APP/prepare.sh" ]]; then
     echo "Using app-specific adapter: adapters/$APP/prepare.sh"
     bash "$ROOT/adapters/$APP/prepare.sh" "$APP" "$TITLE" "$SRC" "$MODE"
-    if [[ -d "$ROOT/$SRC/apps/$APP-android/src" ]]; then
+    if [[ -d "$ANDROID_DIR/src" ]]; then
         text_bar_src="$ROOT/templates/android/mobile_text_bar.rs"
         if [[ "$NO_BUTTONS" == "true" ]]; then
             text_bar_src="$ROOT/templates/android/mobile_text_bar_disabled.rs"
         fi
-        [[ -f "$text_bar_src" ]] && cp -f "$text_bar_src" "$ROOT/$SRC/apps/$APP-android/src/mobile_text_bar.rs"
-        [[ -f "$ROOT/templates/android/touch_gestures.rs" ]] && cp -f "$ROOT/templates/android/touch_gestures.rs" "$ROOT/$SRC/apps/$APP-android/src/touch_gestures.rs"
-        [[ -f "$ROOT/templates/android/gpu_fallback.rs" ]] && cp -f "$ROOT/templates/android/gpu_fallback.rs" "$ROOT/$SRC/apps/$APP-android/src/gpu_fallback.rs"
-        [[ -f "$ROOT/templates/android/virtual_trackpad.rs" ]] && cp -f "$ROOT/templates/android/virtual_trackpad.rs" "$ROOT/$SRC/apps/$APP-android/src/virtual_trackpad.rs"
+        [[ -f "$text_bar_src" ]] && cp -f "$text_bar_src" "$ANDROID_DIR/src/mobile_text_bar.rs"
+        [[ -f "$ROOT/templates/android/touch_gestures.rs" ]] && cp -f "$ROOT/templates/android/touch_gestures.rs" "$ANDROID_DIR/src/touch_gestures.rs"
+        [[ -f "$ROOT/templates/android/gpu_fallback.rs" ]] && cp -f "$ROOT/templates/android/gpu_fallback.rs" "$ANDROID_DIR/src/gpu_fallback.rs"
+        [[ -f "$ROOT/templates/android/virtual_trackpad.rs" ]] && cp -f "$ROOT/templates/android/virtual_trackpad.rs" "$ANDROID_DIR/src/virtual_trackpad.rs"
         # Sync the SAF Activity from the current template for adapters whose Activity is an
         # unmodified copy of an older template generation (the allowlisted group shares one
         # base copy): adapter Activities are snapshots and otherwise miss template fixes

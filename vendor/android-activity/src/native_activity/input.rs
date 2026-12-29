@@ -1,8 +1,8 @@
 use std::{ffi::CStr, iter::FusedIterator, marker::PhantomData, ptr::NonNull, sync::OnceLock};
 
 use crate::input::{
-    Axis, Button, ButtonState, Classification, EdgeFlags, KeyAction, Keycode, MetaState, MotionAction,
-    MotionEventFlags, Pointer, PointersIter, Source, ToolType,
+    Axis, Button, ButtonState, Classification, EdgeFlags, KeyAction, KeyEventFlags, Keycode, MetaState,
+    MotionAction, MotionEventFlags, Pointer, PointersIter, Source, ToolType,
 };
 
 /// The `AMotionEvent_getActionButton` entry point of `libandroid.so`.
@@ -543,6 +543,16 @@ impl KeyEvent<'_> {
         // capture unknown variants added in new versions of Android.
         let action = unsafe { ndk_sys::AKeyEvent_getAction(self.ndk_event.ptr().as_ptr()) as u32 };
         action.into()
+    }
+
+    /// Flags associated with this [`KeyEvent`].
+    ///
+    /// See the NDK docs for `AKeyEvent_getFlags`; for example
+    /// [`KeyEventFlags::soft_keyboard`] marks a Back key the on-screen keyboard generated
+    /// itself while dismissing.
+    #[inline]
+    pub fn flags(&self) -> KeyEventFlags {
+        self.ndk_event.flags().into()
     }
 
     /// Returns the last time the key was pressed.  This is on the scale of

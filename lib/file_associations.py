@@ -234,6 +234,8 @@ EXT_MIME = {
     "aaf": ("application/x-aaf",),
     # CapsuleCraft
     "eml": ("message/rfc822",),
+    "mbox": ("application/mbox",),
+    "vcf": ("text/vcard", "text/x-vcard"),
     "capsule": ("application/x-capsulecraft",),
     "ics": ("text/calendar",),
     # HumanMotionCraft
@@ -384,6 +386,7 @@ ASSOCIATIONS = {
     "pixelcraft": ["pixel", "ase", "aseprite", "png", "gif"],
     "ferrite": ["md", "markdown", "txt", "json", "toml", "yaml", "yml", "csv"],
     "clothcraft": ["clothcraft", "obj", "svg", "dxf", "gltf", "glb", "json"],
+    "mailcraft": ["eml", "mbox", "ics", "vcf"],
     "coiman-tablet": [
         "rs", "toml", "py", "pyw", "js", "mjs", "cjs", "ts", "tsx", "jsx", "json", "jsonc",
         "md", "markdown", "txt", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "java", "kt", "kts",

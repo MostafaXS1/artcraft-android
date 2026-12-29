@@ -126,6 +126,15 @@ pub(crate) fn button_on_release_event(down: &mut bool) -> bool {
     }
 }
 
+/// Android reports a mouse/touchpad secondary click twice: as the right button
+/// (`BUTTON_SECONDARY`, which winit forwards as `MouseInput(Right)`) and as a synthetic
+/// Back key. That Back belongs to the right click, so it must not reach the app as
+/// `BrowserBack` (which would close the window or open the unsaved-changes prompt
+/// instead of leaving the right click to the app's context menu).
+pub(crate) fn is_pointer_synthetic_back(keycode_is_back: bool, pointer_class: bool) -> bool {
+    keycode_is_back && pointer_class
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +218,13 @@ mod tests {
         let mut pad_down = false;
         assert!(primary_button_on_down(&mut pad_down, 0, true));
         assert!(pad_down);
+    }
+
+    #[test]
+    fn pointer_sourced_back_is_the_secondary_click_not_navigation() {
+        assert!(is_pointer_synthetic_back(true, true));
+        assert!(!is_pointer_synthetic_back(true, false));
+        assert!(!is_pointer_synthetic_back(false, true));
     }
 
     #[test]

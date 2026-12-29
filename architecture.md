@@ -144,18 +144,18 @@ Notes:
 
 ## Supported Apps
 
-ArtCraft Android supports **47 applications plus the ArtCraft Launcher** (48 entries), categorized into:
+ArtCraft Android supports **48 applications plus the ArtCraft Launcher** (49 entries), categorized into:
 
 1. **Official Storytold Suite (16 apps):**
    `photocraft`, `vectorcraft`, `filmcraft`, `lightcraft`, `pdfcraft`, `effectcraft`, `designcraft`, `figcraft`, `wordcraft`, `soundcraft`, `deckcraft`, `cadcraft`, `gridcraft`, `materialcraft`, `texturecraft`, `anicraft`.
-2. **Community Applications with In-Tree Adapters & Direct CI Builds (24 apps):**
-   `subcraft`, `solidcraft`, `bimcraft`, `capsulecraft`, `diagramcraft`, `earthcraft`, `humanmotioncraft`, `mapcraft`, `notecraft`, `paintcraft`, `picassosuite`, `prowave`, `rustgis`, `tracedraw`, `transit`, `coiman-tablet`, `coiman-mobile`, `pcbcraft`, `rscode`, `fieldcraft`, `papercraft`, `ferrite`, `pixelcraft`, `clothcraft`.
+2. **Community Applications with In-Tree Adapters & Direct CI Builds (25 apps):**
+   `subcraft`, `solidcraft`, `bimcraft`, `capsulecraft`, `diagramcraft`, `earthcraft`, `humanmotioncraft`, `mapcraft`, `notecraft`, `paintcraft`, `picassosuite`, `prowave`, `rustgis`, `tracedraw`, `transit`, `coiman-tablet`, `coiman-mobile`, `pcbcraft`, `rscode`, `fieldcraft`, `papercraft`, `ferrite`, `pixelcraft`, `clothcraft`, `mailcraft`.
 3. **Community Applications Tracked via Launcher Catalog (7 apps):**
    `keydeck`, `values`, `letters`, `procraft`, `capcraft`, `concat`, `shapecraft`.
 4. **ArtCraft Launcher (1 app):**
    `launcher` (`artcraft-launcher-android`).
 
-All 40 applications in groups 1 and 2 plus the ArtCraft Launcher are built via `build.sh` / `build-launcher.sh` and are verified in the CI matrix. For complete details, upstream links, and repository origins, see [`docs/ported-apps.md`](docs/ported-apps.md).
+All 41 applications in groups 1 and 2 plus the ArtCraft Launcher are built via `build.sh` / `build-launcher.sh` and are verified in the CI matrix. For complete details, upstream links, and repository origins, see [`docs/ported-apps.md`](docs/ported-apps.md).
 
 ---
 
@@ -364,7 +364,7 @@ FigCraft and EffectCraft; other apps are skipped with a log line rather than fai
 - Timeout 180s for blocking picks.
 
 ### SAF Apps
-`SAF_APPS` (defined in `lib/toolchain.sh`) covers all 38 other direct apps (`designcraft`, `deckcraft`, `gridcraft`, `wordcraft`, `lightcraft`, `effectcraft`, `filmcraft`, `cadcraft`, `soundcraft`, `pdfcraft`, `figcraft`, `subcraft`, `solidcraft`, `materialcraft`, `texturecraft`, `notecraft`, `diagramcraft`, `paintcraft`, `bimcraft`, `tracedraw`, `picassosuite`, `capsulecraft`, `humanmotioncraft`, `rustgis`, `earthcraft`, `mapcraft`, `prowave`, `transit`, `anicraft`, `coiman-tablet`, `coiman-mobile`, `rscode`, `pcbcraft`, `fieldcraft`, `papercraft`, `ferrite`, `pixelcraft`, `clothcraft`). PhotoCraft and VectorCraft use custom adapters with the same SAF patterns.
+`SAF_APPS` (defined in `lib/toolchain.sh`) covers all 39 other direct apps (`designcraft`, `deckcraft`, `gridcraft`, `wordcraft`, `lightcraft`, `effectcraft`, `filmcraft`, `cadcraft`, `soundcraft`, `pdfcraft`, `figcraft`, `subcraft`, `solidcraft`, `materialcraft`, `texturecraft`, `notecraft`, `diagramcraft`, `paintcraft`, `bimcraft`, `tracedraw`, `picassosuite`, `capsulecraft`, `humanmotioncraft`, `rustgis`, `earthcraft`, `mapcraft`, `prowave`, `transit`, `anicraft`, `coiman-tablet`, `coiman-mobile`, `rscode`, `pcbcraft`, `fieldcraft`, `papercraft`, `ferrite`, `pixelcraft`, `clothcraft`, `mailcraft`). PhotoCraft and VectorCraft use custom adapters with the same SAF patterns.
 
 ### Per-app SAF Recipes (in generator)
 Complex recipes define how each app integrates SAF:

@@ -45,6 +45,7 @@ resolve_app_catalog() {
         ferrite) TITLE="Ferrite" ;;
         pixelcraft) TITLE="PixelCraft" ;;
         clothcraft) TITLE="ClothCraft" ;;
+        mailcraft) TITLE="MailCraft" ;;
         rscode) TITLE="RSCode" ;;
         *) echo "Unsupported app: $app" >&2; usage; exit 2 ;;
     esac
@@ -126,6 +127,10 @@ resolve_app_catalog() {
     elif [[ "$app" == "clothcraft" ]]; then
         REPO="https://github.com/erythrofr/ClothCraft.git"
         APP_ORIGIN="https://github.com/erythrofr/ClothCraft"
+    elif [[ "$app" == "mailcraft" ]]; then
+        APP_ANDROID_DIR="mailcraft-android-rs"
+        REPO="https://github.com/UCSLabs/mailcraft.git"
+        APP_ORIGIN="https://github.com/UCSLabs/mailcraft"
     fi
 
     # Repositories whose releases lack tags or use a non-main default branch.

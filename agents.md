@@ -83,9 +83,9 @@ designcraft figcraft wordcraft soundcraft deckcraft cadcraft gridcraft
 solidcraft materialcraft texturecraft notecraft diagramcraft paintcraft
 bimcraft tracedraw picassosuite capsulecraft humanmotioncraft rustgis
 earthcraft mapcraft prowave transit anicraft coiman-tablet coiman-mobile
-pcbcraft rscode fieldcraft papercraft ferrite pixelcraft clothcraft
+pcbcraft rscode fieldcraft papercraft ferrite pixelcraft clothcraft mailcraft
 ```
-Total: 40 buildable applications (16 official + 24 community) + 1 ArtCraft Launcher = 41 built by the repository; 7 external community applications tracked via the launcher catalog; 47 applications across the ecosystem (48 entries including the launcher).
+Total: 41 buildable applications (16 official + 25 community) + 1 ArtCraft Launcher = 42 built by the repository; 7 external community applications tracked via the launcher catalog; 48 applications across the ecosystem (49 entries including the launcher).
 
 ## 3. Repository Structure
 
@@ -384,7 +384,7 @@ SAF_APPS = {
     "picassosuite", "capsulecraft", "humanmotioncraft", "rustgis", "earthcraft",
     "mapcraft", "prowave", "transit", "anicraft", "coiman-tablet",
     "coiman-mobile", "rscode", "pcbcraft", "fieldcraft", "papercraft",
-    "ferrite", "pixelcraft", "clothcraft"
+    "ferrite", "pixelcraft", "clothcraft", "mailcraft"
 }
 ```
 Note: PhotoCraft and VectorCraft use adapters (custom SAF), so not in SAF_APPS list.
@@ -734,7 +734,7 @@ SAF_APPS = {
     "picassosuite", "capsulecraft", "humanmotioncraft", "rustgis", "earthcraft",
     "mapcraft", "prowave", "transit", "anicraft", "coiman-tablet",
     "coiman-mobile", "rscode", "pcbcraft", "fieldcraft", "papercraft",
-    "ferrite", "pixelcraft", "clothcraft"
+    "ferrite", "pixelcraft", "clothcraft", "mailcraft"
 }
 ```
 PhotoCraft and VectorCraft use custom adapters with similar SAF patterns.

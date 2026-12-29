@@ -312,6 +312,19 @@ pub struct EventLoop<T: 'static> {
     secondary_pointer_down: bool,
     tertiary_pointer_down: bool,
     modifiers_state: ModifiersState,
+    /// Physical modifier keys whose release has not been seen yet. Android's injected key
+    /// combinations and some IMEs/remote keyboards deliver the modifier key's own DOWN event
+    /// and then the following key with an empty meta state; trusting only the meta state turns
+    /// Ctrl+A/C/V/X into plain "a"/"c"/"v"/"x". Real hardware keyboards set the meta state as
+    /// well, so these flags only fill in the modifiers the framework left out.
+    held_ctrl_left: bool,
+    held_ctrl_right: bool,
+    held_shift_left: bool,
+    held_shift_right: bool,
+    held_alt_left: bool,
+    held_alt_right: bool,
+    held_meta_left: bool,
+    held_meta_right: bool,
     touch_seq: Option<TouchSequence>,
     last_stylus_seen: Option<std::time::Instant>,
     stylus_down: bool,
@@ -449,6 +462,14 @@ impl<T: 'static> EventLoop<T> {
             secondary_pointer_down: false,
             tertiary_pointer_down: false,
             modifiers_state: ModifiersState::empty(),
+            held_ctrl_left: false,
+            held_ctrl_right: false,
+            held_shift_left: false,
+            held_shift_right: false,
+            held_alt_left: false,
+            held_alt_right: false,
+            held_meta_left: false,
+            held_meta_right: false,
             touch_seq: None,
             last_stylus_seen: None,
             stylus_down: false,
@@ -519,6 +540,14 @@ impl<T: 'static> EventLoop<T> {
                 MainEvent::LostFocus if !self.window_created => {
                     HAS_FOCUS.store(false, Ordering::Relaxed);
                     self.modifiers_state = ModifiersState::empty();
+                    self.held_ctrl_left = false;
+                    self.held_ctrl_right = false;
+                    self.held_shift_left = false;
+                    self.held_shift_right = false;
+                    self.held_alt_left = false;
+                    self.held_alt_right = false;
+                    self.held_meta_left = false;
+                    self.held_meta_right = false;
                 }
                 MainEvent::LostFocus => {
                     HAS_FOCUS.store(false, Ordering::Relaxed);
@@ -531,6 +560,14 @@ impl<T: 'static> EventLoop<T> {
                     );
                     if !self.modifiers_state.is_empty() {
                         self.modifiers_state = ModifiersState::empty();
+                        self.held_ctrl_left = false;
+                        self.held_ctrl_right = false;
+                        self.held_shift_left = false;
+                        self.held_shift_right = false;
+                        self.held_alt_left = false;
+                        self.held_alt_right = false;
+                        self.held_meta_left = false;
+                        self.held_meta_right = false;
                         callback(
                             event::Event::WindowEvent {
                                 window_id: window::WindowId(WindowId),
@@ -1018,6 +1055,124 @@ impl<T: 'static> EventLoop<T> {
         };
         let (first, second) = if a.0 < b.0 { (&a.1, &b.1) } else { (&b.1, &a.1) };
         Some((second.y - first.y).atan2(second.x - first.x))
+    }
+
+    /// Bit mask of the modifier keys whose own DOWN event was seen and whose UP event has not
+    /// arrived yet (AMETA_SHIFT_ON/AMETA_ALT_ON/AMETA_CTRL_ON/AMETA_META_ON).
+    fn held_modifier_meta_bits(&self) -> u32 {
+        let mut bits = 0u32;
+        if self.held_shift_left || self.held_shift_right {
+            bits |= 0x1;
+        }
+        if self.held_alt_left || self.held_alt_right {
+            bits |= 0x2;
+        }
+        if self.held_ctrl_left || self.held_ctrl_right {
+            bits |= 0x1000;
+        }
+        if self.held_meta_left || self.held_meta_right {
+            bits |= 0x10000;
+        }
+        bits
+    }
+
+    /// Merge a key event's framework meta state with the modifier keys tracked from their own
+    /// key events. The tracked state is authoritative for the release of the modifier key itself,
+    /// so a stale AMETA_*_ON on the UP event cannot leave a modifier stuck.
+    fn track_key_event_modifiers(&mut self, key: &android_activity::input::KeyEvent<'_>) -> MetaState {
+        let is_down = matches!(key.action(), KeyAction::Down);
+        let mut bits = key.meta_state().0;
+        match key.key_code() {
+            Keycode::CtrlLeft => {
+                self.held_ctrl_left = is_down;
+                if is_down {
+                    bits |= 0x1000;
+                } else {
+                    bits &= !0x1000;
+                }
+            }
+            Keycode::CtrlRight => {
+                self.held_ctrl_right = is_down;
+                if is_down {
+                    bits |= 0x1000;
+                } else {
+                    bits &= !0x1000;
+                }
+            }
+            Keycode::ShiftLeft => {
+                self.held_shift_left = is_down;
+                if is_down {
+                    bits |= 0x1;
+                } else {
+                    bits &= !0x1;
+                }
+            }
+            Keycode::ShiftRight => {
+                self.held_shift_right = is_down;
+                if is_down {
+                    bits |= 0x1;
+                } else {
+                    bits &= !0x1;
+                }
+            }
+            Keycode::AltLeft => {
+                self.held_alt_left = is_down;
+                if is_down {
+                    bits |= 0x2;
+                } else {
+                    bits &= !0x2;
+                }
+            }
+            Keycode::AltRight => {
+                self.held_alt_right = is_down;
+                if is_down {
+                    bits |= 0x2;
+                } else {
+                    bits &= !0x2;
+                }
+            }
+            Keycode::MetaLeft => {
+                self.held_meta_left = is_down;
+                if is_down {
+                    bits |= 0x10000;
+                } else {
+                    bits &= !0x10000;
+                }
+            }
+            Keycode::MetaRight => {
+                self.held_meta_right = is_down;
+                if is_down {
+                    bits |= 0x10000;
+                } else {
+                    bits &= !0x10000;
+                }
+            }
+            _ => {}
+        }
+        // Keep a modifier held while its partner key is still down; a released modifier is
+        // cleared above even if the framework reported it stale on the UP event.
+        bits |= self.held_modifier_meta_bits() & !match key.key_code() {
+            Keycode::CtrlLeft | Keycode::CtrlRight
+                if !self.held_ctrl_left && !self.held_ctrl_right =>
+            {
+                0x1000
+            }
+            Keycode::ShiftLeft | Keycode::ShiftRight
+                if !self.held_shift_left && !self.held_shift_right =>
+            {
+                0x1
+            }
+            Keycode::AltLeft | Keycode::AltRight if !self.held_alt_left && !self.held_alt_right => {
+                0x2
+            }
+            Keycode::MetaLeft | Keycode::MetaRight
+                if !self.held_meta_left && !self.held_meta_right =>
+            {
+                0x10000
+            }
+            _ => 0,
+        };
+        MetaState(bits)
     }
 
     fn update_modifiers<F>(
@@ -2033,7 +2188,49 @@ impl<T: 'static> EventLoop<T> {
                 }
             }
             InputEvent::KeyEvent(key) => {
-                self.update_modifiers(key.meta_state(), callback);
+                // A mouse/touchpad secondary click arrives both as the right button
+                // (translated to MouseInput(Right) below) and as a synthetic Back key.
+                // Forwarding that Back as BrowserBack would close the window (or open the
+                // app's unsaved-changes prompt) instead of leaving the right click to egui.
+                let pointer_back = device_kind::is_pointer_synthetic_back(
+                    key.key_code() == Keycode::Back,
+                    key.source().is_pointer_class(),
+                );
+                let soft_keyboard_back = key.key_code() == Keycode::Back && key.flags().soft_keyboard();
+                if pointer_back {
+                    // Android turns a mouse/touchpad secondary click into KEYCODE_BACK before
+                    // the app sees it (the pointer ButtonPress motion event never arrives).
+                    // Translate the pointer-sourced Back back into a right-button MouseInput at
+                    // the cursor position egui already tracks, so context menus work on Android
+                    // instead of a right click closing the window / asking to discard changes.
+                    let state = match key.action() {
+                        KeyAction::Down => event::ElementState::Pressed,
+                        KeyAction::Up => event::ElementState::Released,
+                        _ => return InputStatus::Handled,
+                    };
+                    let window_id = window::WindowId(WindowId);
+                    callback(
+                        event::Event::WindowEvent {
+                            window_id,
+                            event: event::WindowEvent::MouseInput {
+                                device_id: event::DeviceId(DeviceId(key.device_id())),
+                                state,
+                                button: event::MouseButton::Right,
+                            },
+                        },
+                        self.window_target(),
+                    );
+                    return InputStatus::Handled;
+                }
+                if soft_keyboard_back {
+                    // The on-screen keyboard intercepts Back while it is showing and sends the
+                    // app a keyboard-flagged simulated Back (source 0, device -1) after hiding
+                    // itself. Forwarding that as BrowserBack would close the app's dialog or
+                    // compose window instead of just dismissing the keyboard.
+                    return InputStatus::Handled;
+                }
+                let effective_meta = self.track_key_event_modifiers(&key);
+                self.update_modifiers(effective_meta, callback);
                 match key.key_code() {
                     // Flag keys related to volume as unhandled. While winit does not have a way for
                     // applications to configure what keys to flag as handled,
