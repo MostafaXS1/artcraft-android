@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/filmcraft",
   "branch": "main",
-  "head": "ad4a6dd8d1e85028bfce7d57a0257573e0efcfa9",
-  "head_date": "2026-12-27T20:18:24Z",
-  "commits": 8333,
+  "head": "d461c08cbcb65ef70f8e04f91cf6c2dd7b72c62c",
+  "head_date": "2026-12-29T01:19:04Z",
+  "commits": 8357,
   "unattributed_commits": 98,
   "contributors": [
     {
       "login": "dylanmtaylor",
       "people_entry": false,
       "github_name": null,
-      "prs": 220,
-      "commits": 2129,
-      "lines_added": 132061,
+      "prs": 221,
+      "commits": 2130,
+      "lines_added": 132133,
       "lines_deleted": 251702,
       "binary_added": 9,
       "binary_deleted": 2,
       "first_commit": "2026-10-10T00:04:17Z",
-      "last_commit": "2026-12-25T01:42:50Z"
+      "last_commit": "2026-12-29T01:19:04Z"
     },
     {
       "login": "echelon",
@@ -216,6 +216,19 @@
       "last_commit": "2026-12-24T19:24:27Z"
     },
     {
+      "login": "dotCooCoo",
+      "people_entry": true,
+      "github_name": ".CooCoo",
+      "prs": 30,
+      "commits": 62,
+      "lines_added": 5940,
+      "lines_deleted": 1484,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-13T14:21:17Z",
+      "last_commit": "2026-12-28T05:16:19Z"
+    },
+    {
       "login": "marcoarnulfo",
       "people_entry": false,
       "github_name": null,
@@ -255,30 +268,17 @@
       "last_commit": "2026-11-04T08:20:42Z"
     },
     {
-      "login": "dotCooCoo",
-      "people_entry": true,
-      "github_name": ".CooCoo",
-      "prs": 28,
-      "commits": 47,
-      "lines_added": 4186,
-      "lines_deleted": 556,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-13T14:21:17Z",
-      "last_commit": "2026-12-06T20:28:07Z"
-    },
-    {
       "login": "jayzed80",
       "people_entry": false,
       "github_name": null,
-      "prs": 8,
-      "commits": 43,
-      "lines_added": 2046,
-      "lines_deleted": 318,
+      "prs": 9,
+      "commits": 51,
+      "lines_added": 2338,
+      "lines_deleted": 349,
       "binary_added": 0,
       "binary_deleted": 0,
-      "first_commit": "2026-11-12T21:28:33Z",
-      "last_commit": "2026-12-27T20:18:24Z"
+      "first_commit": "2026-11-12T20:45:40Z",
+      "last_commit": "2026-12-28T05:46:48Z"
     },
     {
       "login": "marshiyar",

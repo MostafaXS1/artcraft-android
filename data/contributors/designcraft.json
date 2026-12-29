@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/designcraft",
   "branch": "main",
-  "head": "266fe06be6a958ced1354fe66b3c4175eb4093e9",
-  "head_date": "2026-12-27T17:47:05Z",
-  "commits": 10398,
-  "unattributed_commits": 604,
+  "head": "91a30a86101c6ed66aa46db078ecd61653aa031d",
+  "head_date": "2026-12-29T01:18:50Z",
+  "commits": 10431,
+  "unattributed_commits": 605,
   "contributors": [
     {
       "login": "aiongg",
@@ -50,14 +50,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 158,
-      "commits": 436,
-      "lines_added": 32478,
+      "prs": 159,
+      "commits": 437,
+      "lines_added": 32550,
       "lines_deleted": 23669,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T05:51:30Z",
-      "last_commit": "2026-12-26T00:56:19Z"
+      "last_commit": "2026-12-29T01:18:50Z"
     },
     {
       "login": "dotCooCoo",
@@ -77,13 +77,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 21,
-      "commits": 295,
+      "commits": 296,
       "lines_added": 13033,
       "lines_deleted": 2760,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-20T08:57:09Z",
-      "last_commit": "2026-12-22T03:11:39Z"
+      "last_commit": "2026-12-28T17:59:58Z"
     },
     {
       "login": "skylartaylor",
@@ -125,6 +125,19 @@
       "last_commit": "2026-11-18T16:54:14Z"
     },
     {
+      "login": "MarekSpodBiedry",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 76,
+      "commits": 138,
+      "lines_added": 4566,
+      "lines_deleted": 751,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-11T09:39:36Z",
+      "last_commit": "2026-12-28T17:59:58Z"
+    },
+    {
       "login": "seanth",
       "people_entry": false,
       "github_name": null,
@@ -136,19 +149,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-10T18:45:56Z",
       "last_commit": "2026-12-15T02:58:19Z"
-    },
-    {
-      "login": "MarekSpodBiedry",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 74,
-      "commits": 127,
-      "lines_added": 4320,
-      "lines_deleted": 671,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-11T09:39:36Z",
-      "last_commit": "2026-12-24T01:50:30Z"
     },
     {
       "login": "jayzed80",
@@ -203,6 +203,19 @@
       "last_commit": "2026-12-24T04:25:03Z"
     },
     {
+      "login": "y-az",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 22,
+      "commits": 88,
+      "lines_added": 4591,
+      "lines_deleted": 667,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-14T15:45:43Z",
+      "last_commit": "2026-12-10T10:20:28Z"
+    },
+    {
       "login": "paaspaas00",
       "people_entry": false,
       "github_name": null,
@@ -214,19 +227,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-21T07:24:56Z",
       "last_commit": "2026-12-20T01:33:48Z"
-    },
-    {
-      "login": "y-az",
-      "people_entry": true,
-      "github_name": null,
-      "prs": 21,
-      "commits": 72,
-      "lines_added": 3819,
-      "lines_deleted": 554,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-14T15:45:43Z",
-      "last_commit": "2026-12-08T22:18:01Z"
     },
     {
       "login": "googlarz",
@@ -411,6 +411,19 @@
       "last_commit": "2026-11-23T16:53:37Z"
     },
     {
+      "login": "Zaxaerith",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 15,
+      "commits": 26,
+      "lines_added": 756,
+      "lines_deleted": 138,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-26T10:44:59Z",
+      "last_commit": "2026-12-28T11:46:10Z"
+    },
+    {
       "login": "CameronGilroy",
       "people_entry": false,
       "github_name": null,
@@ -448,19 +461,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-30T15:36:32Z",
       "last_commit": "2026-12-05T15:01:54Z"
-    },
-    {
-      "login": "Zaxaerith",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 14,
-      "commits": 23,
-      "lines_added": 739,
-      "lines_deleted": 127,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-26T10:44:59Z",
-      "last_commit": "2026-12-16T09:55:19Z"
     },
     {
       "login": "Terra854",

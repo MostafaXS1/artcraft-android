@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "4d57c38aa7eb10e184dc8c2d9525de24b168fdca",
-  "head_date": "2026-12-26T01:06:47Z",
-  "commits": 8386,
+  "head": "1fd4d057f999aaf314d1d23cdeac69f5d29aaf84",
+  "head_date": "2026-12-29T01:18:55Z",
+  "commits": 8392,
   "unattributed_commits": 195,
   "contributors": [
     {
@@ -76,14 +76,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 183,
-      "commits": 359,
-      "lines_added": 38468,
+      "prs": 184,
+      "commits": 360,
+      "lines_added": 38540,
       "lines_deleted": 54037,
       "binary_added": 6,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T00:04:14Z",
-      "last_commit": "2026-12-23T18:10:41Z"
+      "last_commit": "2026-12-29T01:18:55Z"
     },
     {
       "login": "aiongg",
@@ -128,14 +128,14 @@
       "login": "dotCooCoo",
       "people_entry": true,
       "github_name": ".CooCoo",
-      "prs": 40,
-      "commits": 181,
-      "lines_added": 9050,
-      "lines_deleted": 1433,
+      "prs": 41,
+      "commits": 185,
+      "lines_added": 9668,
+      "lines_deleted": 2523,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T07:31:58Z",
-      "last_commit": "2026-12-22T01:17:54Z"
+      "last_commit": "2026-12-28T02:46:00Z"
     },
     {
       "login": "ChristopherLinnett",
@@ -203,6 +203,19 @@
       "last_commit": "2026-12-08T13:02:16Z"
     },
     {
+      "login": "nazar-gavrylyk",
+      "people_entry": true,
+      "github_name": "Nazar",
+      "prs": 13,
+      "commits": 57,
+      "lines_added": 8649,
+      "lines_deleted": 667,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-05T09:46:39Z",
+      "last_commit": "2026-12-28T14:59:58Z"
+    },
+    {
       "login": "marcoarnulfo",
       "people_entry": true,
       "github_name": null,
@@ -214,19 +227,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-12T11:23:06Z",
       "last_commit": "2026-10-29T21:39:28Z"
-    },
-    {
-      "login": "nazar-gavrylyk",
-      "people_entry": true,
-      "github_name": "Nazar",
-      "prs": 12,
-      "commits": 56,
-      "lines_added": 8530,
-      "lines_deleted": 667,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-05T09:46:39Z",
-      "last_commit": "2026-12-21T18:03:41Z"
     },
     {
       "login": "vbasky",
