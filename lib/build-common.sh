@@ -35,7 +35,7 @@ App names:
   photocraft vectorcraft filmcraft lightcraft pdfcraft effectcraft
   designcraft figcraft wordcraft soundcraft deckcraft cadcraft gridcraft
   subcraft solidcraft materialcraft texturecraft
-  notecraft diagramcraft paintcraft bimcraft tracedraw picassosuite capsulecraft humanmotioncraft
+  notecraft diagramcraft diacraft paintcraft bimcraft tracedraw picassosuite capsulecraft humanmotioncraft
   rustgis earthcraft mapcraft prowave transit anicraft coiman-tablet coiman-mobile pcbcraft clothcraft rscode fieldcraft papercraft ferrite pixelcraft
 
 Examples:
@@ -225,7 +225,7 @@ if [[ -x "$ROOT/adapters/$APP/prepare.sh" ]]; then
         # base copy): adapter Activities are snapshots and otherwise miss template fixes
         # (IME wake handling, staged-sweep changes). Customized Activities keep their copies.
         case " $APP " in
-            *" anicraft "*|*" earthcraft "*|*" ferrite "*|*" fieldcraft "*|*" mapcraft "*|*" papercraft "*|*" pcbcraft "*|*" pixelcraft "*|*" prowave "*|*" rustgis "*|*" solidcraft "*|*" transit "*)
+            *" anicraft "*|*" diacraft "*|*" earthcraft "*|*" ferrite "*|*" fieldcraft "*|*" mapcraft "*|*" papercraft "*|*" pcbcraft "*|*" pixelcraft "*|*" prowave "*|*" rustgis "*|*" solidcraft "*|*" transit "*)
                 saf_activity=$(find "$ROOT/$SRC/apps/$APP-android/java" -name "*Activity.java" | head -1)
                 if [[ -n "$saf_activity" ]]; then
                     saf_pkg=$(sed -n 's/^package \([^;]*\);/\1/p' "$saf_activity" | head -1)

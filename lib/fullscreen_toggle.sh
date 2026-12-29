@@ -374,6 +374,12 @@ elif app == "papercraft":
         "        if self.theme {\n            self.status_footer(ui);\n            self.theme_panel(ui);",
         "        if self.theme {\n            self.status_footer(ui);\n            crate::android_fullscreen::ui(ui);\n            self.theme_panel(ui);",
     )
+elif app == "diacraft":
+    try_replace(
+        "crates/ui-egui/src/backstage/options_dialog.rs",
+        '    ui.label(RichText::new("User Interface options").font(theme::font(size::LABEL)).color(t.text_dim));\n',
+        '    ui.label(RichText::new("User Interface options").font(theme::font(size::LABEL)).color(t.text_dim));\n    crate::android_fullscreen::ui(ui);\n',
+    )
 
 # --- General fallbacks for any other app (or Storytold AppearancePage apps) ---
 if not injected:

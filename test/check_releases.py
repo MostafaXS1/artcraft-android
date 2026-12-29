@@ -53,6 +53,7 @@ FALLBACK_APPS = [
     ("texturecraft", "TextureCraft", "https://github.com/storytold/texturecraft.git", "https://github.com/storytold/texturecraft", False),
     ("notecraft", "NoteCraft", "https://github.com/AlienTechSoftware/notecraft.git", "https://github.com/AlienTechSoftware/notecraft", False),
     ("diagramcraft", "DiagramCraft", "https://github.com/baradhili/DiagramCraft.git", "https://github.com/baradhili/DiagramCraft", False),
+    ("diacraft", "DiaCraft", "https://github.com/intergrado/diacraft.git", "https://github.com/intergrado/diacraft", False),
     ("paintcraft", "PaintCraft", "https://github.com/replicraft/PaintCraft.git", "https://github.com/replicraft/PaintCraft", False),
     ("bimcraft", "BIMCraft", "https://github.com/IPedrax/BIMCraft.git", "https://github.com/IPedrax/BIMCraft", False),
     ("tracedraw", "TraceDraw", "https://github.com/tracedraw/tracedraw.git", "https://github.com/tracedraw/tracedraw", False),

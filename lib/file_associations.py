@@ -315,6 +315,18 @@ EXT_MIME = {
     "msh": ("model/mesh", "application/octet-stream"),
     # PaperCraft
     "papercraft": ("application/x-papercraft",),
+    # DiaCraft
+    "diacraft": ("application/x-diacraft",),
+    "diacraft-template": ("application/x-diacraft-template",),
+    "diacraft-stencil": ("application/x-diacraft-stencil",),
+    "odg": ("application/vnd.oasis.opendocument.graphics",),
+    "otg": ("application/vnd.oasis.opendocument.graphics-template",),
+    "fodg": ("application/vnd.oasis.opendocument.graphics-flat-xml",),
+    "drawio": ("application/vnd.jgraph.mxfile", "application/x-drawio"),
+    "dio": ("application/vnd.jgraph.mxfile", "application/x-drawio"),
+    "vdx": ("application/vnd.ms-visio.drawing", "application/vnd.visio"),
+    "vsx": ("application/vnd.ms-visio.stencil", "application/vnd.visio"),
+    "vtx": ("application/vnd.ms-visio.template", "application/vnd.visio"),
     "crumbs": ("application/x-papercraft-crumbs",),
     # PixelCraft
     "pixel": ("application/x-pixelcraft",),
@@ -366,6 +378,7 @@ ASSOCIATIONS = {
     "texturecraft": ["tcraft", "texturecraft", "spp", "obj", "gltf", "glb", "fbx"],
     "notecraft": ["notecraft", "note", "onetoc2", "one", "md", "txt"],
     "diagramcraft": ["vsdx", "vssx", "vstx", "vsdm", "vssm", "vstm"],
+    "diacraft": ["diacraft", "diacraft-template", "diacraft-stencil", "vsdx", "vsdm", "vssx", "vssm", "vstx", "vstm", "odg", "otg", "fodg", "drawio", "dio", "vdx", "vsx", "vtx"],
     "paintcraft": ["paintcraft", "pdn", "paint", "png", "jpg", "jpeg", "bmp", "gif", "webp", "tga", "tiff", "ora", "psd"],
     "bimcraft": ["bimcraft", "ifc", "rvt", "rfa", "dwg", "dxf"],
     "tracedraw": ["tdraw", "cdr", "cmx", "svg", "pdf", "ai", "eps"],

@@ -15,6 +15,7 @@ object AppIconResources {
         "com.anything.deckcraft" -> R.drawable.app_icon_com_artcraft_deckcraft
         "com.anything.designcraft" -> R.drawable.app_icon_com_artcraft_designcraft
         "com.anything.diagramcraft" -> R.drawable.app_icon_com_artcraft_diagramcraft
+        "com.anything.diacraft" -> R.drawable.app_icon_com_artcraft_diacraft
         "com.anything.earthcraft" -> R.drawable.app_icon_com_artcraft_earthcraft
         "com.anything.effectcraft" -> R.drawable.app_icon_com_artcraft_effectcraft
         "com.anything.ferrite" -> R.drawable.app_icon_com_artcraft_ferrite

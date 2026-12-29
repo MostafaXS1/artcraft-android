@@ -272,6 +272,15 @@ class TestFdroidRepoGenerator(unittest.TestCase):
         self.assertTrue((ROOT / "fdroid/icons" / pdfcraftx["image"]).is_file())
         self.assertTrue(any(entry.get("id") == "pdfcraftx" for entry in self.abouts.values()))
 
+        diacraft = community["diacraft"]
+        self.assertEqual(diacraft["name"], "DiaCraft")
+        self.assertEqual(diacraft["bundle"], "com.anything.diacraft")
+        self.assertEqual(diacraft["repo"], "intergrado/diacraft")
+        self.assertEqual(diacraft["upstream"], "https://github.com/intergrado/diacraft")
+        self.assertNotIn("release", diacraft)
+        self.assertTrue((ROOT / "fdroid/icons" / diacraft["image"]).is_file())
+        self.assertTrue(any(entry.get("id") == "diacraft" for entry in self.abouts.values()))
+
         rustgis = community["rustgis"]
         self.assertEqual(rustgis["package"], "com.anything.rustgis")
         self.assertNotIn("release", rustgis)

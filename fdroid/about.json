@@ -835,6 +835,31 @@
       ],
       "shots": [],
       "platforms": "Android"
+    },
+    {
+      "id": "diacraft",
+      "headline": "Open-source diagramming with stencils, ShapeSheet formulas and smart connectors.",
+      "about": "DiaCraft is an open-source diagramming app written in pure Rust by intergrado. It opens and saves Visio (.vsdx, .vsdm, .vssx, .vssm, .vstx, .vstm), OpenDocument, draw.io, Excalidraw and its own .diacraft files, with 275 built-in stencils, ShapeSheet formulas and smart connectors. Everything stays on your device.",
+      "features": [
+        {
+          "title": "Visio and OpenDocument files",
+          "text": "Opens and saves Visio drawings, stencils and templates, OpenDocument drawings and .diacraft files."
+        },
+        {
+          "title": "Stencils and masters",
+          "text": "275 built-in stencils with 6,883 masters, ShapeSheet formulas and smart connectors."
+        },
+        {
+          "title": "More diagram formats",
+          "text": "Opens and saves draw.io diagrams and opens Excalidraw, Graphviz DOT, GraphML, BPMN and Mermaid diagrams."
+        },
+        {
+          "title": "Local-first",
+          "text": "Pure Rust, offline and private; your drawings stay on your device."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android, Windows, macOS, Linux, web"
     }
   ]
 }

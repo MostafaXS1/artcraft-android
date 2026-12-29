@@ -1083,6 +1083,28 @@
         "3D & CAD"
       ],
       "upstream": "https://github.com/erythrofr/ClothCraft"
+    },
+    {
+      "id": "diacraft",
+      "name": "DiaCraft",
+      "tagline": "Diagramming, stencils and ShapeSheet formulas",
+      "color": [
+        1,
+        125,
+        142
+      ],
+      "repo": "intergrado/diacraft",
+      "publisher": "intergrado",
+      "site": "https://diacraft.dev",
+      "bundle": "com.anything.diacraft",
+      "image": "diacraft.png",
+      "builder": "intergrado",
+      "license": "MIT OR Apache-2.0",
+      "categories": [
+        "Community",
+        "Design"
+      ],
+      "upstream": "https://github.com/intergrado/diacraft"
     }
   ]
 }

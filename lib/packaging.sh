@@ -144,6 +144,13 @@ build_native_library() {
         export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
         export CARGO_PROFILE_RELEASE_LTO=off
         export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+    elif [[ "$APP" == "diacraft" ]]; then
+        export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+        ndk_jobs="-j ${CARGO_BUILD_JOBS}"
+        # Large Rust codebase with many stencil tables: avoid ThinLTO/-O3/cgu=1 timeouts.
+        export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
+        export CARGO_PROFILE_RELEASE_LTO=off
+        export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
     elif [[ "$APP" == "fieldcraft" ]]; then
         export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
         ndk_jobs="-j ${CARGO_BUILD_JOBS}"
@@ -156,7 +163,7 @@ build_native_library() {
         ndk_jobs="-j ${CARGO_BUILD_JOBS}"
     fi
     local ndk_manifest_packages=0
-    if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "ferrite" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
+    if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "ferrite" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" || "$APP" == "diacraft" ]]; then
         ndk_manifest_packages=1
     fi
     local ndk_package="$APP-android"

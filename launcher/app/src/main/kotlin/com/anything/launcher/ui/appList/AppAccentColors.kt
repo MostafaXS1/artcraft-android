@@ -60,6 +60,7 @@ object AppAccentColors {
         "com.anything.ferrite" to 0xFFF97316.toInt(), // Ferrite
         "com.anything.pixelcraft" to 0xFF56C9B8.toInt(), // PixelCraft
         "com.anything.clothcraft" to 0xFF1E88E5.toInt(), // ClothCraft
+        "com.anything.diacraft" to 0xFF017D8E.toInt(), // DiaCraft
     )
 
     private val artCraftPackages = setOf(

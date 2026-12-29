@@ -15,6 +15,7 @@ APPS=(
   deckcraft
   designcraft
   diagramcraft
+  diacraft
   earthcraft
   effectcraft
   figcraft

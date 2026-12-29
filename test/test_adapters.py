@@ -257,7 +257,7 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("templates/android/saf_bridge.rs", build_common)
         self.assertIn("synced {dst.name} from the SAF bridge template", build_common)
         self.assertIn("adapter-specific bridge methods", build_common)
-        for app in ("anicraft", "earthcraft", "ferrite", "fieldcraft", "mapcraft", "papercraft", "pcbcraft", "pixelcraft", "prowave", "rustgis", "solidcraft", "transit"):
+        for app in ("anicraft", "diacraft", "earthcraft", "ferrite", "fieldcraft", "mapcraft", "papercraft", "pcbcraft", "pixelcraft", "prowave", "rustgis", "solidcraft", "transit"):
             self.assertIn(f'*" {app} "*', build_common)
         # Customized Activities are not overwritten by the template sync.
         self.assertNotIn('*" photocraft "*', build_common)
@@ -428,7 +428,7 @@ class TestAdapters(unittest.TestCase):
                     )
                     checked_text_editors += 1
 
-        self.assertEqual(checked_text_editors, 25, f"Expected exactly 25 activities checked, got {checked_text_editors}")
+        self.assertEqual(checked_text_editors, 26, f"Expected exactly 26 activities checked, got {checked_text_editors}")
 
         # The legacy Rust launcher was replaced by the native Android fork (launcher/), so its
         # egui input view is no longer part of the build. Keep the checks only if that legacy
@@ -507,7 +507,7 @@ class TestAdapters(unittest.TestCase):
             self.assertNotEqual(w_idx, -1, f"{rel} must keep \"w\" fallback after \"wt\"")
             checked += 1
 
-        self.assertEqual(checked, 26, f"Expected 26 Java files with SAF openOutputStream checked, got {checked}")
+        self.assertEqual(checked, 27, f"Expected 27 Java files with SAF openOutputStream checked, got {checked}")
 
     def test_copy_uri_to_file_streams_and_rejects_empty_copies(self):
         """Ensure copyUriToFile streams descriptors to EOF (no size reliance) and rejects 0-byte copies (#294)."""
@@ -530,7 +530,7 @@ class TestAdapters(unittest.TestCase):
             self.assertNotIn("inChannel.size()", text, f"{rel} must not rely on the descriptor's reported size")
             checked += 1
 
-        self.assertEqual(checked, 25, f"Expected 25 Java files with copyUriToFile, got {checked}")
+        self.assertEqual(checked, 26, f"Expected 26 Java files with copyUriToFile, got {checked}")
 
     def test_coiman_spawn_args_and_shim_use_pty(self):
         """Ensure Coiman IDE Run-button spawn_args requests a PTY in termux_shim.c."""
@@ -844,6 +844,40 @@ class TestAdapters(unittest.TestCase):
             self.assertIn("fn reopen_view(", generated)
             self.assertIn("use std::path::{Path, PathBuf};", generated)
             self.assertNotIn("fn main()", generated)
+
+    def test_diacraft_adapter_wires_pickers_and_persistent_services(self):
+        lib_rs = (ADAPTERS_DIR / "diacraft" / "src" / "lib.rs").read_text()
+        prepare_sh = (ADAPTERS_DIR / "diacraft" / "prepare.sh").read_text()
+        cargo = (ADAPTERS_DIR / "diacraft" / "Cargo.toml").read_text()
+        for snippet in (
+            "rfd::artcraft_saf::install_blocking",
+            "pick_blocking_worker(",
+            "pick_folder_blocking_worker(",
+            "with_file_picker(",
+            "with_stencil_picker(",
+            "with_save_picker(",
+            "with_export_picker(",
+            "with_print_service(",
+            "with_document_opens(",
+            "Profile::<WindowPrefs>::open_from_env()",
+            "RecentStore::open_from_env()",
+            "DesktopStore::new(",
+            "XDG_CONFIG_HOME",
+            "XDG_STATE_HOME",
+            "watch_incoming(",
+            "mobile_text_bar::process_raw_input",
+            "self.inner.raw_input_hook(",
+            "self.inner.ui(ui, frame)",
+            "self.inner.on_exit()",
+        ):
+            self.assertIn(snippet, lib_rs, f"diacraft adapter missing {snippet}")
+        self.assertIn("stencil-tables", cargo)
+        self.assertIn("com.anything.diacraft", cargo)
+        self.assertIn("storytold/egui.git", prepare_sh)
+        self.assertIn("epaint_default_fonts::HACK_REGULAR", prepare_sh)
+        self.assertIn("epaint_default_fonts::UBUNTU_LIGHT", prepare_sh)
+        self.assertIn("file_associations.patch_cargo_toml", prepare_sh)
+
 
 if __name__ == "__main__":
     unittest.main()

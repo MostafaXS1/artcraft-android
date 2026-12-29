@@ -25,6 +25,7 @@ resolve_app_catalog() {
         texturecraft) TITLE="TextureCraft" ;;
         notecraft) TITLE="NoteCraft" ;;
         diagramcraft) TITLE="DiagramCraft" ;;
+        diacraft) TITLE="DiaCraft" ;;
         paintcraft) TITLE="PaintCraft" ;;
         bimcraft) TITLE="BIMCraft" ;;
         tracedraw) TITLE="TraceDraw" ;;
@@ -114,6 +115,9 @@ resolve_app_catalog() {
     elif [[ "$app" == "fieldcraft" ]]; then
         REPO="https://github.com/tangency-labs/fieldcraft.git"
         APP_ORIGIN="https://github.com/tangency-labs/fieldcraft"
+    elif [[ "$app" == "diacraft" ]]; then
+        REPO="https://github.com/intergrado/diacraft.git"
+        APP_ORIGIN="https://github.com/intergrado/diacraft"
     elif [[ "$app" == "papercraft" ]]; then
         REPO="https://github.com/slyim/papercraft.git"
         APP_ORIGIN="https://github.com/slyim/papercraft"

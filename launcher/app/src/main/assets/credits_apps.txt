@@ -46,3 +46,4 @@ PaperCraft — slyim — MIT — https://github.com/slyim/papercraft
 Ferrite — OlaProeis — MIT — https://github.com/OlaProeis/Ferrite
 PixelCraft — Asad — MIT — https://github.com/asad-albadi/PixelCraft
 ClothCraft — erythrofr — MIT — https://github.com/erythrofr/ClothCraft
+DiaCraft — intergrado — MIT OR Apache-2.0 — https://github.com/intergrado/diacraft

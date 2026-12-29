@@ -123,6 +123,8 @@ class TestAnythingPackageScheme(unittest.TestCase):
         self.assertEqual(packages["pdfcraftx"]["release"]["repo"], "MohamedRef/pdfcraft-android")
         self.assertEqual(packages["rustgis"]["package"], "com.anything.rustgis")
         self.assertEqual(packages["rustgis"]["bundle"], "com.anything.rustgis")
+        self.assertEqual(packages["diacraft"]["bundle"], "com.anything.diacraft")
+        self.assertEqual(packages["diacraft"]["repo"], "intergrado/diacraft")
         # RustGIS stays a repository-built app; it must not fall back to upstream releases.
         self.assertNotIn("release", packages["rustgis"])
 
@@ -147,12 +149,14 @@ class TestAnythingPackageScheme(unittest.TestCase):
         self.assertEqual(color_map["com.anything.rscode"], "FFF57C00")
         self.assertEqual(color_map["com.anything.rustgis"], "FFF57C00")
         self.assertEqual(color_map["io.github.mohamedref.pdfcraft"], "FFF0BD4A")
+        self.assertEqual(color_map["com.anything.diacraft"], "FF017D8E")
         icons = (
             ROOT
             / "launcher/app/src/main/kotlin/com/anything/launcher/ui/appList/AppIconResources.kt"
         ).read_text()
         self.assertIn('"com.anything.launcher" ->', icons)
         self.assertIn('"com.anything.rustgis" ->', icons)
+        self.assertIn('"com.anything.diacraft" ->', icons)
 
     def test_android_anything_brand_logo_and_launcher_icons(self):
         """The final Android-Anything mark (upright A with collinear trapezium, IMG_0237 dome with white eyes, banner palette) is wired as the launcher icon/header."""

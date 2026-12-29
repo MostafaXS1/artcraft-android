@@ -18,6 +18,10 @@ class TestFileAssociations(unittest.TestCase):
         self.assertIn("wordcraft", file_associations.ASSOCIATIONS)
         self.assertIn("photocraft", file_associations.ASSOCIATIONS)
         self.assertIn("cadcraft", file_associations.ASSOCIATIONS)
+        self.assertIn("diacraft", file_associations.ASSOCIATIONS)
+        for ext in ("diacraft", "diacraft-template", "diacraft-stencil", "vsdx", "vssx", "vstx", "odg", "drawio", "dio"):
+            self.assertIn(ext, file_associations.ASSOCIATIONS["diacraft"])
+            self.assertIn(ext, file_associations.EXT_MIME)
 
     def test_mime_database_sanity(self):
         """Verify that all mapped extensions have valid MIME types."""
