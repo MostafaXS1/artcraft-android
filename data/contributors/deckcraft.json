@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "b1698c3d52333bfc46c68ee3eb83fed05958e50c",
-  "head_date": "2026-12-29T01:18:46Z",
-  "commits": 3590,
+  "head": "3ca720e0d327538516214b261213ca0fa32734df",
+  "head_date": "2026-12-29T17:22:10Z",
+  "commits": 3609,
   "unattributed_commits": 227,
   "contributors": [
     {
@@ -24,14 +24,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 174,
-      "commits": 553,
-      "lines_added": 78229,
-      "lines_deleted": 137547,
+      "prs": 176,
+      "commits": 555,
+      "lines_added": 78505,
+      "lines_deleted": 137549,
       "binary_added": 5,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T10:17:45Z",
-      "last_commit": "2026-12-29T01:18:46Z"
+      "last_commit": "2026-12-29T06:00:18Z"
     },
     {
       "login": "aiongg",
@@ -77,13 +77,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 17,
-      "commits": 128,
+      "commits": 129,
       "lines_added": 6506,
       "lines_deleted": 8093,
       "binary_added": 1,
       "binary_deleted": 0,
       "first_commit": "2026-11-01T20:36:45Z",
-      "last_commit": "2026-12-28T11:15:44Z"
+      "last_commit": "2026-12-29T17:22:10Z"
     },
     {
       "login": "yoriswind",
@@ -279,6 +279,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-31T21:18:44Z",
       "last_commit": "2026-11-28T23:33:10Z"
+    },
+    {
+      "login": "adikshan11",
+      "people_entry": true,
+      "github_name": "Adithya Shankaran",
+      "prs": 2,
+      "commits": 20,
+      "lines_added": 778,
+      "lines_deleted": 92,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-05T18:44:47Z",
+      "last_commit": "2026-12-29T12:51:33Z"
     },
     {
       "login": "jweaver3",
@@ -864,19 +877,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-12-26T20:56:25Z",
       "last_commit": "2026-12-27T06:36:24Z"
-    },
-    {
-      "login": "adikshan11",
-      "people_entry": true,
-      "github_name": "Adithya Shankaran",
-      "prs": 1,
-      "commits": 4,
-      "lines_added": 67,
-      "lines_deleted": 25,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-05T18:44:47Z",
-      "last_commit": "2026-11-12T12:10:41Z"
     },
     {
       "login": "benandez",

@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "1fd4d057f999aaf314d1d23cdeac69f5d29aaf84",
-  "head_date": "2026-12-29T01:18:55Z",
-  "commits": 8392,
+  "head": "41cdc40341d11d0b22173eef6b44e762c8c8f134",
+  "head_date": "2026-12-29T20:52:18Z",
+  "commits": 8405,
   "unattributed_commits": 195,
   "contributors": [
     {
@@ -76,14 +76,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 184,
-      "commits": 360,
-      "lines_added": 38540,
-      "lines_deleted": 54037,
+      "prs": 190,
+      "commits": 367,
+      "lines_added": 39004,
+      "lines_deleted": 54086,
       "binary_added": 6,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T00:04:14Z",
-      "last_commit": "2026-12-29T01:18:55Z"
+      "last_commit": "2026-12-29T20:52:18Z"
     },
     {
       "login": "aiongg",
@@ -346,6 +346,19 @@
       "last_commit": "2026-12-18T14:00:06Z"
     },
     {
+      "login": "Anubhav-Rai",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 18,
+      "commits": 35,
+      "lines_added": 1903,
+      "lines_deleted": 191,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-20T14:53:41Z",
+      "last_commit": "2026-12-29T14:57:47Z"
+    },
+    {
       "login": "ki2pixel",
       "people_entry": true,
       "github_name": null,
@@ -370,19 +383,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-05T10:35:54Z",
       "last_commit": "2026-12-23T17:27:10Z"
-    },
-    {
-      "login": "Anubhav-Rai",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 17,
-      "commits": 29,
-      "lines_added": 1567,
-      "lines_deleted": 105,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-20T14:53:41Z",
-      "last_commit": "2026-12-22T03:57:31Z"
     },
     {
       "login": "devius",
@@ -2653,9 +2653,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1421,
-      "lines_added": 477932,
-      "lines_deleted": 38039
+      "commits": 1422,
+      "lines_added": 478081,
+      "lines_deleted": 38049
     },
     {
       "id": "anthropic/claude-sonnet/5.5",

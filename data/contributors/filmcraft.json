@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/filmcraft",
   "branch": "main",
-  "head": "d461c08cbcb65ef70f8e04f91cf6c2dd7b72c62c",
-  "head_date": "2026-12-29T01:19:04Z",
-  "commits": 8357,
+  "head": "df6f86f4bbcee1177942ffbb1f375d3328f4da70",
+  "head_date": "2026-12-29T06:00:21Z",
+  "commits": 8373,
   "unattributed_commits": 98,
   "contributors": [
     {
       "login": "dylanmtaylor",
       "people_entry": false,
       "github_name": null,
-      "prs": 221,
-      "commits": 2130,
-      "lines_added": 132133,
-      "lines_deleted": 251702,
+      "prs": 223,
+      "commits": 2132,
+      "lines_added": 132411,
+      "lines_deleted": 251704,
       "binary_added": 9,
       "binary_deleted": 2,
       "first_commit": "2026-10-10T00:04:17Z",
-      "last_commit": "2026-12-29T01:19:04Z"
+      "last_commit": "2026-12-29T06:00:21Z"
     },
     {
       "login": "echelon",
@@ -203,6 +203,19 @@
       "last_commit": "2026-12-10T01:20:24Z"
     },
     {
+      "login": "jayzed80",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 10,
+      "commits": 65,
+      "lines_added": 3763,
+      "lines_deleted": 643,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-12T20:45:40Z",
+      "last_commit": "2026-12-29T01:57:14Z"
+    },
+    {
       "login": "skylartaylor",
       "people_entry": false,
       "github_name": null,
@@ -266,19 +279,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-09T17:37:44Z",
       "last_commit": "2026-11-04T08:20:42Z"
-    },
-    {
-      "login": "jayzed80",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 9,
-      "commits": 51,
-      "lines_added": 2338,
-      "lines_deleted": 349,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-12T20:45:40Z",
-      "last_commit": "2026-12-28T05:46:48Z"
     },
     {
       "login": "marshiyar",

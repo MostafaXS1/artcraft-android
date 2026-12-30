@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/wordcraft",
   "branch": "main",
-  "head": "71e02ef64b78030fd424117db49b35d6500227a7",
-  "head_date": "2026-12-29T01:19:34Z",
-  "commits": 8341,
-  "unattributed_commits": 1388,
+  "head": "71d8cf949cfafdc7ddef513a8cefbf4899c43514",
+  "head_date": "2026-12-29T23:04:08Z",
+  "commits": 8369,
+  "unattributed_commits": 1390,
   "contributors": [
     {
       "login": "echelon",
@@ -77,13 +77,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 24,
-      "commits": 295,
+      "commits": 296,
       "lines_added": 305533,
       "lines_deleted": 40974,
       "binary_added": 26,
       "binary_deleted": 0,
       "first_commit": "2026-10-15T22:33:35Z",
-      "last_commit": "2026-12-28T22:35:54Z"
+      "last_commit": "2026-12-29T01:19:34Z"
     },
     {
       "login": "yoriswind",
@@ -102,14 +102,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 101,
-      "commits": 244,
-      "lines_added": 31310,
-      "lines_deleted": 106113,
+      "prs": 107,
+      "commits": 250,
+      "lines_added": 31768,
+      "lines_deleted": 106197,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T15:50:38Z",
-      "last_commit": "2026-12-29T01:19:34Z"
+      "last_commit": "2026-12-29T23:04:08Z"
     },
     {
       "login": "dkhlapov",
@@ -164,6 +164,19 @@
       "last_commit": "2026-11-25T12:03:54Z"
     },
     {
+      "login": "naxvog",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 54,
+      "commits": 137,
+      "lines_added": 57519,
+      "lines_deleted": 2283,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-10T10:17:11Z",
+      "last_commit": "2026-12-26T19:27:28Z"
+    },
+    {
       "login": "codeiou",
       "people_entry": false,
       "github_name": null,
@@ -175,19 +188,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-26T13:04:50Z",
       "last_commit": "2026-12-28T05:07:15Z"
-    },
-    {
-      "login": "naxvog",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 53,
-      "commits": 119,
-      "lines_added": 56074,
-      "lines_deleted": 1757,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-10T10:17:11Z",
-      "last_commit": "2026-12-26T19:27:28Z"
     },
     {
       "login": "Silvertree2010",
@@ -960,14 +960,14 @@
       "login": "ruchirguitar",
       "people_entry": false,
       "github_name": null,
-      "prs": 4,
-      "commits": 11,
-      "lines_added": 294,
-      "lines_deleted": 128,
+      "prs": 5,
+      "commits": 12,
+      "lines_added": 437,
+      "lines_deleted": 185,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-30T14:34:05Z",
-      "last_commit": "2026-12-24T19:44:58Z"
+      "last_commit": "2026-12-29T13:13:30Z"
     },
     {
       "login": "Vanynessa",

@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/designcraft",
   "branch": "main",
-  "head": "91a30a86101c6ed66aa46db078ecd61653aa031d",
-  "head_date": "2026-12-29T01:18:50Z",
-  "commits": 10431,
-  "unattributed_commits": 605,
+  "head": "a7202d5b8dcbb00ba294524d9f4d8f91fa8cbf8c",
+  "head_date": "2026-12-29T07:02:48Z",
+  "commits": 10676,
+  "unattributed_commits": 608,
   "contributors": [
     {
       "login": "aiongg",
       "people_entry": false,
       "github_name": null,
-      "prs": 367,
-      "commits": 4196,
-      "lines_added": 384782,
-      "lines_deleted": 172703,
+      "prs": 369,
+      "commits": 4416,
+      "lines_added": 407973,
+      "lines_deleted": 180782,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-06T15:11:56Z",
-      "last_commit": "2026-12-24T04:42:56Z"
+      "last_commit": "2026-12-29T07:02:48Z"
     },
     {
       "login": "teaalltr",
@@ -50,14 +50,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 159,
-      "commits": 437,
-      "lines_added": 32550,
-      "lines_deleted": 23669,
+      "prs": 162,
+      "commits": 440,
+      "lines_added": 32908,
+      "lines_deleted": 23675,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T05:51:30Z",
-      "last_commit": "2026-12-29T01:18:50Z"
+      "last_commit": "2026-12-29T05:59:44Z"
     },
     {
       "login": "dotCooCoo",
@@ -77,13 +77,13 @@
       "people_entry": false,
       "github_name": null,
       "prs": 21,
-      "commits": 296,
+      "commits": 297,
       "lines_added": 13033,
       "lines_deleted": 2760,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-20T08:57:09Z",
-      "last_commit": "2026-12-28T17:59:58Z"
+      "last_commit": "2026-12-29T01:18:50Z"
     },
     {
       "login": "skylartaylor",
@@ -216,6 +216,19 @@
       "last_commit": "2026-12-10T10:20:28Z"
     },
     {
+      "login": "googlarz",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 20,
+      "commits": 82,
+      "lines_added": 5869,
+      "lines_deleted": 1245,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-05T13:33:31Z",
+      "last_commit": "2026-12-19T09:46:45Z"
+    },
+    {
       "login": "paaspaas00",
       "people_entry": false,
       "github_name": null,
@@ -229,26 +242,13 @@
       "last_commit": "2026-12-20T01:33:48Z"
     },
     {
-      "login": "googlarz",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 19,
-      "commits": 70,
-      "lines_added": 5194,
-      "lines_deleted": 1067,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-12-05T13:33:31Z",
-      "last_commit": "2026-12-15T08:39:26Z"
-    },
-    {
       "login": "RIESTERSupport",
       "people_entry": false,
       "github_name": null,
-      "prs": 14,
-      "commits": 60,
-      "lines_added": 1577,
-      "lines_deleted": 192,
+      "prs": 15,
+      "commits": 66,
+      "lines_added": 2114,
+      "lines_deleted": 258,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-19T22:03:24Z",
@@ -2532,9 +2532,9 @@
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 222,
-      "lines_added": 14893,
-      "lines_deleted": 2979
+      "commits": 232,
+      "lines_added": 15568,
+      "lines_deleted": 3157
     },
     {
       "id": "anthropic/claude",
