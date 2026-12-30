@@ -11,12 +11,51 @@ mod mcp_http;
 mod mobile_text_bar;
 mod saf;
 mod system_fonts;
+mod tectonic_proxy;
 mod touch_gestures;
 
 const SAF_BRIDGE_MARKER: &str = "ARTCRAFT_RUSTYTEX_SAF_BRIDGE_V1";
 const ANDROID_SHELL_MARKER: &str = "ARTCRAFT_RUSTYTEX_ANDROID_SHELL_V1";
+const TECTONIC_BUNDLE_NAME: &str = "librustytex_tectonic.so";
 
 static ALIVE: AtomicBool = AtomicBool::new(true);
+
+/// Locate the bundled static musl Tectonic executable next to our native library.
+fn bundled_tectonic() -> Option<PathBuf> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    let library = maps.lines().find_map(|line| {
+        let path = line.split_whitespace().last()?;
+        (path.ends_with(".so") && path.contains("/lib/")).then(|| PathBuf::from(path))
+    })?;
+    let program = library.parent()?.join(TECTONIC_BUNDLE_NAME);
+    program.is_file().then_some(program)
+}
+
+/// Point rustyteX at the bundled Tectonic engine and the localhost HTTPS range proxy.
+fn install_tectonic_env() -> Option<tectonic_proxy::Proxy> {
+    let Some(program) = bundled_tectonic() else {
+        log::warn!("rustyteX: no bundled Tectonic binary next to the native library");
+        return None;
+    };
+    let proxy = match tectonic_proxy::start() {
+        Ok(p) => p,
+        Err(err) => {
+            log::error!("rustyteX: failed to start Tectonic range proxy: {err}");
+            return None;
+        }
+    };
+    log::info!(
+        "rustyteX: bundled Tectonic at {} (bundle proxy {})",
+        program.display(),
+        proxy.bundle_url()
+    );
+    unsafe {
+        std::env::set_var("RUSTYTEX_TECTONIC", &program);
+        std::env::set_var("RUSTYTEX_TECTONIC_BUNDLE", proxy.bundle_url());
+        std::env::set_var("TEXBIN", program.parent().unwrap_or_else(|| Path::new(".")));
+    }
+    Some(proxy)
+}
 
 fn migrate_dir_contents(src: &Path, dst: &Path) {
     if !src.is_dir() {
@@ -273,6 +312,7 @@ fn android_main(android_app: AndroidApp) {
 
     install_persist_env(&android_app);
     system_fonts::install_font_env(&android_app);
+    let _tectonic_proxy = install_tectonic_env();
     apply_immersive_fullscreen(&android_app);
 
     let bridge = saf::Bridge::new(&android_app);
