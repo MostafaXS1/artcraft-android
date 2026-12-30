@@ -830,7 +830,7 @@
       "bundle": null,
       "release": {
         "repo": "bearcraft-studios/procraft",
-        "asset": "procraft-*-android-arm64.apk"
+        "asset": "procraft-[0-9]*-android-arm64.apk"
       },
       "package": "io.github.artcraftandroid.procraft",
       "image": "procraft.png",

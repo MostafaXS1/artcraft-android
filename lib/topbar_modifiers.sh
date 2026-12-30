@@ -230,9 +230,10 @@ if app == "photocraft":
         crepl = (
             ctarget
             + '        if page == "topbarButtons" {\n'
-            + '            Section::new("Topbar Buttons").initially_open(true).show(ui, |ui, _| {\n'
-            + "                crate::topbar_modifiers::settings_ui(ui);\n"
-            + "            });\n"
+            + "            ui.add_space(6.0);\n"
+            + '            ui.heading("Topbar Buttons");\n'
+            + "            crate::topbar_modifiers::settings_ui(ui);\n"
+            + "            ui.add_space(6.0);\n"
             + "        }\n"
         )
         if ctarget in ctext and "topbar_modifiers::settings_ui" not in ctext:

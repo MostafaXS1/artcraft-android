@@ -462,6 +462,11 @@ if app == "photocraft":
         "}",
     ):
         fixed.append("crates/ui-egui/src/panels/region_versions.rs (toolbar_footer_layout)")
+    footer_layout_fn = (
+        "toolbar_footer_layout"
+        if "fn toolbar_footer_layout(" in read("crates/ui-egui/src/panels/region_versions.rs")
+        else "toolbar_footer"
+    )
     if fix(
         "crates/ui-egui/src/panels/toolbar.rs",
         '    let version = super::region_versions::toolbar_footer(app);\n'
@@ -471,7 +476,7 @@ if app == "photocraft":
         '    })\n'
         '    .show(ui);',
         '    let version = super::region_versions::toolbar_footer(app);\n'
-        '    let layout_key = craft::ui::contract::MemoKey::of(&(super::region_versions::toolbar_footer_layout(app), rail.columns, measuring));\n'
+        f'    let layout_key = craft::ui::contract::MemoKey::of(&(super::region_versions::{footer_layout_fn}(app), rail.columns, measuring));\n'
         '    let layout = (layout_key as u64) ^ ((layout_key >> 64) as u64);\n'
         '    let props = FooterProps { version, columns: rail.columns, measuring, app };\n'
         '    let _ = MemoView::new("photocraft.toolbar_footer", props, |props: &mut FooterProps<\'_>, ui: &mut egui::Ui| {\n'
@@ -480,7 +485,7 @@ if app == "photocraft":
         '    .layout_version(layout)\n'
         '    .show(ui);',
     ):
-        fixed.append("crates/ui-egui/src/panels/toolbar.rs (toolbar_footer layout_version)")
+        fixed.append(f"crates/ui-egui/src/panels/toolbar.rs (toolbar_footer layout_version via {footer_layout_fn})")
     if fix(
         "crates/ui-egui/src/panels/region_versions.rs",
         "pub(crate) fn panel(app: &PhotocraftApp, id: &str) -> u64 {\n"

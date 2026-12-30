@@ -912,6 +912,98 @@ class TestUpstreamPatches(unittest.TestCase):
                 self.assertTrue((ui_root / "topbar_symbols1.ttf").is_file())
                 self.assertTrue((ui_root / "topbar_symbols2.ttf").is_file())
 
+    def test_photocraft_toolbar_footer_layout_guards_missing_region_versions_fn(self):
+        """Ensure toolbar.rs only calls toolbar_footer_layout when region_versions.rs defines it."""
+        old_region_versions = (
+            "pub(crate) fn toolbar_footer(app: &PhotocraftApp) -> u64 {\n"
+            "    let quick_mask = super::toolbar::QuickMaskState::of(app);\n"
+            "    let place = (app.session.active().is_some(), app.services.files.is_some(), crate::menus::is_enabled(app, super::toolbar::PLACE_IMAGE));\n"
+            "    chrome(app, (colours(app), quick_mask, app.ui.view.screen_mode, place))\n"
+            "}\n"
+        )
+        new_region_versions = (
+            "pub(crate) fn toolbar_footer(app: &PhotocraftApp) -> u64 {\n"
+            "    let quick_mask = super::toolbar::QuickMaskState::of(app);\n"
+            "    let place = (app.session.active().is_some(), app.services.files.is_some(), crate::menus::is_enabled(app, super::toolbar::PLACE_IMAGE), true);\n"
+            "    chrome(app, (colours(app), quick_mask, app.ui.view.screen_mode, place))\n"
+            "}\n"
+        )
+        old_toolbar = (
+            "    let version = super::region_versions::toolbar_footer(app);\n"
+            "    let props = FooterProps { version, columns: rail.columns, measuring, app };\n"
+            "    let _ = MemoView::new(\"photocraft.toolbar_footer\", props, |props: &mut FooterProps<\'_>, ui: &mut egui::Ui| {\n"
+            "        footer_now(props.app, ui, props.columns, props.measuring)\n"
+            "    })\n"
+            "    .show(ui);\n"
+        )
+
+        # Older upstream where toolbar_footer anchor matches -> toolbar_footer_layout is injected and called.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            src = Path(tmp_dir)
+            rv = src / "crates/ui-egui/src/panels/region_versions.rs"
+            tb = src / "crates/ui-egui/src/panels/toolbar.rs"
+            rv.parent.mkdir(parents=True, exist_ok=True)
+            rv.write_text(old_region_versions)
+            tb.write_text(old_toolbar)
+            res = subprocess.run(
+                [sys.executable, str(PATCHES_SCRIPT), str(src), "photocraft", "PhotoCraft"],
+                capture_output=True, text=True, shell=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("fn toolbar_footer_layout(", rv.read_text())
+            self.assertIn("super::region_versions::toolbar_footer_layout(app)", tb.read_text())
+
+        # v0.25.0+ upstream where toolbar_footer anchor drifted -> falls back to toolbar_footer(app).
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            src = Path(tmp_dir)
+            rv = src / "crates/ui-egui/src/panels/region_versions.rs"
+            tb = src / "crates/ui-egui/src/panels/toolbar.rs"
+            rv.parent.mkdir(parents=True, exist_ok=True)
+            rv.write_text(new_region_versions)
+            tb.write_text(old_toolbar)
+            res = subprocess.run(
+                [sys.executable, str(PATCHES_SCRIPT), str(src), "photocraft", "PhotoCraft"],
+                capture_output=True, text=True, shell=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertNotIn("fn toolbar_footer_layout(", rv.read_text())
+            tb_out = tb.read_text()
+            self.assertNotIn("toolbar_footer_layout", tb_out)
+            self.assertIn("super::region_versions::toolbar_footer(app)", tb_out)
+
+    def test_topbar_modifiers_custom_rows_page_does_not_use_unimported_section(self):
+        """Ensure custom_rows.rs topbarButtons page uses plain Ui widgets instead of unimported Section."""
+        script = ROOT / "lib" / "topbar_modifiers.sh"
+        script_text = script.read_text(encoding="utf-8")
+        self.assertNotIn('Section::new("Topbar Buttons")', script_text)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_src = Path(tmp_dir)
+            ui_root = tmp_src / "crates" / "ui-egui" / "src"
+            custom_rows = ui_root / "prefs" / "prefs_ui" / "custom_rows.rs"
+            dialogs = ui_root / "prefs" / "prefs_ui" / "dialogs.rs"
+            custom_rows.parent.mkdir(parents=True, exist_ok=True)
+            (ui_root / "lib.rs").write_text("")
+            custom_rows.write_text(
+                "    fn page(&mut self, ui: &mut egui::Ui, page: &str, draft: &mut SettingsDraft) -> bool {\n"
+                "        false\n"
+                "    }\n"
+            )
+            dialogs.write_text(
+                "    let pages: Vec<PageInfo> = StandardPage::ALL.into_iter().map(StandardPage::info).collect();\n"
+                '    let doc = doc.pages(pages).rules(rules(app.ctx())).custom_page("cursors");\n'
+            )
+            res = subprocess.run(
+                [shutil.which("bash"), str(script), str(tmp_src), "photocraft", "PhotoCraft"],
+                capture_output=True, text=True, shell=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            out = custom_rows.read_text(encoding="utf-8")
+            self.assertIn('if page == "topbarButtons"', out)
+            self.assertIn('ui.heading("Topbar Buttons")', out)
+            self.assertIn("crate::topbar_modifiers::settings_ui(ui);", out)
+            self.assertNotIn("Section::new(", out)
+
     def test_figcraft_layers_touch_drop_patch(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_src = Path(tmp_dir)

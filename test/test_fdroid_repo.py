@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for the Android-Anything F-Droid repository generator."""
 
+import fnmatch
 import importlib.util
 import json
 from pathlib import Path
@@ -259,6 +260,16 @@ class TestFdroidRepoGenerator(unittest.TestCase):
         self.assertEqual(pdfcraftx["package"], "io.github.mohamedref.pdfcraft")
         self.assertEqual(pdfcraftx_repo, "MohamedRef/pdfcraft-android")
         self.assertEqual(pdfcraftx_asset, "pdfcraft-android-*.apk")
+
+    def test_procraft_release_asset_glob_excludes_procraft_pocket(self):
+        """Ensure ProCraft's release glob matches main ProCraft APKs and excludes procraft-pocket-*."""
+        specs = gen.external_release_specs(self.catalog, set())
+        by_id = {app_id: (app, repo, asset) for app_id, app, repo, asset in specs}
+        self.assertIn("procraft", by_id)
+        procraft_asset = by_id["procraft"][2]
+        self.assertEqual(procraft_asset, "procraft-[0-9]*-android-arm64.apk")
+        self.assertTrue(fnmatch.fnmatch("procraft-0.0.9-beta-android-arm64.apk", procraft_asset))
+        self.assertFalse(fnmatch.fnmatch("procraft-pocket-0.0.1-alpha-android-arm64.apk", procraft_asset))
 
     def test_pdfcraftx_and_external_catalog_metadata(self):
         community = {app["id"]: app for app in self.catalog["community_apps"]}
