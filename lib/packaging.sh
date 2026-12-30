@@ -158,14 +158,6 @@ build_native_library() {
         export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
         export CARGO_PROFILE_RELEASE_LTO=off
         export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-    elif [[ "$APP" == "vectorcraft" ]]; then
-        export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
-        ndk_jobs="-j ${CARGO_BUILD_JOBS}"
-        # Keep opt-level=3 for drawing/canvas performance, but disable ThinLTO and raise
-        # codegen units so CI finishes instead of running past 60+ minutes.
-        export CARGO_PROFILE_RELEASE_OPT_LEVEL=3
-        export CARGO_PROFILE_RELEASE_LTO=off
-        export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
     else
         export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
         ndk_jobs="-j ${CARGO_BUILD_JOBS}"
