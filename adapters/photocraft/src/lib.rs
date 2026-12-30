@@ -878,6 +878,15 @@ fn android_clipboard_get(app: &AndroidApp) -> String {
         let text = if !text.is_null() {
             text
         } else {
+            // A URI item (an image or file clip) without text is not document text:
+            // coerceToText would hand back its content:// address and Paste would type
+            // that. An item that also carries text is text.
+            let uri = env
+                .call_method(&item, jni_str!("getUri"), jni_sig!("()Landroid/net/Uri;"), &[])?
+                .l()?;
+            if !uri.is_null() {
+                return Ok(String::new());
+            }
             env.call_method(
                 &item,
                 jni_str!("coerceToText"),

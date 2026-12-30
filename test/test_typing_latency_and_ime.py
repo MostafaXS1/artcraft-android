@@ -225,6 +225,9 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
         self.assertIn("deckcraft_ui_egui::framework::install_headless(&cc.egui_ctx);", gen)
         self.assertIn("deckcraft_ui_egui::install_ime_pass_hooks(&cc.egui_ctx);", gen)
         self.assertIn("gridcraft_ui_egui::framework::install_headless(&cc.egui_ctx);", gen)
+        # GridCraft's installed-font catalog never starts (upstream #974): start the scan the
+        # app's own entry point starts, so system files and /storage/emulated/0/Fonts are found.
+        self.assertIn("gridcraft_ui_egui::fonts::start_scan();", gen)
         self.assertIn("inner.session.recovery_dir = Some(internal.join(", gen)
 
         # DeckCraft Presenter View embedded click-through & contrast fixes + GridCraft Android font dirs.
@@ -377,7 +380,13 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
             # and URI-list clips must not paste or open their URI string.
             self.assertIn('mime.startsWith("text/")', text, rel)
             self.assertIn('!mime.equals("text/uri-list")', text, rel)
-            self.assertIn("getItemAt(0).getUri() == null", text, rel)
+            # An item with no text that is a URI (a file/image clip) is never coerced to its
+            # URI string; an item that also carries text is text.
+            self.assertIn("ClipData.Item item = clip.getItemAt(0);", text, rel)
+            self.assertIn("CharSequence text = item.getText();", text, rel)
+            self.assertIn("if (text == null && item.getUri() == null) {", text, rel)
+            # Some clips carry text with no text/* entry in their description: still paste it.
+            self.assertIn("clip.getItemAt(0).getText() != null", text, rel)
 
         for rel in (
             "vendor/egui-winit/src/lib.rs",
@@ -389,6 +398,46 @@ class TestTypingLatencyAndImeFixes(unittest.TestCase):
             self.assertIn("self.egui_input.events.push(egui::Event::Paste(text));", winit, rel)
             self.assertIn('ev.replace("\\r\\n", "\\n")', winit, rel)
             self.assertIn("replace('\\r', \"\\n\")", winit, rel)
+
+    def test_clipboard_readers_never_paste_a_uri_item_as_text(self):
+        # Copying an image in PhotoCraft puts a content:// URI clip on the clipboard. Every
+        # ClipboardManager reader fell back to coerceToText, which turns such an item into its
+        # URI string: Paste typed "content://..." into the document. A URI item without text
+        # now reads as no text; an item that also carries text is text (getText is tried
+        # first, and the URI check only guards the coerceToText fallback).
+        gen = (ROOT / "lib" / "launcher_generator.py").read_text(encoding="utf-8")
+        get = gen.split("fn android_clipboard_get(app: &AndroidApp) -> String {", 1)[1].split("\n}\n", 1)[0]
+        rust_readers = [(get, "lib/launcher_generator.py android_clipboard_get")]
+        for rel in (
+            "adapters/photocraft/src/lib.rs",
+            "adapters/vectorcraft/src/lib.rs",
+            "adapters/solidcraft/src/lib.rs",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            start = text.index('jni_str!("coerceToText")')
+            rust_readers.append((text[max(0, start - 1600):start + 200], rel))
+        for rel in (
+            "vendor/arboard/src/platform/android.rs",
+            "vendor/egui-winit/src/clipboard.rs",
+            "vendor/egui-winit-0.36/src/clipboard.rs",
+            "vendor/egui-winit-0.34/src/clipboard.rs",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            start = text.index('jni_str!("coerceToText")')
+            rust_readers.append((text[max(0, start - 1600):start + 200], rel))
+        for body, rel in rust_readers:
+            self.assertLess(body.index('jni_str!("getText")'), body.index('jni_str!("getUri")'), rel)
+            self.assertLess(body.index('jni_str!("getUri")'), body.index('jni_str!("coerceToText")'), rel)
+            guard = body[body.index("if !uri.is_null()"):].split("}", 1)[0]
+            self.assertIn("return Ok(None);" if "vendor/" in rel else "return Ok(String::new());", guard, rel)
+        # The Java clipboard readers follow the same rule.
+        for rel in (
+            "adapters/notecraft/java/com/artcraft/notecraft/NoteCraftActivity.java",
+            "adapters/rscode/prepare.sh",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertLess(text.index("item.getText()"), text.index("item.getUri() == null"), rel)
+            self.assertLess(text.index("item.getUri() == null"), text.index("item.coerceToText"), rel)
 
 
 if __name__ == "__main__":

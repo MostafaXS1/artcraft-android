@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "98"
+GENERATOR_VERSION = "101"
 
 # Official Storytold suite apps use the fork's GPU canvas/compositor, GPU export and 3D renderers.
 # Those features need Vulkan capabilities the Android GLES backend lacks or never converges on
@@ -5229,6 +5229,15 @@ fn android_clipboard_get(app: &AndroidApp) -> String {
         let text = if !text.is_null() {
             text
         } else {
+            // A URI item (an image or file clip, e.g. copied in PhotoCraft) without text is
+            // not document text: coerceToText would hand back its content:// address and
+            // Paste would type that. An item that also carries text is text.
+            let uri = env
+                .call_method(&item, jni_str!("getUri"), jni_sig!("()Landroid/net/Uri;"), &[])?
+                .l()?;
+            if !uri.is_null() {
+                return Ok(String::new());
+            }
             env.call_method(
                 &item,
                 jni_str!("coerceToText"),
@@ -6057,6 +6066,15 @@ impl eframe::App for AndroidShell {{
         "gridcraft": (
             "            gridcraft_ui_egui::framework::install_headless(&cc.egui_ctx);\n"
             if has_craft_framework
+            else ""
+        )
+        + (
+            # GridCraft's installed-font catalog only starts from `SheetApp::setup_context`, which
+            # neither the desktop entry point nor this shell calls, so system fonts and fonts in
+            # /storage/emulated/0/Fonts were never listed or bound on Android (#306). Start the
+            # same background scan the app's own entry point starts (upstream #974, #4963).
+            "            gridcraft_ui_egui::fonts::start_scan();\n"
+            if re.search(r"pub fn start_scan\b", ui_text)
             else ""
         ),
         "effectcraft": (

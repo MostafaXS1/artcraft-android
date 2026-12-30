@@ -649,10 +649,21 @@ public final class __CLASS__ extends NativeActivity {
                                         }
                                     }
                                 }
-                                // A URI item (a file/URI clip) is not document text: never
-                                // resolve or paste its URI string.
-                                if (textual && clip.getItemCount() > 0 && clip.getItemAt(0).getUri() == null) {
-                                    CharSequence text = clip.getItemAt(0).coerceToText(ArtCraftInputView.this.getContext());
+                                // Some apps copy text under a description with no text/* entry
+                                // (or none at all) while the item itself still carries text.
+                                if (!textual && clip != null && clip.getItemCount() > 0
+                                        && clip.getItemAt(0).getText() != null) {
+                                    textual = true;
+                                }
+                                if (textual && clip != null && clip.getItemCount() > 0) {
+                                    ClipData.Item item = clip.getItemAt(0);
+                                    // A URI item (a file/URI clip) without text is not document
+                                    // text: never resolve or paste its URI string. An item that
+                                    // also carries text is text.
+                                    CharSequence text = item.getText();
+                                    if (text == null && item.getUri() == null) {
+                                        text = item.coerceToText(ArtCraftInputView.this.getContext());
+                                    }
                                     if (text != null && text.length() > 0) {
                                         commitText(text, 1);
                                     }
