@@ -583,6 +583,12 @@ class TestAdapters(unittest.TestCase):
             ew_lib = (ROOT / "vendor" / ew / "src" / "lib.rs").read_text()
             self.assertIn("tapped_ime_rect", ew_lib)
 
+    def test_fieldcraft_set_wgpu_avoids_removed_render_state_msaa_samples(self):
+        """Verify FieldCraft passes a valid u32 sample count to set_wgpu instead of removed RenderState::msaa_samples."""
+        lib_rs = (ADAPTERS_DIR / "fieldcraft" / "src" / "lib.rs").read_text()
+        self.assertNotIn("rs.msaa_samples", lib_rs)
+        self.assertIn("inner.set_wgpu(rs, 24, 1, &cc.egui_ctx);", lib_rs)
+
     def test_patch_craft_libs_menu_scrolling(self):
         """Ensure patch_craft_libs replaces hover-only menu strips with scrollbars and touch drag-to-scroll."""
         import cargo_patches
@@ -650,6 +656,103 @@ class TestAdapters(unittest.TestCase):
             self.assertIn("divider.bar = divider.bar.intersect(rect);", divider_rs.read_text())
             self.assertIn("column reach clamped", divider_rs.read_text())
             self.assertIn("PressPhase::DragStart", tool_host_rs.read_text())
+
+    def test_patch_craft_libs_touch_scroll_shown_view_and_seen_view(self):
+        """Verify craft_touch_scroll matches shown_view vs seen_view in scroll.rs and repairs stale patches."""
+        try:
+            import cargo_patches
+        except ModuleNotFoundError:
+            sys.path.insert(0, str(ROOT / "lib"))
+            import cargo_patches
+        import contextlib
+        import io
+        import tempfile
+
+        anchor = (
+            "        if let Some(range) = core.scroll_moved(SCROLL_Y) {\n"
+            "            offset.y = range.start;\n"
+            "        }\n"
+        )
+
+        # 1. Older craft-libs with fn shown_view( keeps self.shown_view(...)
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            scroll_rs = (
+                base / "git" / "checkouts" / "craft-libs-old" / "rev1"
+                / "crates" / "ui-contract" / "src" / "contract" / "body" / "scroll.rs"
+            )
+            scroll_rs.parent.mkdir(parents=True)
+            scroll_rs.write_text(
+                "impl BodyHooks {\n"
+                "    fn shown_view(&self, scroll: Scroll, rect: Rect) -> Option<Rect> { None }\n"
+                "}\n"
+                "fn body() {\n"
+                + anchor
+                + "}\n"
+            )
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                cargo_patches.patch_craft_libs(cargo_home=base)
+            patched = scroll_rs.read_text()
+            self.assertIn("craft_touch_scroll", patched)
+            self.assertIn("self.shown_view(scroll, rect_of(at))", patched)
+            self.assertNotIn("self.seen_view(", patched)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                cargo_patches.patch_craft_libs(cargo_home=base)
+            self.assertEqual(scroll_rs.read_text(), patched)
+
+        # 2. Newer craft-libs with only fn seen_view( emits self.seen_view(...)
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            scroll_rs = (
+                base / "git" / "checkouts" / "craft-libs-new" / "rev2"
+                / "crates" / "ui-contract" / "src" / "contract" / "body" / "scroll.rs"
+            )
+            scroll_rs.parent.mkdir(parents=True)
+            scroll_rs.write_text(
+                "impl BodyHooks {\n"
+                "    fn seen_view(&self, scroll: Scroll, rect: Rect) -> Option<Rect> { None }\n"
+                "}\n"
+                "fn body() {\n"
+                + anchor
+                + "}\n"
+            )
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                cargo_patches.patch_craft_libs(cargo_home=base)
+            patched = scroll_rs.read_text()
+            self.assertIn("craft_touch_scroll", patched)
+            self.assertIn("self.seen_view(scroll, rect_of(at))", patched)
+            self.assertNotIn("self.shown_view(", patched)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                cargo_patches.patch_craft_libs(cargo_home=base)
+            self.assertEqual(scroll_rs.read_text(), patched)
+
+        # 3. Already-patched file with self.shown_view( is repaired when only fn seen_view( exists
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            scroll_rs = (
+                base / "git" / "checkouts" / "craft-libs-repair" / "rev3"
+                / "crates" / "ui-contract" / "src" / "contract" / "body" / "scroll.rs"
+            )
+            scroll_rs.parent.mkdir(parents=True)
+            scroll_rs.write_text(
+                "impl BodyHooks {\n"
+                "    fn seen_view(&self, scroll: Scroll, rect: Rect) -> Option<Rect> { None }\n"
+                "}\n"
+                "fn body() {\n"
+                + anchor
+                + "    // craft_touch_scroll\n"
+                + "    let _ = self.last.view.map(|at| self.shown_view(scroll, rect_of(at)));\n"
+                + "}\n"
+            )
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                cargo_patches.patch_craft_libs(cargo_home=base)
+            repaired = scroll_rs.read_text()
+            self.assertEqual(repaired.count("craft_touch_scroll"), 1)
+            self.assertIn("self.seen_view(scroll, rect_of(at))", repaired)
+            self.assertNotIn("self.shown_view(", repaired)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                cargo_patches.patch_craft_libs(cargo_home=base)
+            self.assertEqual(scroll_rs.read_text(), repaired)
 
     def test_patch_craft_libs_warns_on_perf_anchor_drift(self):
         """Ensure patch_craft_libs reports stderr warnings when critical perf anchors drift."""

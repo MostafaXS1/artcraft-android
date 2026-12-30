@@ -448,7 +448,7 @@ fn android_main(android_app: AndroidApp) {
             inner.custom_titlebar = false;
             inner.integrated_titlebar = false;
             if let Some(rs) = &cc.wgpu_render_state {
-                inner.set_wgpu(rs, 24, rs.msaa_samples, &cc.egui_ctx);
+                inner.set_wgpu(rs, 24, 1, &cc.egui_ctx);
             }
             let _mcp = mcp_http::start_mcp_service(
                 "FieldCraft".to_string(),

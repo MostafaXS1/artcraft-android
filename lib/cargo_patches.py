@@ -508,6 +508,12 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 anchor = "        if let Some(range) = core.scroll_moved(SCROLL_Y) {\n            offset.y = range.start;\n        }\n"
                 marker = "craft_touch_scroll"
                 if marker not in text:
+                    if "fn shown_view(" in text:
+                        view_call = "self.shown_view(scroll, rect_of(at))"
+                    elif "fn seen_view(" in text:
+                        view_call = "self.seen_view(scroll, rect_of(at))"
+                    else:
+                        view_call = "self.shown_view(scroll, rect_of(at))"
                     drag_body = """        if let Some(view_rect) = self.last.view.map(|at| self.shown_view(scroll, rect_of(at))) {
             let frame_nr = ctx.cumulative_pass_nr();
             let cache_key = egui::Id::unique("craft_touch_scroll_cache");
@@ -622,7 +628,7 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                 }
             }
         }
-"""
+""".replace("self.shown_view(scroll, rect_of(at))", view_call, 1)
                     alt_anchor = "        if let Some(range) = cx.scroll_moved(SCROLL_Y) {\n            offset.y = range.start;\n        }\n"
                     if anchor in text:
                         scroll_rs.write_text(text.replace(anchor, anchor + drag_body, 1))
@@ -631,6 +637,15 @@ pub(super) fn owns(_state: &mut State, _owner: &[u8]) -> Option<bool> {
                         alt_body = drag_body.replace("core.id", "cx.core.id").replace("core.part_if_declared", "cx.core.part_if_declared")
                         scroll_rs.write_text(text.replace(alt_anchor, alt_anchor + alt_body, 1))
                         print(f"  -> patched craft-ui-contract touch drag-to-scroll (cx anchor) in {scroll_rs}")
+                elif (
+                    "fn seen_view(" in text
+                    and "fn shown_view(" not in text
+                    and "self.shown_view(" in text
+                ):
+                    updated = text.replace("self.shown_view(", "self.seen_view(")
+                    if updated != text:
+                        scroll_rs.write_text(updated)
+                        print(f"  -> repaired craft-ui-contract touch drag-to-scroll shown_view -> seen_view in {scroll_rs}")
             except Exception as error:
                 print(f"  -> best-effort step skipped: {error}")
 
