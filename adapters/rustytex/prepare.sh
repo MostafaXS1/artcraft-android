@@ -75,6 +75,17 @@ for mod in ("lang", "app", "project"):
 # Silence unused-item warnings in lib mode for desktop-only helpers like no_window
 text = text.replace("fn no_window(", "#[allow(dead_code)]\nfn no_window(", 1)
 
+# Avoid E0252 duplicate imports when re-exporting load_config and Config publicly
+text = re.sub(
+    r'(?m)^use project::\{([^}]*)\};',
+    lambda m: "use project::{" + ", ".join(
+        item.strip() for item in m.group(1).split(",")
+        if item.strip() and item.strip() not in ("load_config", "Config")
+    ) + "};",
+    text,
+    count=1,
+)
+
 text += "\npub use app::App;\npub use project::{load_config, Config};\n"
 lib_rs_path.write_text(text)
 PY
