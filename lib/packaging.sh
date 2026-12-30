@@ -163,7 +163,7 @@ build_native_library() {
         ndk_jobs="-j ${CARGO_BUILD_JOBS}"
     fi
     local ndk_manifest_packages=0
-    if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "ferrite" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" || "$APP" == "diacraft" ]]; then
+    if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "ferrite" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" || "$APP" == "diacraft" || "$APP" == "rustytex" ]]; then
         ndk_manifest_packages=1
     fi
     local ndk_package="$APP-android"

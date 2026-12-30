@@ -39,6 +39,7 @@ object AppIconResources {
         "com.anything.prowave" -> R.drawable.app_icon_com_artcraft_prowave
         "com.anything.rscode" -> R.drawable.app_icon_com_artcraft_rscode
         "com.anything.rustgis" -> R.drawable.app_icon_com_artcraft_rustgis
+        "com.anything.rustytex" -> R.drawable.app_icon_com_artcraft_rustytex
         "com.anything.solidcraft" -> R.drawable.app_icon_com_artcraft_solidcraft
         "com.anything.soundcraft" -> R.drawable.app_icon_com_artcraft_soundcraft
         "com.anything.subcraft" -> R.drawable.app_icon_com_artcraft_subcraft

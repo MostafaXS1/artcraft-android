@@ -1,0 +1,65 @@
+[package]
+name = "rustytex-android"
+version = "3.1.3"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rustytex = { path = "../.." }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "clipboard", "links", "android-native-activity"] }
+egui = "0.38"
+egui-winit = { version = "0.38", default-features = false, features = ["android-native-activity", "clipboard", "links"] }
+rfd = "0.18"
+log = "0.4"
+jni = "0.22"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", default-features = false, features = ["native-activity"] }
+android_logger = "0.15"
+
+[package.metadata.android]
+package = "com.anything.rustytex"
+apk_name = "rustytex"
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
+resources = "res"
+java_sources = "java"
+
+[package.metadata.android.sdk]
+min_sdk_version = 28
+target_sdk_version = 35
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_EXTERNAL_STORAGE"
+max_sdk_version = 32
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.WRITE_EXTERNAL_STORAGE"
+max_sdk_version = 29
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.MANAGE_EXTERNAL_STORAGE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[package.metadata.android.application]
+label = "rustyteX"
+theme = "@style/Theme.Artcraft"
+icon = "@mipmap/ic_launcher"
+
+[[package.metadata.android.application.activity]]
+name = ".RustyTeXActivity"
+config_changes = "orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|density|layoutDirection|uiMode|fontScale|locale"
+window_soft_input_mode = "stateAlwaysHidden|adjustResize"
+label = "rustyteX"
+launch_mode = "singleTask"
+orientation = "unspecified"
+exported = true
+intent_filter = [{ actions = ["android.intent.action.MAIN"], categories = ["android.intent.category.LAUNCHER"] }]
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "rustytex_android"

@@ -154,6 +154,7 @@ App flags are passed with a leading hyphen. All 41 directly buildable apps are l
 | **ProWave** | `-prowave` | Music production and DAW |
 | **RSCode** | `-rscode` | VS Code rebuilt in Rust (`arm64-v8a` only) |
 | **RustGIS** | `-rustgis` | Geospatial maps and analysis |
+| **rustyteX** | `-rustytex` | Offline LaTeX reader and editor with live PDF preview |
 | **SolidCraft** | `-solidcraft` | Parametric 3D CAD |
 | **SoundCraft** | `-soundcraft` | Audio recording and editing |
 | **SubCraft** | `-subcraft` | 3D texture painting on models |

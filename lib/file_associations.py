@@ -334,6 +334,14 @@ EXT_MIME = {
     "aseprite": ("image/x-aseprite", "application/x-aseprite"),
     # ClothCraft
     "clothcraft": ("application/x-clothcraft",),
+    # rustyteX
+    "tex": ("application/x-tex", "text/x-tex"),
+    "ltx": ("application/x-latex", "text/x-latex"),
+    "sty": ("text/x-tex",),
+    "cls": ("text/x-tex",),
+    "bib": ("application/x-bibtex", "text/x-bibtex"),
+    "bst": ("text/x-tex",),
+    "typ": ("text/x-typst", "text/plain"),
 }
 
 # App -> the document extensions it offers to open. Kept to the app's own document formats (a
@@ -397,6 +405,7 @@ ASSOCIATIONS = {
     "pixelcraft": ["pixel", "ase", "aseprite", "png", "gif"],
     "ferrite": ["md", "markdown", "txt", "json", "toml", "yaml", "yml", "csv"],
     "clothcraft": ["clothcraft", "obj", "svg", "dxf", "gltf", "glb", "json"],
+    "rustytex": ["tex", "ltx", "sty", "cls", "bib", "bst", "typ", "zip"],
     "coiman-tablet": [
         "rs", "toml", "py", "pyw", "js", "mjs", "cjs", "ts", "tsx", "jsx", "json", "jsonc",
         "md", "markdown", "txt", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "java", "kt", "kts",

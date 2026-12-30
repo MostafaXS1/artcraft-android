@@ -1105,6 +1105,28 @@
         "Design"
       ],
       "upstream": "https://github.com/intergrado/diacraft"
+    },
+    {
+      "id": "rustytex",
+      "name": "rustyteX",
+      "tagline": "Offline LaTeX reader and editor with live PDF preview",
+      "color": [
+        236,
+        112,
+        52
+      ],
+      "repo": "mouradbenabdallah/rustyteX",
+      "publisher": "mouradbenabdallah",
+      "site": "https://github.com/mouradbenabdallah/rustyteX",
+      "bundle": "com.anything.rustytex",
+      "image": "rustytex.png",
+      "builder": "mouradbenabdallah",
+      "license": "MIT",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/mouradbenabdallah/rustyteX"
     }
   ]
 }

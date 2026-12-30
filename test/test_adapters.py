@@ -257,7 +257,7 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("templates/android/saf_bridge.rs", build_common)
         self.assertIn("synced {dst.name} from the SAF bridge template", build_common)
         self.assertIn("adapter-specific bridge methods", build_common)
-        for app in ("anicraft", "diacraft", "earthcraft", "ferrite", "fieldcraft", "mapcraft", "papercraft", "pcbcraft", "pixelcraft", "prowave", "rustgis", "solidcraft", "transit"):
+        for app in ("anicraft", "diacraft", "earthcraft", "ferrite", "fieldcraft", "mapcraft", "papercraft", "pcbcraft", "pixelcraft", "prowave", "rustgis", "rustytex", "solidcraft", "transit"):
             self.assertIn(f'*" {app} "*', build_common)
         # Customized Activities are not overwritten by the template sync.
         self.assertNotIn('*" photocraft "*', build_common)
@@ -428,7 +428,7 @@ class TestAdapters(unittest.TestCase):
                     )
                     checked_text_editors += 1
 
-        self.assertEqual(checked_text_editors, 26, f"Expected exactly 26 activities checked, got {checked_text_editors}")
+        self.assertEqual(checked_text_editors, 27, f"Expected exactly 27 activities checked, got {checked_text_editors}")
 
         # The legacy Rust launcher was replaced by the native Android fork (launcher/), so its
         # egui input view is no longer part of the build. Keep the checks only if that legacy
@@ -507,7 +507,7 @@ class TestAdapters(unittest.TestCase):
             self.assertNotEqual(w_idx, -1, f"{rel} must keep \"w\" fallback after \"wt\"")
             checked += 1
 
-        self.assertEqual(checked, 27, f"Expected 27 Java files with SAF openOutputStream checked, got {checked}")
+        self.assertEqual(checked, 28, f"Expected 28 Java files with SAF openOutputStream checked, got {checked}")
 
     def test_copy_uri_to_file_streams_and_rejects_empty_copies(self):
         """Ensure copyUriToFile streams descriptors to EOF (no size reliance) and rejects 0-byte copies (#294)."""
@@ -530,7 +530,7 @@ class TestAdapters(unittest.TestCase):
             self.assertNotIn("inChannel.size()", text, f"{rel} must not rely on the descriptor's reported size")
             checked += 1
 
-        self.assertEqual(checked, 26, f"Expected 26 Java files with copyUriToFile, got {checked}")
+        self.assertEqual(checked, 27, f"Expected 27 Java files with copyUriToFile, got {checked}")
 
     def test_coiman_spawn_args_and_shim_use_pty(self):
         """Ensure Coiman IDE Run-button spawn_args requests a PTY in termux_shim.c."""

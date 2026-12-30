@@ -61,6 +61,7 @@ object AppAccentColors {
         "com.anything.pixelcraft" to 0xFF56C9B8.toInt(), // PixelCraft
         "com.anything.clothcraft" to 0xFF1E88E5.toInt(), // ClothCraft
         "com.anything.diacraft" to 0xFF017D8E.toInt(), // DiaCraft
+        "com.anything.rustytex" to 0xFFEC7034.toInt(), // rustyteX
     )
 
     private val artCraftPackages = setOf(

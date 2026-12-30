@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.9.0 — 2026-12-30
+
+**Added**: **Android-Anything** rebrand and redesigned launcher — new upright Android-head `A` brand logo and green customizable accent, Studio Grid Blue layout, unified app directory with category filters, Markdown rendering in About/Changelog, enlarged card icons, polished detail header/progress bar/red Cancel button, centered favourite button, and streamlined 5-tab navigation (`Apps · Updates · Favourites · Installed · Settings`) with the overflow menu removed
+**Added**: **Android-Anything Website** hosted via GitHub Pages with live GitHub Releases APK downloads (`arm64-v8a` / `x86_64`), device screenshot lightbox, FAQ, shareable `?app=` / `?category=` deep links, What's New modal, Open Graph previews, and verified F-Droid repo link
+**Added**: **DiaCraft** (`-diacraft`) — diagramming, stencils, and ShapeSheet formulas, now ported and indexed in the launcher
+**Added**: **rustyteX** (`-rustytex`) — offline LaTeX reader and editor with live PDF preview (`hayro`), now ported and indexed in the launcher
+**Added**: **PdfCraft X** external app indexed in the launcher catalog, plus configurable **long-press-to-right-click delay** (`135`–`4000 ms`) across apps (#309)
+**Added**: In-app launcher **self-update checker** (replacing the launcher's own catalog entry) with banner and Settings controls
+**Added**: **RSCode** extension marketplace toggle and expanded Linux setup options (Ubuntu, Manjaro, Gentoo)
+**Changed**: All built app package IDs migrated from `com.artcraft.*` to **`com.anything.*`**, with automatic **legacy conflict detection** (Migrate / Uninstall dialog), parallel scoped-storage media migration, and seamless launcher upgrades from legacy packages
+**Changed**: **README.md** and launcher wording unified under **Android-Anything**, removing separate suite/origin splits
+**Changed**: Builder version bumped to `0.9.0`, stale upstream version pins removed so apps track latest stable releases automatically, and CI gained `arm` / `amd` / `both` target flags with `sccache` fallback retries
+**Improved**: **RSCode** non-ASCII and Unicode input + virtual keyboard handling via the `SafActivity` IME bridge (`imeShow`/`imeHide`/`pollIme`), system fallback fonts for Arabic, Hebrew, Indic, and Southeast Asian scripts, and smoother resize redraws
+**Improved**: **VectorCraft** drawing and canvas performance (zero-copy CMYK compose, `0.5x` drag preview, frame latency tuning, `vello_cpu` big.LITTLE thread cap, and stale GLES lock reset) while keeping full `opt-level=3`, ThinLTO, and `codegen-units=1` release builds
+**Improved**: Broader Android runtime tuning, cache handling, and worker settings across the app suite
+**Fixed**: Hold-to-right-click now fires as soon as the configured delay elapses without waiting for finger lift (wakes `ALooper` immediately)
+**Fixed**: Android **Back button** navigation behavior across apps (#308) and `x86_64` APK signing checks (#307)
+**Fixed**: **RSCode** Termux document folder access (#315) via SAF mirroring and bidirectional sync, `RefCell` double-borrow on resize, `element_bounds` soft-input hit testing, `argv[0]` startup seeding, builtin `pnpm` symlinks on `v1.151.0.6`, viewport-origin shader offset / bottom inset alignment, and pinned Termux `proot` package (`5.1.107.106`)
+**Fixed**: Duplicate **ProCraft** entry in the F-Droid repository (kept latest stable `0.0.9-beta`, excluded `procraft-pocket` alpha)
+**Fixed**: **PhotoCraft** v0.25.0 build compatibility (`seen_view`, `toolbar_footer_layout`, `Topbar Buttons` settings page) and PSD export (#298)
+**Fixed**: **FieldCraft** Android build (`egui-winit` JNI bridge, safe-area deps, `msaa_samples`), **AniCraft** generated `lib.rs` exports, and Rust 2024 `gen` identifier compatibility in `egui-winit`
+**Fixed**: **Launcher** Compose crash in Settings/Credits, switch off-state contrast across light/dark/AMOLED themes, nav label centering, card selection animation jank, and uncolored 14dp gap above the **Install** button
+**Fixed**: Removed unused publisher line from launcher app cards (kept in detail view), aligned RSCode and RustGIS orange accents, and kept RustGIS on local builds
+
+---
+
 ## v0.8.25 — 2026-12-25
 
 **Improved**: Virtual trackpad gestures across WordCraft, PhotoCraft, VectorCraft, DesignCraft, GridCraft, and DeckCraft:
