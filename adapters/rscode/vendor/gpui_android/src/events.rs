@@ -1,7 +1,7 @@
 use crate::window::AndroidWindowInner;
 use android_activity::input::{
     Axis, Button, ButtonState, InputEvent, KeyAction, KeyCharacterMap, KeyMapChar, Keycode,
-    MetaState, MotionAction, Source, ToolType,
+    MetaState, MotionAction, ToolType,
 };
 use android_activity::{AndroidApp, InputStatus};
 use gpui::{
@@ -123,16 +123,164 @@ fn pressed_mouse_button(state: ButtonState) -> Option<MouseButton> {
     }
 }
 
+/// Type bits of the source values Android reports for pointers.
+const SOURCE_MOUSE_TYPE: u32 = 0x0000_2000;
+const SOURCE_TOUCHPAD_TYPE: u32 = 0x0010_0000;
+const SOURCE_MOUSE_RELATIVE_TYPE: u32 = 0x0002_0000;
+const SOURCE_TRACKBALL_TYPE: u32 = 0x0001_0000;
+
+/// The gesture scroll axes added in Android 14 (`MotionEvent.AXIS_GESTURE_SCROLL_X/Y_DISTANCE`).
+/// `android-activity` 0.6 has no `Axis` variants for them; its native-activity backend passes the
+/// axis id straight to `AMotionEvent_getAxisValue`, and returns 0 on older releases.
+const AXIS_GESTURE_SCROLL_X_DISTANCE: u32 = 50;
+const AXIS_GESTURE_SCROLL_Y_DISTANCE: u32 = 51;
+
 fn is_mouse_motion(motion_event: &android_activity::input::MotionEvent<'_>) -> bool {
-    if matches!(
-        motion_event.source(),
-        Source::Mouse | Source::MouseRelative | Source::Touchpad | Source::Trackball
-    ) {
+    // Test the source *bits*: a hardware touchpad reports `SOURCE_MOUSE` (and some vendors also
+    // set `SOURCE_TOUCHPAD`), which matches no single `Source` variant, so comparing whole values
+    // took a touchpad for a finger on the glass.
+    let source: u32 = motion_event.source().into();
+    if source
+        & (SOURCE_MOUSE_TYPE
+            | SOURCE_TOUCHPAD_TYPE
+            | SOURCE_MOUSE_RELATIVE_TYPE
+            | SOURCE_TRACKBALL_TYPE)
+        != 0
+    {
         return true;
     }
     let index = motion_event.pointer_index();
     index < motion_event.pointer_count()
         && motion_event.pointer_at_index(index).tool_type() == ToolType::Mouse
+}
+
+/// Whether a motion event comes from a touchpad pointer: Android reports touchpad events as
+/// `SOURCE_MOUSE` with tool type `TOOL_TYPE_FINGER` (`TOOL_TYPE_MOUSE` is on a real mouse; some
+/// ROMs report mouse for touchpad gestures too, which is harmless here since a real mouse never
+/// sends a buttonless DOWN). A captured touchpad reports `SOURCE_TOUCHPAD`; its raw stream is
+/// left to the regular pointer path.
+fn is_touchpad_pointer(motion_event: &android_activity::input::MotionEvent<'_>) -> bool {
+    let source: u32 = motion_event.source().into();
+    source & SOURCE_MOUSE_TYPE != 0
+        && motion_event.pointer_count() > 0
+        && matches!(
+            motion_event.pointer_at_index(0).tool_type(),
+            ToolType::Finger | ToolType::Mouse
+        )
+}
+
+thread_local! {
+    /// Anchor of the buttonless touchpad gesture stream in progress, in logical pixels: the
+    /// cursor position when it went down. The gesture's own pointer coordinates move with the
+    /// scroll; the cursor does not.
+    static TOUCHPAD_GESTURE_ANCHOR: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
+}
+
+/// Sum the per-sample touchpad scroll distances of a two-finger swipe, in display pixels. Each
+/// value is relative to the previous sample, so the batched historical samples come first.
+fn gesture_scroll_distance(motion_event: &android_activity::input::MotionEvent<'_>) -> (f32, f32) {
+    if motion_event.pointer_count() == 0 {
+        return (0.0, 0.0);
+    }
+    let pointer = motion_event.pointer_at_index(0);
+    let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
+    let x_axis = Axis::from(AXIS_GESTURE_SCROLL_X_DISTANCE);
+    let y_axis = Axis::from(AXIS_GESTURE_SCROLL_Y_DISTANCE);
+    let mut dx = finite(pointer.axis_value(x_axis));
+    let mut dy = finite(pointer.axis_value(y_axis));
+    for sample in pointer.history() {
+        dx += finite(sample.axis_value(x_axis));
+        dy += finite(sample.axis_value(y_axis));
+    }
+    (dx, dy)
+}
+
+/// Android 14+ touchpad gestures (two-finger scroll, pinch, multi-finger swipe) arrive as a
+/// buttonless stream on a touchpad pointer: source `SOURCE_MOUSE`, tool type `TOOL_TYPE_FINGER`,
+/// `buttonState == 0`, `ACTION_DOWN` / `ACTION_MOVE` / `ACTION_UP` (AOSP
+/// `GestureConverter::handleScroll`). A touchpad click or tap carries its button in `buttonState`
+/// and a real mouse reports `TOOL_TYPE_MOUSE`, so this stream is never a button drag. Each
+/// two-finger scroll `MOVE` carries its scroll distance on `AXIS_GESTURE_SCROLL_X/Y_DISTANCE`;
+/// left to the mouse path, the buttonless `DOWN` became a left click and each `MOVE` a
+/// left-button drag, so scrolling on the editor selected text instead of scrolling it. Pinch and
+/// multi-finger swipes share the stream shape but carry no scroll distance; they are consumed
+/// without pressing a button too.
+///
+/// Returns `None` when the event is not part of such a stream.
+fn handle_touchpad_gesture(
+    motion_event: &android_activity::input::MotionEvent<'_>,
+    window: &AndroidWindowInner,
+    position: Point<Pixels>,
+) -> Option<InputStatus> {
+    if !is_touchpad_pointer(motion_event) {
+        // A real touch/pointer contact ends a gesture whose UP was lost (e.g. focus change).
+        if matches!(
+            motion_event.action(),
+            MotionAction::Down | MotionAction::Up | MotionAction::Cancel
+        ) {
+            TOUCHPAD_GESTURE_ANCHOR.with(|anchor| anchor.set(None));
+        }
+        return None;
+    }
+    if motion_event.button_state().0 != 0 {
+        // A buttoned touchpad event is a normal click or drag (its UP carries button state 0, but
+        // by then the anchor is already cleared). Drop an anchor left by a stream whose UP never
+        // arrived, so its buttoned moves and UP reach the regular mouse path.
+        TOUCHPAD_GESTURE_ANCHOR.with(|anchor| anchor.set(None));
+        return None;
+    }
+    let anchor = TOUCHPAD_GESTURE_ANCHOR.with(|anchor| anchor.get());
+    match motion_event.action() {
+        MotionAction::Down => {
+            // GestureConverter puts the cursor position in the DOWN event's coordinates.
+            TOUCHPAD_GESTURE_ANCHOR
+                .with(|anchor| anchor.set(Some((f32::from(position.x), f32::from(position.y)))));
+            window.state.borrow_mut().mouse_position = position;
+            Some(InputStatus::Handled)
+        }
+        MotionAction::Move => {
+            let (dx, dy) = gesture_scroll_distance(motion_event);
+            if anchor.is_none() && dx == 0.0 && dy == 0.0 {
+                return None;
+            }
+            let anchor = match anchor {
+                Some((x, y)) => point(px(x), px(y)),
+                None => {
+                    // Stream already in progress (its DOWN was not seen): anchor at the cursor.
+                    let cursor = window.state.borrow().mouse_position;
+                    TOUCHPAD_GESTURE_ANCHOR
+                        .with(|a| a.set(Some((f32::from(cursor.x), f32::from(cursor.y)))));
+                    cursor
+                }
+            };
+            // The gesture's own pointer coordinates move with the scroll; the cursor stays put.
+            window.state.borrow_mut().mouse_position = anchor;
+            if dx != 0.0 || dy != 0.0 {
+                let modifiers =
+                    with_held_modifiers(modifiers_from_meta_state(motion_event.meta_state()));
+                // The axis values are display pixels opposite to the fingers' movement
+                // (`GestureConverter` negates them), while GPUI's pixel delta follows the fingers
+                // like its touch pan does; negate to match.
+                let scale = window.state.borrow().scale_factor.max(f32::MIN_POSITIVE);
+                window.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                    position: anchor,
+                    delta: ScrollDelta::Pixels(point(px(-dx / scale), px(-dy / scale))),
+                    modifiers,
+                    touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
+                }));
+            }
+            Some(InputStatus::Handled)
+        }
+        MotionAction::PointerDown | MotionAction::PointerUp if anchor.is_some() => {
+            Some(InputStatus::Handled)
+        }
+        MotionAction::Up | MotionAction::Cancel if anchor.is_some() => {
+            TOUCHPAD_GESTURE_ANCHOR.with(|anchor| anchor.set(None));
+            Some(InputStatus::Handled)
+        }
+        _ => None,
+    }
 }
 
 fn press_mouse(
@@ -372,12 +520,6 @@ pub(crate) fn handle_input_event(
 ) -> InputStatus {
     match event {
         InputEvent::MotionEvent(motion_event) => {
-            if matches!(
-                motion_event.action(),
-                MotionAction::Down | MotionAction::PointerDown
-            ) {
-                crate::webview_bridge::touch_down();
-            }
             let scale = window.state.borrow().scale_factor;
             let pointer_index = motion_event.pointer_index();
             let pointer = motion_event.pointer_at_index(pointer_index);
@@ -386,6 +528,17 @@ pub(crate) fn handle_input_event(
                 px(pointer.x() / scale),
                 px(((pointer.y() - safe_top) / scale).max(0.0)),
             );
+            // Before the generic mouse path and before the gesture's moving pointer coordinates
+            // overwrite the cursor position: a scroll anchors at the cursor it started under.
+            if let Some(status) = handle_touchpad_gesture(motion_event, window, position) {
+                return status;
+            }
+            if matches!(
+                motion_event.action(),
+                MotionAction::Down | MotionAction::PointerDown
+            ) {
+                crate::webview_bridge::touch_down();
+            }
             window.state.borrow_mut().mouse_position = position;
 
             if is_mouse_motion(motion_event) {
