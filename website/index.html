@@ -100,7 +100,37 @@
       user-select: text;
       -webkit-user-select: text;
     }
-    html { scroll-behavior: smooth; }
+    html {
+      scroll-behavior: smooth;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-strong) transparent;
+    }
+
+    /* Custom scrollbar styling */
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-strong) transparent;
+    }
+    *::-webkit-scrollbar {
+      width: 9px;
+      height: 9px;
+    }
+    *::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    *::-webkit-scrollbar-thumb {
+      background-color: var(--border-strong);
+      border-radius: 999px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+      transition: background-color 0.18s var(--ease);
+    }
+    *::-webkit-scrollbar-thumb:hover {
+      background-color: var(--accent);
+    }
+    *::-webkit-scrollbar-corner {
+      background: transparent;
+    }
 
     body {
       margin: 0;
@@ -878,10 +908,14 @@
       font-size: 15.5px;
       font-weight: 700;
       color: var(--text);
+      transition: color 0.18s var(--ease);
       -webkit-tap-highlight-color: transparent;
       -webkit-touch-callout: none;
       user-select: none;
       -webkit-user-select: none;
+    }
+    .faq-item summary:hover {
+      color: var(--accent);
     }
     .faq-item summary::-webkit-details-marker { display: none; }
     .faq-icon {
@@ -889,6 +923,7 @@
       width: 16px;
       height: 16px;
       flex-shrink: 0;
+      transition: transform 0.26s var(--ease);
     }
     .faq-icon::before, .faq-icon::after {
       content: "";
@@ -896,7 +931,8 @@
       left: 50%;
       top: 50%;
       background: var(--accent);
-      transition: transform 0.18s var(--ease), opacity 0.18s var(--ease);
+      border-radius: 1px;
+      transition: transform 0.26s var(--ease), opacity 0.22s var(--ease);
     }
     .faq-icon::before {
       width: 12px;
@@ -908,16 +944,24 @@
       height: 12px;
       transform: translate(-50%, -50%) scaleY(1);
     }
-    .faq-item[open] .faq-icon::after {
+    .faq-item[open]:not(.is-closing) .faq-icon {
+      transform: rotate(90deg);
+    }
+    .faq-item[open]:not(.is-closing) .faq-icon::before {
+      transform: translate(-50%, -50%) rotate(90deg);
+    }
+    .faq-item[open]:not(.is-closing) .faq-icon::after {
       transform: translate(-50%, -50%) scaleY(0);
       opacity: 0;
     }
     .faq-body {
+      overflow: hidden;
       padding: 0 4px 18px;
       color: var(--text-muted);
       font-size: 14.5px;
       line-height: 1.65;
       max-width: 780px;
+      will-change: height, opacity;
     }
     .faq-body code {
       font-family: var(--font-mono);
@@ -1228,8 +1272,8 @@
       <nav class="nav-links" aria-label="Primary">
         <a href="#workbench">Apps</a>
         <a href="#architecture">About</a>
-        <a href="#rebrand">Rebrand</a>
         <a href="#faq">FAQ</a>
+        <a href="#contribute">Contribute</a>
       </nav>
       <div class="nav-actions">
         <button class="btn icon-btn" id="themeToggle" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">
@@ -1404,39 +1448,6 @@
           <span class="step-id">UPDATES</span>
           <h4>Keeping apps updated</h4>
           <p>The launcher checks for app updates automatically and can also update itself from Settings whenever a new version drops.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Rebrand Notice -->
-    <section id="rebrand" class="reveal">
-      <div class="sec-head">
-        <div>
-          <div class="sec-kicker">Rebrand</div>
-          <h2 class="sec-title">Formerly artcraft-android</h2>
-          <p class="sec-desc">If you followed us back when this project was called <code>artcraft-android</code>, it is the same project under a new name: <strong>Android-Anything</strong>.</p>
-        </div>
-      </div>
-      <div class="bento">
-        <div class="bento-card">
-          <div class="bento-num">WHY WE RENAMED</div>
-          <h3>More than ArtCraft apps</h3>
-          <p>The project started as Android ports of ArtCraft apps, which is why the name stuck. We now port dozens of unrelated open-source desktop apps too, and we are not affiliated with ArtCraft or Storytold, so we moved everything under one independent name.</p>
-        </div>
-        <div class="bento-card">
-          <div class="bento-num">WHAT CHANGES</div>
-          <h3>New package names and URLs</h3>
-          <p>New app builds use <code>com.anything.*</code> instead of <code>com.artcraft.*</code>. The GitHub repository and site link still say <code>artcraft-android</code> for now while links and releases transition over.</p>
-        </div>
-        <div class="bento-card">
-          <div class="bento-num">OLD INSTALLS</div>
-          <h3>No need to start from scratch</h3>
-          <p>If you already have an older <code>com.artcraft.*</code> app installed, opening the new build will detect it and offer to copy your saved settings and data over before you uninstall the old copy.</p>
-        </div>
-        <div class="bento-card">
-          <div class="bento-num">THE LAUNCHER</div>
-          <h3>One list for every app</h3>
-          <p>The launcher no longer splits apps into separate &ldquo;official&rdquo; and &ldquo;community&rdquo; groups. Everything lives in one catalog filtered by category, with credit and links straight back to each app&apos;s original project.</p>
         </div>
       </div>
     </section>
@@ -2161,6 +2172,60 @@
       entries.forEach((en) => { if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); } });
     }, { threshold: 0.08 });
     document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+
+    // Smooth open/close animation for FAQ accordions
+    const prefersReducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.querySelectorAll(".faq-item").forEach((details) => {
+      const summary = details.querySelector("summary");
+      const body = details.querySelector(".faq-body");
+      if (!summary || !body) return;
+      let anim = null;
+
+      summary.addEventListener("click", (e) => {
+        if (prefersReducedMotion || typeof body.animate !== "function") return;
+        e.preventDefault();
+        if (anim) {
+          anim.cancel();
+          anim = null;
+        }
+        const computed = getComputedStyle(body);
+        const targetPadBottom = computed.paddingBottom === "0px" ? "18px" : computed.paddingBottom;
+
+        if (!details.open || details.classList.contains("is-closing")) {
+          details.classList.remove("is-closing");
+          details.open = true;
+          const endHeight = body.scrollHeight;
+          anim = body.animate(
+            [
+              { height: "0px", opacity: 0, paddingBottom: "0px" },
+              { height: endHeight + "px", opacity: 1, paddingBottom: targetPadBottom }
+            ],
+            { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+          );
+          anim.onfinish = () => { anim = null; };
+          anim.oncancel = () => { anim = null; };
+        } else {
+          details.classList.add("is-closing");
+          const startHeight = body.getBoundingClientRect().height;
+          anim = body.animate(
+            [
+              { height: startHeight + "px", opacity: 1, paddingBottom: targetPadBottom },
+              { height: "0px", opacity: 0, paddingBottom: "0px" }
+            ],
+            { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+          );
+          anim.onfinish = () => {
+            details.open = false;
+            details.classList.remove("is-closing");
+            anim = null;
+          };
+          anim.oncancel = () => {
+            details.classList.remove("is-closing");
+            anim = null;
+          };
+        }
+      });
+    });
 
     renderPreviewChips();
     renderPreview();
