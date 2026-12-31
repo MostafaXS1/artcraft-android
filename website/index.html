@@ -1227,9 +1227,9 @@
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#workbench">Apps</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#pipeline">How it works</a>
-        <a href="#contribute">Contribute</a>
+        <a href="#architecture">About</a>
+        <a href="#rebrand">Rebrand</a>
+        <a href="#faq">FAQ</a>
       </nav>
       <div class="nav-actions">
         <button class="btn icon-btn" id="themeToggle" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">
@@ -1266,7 +1266,7 @@
       </div>
       <h1>Desktop apps.<br /><span class="hl">On Android.</span></h1>
       <p class="hero-sub">
-        Android-Anything ports open-source desktop apps to Android as regular APKs. No cloud streaming or ads. Download them from GitHub, F-Droid, or our launcher.
+        Free Android ports of 42 open-source desktop apps for editing images, video, audio, CAD, PDFs, code, and more. No ads, no accounts, and no cloud streaming.
       </p>
       <div class="hero-cta">
         <a class="btn btn-primary btn-lg" id="heroDownloadBtn" href="https://github.com/MostafaXS1/artcraft-android/releases/latest" target="_blank" rel="noopener">
@@ -1343,67 +1343,100 @@
       </div>
     </section>
 
-    <!-- Details Bento -->
+    <!-- About Bento -->
     <section id="architecture" class="reveal">
       <div class="sec-head">
         <div>
-          <div class="sec-kicker">Details</div>
-          <h2 class="sec-title">What you get</h2>
+          <div class="sec-kicker">About</div>
+          <h2 class="sec-title">What this is</h2>
         </div>
       </div>
       <div class="bento">
         <div class="bento-card">
-          <div class="bento-num">01 / NATIVE</div>
-          <h3>Native builds</h3>
-          <p>Apps are compiled directly for Android from their upstream desktop source code. They run locally on your device without web wrappers or remote servers.</p>
+          <div class="bento-num">01</div>
+          <h3>The actual desktop apps</h3>
+          <p>These are not stripped-down mobile clones or web apps. Each app is compiled directly from its original desktop source code and runs locally on your phone or tablet.</p>
         </div>
         <div class="bento-card">
-          <div class="bento-num">02 / INSTALL</div>
-          <h3>Multiple ways to install</h3>
-          <p>Download individual APKs from GitHub Releases, add the F-Droid repository, or install the Android-Anything Launcher to handle updates in one place.</p>
+          <div class="bento-num">02</div>
+          <h3>Easy to install and update</h3>
+          <p>Grab a single APK from GitHub Releases if you only want one app. If you want several, install our launcher or add the F-Droid repo so updates are one tap.</p>
         </div>
         <div class="bento-card">
-          <div class="bento-num">03 / INPUT</div>
-          <h3>Made usable on touchscreens</h3>
-          <p>Adds Android file pickers, touch scrolling, proper keyboard support, a virtual trackpad option, and an adjustable hold-to-right-click delay (<code>135–4000 ms</code>).</p>
+          <div class="bento-num">03</div>
+          <h3>Works with touch, pen, and keyboard</h3>
+          <p>Apps open and save straight to your normal folders, support touch scrolling and long-press right-click, and work great on tablets with a keyboard or stylus.</p>
         </div>
         <div class="bento-card">
-          <div class="bento-num">04 / UPDATES</div>
-          <h3>Signed builds and easy updates</h3>
-          <p>Every release is built and signed on GitHub Actions as separate <code>arm64-v8a</code> and <code>x86_64</code> APKs. The launcher notifies you about new versions and updates itself.</p>
+          <div class="bento-num">04</div>
+          <h3>Free and open source</h3>
+          <p>Everything is free to download with no ads, sign-ups, or tracking. All builds are compiled publicly on GitHub Actions from public source code.</p>
         </div>
       </div>
     </section>
 
-    <!-- Pipeline -->
+    <!-- How to install / steps -->
     <section id="pipeline" class="reveal">
       <div class="sec-head">
         <div>
-          <div class="sec-kicker">How It Works</div>
-          <h2 class="sec-title">How ports are built</h2>
-          <p class="sec-desc">Each project keeps its original source code untouched. Our repository only stores the Android glue needed to build and run it.</p>
+          <div class="sec-kicker">Getting Started</div>
+          <h2 class="sec-title">How to get started</h2>
+          <p class="sec-desc">Pick whichever way you prefer to install apps on Android.</p>
         </div>
       </div>
       <div class="pipeline">
         <div class="pipe-step">
-          <span class="step-id">STEP 01</span>
-          <h4>Pull upstream</h4>
-          <p>The build fetches the latest stable release directly from each app's GitHub repository.</p>
+          <span class="step-id">OPTION 01</span>
+          <h4>Use the Launcher</h4>
+          <p>Download the Android-Anything Launcher above to browse all 42 apps, install them, and get notified when updates come out.</p>
         </div>
         <div class="pipe-step">
-          <span class="step-id">STEP 02</span>
-          <h4>Add Android support</h4>
-          <p>An adapter connects the app to Android file pickers, touch input, on-screen keyboards, and system fonts.</p>
+          <span class="step-id">OPTION 02</span>
+          <h4>Add via F-Droid</h4>
+          <p>If you already use F-Droid (or Droid-ify), tap &ldquo;Add via F-Droid&rdquo; at the top of the page to get the whole catalog there.</p>
         </div>
         <div class="pipe-step">
-          <span class="step-id">STEP 03</span>
-          <h4>Build APKs</h4>
-          <p>GitHub Actions compiles separate APKs for <code>arm64-v8a</code> and <code>x86_64</code> and signs them before publishing.</p>
+          <span class="step-id">OPTION 03</span>
+          <h4>Download an APK</h4>
+          <p>Click any app in the preview above to grab its APK directly from GitHub Releases. Almost every device wants <code>arm64-v8a</code>.</p>
         </div>
         <div class="pipe-step">
-          <span class="step-id">STEP 04</span>
-          <h4>Install and update</h4>
-          <p>Grab an APK directly, add our F-Droid repo, or install the launcher to get updates automatically.</p>
+          <span class="step-id">UPDATES</span>
+          <h4>Keeping apps updated</h4>
+          <p>The launcher checks for app updates automatically and can also update itself from Settings whenever a new version drops.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Rebrand Notice -->
+    <section id="rebrand" class="reveal">
+      <div class="sec-head">
+        <div>
+          <div class="sec-kicker">Rebrand</div>
+          <h2 class="sec-title">Formerly artcraft-android</h2>
+          <p class="sec-desc">If you followed us back when this project was called <code>artcraft-android</code>, it is the same project under a new name: <strong>Android-Anything</strong>.</p>
+        </div>
+      </div>
+      <div class="bento">
+        <div class="bento-card">
+          <div class="bento-num">WHY WE RENAMED</div>
+          <h3>More than ArtCraft apps</h3>
+          <p>The project started as Android ports of ArtCraft apps, which is why the name stuck. We now port dozens of unrelated open-source desktop apps too, and we are not affiliated with ArtCraft or Storytold, so we moved everything under one independent name.</p>
+        </div>
+        <div class="bento-card">
+          <div class="bento-num">WHAT CHANGES</div>
+          <h3>New package names and URLs</h3>
+          <p>New app builds use <code>com.anything.*</code> instead of <code>com.artcraft.*</code>. The GitHub repository and site link still say <code>artcraft-android</code> for now while links and releases transition over.</p>
+        </div>
+        <div class="bento-card">
+          <div class="bento-num">OLD INSTALLS</div>
+          <h3>No need to start from scratch</h3>
+          <p>If you already have an older <code>com.artcraft.*</code> app installed, opening the new build will detect it and offer to copy your saved settings and data over before you uninstall the old copy.</p>
+        </div>
+        <div class="bento-card">
+          <div class="bento-num">THE LAUNCHER</div>
+          <h3>One list for every app</h3>
+          <p>The launcher no longer splits apps into separate &ldquo;official&rdquo; and &ldquo;community&rdquo; groups. Everything lives in one catalog filtered by category, with credit and links straight back to each app&apos;s original project.</p>
         </div>
       </div>
     </section>
@@ -1413,15 +1446,15 @@
       <div class="sec-head">
         <div>
           <div class="sec-kicker">Screenshots</div>
-          <h2 class="sec-title">Running on a tablet</h2>
-          <p class="sec-desc">A look at several apps running directly on Android hardware.</p>
+          <h2 class="sec-title">On a tablet</h2>
+          <p class="sec-desc">A few of the apps running on Android.</p>
         </div>
       </div>
       <figure class="shot-frame">
         <button class="shot-btn" id="screenshotLightboxBtn" type="button" aria-label="Enlarge screenshot">
-          <img src="screenshots/apps-showcase.png" alt="Android-Anything desktop apps running natively on Android" loading="lazy" />
+          <img src="screenshots/apps-showcase.png" alt="Android-Anything desktop apps running on an Android tablet" loading="lazy" />
         </button>
-        <figcaption class="shot-caption">Tap or click the screenshot to view it full size.</figcaption>
+        <figcaption class="shot-caption">Tap or click to view full size.</figcaption>
       </figure>
     </section>
 
@@ -1430,41 +1463,41 @@
       <div class="sec-head">
         <div>
           <div class="sec-kicker">FAQ</div>
-          <h2 class="sec-title">Frequently asked questions</h2>
+          <h2 class="sec-title">Common questions</h2>
         </div>
       </div>
       <div class="faq-list">
         <details class="faq-item">
-          <summary>Which APK should I download: arm64-v8a or x86_64?<span class="faq-icon" aria-hidden="true"></span></summary>
-          <div class="faq-body">Almost every Android phone and tablet uses <code>arm64-v8a</code>. Choose <code>x86_64</code> only for x86_64 emulators, Chromebooks, or x86_64 Android tablets. RSCode is only available for <code>arm64-v8a</code>.</div>
+          <summary>Why does the link still say artcraft-android?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">This project used to be called <code>artcraft-android</code>. We renamed to <strong>Android-Anything</strong> because we port many open-source apps beyond ArtCraft and are completely independent. The repository URL still uses the old name for now so existing links and bookmarks do not break.</div>
         </details>
         <details class="faq-item">
-          <summary>Should I use the launcher, F-Droid, or download APKs directly?<span class="faq-icon" aria-hidden="true"></span></summary>
-          <div class="faq-body">Downloading an APK directly is fine if you only want one app. If you install several, the Android-Anything Launcher or our F-Droid repository makes it much easier to keep everything up to date. The launcher also checks for its own updates in Settings.</div>
+          <summary>Which file should I download: arm64-v8a or x86_64?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">Pick <code>arm64-v8a</code> for almost every Android phone and tablet. Pick <code>x86_64</code> only for emulators, Chromebooks, or x86_64 tablets. (RSCode is only available for <code>arm64-v8a</code>.)</div>
         </details>
         <details class="faq-item">
-          <summary>Why does Android warn me when installing an APK?<span class="faq-icon" aria-hidden="true"></span></summary>
-          <div class="faq-body">Android shows that warning for any app installed outside the Play Store or a built-in store. All builds are compiled publicly on GitHub Actions and signed with our release key, so you can trace every APK back to its workflow run.</div>
+          <summary>Is this free? Are there ads or accounts?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">Everything is completely free, with no ads, no tracking, and no account needed. The apps run offline on your device.</div>
         </details>
         <details class="faq-item">
-          <summary>Do these apps work offline? Are there ads or accounts?<span class="faq-icon" aria-hidden="true"></span></summary>
-          <div class="faq-body">Yes, they work offline and have no ads, accounts, or tracking. A few optional features need internet when you first use them, such as downloading LaTeX packages in rustyteX or installing extensions in RSCode.</div>
+          <summary>Why does Android show a warning when I install an APK?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">Android shows that warning whenever you install an app outside the Play Store. All of our APKs are open source and built publicly on GitHub Actions.</div>
         </details>
         <details class="faq-item">
-          <summary>Where are my files saved, and can RSCode open Termux folders?<span class="faq-icon" aria-hidden="true"></span></summary>
-          <div class="faq-body">Apps use Android's standard file picker so you can open and save files directly in your device storage. RSCode can also open folders inside Termux through Android's document provider, keeping files in sync between RSCode and the terminal.</div>
+          <summary>What happens to my older com.artcraft.* apps?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">Because the package name changed to <code>com.anything.*</code>, Android installs the new version alongside the old one. Open the new app and it will offer to copy your settings and data over, then you can safely uninstall the old copy.</div>
         </details>
         <details class="faq-item">
-          <summary>What if I still have an older install from before the rename?<span class="faq-icon" aria-hidden="true"></span></summary>
-          <div class="faq-body">Older builds used a different package name, so Android treats new builds as a separate app. When you open a new build, it detects the old one and offers to copy your saved settings and data over before you uninstall the old copy.</div>
+          <summary>How do I right-click on a touchscreen?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">Press and hold. If the hold time feels too slow or too fast, you can change it between <code>135 ms</code> and <code>4000 ms</code> inside each app&apos;s settings. Several apps also include a virtual trackpad option and on-screen Shift/Ctrl/Alt buttons.</div>
         </details>
         <details class="faq-item">
-          <summary>How do I right-click or use keyboard shortcuts on a touchscreen?<span class="faq-icon" aria-hidden="true"></span></summary>
-          <div class="faq-body">Press and hold on a canvas or item to right-click. You can adjust the hold delay (between <code>135 ms</code> and <code>4000 ms</code>) in each app's settings. Supported apps also include a virtual trackpad option and on-screen modifier buttons.</div>
+          <summary>Are these apps official releases from their creators?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">No. Android-Anything is an independent community project that ports existing open-source desktop apps to Android. Each app credits its original authors and links straight back to the original project.</div>
         </details>
         <details class="faq-item">
-          <summary>Are these apps affiliated with the original developers?<span class="faq-icon" aria-hidden="true"></span></summary>
-          <div class="faq-body">No. Android-Anything is an independent community porting project. Each app credits its original authors, links back to the upstream repository, and stays under its original open-source license.</div>
+          <summary>How do I request an app or report a bug?<span class="faq-icon" aria-hidden="true"></span></summary>
+          <div class="faq-body">Open an issue on GitHub or post in our Discord server. If you are reporting a bug, include your device model, Android version, and which app version you installed.</div>
         </details>
       </div>
     </section>
@@ -1473,9 +1506,9 @@
     <section id="contribute" class="reveal">
       <div class="cta-panel">
         <div>
-          <div class="sec-kicker" style="margin-bottom:6px;">Contribute</div>
-          <h2>Request an app or help out</h2>
-          <p>Let us know if there is an open-source desktop app you want on Android, report bugs you run into, or submit a pull request.</p>
+          <div class="sec-kicker" style="margin-bottom:6px;">Get Involved</div>
+          <h2>Missing an app or found a bug?</h2>
+          <p>Request an open-source desktop app, report something broken, or jump into the Discord to help test builds.</p>
         </div>
         <div class="cta-actions">
           <a class="btn btn-discord btn-lg" href="https://discord.gg/xU6hGWUTe" target="_blank" rel="noopener">
