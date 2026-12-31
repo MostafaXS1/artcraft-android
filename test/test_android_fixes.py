@@ -498,7 +498,7 @@ class TestBuildPatches(unittest.TestCase):
             self.assertIn('"file".equalsIgnoreCase(uri.getScheme())', text, str(rel))
             # A zero-byte staged file is deleted instead of being handed to the app (#294).
             self.assertIn("destination.delete();", text, str(rel))
-        self.assertEqual(checked, 27)
+        self.assertEqual(checked, 28)
 
     def test_craft_font_catalog_discovers_android_fonts(self):
         with tempfile.TemporaryDirectory() as tmp:

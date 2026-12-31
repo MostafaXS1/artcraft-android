@@ -115,7 +115,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
                 "EVENT_NAME": "push", "GITHUB_REF": "refs/tags/v1.0.0",
                 "COMMIT_MSG": "Release v1.0.0",
                 "INPUT_APPS": "", "INPUT_LAUNCHER": "", "INPUT_ARCH": "both",
-            }, {"has_apps": "true", "build_launcher": "true", "expected_apks": "84", "abis": "arm64-v8a,x86_64"}),
+            }, {"has_apps": "true", "build_launcher": "true", "expected_apks": "86", "abis": "arm64-v8a,x86_64"}),
         ]
         for name, env_values, expected in cases:
             with self.subTest(name=name), tempfile.NamedTemporaryFile("w+", delete=False) as out:
@@ -252,7 +252,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
             LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/appList/AppIconResources.kt"
         ).read_text(encoding="utf-8")
         entries = re.findall(r'"([^"]+)" -> R\.drawable\.([a-z0-9_]+)', resources)
-        self.assertEqual(len(entries), 43)
+        self.assertEqual(len(entries), 44)
         drawables = LAUNCHER / "app/src/main/res/drawable-nodpi"
         for package_name, drawable in entries:
             self.assertTrue(package_name)

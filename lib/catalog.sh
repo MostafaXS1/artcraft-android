@@ -48,6 +48,7 @@ resolve_app_catalog() {
         clothcraft) TITLE="ClothCraft" ;;
         rscode) TITLE="RSCode" ;;
         rustytex) TITLE="rustyteX" ;;
+        pubcraft) TITLE="Pubcraft" ;;
         *) echo "Unsupported app: $app" >&2; usage; exit 2 ;;
     esac
 
@@ -134,6 +135,9 @@ resolve_app_catalog() {
     elif [[ "$app" == "rustytex" ]]; then
         REPO="https://github.com/mouradbenabdallah/rustyteX.git"
         APP_ORIGIN="https://github.com/mouradbenabdallah/rustyteX"
+    elif [[ "$app" == "pubcraft" ]]; then
+        REPO="https://github.com/AlienTechSoftware/Pubcraft.git"
+        APP_ORIGIN="https://github.com/AlienTechSoftware/Pubcraft"
     fi
 
     # Repositories whose releases lack tags or use a non-main default branch.

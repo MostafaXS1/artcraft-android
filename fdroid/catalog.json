@@ -1127,6 +1127,28 @@
         "Productivity"
       ],
       "upstream": "https://github.com/mouradbenabdallah/rustyteX"
+    },
+    {
+      "id": "pubcraft",
+      "name": "Pubcraft",
+      "tagline": "Desktop publishing for flyers, newsletters, and brochures",
+      "color": [
+        0,
+        128,
+        128
+      ],
+      "repo": "AlienTechSoftware/Pubcraft",
+      "publisher": "AlienTechSoftware",
+      "site": "https://github.com/AlienTechSoftware/Pubcraft",
+      "bundle": "com.anything.pubcraft",
+      "image": "pubcraft.png",
+      "builder": "AlienTechSoftware",
+      "license": "MIT OR Apache-2.0",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/AlienTechSoftware/Pubcraft"
     }
   ]
 }

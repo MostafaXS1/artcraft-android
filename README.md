@@ -65,9 +65,9 @@ Video editing and timeline apps require throughput beyond software CPU decoding 
 
 ## Ecosystem & Catalog
 
-Android-Anything brings together **41 directly buildable apps**, **8 additional externally distributed apps** indexed in the launcher catalog (**49 apps total** in `fdroid/catalog.json`), and the **Android-Anything Launcher**:
+Android-Anything brings together **43 directly buildable apps**, **8 additional externally distributed apps** indexed in the launcher catalog (**51 apps total** in `fdroid/catalog.json`), and the **Android-Anything Launcher**:
 
-- **41 directly buildable apps:** built directly from source by `build.sh` / `build-debug.sh` and GitHub Actions.
+- **43 directly buildable apps:** built directly from source by `build.sh` / `build-debug.sh` and GitHub Actions.
 - **8 additional externally distributed apps:** indexed and tracked in the launcher catalog.
 - **Android-Anything Launcher:** built with `bash build-launcher.sh`, offering per-app accent colors, bundled icons, Markdown changelogs, F-Droid index updates, and direct self-updates from GitHub Releases.
 
@@ -115,9 +115,9 @@ bash build-launcher.sh
 
 Replace `-pdfcraft` with any supported application flag listed below.
 
-### Supported Apps (41)
+### Supported Apps (43)
 
-App flags are passed with a leading hyphen. All 41 directly buildable apps are listed alphabetically below (`ALL_APPS` in `.github/workflows/build.yml`):
+App flags are passed with a leading hyphen. All 43 directly buildable apps are listed alphabetically below (`ALL_APPS` in `.github/workflows/build.yml`):
 
 | App | Flag | Description |
 | :--- | :--- | :--- |
@@ -152,6 +152,7 @@ App flags are passed with a leading hyphen. All 41 directly buildable apps are l
 | **PicassoSuite** | `-picassosuite` | Video editing on Resolve-style pages (MediaCodec accelerated) |
 | **PixelCraft** | `-pixelcraft` | Fast, native pixel art editor and animator |
 | **ProWave** | `-prowave` | Music production and DAW |
+| **Pubcraft** | `-pubcraft` | Desktop publishing for flyers, newsletters, and brochures |
 | **RSCode** | `-rscode` | VS Code rebuilt in Rust (`arm64-v8a` only) |
 | **RustGIS** | `-rustgis` | Geospatial maps and analysis |
 | **rustyteX** | `-rustytex` | Offline LaTeX reader and editor with live PDF preview |

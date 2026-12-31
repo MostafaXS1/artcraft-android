@@ -28,7 +28,7 @@ impl FilePickerDialogImpl for FileDialog {
     }
 
     fn pick_files(self) -> Option<Vec<PathBuf>> {
-        crate::artcraft_saf::pick_sync(crate::artcraft_saf::Kind::Open { multiple: false })
+        crate::artcraft_saf::pick_sync(crate::artcraft_saf::Kind::Open { multiple: true })
     }
 }
 

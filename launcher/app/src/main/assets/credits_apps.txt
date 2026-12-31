@@ -48,3 +48,4 @@ PixelCraft — Asad — MIT — https://github.com/asad-albadi/PixelCraft
 ClothCraft — erythrofr — MIT — https://github.com/erythrofr/ClothCraft
 DiaCraft — intergrado — MIT OR Apache-2.0 — https://github.com/intergrado/diacraft
 rustyteX — mouradbenabdallah — MIT — https://github.com/mouradbenabdallah/rustyteX
+Pubcraft — AlienTechSoftware — MIT OR Apache-2.0 — https://github.com/AlienTechSoftware/Pubcraft

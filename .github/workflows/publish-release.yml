@@ -28,7 +28,7 @@ on:
         default: '82'
         type: string
       expected_artifacts:
-        description: 'Expected number of *-apk workflow artifacts when using base_run_id (42: 41 apps + launcher; each app artifact contains its ABI APKs)'
+        description: 'Expected number of *-apk workflow artifacts when using base_run_id (43: 42 apps + launcher; each app artifact contains its ABI APKs)'
         required: false
         default: '42'
         type: string

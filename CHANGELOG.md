@@ -6,6 +6,7 @@
 **Added**: **Android-Anything Website** hosted via GitHub Pages with live GitHub Releases APK downloads (`arm64-v8a` / `x86_64`), device screenshot lightbox, FAQ, shareable `?app=` / `?category=` deep links, What's New modal, Open Graph previews, and verified F-Droid repo link
 **Added**: **DiaCraft** (`-diacraft`) — diagramming, stencils, and ShapeSheet formulas, now ported and indexed in the launcher
 **Added**: **rustyteX** (`-rustytex`) — offline LaTeX reader and editor with live PDF preview (`hayro`), now ported and indexed in the launcher
+**Added**: **Pubcraft** (`-pubcraft`) — desktop publishing app for `.pubx` flyers, newsletters, and brochures with `.pub` import and PDF/image/Office export, now ported and indexed in the launcher
 **Added**: **PdfCraft X** external app indexed in the launcher catalog, plus configurable **long-press-to-right-click delay** (`135`–`4000 ms`) across apps (#309)
 **Added**: In-app launcher **self-update checker** (replacing the launcher's own catalog entry) with banner and Settings controls
 **Added**: **RSCode** extension marketplace toggle and expanded Linux setup options (Ubuntu, Manjaro, Gentoo)

@@ -185,7 +185,7 @@ PY
     cargo update -p android-activity --manifest-path "$src_dir/Cargo.toml" 2>/dev/null || true
 
     # sys-locale
-    if grep -rqE '\bsys_locale\b' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null || grep -qE '^\s*sys-locale\s*=' "$src_dir/Cargo.toml" 2>/dev/null; then
+    if grep -rqE '\bsys_locale\b' "$src_dir"/crates/*/src "$src_dir"/apps/*/src 2>/dev/null || grep -qE '^\s*sys-locale\s*=' "$src_dir/Cargo.toml" 2>/dev/null || [[ "$APP" == "pubcraft" ]]; then
         echo "Vendoring an Android SELinux-safe sys-locale for $TITLE..."
         mkdir -p "$src_dir/vendor"
         rm -rf "$src_dir/vendor/sys-locale"

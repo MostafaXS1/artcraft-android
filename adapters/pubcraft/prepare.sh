@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+APP="${1:-pubcraft}"
+TITLE="${2:-Pubcraft}"
+SRC="${3:-source/pubcraft}"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+SRC_ABS="$ROOT/$SRC"
+ADAPTER="$ROOT/adapters/pubcraft"
+DEST="$SRC_ABS/apps/$APP-android"
+
+# Remove rust-toolchain.toml if present so the builder's Rust toolchain is used
+rm -f "$SRC_ABS/rust-toolchain" "$SRC_ABS/rust-toolchain.toml"
+
+# Patch root manifest: strip desktop-only X11/Wayland features from eframe, register the
+# Android adapter as a workspace member, and expose src/lib.rs alongside the desktop binary.
+python3 - "$SRC_ABS/Cargo.toml" "$APP" <<'PY'
+from pathlib import Path
+import re, sys, tomllib
+
+p = Path(sys.argv[1])
+app = sys.argv[2]
+s = p.read_text()
+
+def strip_eframe_desktop_features(match):
+    line = match.group(0)
+    line = re.sub(r'"x11"\s*,\s*', "", line)
+    line = re.sub(r'"wayland"\s*,\s*', "", line)
+    line = re.sub(r',\s*"x11"', "", line)
+    line = re.sub(r',\s*"wayland"', "", line)
+    return line
+
+s = re.sub(r'(?m)^eframe\s*=\s*\{[^\n]*\}', strip_eframe_desktop_features, s)
+
+m = re.search(r'(?ms)^members\s*=\s*\[(.*?)\]', s)
+if not m:
+    raise SystemExit("Pubcraft workspace has no members list")
+inner = m.group(1)
+member = f'"apps/{app}-android"'
+if member not in inner:
+    new_inner = inner.rstrip()
+    if not new_inner.endswith(','):
+        new_inner += ','
+    new_inner += f' {member}'
+    s = s[:m.start(1)] + new_inner + s[m.end(1):]
+
+if "\n[lib]" not in s and not s.startswith("[lib]"):
+    s = s.rstrip() + '\n\n[lib]\nname = "pubcraft"\npath = "src/lib.rs"\n'
+
+tomllib.loads(s)
+p.write_text(s)
+PY
+
+# Generate src/lib.rs from src/main.rs so pubcraft-android can embed the eframe::App.
+python3 - "$SRC_ABS/src/main.rs" "$SRC_ABS/src/lib.rs" <<'PY'
+from pathlib import Path
+import re, sys
+
+main_rs = Path(sys.argv[1]).read_text()
+lib_path = Path(sys.argv[2])
+
+text = re.sub(r'(?m)^#!\[cfg_attr\([^\n]*windows_subsystem[^\n]*\)\]\s*\n', "", main_rs)
+cut = re.search(r'(?m)^fn parse_args\(', text)
+if not cut:
+    raise SystemExit("Could not locate `fn parse_args(` in src/main.rs")
+text = text[:cut.start()].rstrip() + "\n"
+
+for mod in ("app", "files", "lang", "pictures", "theme"):
+    text = re.sub(rf'(?m)^mod {mod};$', f'pub mod {mod};', text, count=1)
+
+text = re.sub(r'(?m)^use std::path::PathBuf;\s*$', "", text, count=1)
+text = re.sub(r'(?m)^use app::\{App, Startup\};$', 'pub use app::{App, Startup};', text, count=1)
+text = re.sub(r'\n\n///[^\n]*\s*$', '\n', text.rstrip()) + "\n"
+lib_path.write_text(text)
+PY
+
+# Android compatibility tweaks:
+# 1. Preserve adapter-chosen zoom factor on Android unless the user explicitly set ui_scale.
+# 2. Disable desktop binary self-updater on Android (updates are delivered via Releases/F-Droid).
+python3 - "$SRC_ABS/src/app.rs" "$SRC_ABS/src/update.rs" <<'PY'
+from pathlib import Path
+import sys
+
+app_path = Path(sys.argv[1])
+app = app_path.read_text()
+
+zoom_new_anchor = "ctx.options_mut(|options| options.zoom_factor = app.interface_scale());"
+zoom_new_repl = "if !cfg!(target_os = \"android\") || app.prefs.ui_scale.is_some() {\n            ctx.options_mut(|options| options.zoom_factor = app.interface_scale());\n        }"
+if "app.prefs.ui_scale.is_some()" not in app:
+    if zoom_new_anchor not in app:
+        raise SystemExit("Could not find options.zoom_factor anchor in src/app.rs")
+    app = app.replace(zoom_new_anchor, zoom_new_repl, 1)
+
+zoom_frame_anchor = "ctx.set_zoom_factor(self.interface_scale());"
+zoom_frame_repl = "if !cfg!(target_os = \"android\") || self.prefs.ui_scale.is_some() {\n            ctx.set_zoom_factor(self.interface_scale());\n        }"
+if "self.prefs.ui_scale.is_some()" not in app:
+    if zoom_frame_anchor not in app:
+        raise SystemExit("Could not find set_zoom_factor anchor in src/app.rs")
+    app = app.replace(zoom_frame_anchor, zoom_frame_repl, 1)
+
+app_path.write_text(app)
+
+upd_path = Path(sys.argv[2])
+upd = upd_path.read_text()
+if 'cfg!(target_os = "android")' not in upd:
+    anchor = "        s.asked = asked;\n"
+    if anchor not in upd:
+        raise SystemExit("Could not find s.asked anchor in src/update.rs")
+    repl = anchor + '        if cfg!(target_os = "android") {\n            s.status = Status::UpToDate;\n            return;\n        }\n'
+    upd = upd.replace(anchor, repl, 1)
+    upd_path.write_text(upd)
+PY
+
+mkdir -p "$DEST"
+rm -rf "$DEST"
+mkdir -p "$DEST"
+cp -a "$ADAPTER/." "$DEST/"
+rm -f "$DEST/prepare.sh" "$DEST/README.md"
+cp -f "$ROOT/templates/android/system_fonts.rs" "$DEST/src/system_fonts.rs"
+cp -f "$ROOT/templates/android/mobile_text_bar.rs" "$DEST/src/mobile_text_bar.rs"
+cp -f "$ROOT/templates/android/gpu_fallback.rs" "$DEST/src/gpu_fallback.rs"
+cp -f "$ROOT/templates/android/touch_gestures.rs" "$DEST/src/touch_gestures.rs"
+
+python3 "$ROOT/lib/app_icons.py" --src "$SRC_ABS" --app "$APP" --dest "$DEST/res" || true
+printf 'Generated by artcraft-android-builder; custom adapter sourced from adapters/pubcraft.\n' > "$DEST/.artcraft-android-builder-generated"
+
+python3 - "$DEST/Cargo.toml" "$ROOT" "$APP" <<'PY'
+from pathlib import Path
+import sys, tomllib
+path, root, app = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, str(root / "lib"))
+import file_associations
+file_associations.patch_cargo_toml(path, app)
+tomllib.loads(path.read_text())
+PY
+echo "Installed Pubcraft adapter in $DEST"

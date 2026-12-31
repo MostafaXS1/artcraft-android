@@ -68,6 +68,7 @@ FALLBACK_APPS = [
     ("anicraft", "AniCraft", "https://github.com/storytold/AniCraft.git", "https://github.com/storytold/AniCraft", True),
     ("coiman-tablet", "Coiman IDE Tablet", "https://github.com/ManuelCoimbra/coiman-ide.git", "https://github.com/ManuelCoimbra/coiman-ide", False),
     ("coiman-mobile", "Coiman IDE Mobile", "https://github.com/ManuelCoimbra/coiman-ide.git", "https://github.com/ManuelCoimbra/coiman-ide", False),
+    ("pubcraft", "Pubcraft", "https://github.com/AlienTechSoftware/Pubcraft.git", "https://github.com/AlienTechSoftware/Pubcraft", False),
 ]
 
 

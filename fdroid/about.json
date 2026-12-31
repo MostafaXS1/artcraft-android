@@ -860,6 +860,31 @@
       ],
       "shots": [],
       "platforms": "Android, Windows, macOS, Linux, web"
+    },
+    {
+      "id": "pubcraft",
+      "headline": "Desktop publishing for flyers, newsletters, and brochures.",
+      "about": "Pubcraft is an open-source desktop publishing app written in pure Rust by AlienTechSoftware. It creates flyers, newsletters, brochures, cards, labels and posters, opens Microsoft Publisher (.pub) files, and saves publications as .pubx. Everything runs locally on your device.",
+      "features": [
+        {
+          "title": "Pages and layouts",
+          "text": "Paper, envelope, label, card and poster sizes, two-page spreads, master pages, ruler guides, snapping, backgrounds and templates."
+        },
+        {
+          "title": "Text and objects",
+          "text": "Mixed formatting, linked text boxes, drop caps, tables, WordArt, AutoShapes, curves, QR codes, calendars, gradients, shadows and picture cropping."
+        },
+        {
+          "title": "Export and mail merge",
+          "text": "Export to PDF, PNG, JPEG, TIFF, BMP, GIF, HTML, DOCX, RTF and plain text, plus mail merge from CSV or Excel."
+        },
+        {
+          "title": "Opens Publisher files",
+          "text": "Imports Microsoft Publisher (.pub), Word (.docx), RTF and text files alongside Pubcraft's own .pubx documents."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android, Windows, macOS, Linux"
     }
   ]
 }

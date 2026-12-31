@@ -38,6 +38,7 @@ object AppIconResources {
         "com.anything.pixelcraft" -> R.drawable.app_icon_com_artcraft_pixelcraft
         "com.anything.prowave" -> R.drawable.app_icon_com_artcraft_prowave
         "com.anything.rscode" -> R.drawable.app_icon_com_artcraft_rscode
+        "com.anything.pubcraft" -> R.drawable.app_icon_com_artcraft_pubcraft
         "com.anything.rustgis" -> R.drawable.app_icon_com_artcraft_rustgis
         "com.anything.rustytex" -> R.drawable.app_icon_com_artcraft_rustytex
         "com.anything.solidcraft" -> R.drawable.app_icon_com_artcraft_solidcraft

@@ -433,6 +433,13 @@ mod saf {
             self.wait_answer(id, timeout)
         }
 
+        /// Blocking open picker for a **worker thread** (single or multi-select), while the frame
+        /// thread keeps pumping the event loop.
+        pub fn pick_open_blocking_worker(&self, id: u64, multiple: bool, timeout: Duration) -> Result<PickAnswer, String> {
+            self.request_open(id, multiple)?;
+            self.wait_answer_worker(id, timeout)
+        }
+
         /// Blocking folder picker: the answer is a real directory path on the device's main
         /// storage (only such folders can be mapped back to a path), or a cancellation.
         pub fn pick_folder_blocking(&self, id: u64, timeout: Duration) -> Result<PickAnswer, String> {
