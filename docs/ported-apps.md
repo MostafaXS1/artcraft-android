@@ -75,6 +75,7 @@ These community applications have custom port adapters under `adapters/<app>/` a
 | **Ferrite** | `ferrite` | Fast, lightweight text editor for Markdown and JSON | [OlaProeis/Ferrite](https://github.com/OlaProeis/Ferrite) | OlaProeis |
 | **PixelCraft** | `pixelcraft` | Fast, native pixel art editor and animator | [asad-albadi/PixelCraft](https://github.com/asad-albadi/PixelCraft) | Asad |
 | **ClothCraft** | `clothcraft` | Cloth simulation, garment patterning and 3D draping | [erythrofr/ClothCraft](https://github.com/erythrofr/ClothCraft) | erythrofr |
+| **MailCraft** | `mailcraft` | Local-first email client (IMAP, JMAP, local mailboxes) | [UCSLabs/mailcraft](https://github.com/UCSLabs/mailcraft) | UCS Labs |
 
 ---
 

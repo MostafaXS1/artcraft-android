@@ -23,14 +23,14 @@ on:
         default: ''
         type: string
       expected_count:
-        description: 'Expected total number of APK assets on the release (split ABIs: 80 for all current apps + launcher)'
+        description: 'Expected total number of APK assets on the release (split ABIs: 82 for all current apps + launcher)'
         required: false
-        default: '80'
+        default: '82'
         type: string
       expected_artifacts:
-        description: 'Expected number of *-apk workflow artifacts when using base_run_id (41: 40 apps + launcher; each app artifact contains its ABI APKs)'
+        description: 'Expected number of *-apk workflow artifacts when using base_run_id (42: 41 apps + launcher; each app artifact contains its ABI APKs)'
         required: false
-        default: '41'
+        default: '42'
         type: string
       publish:
         description: 'Publish release as latest once all assets pass verification'

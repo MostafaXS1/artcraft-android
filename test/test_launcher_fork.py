@@ -115,7 +115,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
                 "EVENT_NAME": "push", "GITHUB_REF": "refs/tags/v1.0.0",
                 "COMMIT_MSG": "Release v1.0.0",
                 "INPUT_APPS": "", "INPUT_LAUNCHER": "", "INPUT_ARCH": "both",
-            }, {"has_apps": "true", "build_launcher": "true", "expected_apks": "80", "abis": "arm64-v8a,x86_64"}),
+            }, {"has_apps": "true", "build_launcher": "true", "expected_apks": "82", "abis": "arm64-v8a,x86_64"}),
         ]
         for name, env_values, expected in cases:
             with self.subTest(name=name), tempfile.NamedTemporaryFile("w+", delete=False) as out:
@@ -287,8 +287,8 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         self.assertIn('selected_app == "rscode" and abi == "x86_64"', build)
         publish = (ROOT / ".github/workflows/publish-release.yml").read_text(encoding="utf-8")
         self.assertIn("expected_artifacts", publish)
-        self.assertIn("default: '80'", publish)
-        self.assertIn("default: '41'", publish)
+        self.assertIn("default: '82'", publish)
+        self.assertIn("default: '42'", publish)
         self.assertIn("expected_artifacts = int(os.environ.get", publish)
 
     def test_absolute_github_release_download_urls_are_supported(self):

@@ -143,7 +143,7 @@ Replace `-pdfcraft` with any supported application name.
 
 ### Supported Build Targets
 
-App names are passed as command-line flags, such as `-photocraft` or `-vectorcraft`. Below is the complete catalog of all 40 directly buildable applications:
+App names are passed as command-line flags, such as `-photocraft` or `-vectorcraft`. Below is the complete catalog of all 41 directly buildable applications:
 
 #### Official Storytold Suite (16 apps)
 - **PhotoCraft** (`-photocraft`): Professional image editing and retouching
@@ -163,7 +163,7 @@ App names are passed as command-line flags, such as `-photocraft` or `-vectorcra
 - **TextureCraft** (`-texturecraft`): 3D model texture painting and surface sculpting
 - **AniCraft** (`-anicraft`): Frame-by-frame 2D animation and onion skinning
 
-#### Community Applications with In-Tree Adapters & CI Targets (24 apps)
+#### Community Applications with In-Tree Adapters & CI Targets (25 apps)
 - **SubCraft** (`-subcraft`): 3D texture painting directly on 3D models
 - **SolidCraft** (`-solidcraft`): Parametric 3D CAD modeling
 - **BIMCraft** (`-bimcraft`): Building Information Modeling (BIM) & architectural design
@@ -188,6 +188,7 @@ App names are passed as command-line flags, such as `-photocraft` or `-vectorcra
 - **Ferrite** (`-ferrite`): Fast, lightweight text editor for Markdown and JSON
 - **PixelCraft** (`-pixelcraft`): Fast, native pixel art editor and animator
 - **ClothCraft** (`-clothcraft`): Cloth simulation, garment patterning and 3D draping
+- **MailCraft** (`-mailcraft`): Local-first email client for IMAP, JMAP and local mailboxes, with MIME, OpenPGP/SMIME and calendar/vCard support
 
 #### Suite Dashboard
 - **ArtCraft Launcher** (`bash build-launcher.sh`): Centralized Android dashboard for discovering, managing, launching, and updating ArtCraft apps
@@ -270,5 +271,4 @@ See the standalone [FAQ](docs/faq.md) for answers about the project, file storag
 
 ## Security
 We take security very seriously across all our Android ports. For vulnerability reporting guidelines, please see our [Security Policy](SECURITY.md).
-
 
