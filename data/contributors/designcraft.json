@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/designcraft",
   "branch": "main",
-  "head": "a7202d5b8dcbb00ba294524d9f4d8f91fa8cbf8c",
-  "head_date": "2026-12-29T07:02:48Z",
-  "commits": 10676,
+  "head": "bb273c782b41e3806b95b277573b7a960f277e95",
+  "head_date": "2026-12-30T16:44:13Z",
+  "commits": 10679,
   "unattributed_commits": 608,
   "contributors": [
     {
@@ -50,14 +50,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 162,
-      "commits": 440,
-      "lines_added": 32908,
-      "lines_deleted": 23675,
+      "prs": 165,
+      "commits": 443,
+      "lines_added": 32989,
+      "lines_deleted": 23716,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T05:51:30Z",
-      "last_commit": "2026-12-29T05:59:44Z"
+      "last_commit": "2026-12-30T16:44:13Z"
     },
     {
       "login": "dotCooCoo",

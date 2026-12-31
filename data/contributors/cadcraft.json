@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/cadcraft",
   "branch": "main",
-  "head": "43fb1359b990838ba27043a3f7262cdff77ba2cb",
-  "head_date": "2026-12-30T00:19:33Z",
-  "commits": 7611,
-  "unattributed_commits": 199,
+  "head": "7db6e1cccb304e5ac1a02d7d9654bbc023434d61",
+  "head_date": "2026-12-30T16:44:27Z",
+  "commits": 7710,
+  "unattributed_commits": 203,
   "contributors": [
     {
       "login": "2ez4gcx",
       "people_entry": true,
       "github_name": null,
-      "prs": 203,
-      "commits": 1207,
-      "lines_added": 77846,
-      "lines_deleted": 8590,
+      "prs": 204,
+      "commits": 1214,
+      "lines_added": 77855,
+      "lines_deleted": 8599,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-26T08:43:58Z",
-      "last_commit": "2026-12-29T23:27:32Z"
+      "last_commit": "2026-12-30T10:29:53Z"
     },
     {
       "login": "tanish2k09",
@@ -37,21 +37,21 @@
       "login": "RazorCMV",
       "people_entry": false,
       "github_name": null,
-      "prs": 169,
-      "commits": 511,
-      "lines_added": 36451,
-      "lines_deleted": 6312,
+      "prs": 177,
+      "commits": 548,
+      "lines_added": 38259,
+      "lines_deleted": 6569,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-12-23T12:52:34Z",
-      "last_commit": "2026-12-30T00:19:33Z"
+      "last_commit": "2026-12-30T10:24:33Z"
     },
     {
       "login": "FredApps",
       "people_entry": false,
       "github_name": null,
       "prs": 24,
-      "commits": 366,
+      "commits": 367,
       "lines_added": 91203,
       "lines_deleted": 12286,
       "binary_added": 0,
@@ -89,14 +89,14 @@
       "login": "mbolling",
       "people_entry": false,
       "github_name": null,
-      "prs": 63,
-      "commits": 233,
-      "lines_added": 11990,
-      "lines_deleted": 1840,
+      "prs": 66,
+      "commits": 241,
+      "lines_added": 12230,
+      "lines_deleted": 1870,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-21T16:05:48Z",
-      "last_commit": "2026-12-29T02:30:59Z"
+      "last_commit": "2026-12-30T11:52:13Z"
     },
     {
       "login": "vangel76",
@@ -115,14 +115,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 138,
-      "commits": 219,
-      "lines_added": 27265,
-      "lines_deleted": 15850,
+      "prs": 140,
+      "commits": 221,
+      "lines_added": 27343,
+      "lines_deleted": 15869,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T16:58:26Z",
-      "last_commit": "2026-12-29T06:00:01Z"
+      "last_commit": "2026-12-30T16:44:27Z"
     },
     {
       "login": "codyvogt",
@@ -206,14 +206,14 @@
       "login": "thegr8dooma",
       "people_entry": false,
       "github_name": null,
-      "prs": 24,
-      "commits": 126,
-      "lines_added": 15294,
-      "lines_deleted": 2777,
+      "prs": 26,
+      "commits": 131,
+      "lines_added": 15326,
+      "lines_deleted": 2779,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-11-12T18:01:32Z",
-      "last_commit": "2026-12-29T08:07:36Z"
+      "last_commit": "2026-12-30T08:16:42Z"
     },
     {
       "login": "hoganchingproject-ux",
@@ -245,14 +245,14 @@
       "login": "aldozar",
       "people_entry": false,
       "github_name": null,
-      "prs": 36,
-      "commits": 110,
-      "lines_added": 12541,
-      "lines_deleted": 937,
+      "prs": 37,
+      "commits": 113,
+      "lines_added": 12715,
+      "lines_deleted": 975,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T23:54:18Z",
-      "last_commit": "2026-12-28T01:46:32Z"
+      "last_commit": "2026-12-30T03:54:07Z"
     },
     {
       "login": "vantruong-dang",
@@ -310,14 +310,14 @@
       "login": "Silvertree2010",
       "people_entry": true,
       "github_name": null,
-      "prs": 68,
-      "commits": 77,
-      "lines_added": 2598,
-      "lines_deleted": 298,
+      "prs": 69,
+      "commits": 81,
+      "lines_added": 2657,
+      "lines_deleted": 305,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-12T08:37:00Z",
-      "last_commit": "2026-12-22T01:46:43Z"
+      "last_commit": "2026-12-30T07:38:16Z"
     },
     {
       "login": "assamaral",
@@ -396,6 +396,32 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-10T19:30:09Z",
       "last_commit": "2026-12-19T00:22:51Z"
+    },
+    {
+      "login": "CTGControls",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 11,
+      "commits": 40,
+      "lines_added": 1457,
+      "lines_deleted": 178,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-27T05:09:03Z",
+      "last_commit": "2026-12-30T08:18:11Z"
+    },
+    {
+      "login": "Wilboc85",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 21,
+      "commits": 40,
+      "lines_added": 3650,
+      "lines_deleted": 406,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-23T05:52:44Z",
+      "last_commit": "2026-12-30T13:23:40Z"
     },
     {
       "login": "austin62jake",
@@ -487,19 +513,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-12-03T14:13:30Z",
       "last_commit": "2026-12-25T15:49:55Z"
-    },
-    {
-      "login": "Wilboc85",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 19,
-      "commits": 33,
-      "lines_added": 3310,
-      "lines_deleted": 385,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-12-23T05:52:44Z",
-      "last_commit": "2026-12-25T04:54:19Z"
     },
     {
       "login": "nicholasgower",
@@ -606,19 +619,6 @@
       "last_commit": "2026-11-18T14:46:38Z"
     },
     {
-      "login": "CTGControls",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 4,
-      "commits": 26,
-      "lines_added": 1233,
-      "lines_deleted": 154,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-27T05:09:03Z",
-      "last_commit": "2026-12-25T14:25:25Z"
-    },
-    {
       "login": "icelyfire",
       "people_entry": false,
       "github_name": null,
@@ -684,6 +684,19 @@
       "last_commit": "2026-12-06T19:26:59Z"
     },
     {
+      "login": "Zaxaerith",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 12,
+      "commits": 21,
+      "lines_added": 1407,
+      "lines_deleted": 148,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-13T08:38:29Z",
+      "last_commit": "2026-12-30T08:09:51Z"
+    },
+    {
       "login": "C00kieMonsta",
       "people_entry": true,
       "github_name": "Antoine Boxho",
@@ -734,19 +747,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-12-20T18:26:46Z",
       "last_commit": "2026-12-25T16:03:14Z"
-    },
-    {
-      "login": "Zaxaerith",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 11,
-      "commits": 18,
-      "lines_added": 1303,
-      "lines_deleted": 137,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-13T08:38:29Z",
-      "last_commit": "2026-12-28T02:19:10Z"
     },
     {
       "login": "wovadi",
@@ -1644,6 +1644,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-24T05:51:47Z",
       "last_commit": "2026-10-31T02:24:31Z"
+    },
+    {
+      "login": "nonifo",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 2,
+      "commits": 4,
+      "lines_added": 48,
+      "lines_deleted": 5,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-29T03:15:05Z",
+      "last_commit": "2026-12-30T09:02:52Z"
     },
     {
       "login": "rangoDJ",
@@ -3368,63 +3381,63 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1526,
-      "lines_added": 380050,
-      "lines_deleted": 30494
+      "commits": 1528,
+      "lines_added": 380141,
+      "lines_deleted": 30502
     },
     {
       "id": "anthropic/claude-code",
       "company": "Anthropic",
       "model": "Claude Code",
       "version": "",
-      "commits": 395,
-      "lines_added": 33941,
-      "lines_deleted": 5901
+      "commits": 413,
+      "lines_added": 34881,
+      "lines_deleted": 6030
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 298,
-      "lines_added": 37328,
-      "lines_deleted": 3832
+      "commits": 301,
+      "lines_added": 37387,
+      "lines_deleted": 3839
     },
     {
       "id": "anthropic/claude-opus/5.6",
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.6",
-      "commits": 254,
-      "lines_added": 21088,
-      "lines_deleted": 3317
+      "commits": 264,
+      "lines_added": 21546,
+      "lines_deleted": 3358
     },
     {
       "id": "anthropic/claude-sonnet/5.6",
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.6",
-      "commits": 198,
-      "lines_added": 10787,
-      "lines_deleted": 1464
+      "commits": 201,
+      "lines_added": 10985,
+      "lines_deleted": 1476
     },
     {
       "id": "anthropic/claude-fable/5.2",
       "company": "Anthropic",
       "model": "Claude Fable",
       "version": "5.2",
-      "commits": 168,
-      "lines_added": 10290,
-      "lines_deleted": 1550
+      "commits": 170,
+      "lines_added": 10332,
+      "lines_deleted": 1568
     },
     {
       "id": "anthropic/claude-haiku/5.5",
       "company": "Anthropic",
       "model": "Claude Haiku",
       "version": "5.5",
-      "commits": 78,
-      "lines_added": 6897,
-      "lines_deleted": 398
+      "commits": 79,
+      "lines_added": 6924,
+      "lines_deleted": 401
     },
     {
       "id": "anthropic/claude-fable/5.1",
@@ -3449,9 +3462,9 @@
       "company": "OpenAI",
       "model": "Codex",
       "version": "",
-      "commits": 22,
-      "lines_added": 2631,
-      "lines_deleted": 430
+      "commits": 23,
+      "lines_added": 2636,
+      "lines_deleted": 443
     },
     {
       "id": "anysphere/cursor",

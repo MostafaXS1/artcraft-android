@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "41cdc40341d11d0b22173eef6b44e762c8c8f134",
-  "head_date": "2026-12-29T20:52:18Z",
-  "commits": 8405,
+  "head": "c2edff5987e95295b69b6b0d1051792c9dec4205",
+  "head_date": "2026-12-30T16:44:22Z",
+  "commits": 8407,
   "unattributed_commits": 195,
   "contributors": [
     {
@@ -76,14 +76,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 190,
-      "commits": 367,
-      "lines_added": 39004,
-      "lines_deleted": 54086,
+      "prs": 192,
+      "commits": 369,
+      "lines_added": 39079,
+      "lines_deleted": 54106,
       "binary_added": 6,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T00:04:14Z",
-      "last_commit": "2026-12-29T20:52:18Z"
+      "last_commit": "2026-12-30T16:44:22Z"
     },
     {
       "login": "aiongg",
