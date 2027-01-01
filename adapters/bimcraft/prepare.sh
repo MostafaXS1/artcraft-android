@@ -12,6 +12,36 @@ mkdir -p "$DEST"
 cp -a "$ADAPTER/." "$DEST/"
 rm -f "$DEST/prepare.sh" "$DEST/README.md"
 # Releases after v0.12.0 keep the user's project templates beside the favorites too (desktop `main`).
+# BIMCraft 1.0 moved to egui/eframe/egui-winit 0.38 and vendors its own patched egui-winit
+# (round_borderless, WM_CLASS). Disable desktop X11/Wayland and accesskit on eframe/egui-winit so
+# the Android native-activity backend (enabled by the adapter's eframe features) builds cleanly.
+python3 - "$SRC_ABS/Cargo.toml" <<'PY'
+from pathlib import Path
+import re, sys, tomllib
+
+p = Path(sys.argv[1])
+s = p.read_text()
+
+eframe_re = re.compile(r'(?m)^eframe\s*=\s*"([^"]+)"\s*$')
+m = eframe_re.search(s)
+if m:
+    s = s[:m.start()] + (
+        f'eframe = {{ version = "{m.group(1)}", default-features = false, '
+        'features = ["wgpu", "default_fonts", "clipboard", "links"] }'
+    ) + s[m.end():]
+
+winit_re = re.compile(r'(?m)^egui-winit\s*=\s*"([^"]+)"\s*$')
+m = winit_re.search(s)
+if m:
+    s = s[:m.start()] + (
+        f'egui-winit = {{ version = "{m.group(1)}", default-features = false, '
+        'features = ["clipboard", "links"] }'
+    ) + s[m.end():]
+
+tomllib.loads(s)
+p.write_text(s)
+PY
+
 if grep -qs "pub fn keep_templates_in" "$SRC_ABS/crates/ui-egui/src/project_templates.rs" \
     && grep -qs "^pub mod project_templates;" "$SRC_ABS/crates/ui-egui/src/lib.rs"; then
     sed -i 's|// ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES .*$|app.keep_templates_in(bimcraft_ui_egui::project_templates::beside(path));|' "$DEST/src/lib.rs"

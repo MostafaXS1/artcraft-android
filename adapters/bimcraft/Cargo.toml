@@ -13,9 +13,9 @@ bimcraft-ui-egui = { workspace = true }
 bimcraft-rvt = { workspace = true, optional = true }
 bimcraft-dwg = { workspace = true, optional = true }
 bimcraft-i18n = { workspace = true }
-eframe = { workspace = true, features = ["wgpu", "persistence"] }
+eframe = { workspace = true, features = ["wgpu", "persistence", "android-native-activity"] }
 egui = { workspace = true }
-egui-winit = "0.36"
+egui-winit = { workspace = true }
 rfd = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -83,19 +83,52 @@ sed -i 's/^eframe = "0.37.0"/eframe = { version = "0.37.0", default-features = f
 # Downgrade midir to 0.10.4 to use vendored dummy backend (avoids libamidi linking error on API 28)
 sed -i 's/^midir = "0.11.1"/midir = "0.10.4"/' "$SRC_ABS/crates/prowave-app/Cargo.toml" || true
 
-# Disable POSIX shared memory plugin sandbox on Android (Bionic libc does not provide shm_open/shm_unlink)
-python3 - "$SRC_ABS/crates/prowave-plugin-host/src/lib.rs" <<'PY'
+# Disable POSIX shared memory plugin sandbox on Android (Bionic libc does not provide shm_open/shm_unlink).
+# Upstream wraps the sandbox with combined cfg predicates (`any(unix, all(windows, ...))` /
+# `all(any(unix, windows), ...)`) and prowave-app selects SandboxedVst3Instrument vs
+# ExperimentalInstrument with matching cfg branches, so exclude Android from both and route the
+# app to the in-process ExperimentalInstrument host (mirroring the test cfg).
+python3 - "$SRC_ABS/crates/prowave-plugin-host/src/lib.rs" "$SRC_ABS/crates/prowave-app/src/vst3_track_engine.rs" <<'PY'
 from pathlib import Path
 import sys
 
-p = Path(sys.argv[1])
-if p.is_file():
-    s = p.read_text()
-    s = s.replace("#[cfg(unix)]\nmod sandbox;", '#[cfg(all(unix, not(target_os = "android")))]\nmod sandbox;')
+plugin_host = Path(sys.argv[1])
+if plugin_host.is_file():
+    s = plugin_host.read_text()
+    s = s.replace(
+        '#[cfg(any(unix, all(windows, target_pointer_width = "64")))]',
+        '#[cfg(all(not(target_os = "android"), any(unix, all(windows, target_pointer_width = "64"))))]',
+    )
+    s = s.replace(
+        '#[cfg(all(any(unix, windows), target_pointer_width = "64"))]',
+        '#[cfg(all(not(target_os = "android"), any(unix, windows), target_pointer_width = "64"))]',
+    )
     s = s.replace("#[cfg(unix)]", '#[cfg(all(unix, not(target_os = "android")))]')
     s = s.replace("#[cfg(not(unix))]", '#[cfg(any(not(unix), target_os = "android"))]')
-    p.write_text(s)
+    plugin_host.write_text(s)
     print("prowave-plugin-host: disabled POSIX shm sandbox on Android")
+
+track_engine = Path(sys.argv[2])
+if track_engine.is_file():
+    t = track_engine.read_text()
+    t = t.replace(
+        '#[cfg(all(any(unix, windows), target_pointer_width = "64", not(test)))]',
+        '#[cfg(all(not(target_os = "android"), any(unix, windows), target_pointer_width = "64", not(test)))]',
+    )
+    t = t.replace(
+        '#[cfg(all(target_pointer_width = "64", any(not(any(unix, windows)), test)))]',
+        '#[cfg(all(target_pointer_width = "64", any(not(any(unix, windows)), test, target_os = "android")))]',
+    )
+    t = t.replace(
+        '#[cfg(all(any(unix, windows), not(test)))]',
+        '#[cfg(all(not(target_os = "android"), any(unix, windows), not(test)))]',
+    )
+    t = t.replace(
+        '#[cfg(any(not(any(unix, windows)), test))]',
+        '#[cfg(any(not(any(unix, windows)), test, target_os = "android"))]',
+    )
+    track_engine.write_text(t)
+    print("prowave-app/vst3_track_engine: use in-process host on Android")
 PY
 
 # Ensure crates/prowave-app has a [lib] entry

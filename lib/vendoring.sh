@@ -8,19 +8,20 @@ vendor_dependencies() {
     # egui-winit
     echo "Vendoring the Android-compatible egui-winit for $TITLE (system clipboard via JNI)..."
     mkdir -p "$src_dir/vendor"
-    if [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
+    if [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
         rm -rf "$src_dir/vendor/egui-winit"
         cp -a "$ROOT/vendor/egui-winit-0.36" "$src_dir/vendor/egui-winit"
     elif [[ "$APP" == "ferrite" ]]; then
         rm -rf "$src_dir/vendor/egui-winit"
         cp -a "$ROOT/vendor/egui-winit-0.34" "$src_dir/vendor/egui-winit"
-    elif [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "rustgis" || "$APP" == "rustytex" || "$APP" == "coiman-mobile" ]]; then
-        echo "Skipping builder egui-winit copy for $APP (handled by prepare.sh)"
+    elif [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "rustgis" || "$APP" == "rustytex" || "$APP" == "coiman-mobile" || "$APP" == "bimcraft" ]]; then
+        # BIMCraft v1.0 ships its own patched egui-winit 0.38 (round_borderless) in vendor/egui-winit.
+        echo "Skipping builder egui-winit copy for $APP (handled by prepare.sh / upstream vendor)"
     else
         rm -rf "$src_dir/vendor/egui-winit"
         cp -a "$ROOT/vendor/egui-winit" "$src_dir/vendor/egui-winit"
     fi
-    if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "rustgis" || "$APP" == "rustytex" || "$APP" == "coiman-mobile" ]]; then
+    if [[ "$APP" == "solidcraft" || "$APP" == "pcbcraft" || "$APP" == "fieldcraft" || "$APP" == "rustgis" || "$APP" == "rustytex" || "$APP" == "coiman-mobile" || "$APP" == "bimcraft" ]]; then
         echo "Skipping egui patching for $APP (handled by prepare.sh)"
     else
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" egui-winit auto "https://github.com/storytold/egui.git"
@@ -149,7 +150,7 @@ PY
         local wgpu_target="$src_dir/vendor/egui/crates/egui-wgpu"
         [[ -d "$wgpu_target" ]] || wgpu_target="$src_dir/vendor/egui-wgpu"
         python3 "$ROOT/lib/cargo_patches.py" patch-egui-wgpu-surface "$wgpu_target"
-    elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" || "$APP" == "rustytex" || "$APP" == "vectorcraft" || "$APP" == "cadcraft" || "$APP" == "wordcraft" || "$APP" == "photocraft" || "$APP" == "materialcraft" || "$APP" == "coiman-mobile" || "$APP" == "anicraft" || "$APP" == "designcraft" || "$APP" == "effectcraft" || "$APP" == "lightcraft" ]]; then
+    elif [[ "$APP" == "solidcraft" || "$APP" == "fieldcraft" || "$APP" == "pcbcraft" || "$APP" == "ferrite" || "$APP" == "rustgis" || "$APP" == "rustytex" || "$APP" == "vectorcraft" || "$APP" == "cadcraft" || "$APP" == "wordcraft" || "$APP" == "photocraft" || "$APP" == "materialcraft" || "$APP" == "coiman-mobile" || "$APP" == "anicraft" || "$APP" == "designcraft" || "$APP" == "effectcraft" || "$APP" == "lightcraft" || "$APP" == "bimcraft" ]]; then
         # VectorCraft/CadCraft/WordCraft/PhotoCraft/MaterialCraft/AniCraft/DesignCraft/EffectCraft/LightCraft:
         # upstream's own [patch] pins egui-wgpu to its storytold/egui
         # fork rev, the same rev as its eframe. Replacing it with the builder copy broke the
@@ -163,7 +164,7 @@ PY
         # expecting finish_screenshots / wait_for_screenshots / &mut screenshot_callbacks.
         echo "Skipping builder egui-wgpu copy for $APP (handled by prepare.sh / upstream patch)"
 
-    elif [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "bimcraft" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
+    elif [[ "$APP" == "subcraft" || "$APP" == "tracedraw" || "$APP" == "picassosuite" || "$APP" == "earthcraft" || "$APP" == "mapcraft" || "$APP" == "transit" || "$APP" == "papercraft" || "$APP" == "pixelcraft" || "$APP" == "clothcraft" ]]; then
         rm -rf "$src_dir/vendor/egui-wgpu"
         cp -a "$ROOT/vendor/egui-wgpu-0.36" "$src_dir/vendor/egui-wgpu"
     else
@@ -171,7 +172,7 @@ PY
         cp -a "$ROOT/vendor/egui-wgpu" "$src_dir/vendor/egui-wgpu"
     fi
 
-    if [[ "$APP" != "solidcraft" && "$APP" != "fieldcraft" && "$APP" != "pcbcraft" && "$APP" != "ferrite" && "$APP" != "rustgis" && "$APP" != "rustytex" && "$APP" != "vectorcraft" && "$APP" != "cadcraft" && "$APP" != "wordcraft" && "$APP" != "photocraft" && "$APP" != "materialcraft" && "$APP" != "coiman-mobile" && "$APP" != "anicraft" && "$APP" != "designcraft" && "$APP" != "effectcraft" && "$APP" != "lightcraft" ]]; then
+    if [[ "$APP" != "solidcraft" && "$APP" != "fieldcraft" && "$APP" != "pcbcraft" && "$APP" != "ferrite" && "$APP" != "rustgis" && "$APP" != "rustytex" && "$APP" != "vectorcraft" && "$APP" != "cadcraft" && "$APP" != "wordcraft" && "$APP" != "photocraft" && "$APP" != "materialcraft" && "$APP" != "coiman-mobile" && "$APP" != "anicraft" && "$APP" != "designcraft" && "$APP" != "effectcraft" && "$APP" != "bimcraft" && "$APP" != "lightcraft" ]]; then
         python3 "$ROOT/lib/cargo_patches.py" patch-crates-io "$src_dir/Cargo.toml" egui-wgpu "vendor/egui-wgpu" "https://github.com/storytold/egui.git"
     fi
 

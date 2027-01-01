@@ -5,6 +5,7 @@
 use android_activity::AndroidApp;
 use bimcraft_core::engine::Session;
 use bimcraft_ui_egui::BimApp;
+use eframe::App as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -304,6 +305,7 @@ impl eframe::App for BIMCraftAndroidApp {
                 self.state.mirror.track(0, &path.to_string_lossy());
             }
         }
+        self.inner.logic(ctx, _frame);
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -414,8 +416,6 @@ fn android_main(android_app: AndroidApp) {
     );
     log::info!("{SAF_BRIDGE_MARKER} ready ({ANDROID_SHELL_MARKER})");
 
-    egui_winit::android_activity::set_activity(android_app.activity_as_ptr());
-    egui_winit::android_activity::set_vm(android_app.vm_as_ptr());
     install_persist_env(&android_app);
     system_fonts::install_font_env(&android_app);
     let gpu_state_dir = android_app.internal_data_path().or_else(|| android_app.external_data_path()).unwrap_or_else(|| std::path::PathBuf::from("."));

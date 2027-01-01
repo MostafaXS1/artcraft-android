@@ -191,6 +191,17 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("session.reset(model, path);", lib_rs)
         # A project reopened from Open Recent in a later run must be watched for saves too.
         self.assertIn("self.state.mirror.track(0, &path.to_string_lossy());", lib_rs)
+        # BIMCraft 1.0 uses egui/eframe 0.38 and its own vendored egui-winit (round_borderless):
+        # the adapter must not use the old 0.36 egui-winit hooks and must drive BimApp::logic.
+        self.assertIn("use eframe::App as _;", lib_rs)
+        self.assertIn("self.inner.logic(ctx, _frame);", lib_rs)
+        self.assertNotIn("egui_winit::android_activity", lib_rs)
+        adapter_cargo = (ADAPTERS_DIR / "bimcraft" / "Cargo.toml").read_text()
+        self.assertIn('features = ["wgpu", "persistence", "android-native-activity"]', adapter_cargo)
+        self.assertIn("egui-winit = { workspace = true }", adapter_cargo)
+        self.assertIn('default-features = false', prepare_sh)
+        self.assertIn('features = ["wgpu", "default_fonts", "clipboard", "links"]', prepare_sh)
+        self.assertIn('features = ["clipboard", "links"]', prepare_sh)
 
         # keep_templates_in only exists after v0.12.0: enabled by prepare.sh, guarded on the upstream API.
         self.assertIn("// ARTCRAFT_BIMCRAFT_PROJECT_TEMPLATES ", lib_rs)
@@ -302,6 +313,35 @@ class TestAdapters(unittest.TestCase):
         prepare_sh = (ADAPTERS_DIR / "prowave" / "prepare.sh").read_text()
 
         self.assertIn("app.ui.recent = recent_files::Recent::load();", prepare_sh)
+        # Android has no POSIX shm_open/shm_unlink: both old and combined unix cfg wrappers must be disabled
+        # and prowave-app must fall back to ExperimentalInstrument through vst3_track_engine.
+        self.assertIn('#[cfg(all(not(target_os = "android"), any(unix, all(windows, target_pointer_width = "64"))))]', prepare_sh)
+        self.assertIn('#[cfg(all(not(target_os = "android"), any(unix, windows), target_pointer_width = "64"))]', prepare_sh)
+        self.assertIn("vst3_track_engine.rs", prepare_sh)
+        self.assertIn("use in-process host on Android", prepare_sh)
+
+    def test_rscode_bundles_current_termux_proot_package(self):
+        """RSCode's pinned Termux proot package must exist in the Termux pool (old pin returned 404)."""
+        prepare_sh = (ADAPTERS_DIR / "rscode" / "prepare.sh").read_text()
+        self.assertIn("proot_5.1.107.107_aarch64.deb", prepare_sh)
+        self.assertIn("5436ecca1fa271ec1dfb8e48dd5df9bd2a6eba4e29c7f5066a07bddc7906beb3", prepare_sh)
+        self.assertNotIn("proot_5.1.107.106_aarch64.deb", prepare_sh)
+
+    def test_rustytex_bundles_tectonic_tex_engine(self):
+        """rustyteX must ship the static Tectonic TeX engine inside the APK for both ABIs."""
+        prepare_sh = (ADAPTERS_DIR / "rustytex" / "prepare.sh").read_text()
+        tectonic_sh = (ROOT / "lib" / "tectonic_android.sh").read_text()
+        lib_rs = (ADAPTERS_DIR / "rustytex" / "src" / "lib.rs").read_text()
+        cargo = (ADAPTERS_DIR / "rustytex" / "Cargo.toml").read_text()
+        self.assertIn('TECTONIC_VERSION="0.17.0"', tectonic_sh)
+        self.assertIn("aarch64-unknown-linux-musl", tectonic_sh)
+        self.assertIn("x86_64-unknown-linux-musl", tectonic_sh)
+        self.assertIn("sha256sum -c -", tectonic_sh)
+        self.assertIn('TECTONIC_BUNDLE_NAME="librustytex_tectonic.so"', prepare_sh)
+        self.assertIn("lib/tectonic_android.sh", prepare_sh)
+        self.assertIn("RUSTYTEX_TECTONIC", lib_rs)
+        self.assertIn("RUSTYTEX_TECTONIC_BUNDLE", lib_rs)
+        self.assertIn("ureq", cargo)
 
     def test_notecraft_insert_picture_uses_the_saf_picker(self):
         """#271: Insert › Picture/File/Printout must not send Android to the in-app folder browser."""
