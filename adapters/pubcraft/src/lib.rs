@@ -251,7 +251,7 @@ impl eframe::App for PubcraftAndroidApp {
         apply_android_modifiers(&mut self.modifiers, raw_input);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         gpu_fallback::mark_ok();
         system_fonts::install_system_fonts(ui.ctx());
         if let Some(path) = self.pending_open.lock().unwrap_or_else(|e| e.into_inner()).take() {
