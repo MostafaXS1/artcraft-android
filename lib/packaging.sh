@@ -144,6 +144,14 @@ build_native_library() {
         export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
         export CARGO_PROFILE_RELEASE_LTO=off
         export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+    elif [[ "$APP" == "bimcraft" ]]; then
+        export CARGO_BUILD_JOBS=2
+        ndk_jobs="-j 2"
+        # BIMCraft v1.0.0 OOMs the CI runner under ThinLTO/-O3/cgu=1 during final link (exit 143);
+        # use the same opt-level=2, lto=off, cgu=16 profile as SolidCraft.
+        export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
+        export CARGO_PROFILE_RELEASE_LTO=off
+        export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
     elif [[ "$APP" == "diacraft" ]]; then
         export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
         ndk_jobs="-j ${CARGO_BUILD_JOBS}"
