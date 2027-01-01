@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "c2edff5987e95295b69b6b0d1051792c9dec4205",
-  "head_date": "2026-12-30T16:44:22Z",
-  "commits": 8407,
+  "head": "f04a5c405404d97d0d2b80f748ba02f1e0be4e72",
+  "head_date": "2026-12-31T23:46:16Z",
+  "commits": 8483,
   "unattributed_commits": 195,
   "contributors": [
     {
       "login": "arnav-hiwarkar",
       "people_entry": true,
       "github_name": null,
-      "prs": 230,
-      "commits": 1487,
-      "lines_added": 91941,
-      "lines_deleted": 35941,
+      "prs": 232,
+      "commits": 1501,
+      "lines_added": 92184,
+      "lines_deleted": 36048,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-13T07:57:09Z",
-      "last_commit": "2026-12-26T01:06:47Z"
+      "last_commit": "2026-12-31T23:46:16Z"
     },
     {
       "login": "bflatastic",
@@ -76,14 +76,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 192,
-      "commits": 369,
-      "lines_added": 39079,
-      "lines_deleted": 54106,
+      "prs": 194,
+      "commits": 431,
+      "lines_added": 45986,
+      "lines_deleted": 56276,
       "binary_added": 6,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T00:04:14Z",
-      "last_commit": "2026-12-30T16:44:22Z"
+      "last_commit": "2026-12-31T02:44:21Z"
     },
     {
       "login": "aiongg",
@@ -2653,18 +2653,18 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 1422,
-      "lines_added": 478081,
-      "lines_deleted": 38049
+      "commits": 1452,
+      "lines_added": 480471,
+      "lines_deleted": 38240
     },
     {
       "id": "anthropic/claude-sonnet/5.5",
       "company": "Anthropic",
       "model": "Claude Sonnet",
       "version": "5.5",
-      "commits": 261,
-      "lines_added": 35123,
-      "lines_deleted": 2843
+      "commits": 274,
+      "lines_added": 35676,
+      "lines_deleted": 3207
     },
     {
       "id": "anthropic/claude",
