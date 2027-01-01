@@ -1022,6 +1022,12 @@ class TestAdapters(unittest.TestCase):
         self.assertIn("file_associations.patch_cargo_toml", prepare_sh)
         self.assertIn("compat.rs", prepare_sh)
         self.assertIn("request_focus(id)", prepare_sh)
+        self.assertIn("focus_re = re.compile(", prepare_sh)
+        self.assertIn("take_keypad_zoom", prepare_sh)
+        self.assertIn("let shown: Option<()> = None;", prepare_sh)
+        self.assertIn(".with_owner(ViewportId::ROOT)", prepare_sh)
+        self.assertIn("boxed.preedit().is_none()", prepare_sh)
+        self.assertIn("Key::Enter | Key::NumpadEnter", prepare_sh)
 
     def test_pubcraft_adapter_wires_worker_pickers_and_library_shim(self):
         lib_rs = (ADAPTERS_DIR / "pubcraft" / "src" / "lib.rs").read_text()

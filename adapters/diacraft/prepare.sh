@@ -60,6 +60,7 @@ PY
 # Android-supported fork with small source-compatible shims.
 python3 - "$SRC_ABS" <<'PY'
 from pathlib import Path
+import re
 import sys
 
 src = Path(sys.argv[1])
@@ -151,6 +152,63 @@ view_text = view_text.replace(
 )
 view_text = view_text.replace(", SurrenderFocusOn, TextEdit", ", TextEdit")
 view.write_text(view_text, encoding="utf-8")
+
+# Diacraft v0.3.1 moved to newer intergrado-egui APIs that the storytold 0.37 fork lacks:
+# EventFilter-based focus, Key::NumpadAdd/NumpadEnter, TextEditState::preedit(),
+# ViewportBuilder::with_owner and Context::try_show_viewport_immediate. Shim them so the
+# Android build stays on the working 0.37 fork.
+focus_re = re.compile(
+    r"request_focus_with_filter\(([^,]+),\s*(?:KEEP|KEYS|own|SLIDER_KEYS|TITLE_KEYS|filter\(\))\)"
+)
+for rs in ui.rglob("*.rs"):
+    text = rs.read_text(encoding="utf-8")
+    patched = focus_re.sub(r"request_focus(\1)", text)
+    if patched != text:
+        rs.write_text(patched, encoding="utf-8")
+
+text_keys = ui / "commands" / "shortcuts" / "text_keys.rs"
+if text_keys.is_file():
+    text = text_keys.read_text(encoding="utf-8")
+    text = text.replace("        || physical == Some(Key::NumpadAdd)\n", "")
+    zoom_start = text.find("pub(super) fn take_keypad_zoom(ctx: &Context) -> bool {")
+    if zoom_start != -1:
+        zoom_end = text.find("\n}\n", zoom_start)
+        if zoom_end != -1:
+            text = text[:zoom_start] + (
+                "pub(super) fn take_keypad_zoom(_ctx: &Context) -> bool {\n"
+                "    // The storytold egui fork has no Key::NumpadAdd; keypad zoom stripping is a no-op.\n"
+                "    false\n"
+                "}\n"
+            ) + text[zoom_end + 3:]
+    text_keys.write_text(text, encoding="utf-8")
+
+card_enter = ui / "dialogs" / "ask" / "card_enter.rs"
+if card_enter.is_file():
+    text = card_enter.read_text(encoding="utf-8")
+    text = text.replace("matches!(key, Key::Enter | Key::NumpadEnter)", "matches!(key, Key::Enter)")
+    card_enter.write_text(text, encoding="utf-8")
+
+corrections = ui / "edit" / "typing" / "text" / "corrections.rs"
+if corrections.is_file():
+    text = corrections.read_text(encoding="utf-8")
+    text = text.replace("boxed.preedit().is_none()", "true")
+    corrections.write_text(text, encoding="utf-8")
+
+frame = ui / "window" / "inner_window" / "outside" / "frame.rs"
+if frame.is_file():
+    text = frame.read_text(encoding="utf-8")
+    start = text.find("        let shown = ctx.try_show_viewport_immediate(")
+    if start != -1:
+        end_marker = "\n        });\n"
+        end = text.find(end_marker, start)
+        if end != -1:
+            text = text[:start] + (
+                "        // The storytold egui fork lacks try_show_viewport_immediate(); on Android,\n"
+                "        // keep outside panes inside the main window instead of opening an OS window.\n"
+                "        let shown: Option<()> = None;\n"
+            ) + text[end + len(end_marker):]
+    text = text.replace("        .with_owner(ViewportId::ROOT)\n", "")
+    frame.write_text(text, encoding="utf-8")
 PY
 
 # The workspace wildcard `apps/*` already includes apps/diacraft-android. Make sure
