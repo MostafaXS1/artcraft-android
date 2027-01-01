@@ -137,6 +137,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
         end = text.index("  bundle:", start)
         job = text[start:end]
         self.assertIn("timeout-minutes: 30", job)
+        self.assertIn("distribution: 'temurin'", job)
         self.assertIn("./gradlew --no-daemon assembleRelease", job)
         self.assertIn("gradle/actions/setup-gradle@", job)
         self.assertNotIn("cargo-ndk", job)
