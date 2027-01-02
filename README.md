@@ -65,10 +65,10 @@ Video editing and timeline apps require throughput beyond software CPU decoding 
 
 ## Ecosystem & Catalog
 
-Android-Anything brings together **43 directly buildable apps**, **8 additional externally distributed apps** indexed in the launcher catalog (**51 apps total** in `fdroid/catalog.json`), and the **Android-Anything Launcher**:
+Android-Anything brings together **43 directly buildable apps**, **21 additional externally distributed apps** indexed in the launcher catalog (**64 apps total** in `fdroid/catalog.json`), and the **Android-Anything Launcher**:
 
 - **43 directly buildable apps:** built directly from source by `build.sh` / `build-debug.sh` and GitHub Actions.
-- **8 additional externally distributed apps:** indexed and tracked in the launcher catalog.
+- **21 additional externally distributed apps:** indexed and tracked in the launcher catalog, including the 13 KDE Android apps from [`MostafaXS1/kde-android`](https://github.com/MostafaXS1/kde-android) (Kdenlive, Glaxnimate, Kate, Subtitle Composer, Okular, Kalzium, KStars, LabPlot, Calligra Words, Calligra Sheets, Calligra Stage, Karbon, and Calligra Plan).
 - **Android-Anything Launcher:** built with `bash build-launcher.sh`, offering per-app accent colors, bundled icons, Markdown changelogs, F-Droid index updates, and direct self-updates from GitHub Releases.
 
 ---
@@ -165,7 +165,7 @@ App flags are passed with a leading hyphen. All 43 directly buildable apps are l
 | **VectorCraft** | `-vectorcraft` | Vector illustration |
 | **WordCraft** | `-wordcraft` | Writing and word processing |
 
-8 additional externally distributed apps are indexed in the launcher catalog (see [`docs/ported-apps.md`](docs/ported-apps.md) for details).
+21 additional externally distributed apps (including the 13 KDE Android apps from [`MostafaXS1/kde-android`](https://github.com/MostafaXS1/kde-android)) are indexed in the launcher catalog (see [`docs/ported-apps.md`](docs/ported-apps.md) for details).
 
 #### Android-Anything Launcher
 

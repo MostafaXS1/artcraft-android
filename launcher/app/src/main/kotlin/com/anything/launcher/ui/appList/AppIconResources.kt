@@ -48,6 +48,19 @@ object AppIconResources {
         "com.anything.transit" -> R.drawable.app_icon_com_artcraft_transit
         "com.anything.vectorcraft" -> R.drawable.app_icon_com_artcraft_vectorcraft
         "com.anything.wordcraft" -> R.drawable.app_icon_com_artcraft_wordcraft
+        "com.anything.calligrakarbon" -> R.drawable.app_icon_com_artcraft_calligrakarbon
+        "com.anything.calligraplan" -> R.drawable.app_icon_com_artcraft_calligraplan
+        "com.anything.calligrasheets" -> R.drawable.app_icon_com_artcraft_calligrasheets
+        "com.anything.calligrastage" -> R.drawable.app_icon_com_artcraft_calligrastage
+        "com.anything.calligrawords" -> R.drawable.app_icon_com_artcraft_calligrawords
+        "com.anything.glaxnimate" -> R.drawable.app_icon_com_artcraft_glaxnimate
+        "com.anything.kalzium" -> R.drawable.app_icon_com_artcraft_kalzium
+        "com.anything.kate" -> R.drawable.app_icon_com_artcraft_kate
+        "com.anything.kdenlive" -> R.drawable.app_icon_com_artcraft_kdenlive
+        "com.anything.kstars" -> R.drawable.app_icon_com_artcraft_kstars
+        "com.anything.labplot" -> R.drawable.app_icon_com_artcraft_labplot
+        "com.anything.okular" -> R.drawable.app_icon_com_artcraft_okular
+        "com.anything.subtitlecomposer" -> R.drawable.app_icon_com_artcraft_subtitlecomposer
         "com.anything.tracedraw" -> R.drawable.app_icon_dev_tracedraw_app
         else -> 0
     }

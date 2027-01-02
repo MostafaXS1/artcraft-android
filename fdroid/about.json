@@ -219,7 +219,7 @@
         },
         {
           "title": "AI in-betweening",
-          "text": "A trained transformer in-betweener that runs in plain Rust \u2014 no Python, PyTorch or ONNX at run time."
+          "text": "A trained transformer in-betweener that runs in plain Rust — no Python, PyTorch or ONNX at run time."
         },
         {
           "title": "Game-ready export",
@@ -257,7 +257,7 @@
     {
       "id": "notecraft",
       "headline": "A clean-room OneNote for local files and your own sync.",
-      "about": "An open-source, clean-room recreation of the OneNote notebook experience, built around local files. Keep notebooks, sections, pages, pictures and attachments as ordinary folders and files on your device, and sync or back them up with the tools you already trust \u2014 no NoteCraft server and no account.",
+      "about": "An open-source, clean-room recreation of the OneNote notebook experience, built around local files. Keep notebooks, sections, pages, pictures and attachments as ordinary folders and files on your device, and sync or back them up with the tools you already trust — no NoteCraft server and no account.",
       "features": [
         {
           "title": "Real notebooks",
@@ -406,7 +406,7 @@
         },
         {
           "title": "Your files",
-          "text": "A clean-room .cdr reader (versions 1\u201327) and writer (versions 7\u201327), plus SVG, PDF, AI, EPS, DXF, PSD, EMF, WMF, HPGL and text documents."
+          "text": "A clean-room .cdr reader (versions 1–27) and writer (versions 7–27), plus SVG, PDF, AI, EPS, DXF, PSD, EMF, WMF, HPGL and text documents."
         },
         {
           "title": "Native and light",
@@ -414,7 +414,7 @@
         },
         {
           "title": "Runs in the browser",
-          "text": "The whole editor compiles to WebAssembly and runs at tracedraw.github.io \u2014 nothing to install; on a tablet it installs as a full-screen, offline-capable app."
+          "text": "The whole editor compiles to WebAssembly and runs at tracedraw.github.io — nothing to install; on a tablet it installs as a full-screen, offline-capable app."
         },
         {
           "title": "Ready for scripts and agents",
@@ -472,7 +472,7 @@
         },
         {
           "title": "VS Code themes",
-          "text": "Any VS Code theme, chosen in Preferences: Color Theme \u2014 Dark Modern and your existing themes included."
+          "text": "Any VS Code theme, chosen in Preferences: Color Theme — Dark Modern and your existing themes included."
         },
         {
           "title": "Private and offline",
@@ -485,7 +485,7 @@
     {
       "id": "keydeck",
       "headline": "Open and edit Keynote presentations.",
-      "about": "Free desktop apps that open, edit and save Apple Keynote files \u2014 and work with PowerPoint too. Presentations on your computer with no account, no subscription and no tracking. Part of Bramble Office, alongside Values and Letters.\n\nOn Android 8+, beta.",
+      "about": "Free desktop apps that open, edit and save Apple Keynote files — and work with PowerPoint too. Presentations on your computer with no account, no subscription and no tracking. Part of Bramble Office, alongside Values and Letters.\n\nOn Android 8+, beta.",
       "features": [
         {
           "title": "Real .key files",
@@ -514,11 +514,11 @@
     {
       "id": "values",
       "headline": "Open and edit Numbers spreadsheets.",
-      "about": "Free desktop apps that open, edit and save Apple Numbers files \u2014 and work with Excel too. Spreadsheets on your computer with no account, no subscription and no tracking. Part of Bramble Office, alongside Keydeck and Letters.\n\nOn Android 8+, beta.",
+      "about": "Free desktop apps that open, edit and save Apple Numbers files — and work with Excel too. Spreadsheets on your computer with no account, no subscription and no tracking. Part of Bramble Office, alongside Keydeck and Letters.\n\nOn Android 8+, beta.",
       "features": [
         {
           "title": "Real .numbers files",
-          "text": "Opens and saves Numbers spreadsheets, and Microsoft Excel .xlsx too \u2014 formulas and formatting kept as Excel."
+          "text": "Opens and saves Numbers spreadsheets, and Microsoft Excel .xlsx too — formulas and formatting kept as Excel."
         },
         {
           "title": "Full spreadsheet power",
@@ -539,7 +539,7 @@
     {
       "id": "letters",
       "headline": "Open and edit Pages documents.",
-      "about": "Free desktop apps that open, edit and save Apple Pages files \u2014 and work with Word too. Word processing and page layout on your computer with no account, no subscription and no tracking. Part of Bramble Office, alongside Keydeck and Values.\n\nOn Android 8+, beta.",
+      "about": "Free desktop apps that open, edit and save Apple Pages files — and work with Word too. Word processing and page layout on your computer with no account, no subscription and no tracking. Part of Bramble Office, alongside Keydeck and Values.\n\nOn Android 8+, beta.",
       "features": [
         {
           "title": "Real .pages files",
@@ -564,7 +564,7 @@
     {
       "id": "procraft",
       "headline": "Painting for tablets, with its own Rust engine.",
-      "about": "An open-source painting app for Android tablets (and Windows and Linux), with its own Rust engine and GPU renderer: a Kotlin/Jetpack Compose UI on Android, and the same interface in egui on the desktop. Pressure-sensitive brushes, layers with blend modes, adjustments, selection and transform, animation and 3D painting \u2014 written from scratch.",
+      "about": "An open-source painting app for Android tablets (and Windows and Linux), with its own Rust engine and GPU renderer: a Kotlin/Jetpack Compose UI on Android, and the same interface in egui on the desktop. Pressure-sensitive brushes, layers with blend modes, adjustments, selection and transform, animation and 3D painting — written from scratch.",
       "features": [
         {
           "title": "Painting",
@@ -593,7 +593,7 @@
     {
       "id": "capcraft",
       "headline": "Mobile video editing, open source.",
-      "about": "CapCraft is an open-source reimplementation of the CapCut experience for Android, written in Rust with a Kotlin/Jetpack Compose UI. Timeline editing with keyframes, 100+ filters, transitions, text templates, captions and sound \u2014 no account and no watermark.\n\nA beta, built by Bearinmind. Not affiliated with or endorsed by the makers of CapCut.",
+      "about": "CapCraft is an open-source reimplementation of the CapCut experience for Android, written in Rust with a Kotlin/Jetpack Compose UI. Timeline editing with keyframes, 100+ filters, transitions, text templates, captions and sound — no account and no watermark.\n\nA beta, built by Bearinmind. Not affiliated with or endorsed by the makers of CapCut.",
       "features": [
         {
           "title": "Timeline editing",
@@ -618,11 +618,11 @@
     {
       "id": "concat",
       "headline": "The free, open-source, local-first video editor.",
-      "about": "A free, open-source video editor for macOS, Windows, Linux and Android. It covers what most edits need: auto-captions, text-to-speech, background removal, keyframe animation, effects and titles, multi-track cutting, 4K export \u2014 with none of the catches: no watermark, no account, no subscription, no upload.\n\nEverything runs on your machine, and the AI models download once and work offline after that.",
+      "about": "A free, open-source video editor for macOS, Windows, Linux and Android. It covers what most edits need: auto-captions, text-to-speech, background removal, keyframe animation, effects and titles, multi-track cutting, 4K export — with none of the catches: no watermark, no account, no subscription, no upload.\n\nEverything runs on your machine, and the AI models download once and work offline after that.",
       "features": [
         {
           "title": "Local AI",
-          "text": "Auto-captions, text-to-speech with voice cloning, and background removal \u2014 all on your machine, offline after the models download once."
+          "text": "Auto-captions, text-to-speech with voice cloning, and background removal — all on your machine, offline after the models download once."
         },
         {
           "title": "Cut fast",
@@ -885,6 +885,331 @@
       ],
       "shots": [],
       "platforms": "Android, Windows, macOS, Linux"
+    },
+    {
+      "id": "calligrakarbon",
+      "headline": "Vector illustration and graphic design.",
+      "about": "Karbon is the Calligra vector drawing and illustration app from the KDE project, built natively for Android for creating precision vector artwork.",
+      "features": [
+        {
+          "title": "Vector tools",
+          "text": "Draw and edit bezier curves, paths, shapes, and calligraphy strokes."
+        },
+        {
+          "title": "Precision editing",
+          "text": "Snap to grids, guides, and objects with gradient fills and color palettes."
+        },
+        {
+          "title": "Layers and objects",
+          "text": "Organize artwork with layers, groups, transforms, and boolean path operations."
+        },
+        {
+          "title": "File formats",
+          "text": "Open and save SVG, ODG, WMF, and PDF/SVG artwork."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "calligraplan",
+      "headline": "Project planning and gantt charts.",
+      "about": "Calligra Plan is the KDE project management and planning application built natively for Android for scheduling tasks, resources, and budgets.",
+      "features": [
+        {
+          "title": "Gantt and task views",
+          "text": "Build project schedules with task dependencies, milestones, and Gantt charts."
+        },
+        {
+          "title": "Resource planning",
+          "text": "Assign teams, track resource allocation, and balance workloads."
+        },
+        {
+          "title": "Cost and progress",
+          "text": "Estimate costs, track completion percentages, and generate project reports."
+        },
+        {
+          "title": "File formats",
+          "text": "Open and save Plan files and import common project formats."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "calligrasheets",
+      "headline": "Spreadsheet editor and data tables.",
+      "about": "Calligra Sheets is the KDE spreadsheet application built natively for Android for analyzing data and building formatted workbooks.",
+      "features": [
+        {
+          "title": "Spreadsheets",
+          "text": "Enter and format data with formulas, cell styles, and conditional formatting."
+        },
+        {
+          "title": "Functions",
+          "text": "Large library of mathematical, statistical, financial, and text functions."
+        },
+        {
+          "title": "Charts",
+          "text": "Create charts and pivot tables to visualize workbook data."
+        },
+        {
+          "title": "File formats",
+          "text": "Open and save ODS, XLSX, CSV, and OOXML spreadsheets."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "calligrastage",
+      "headline": "Presentation editor and slide designer.",
+      "about": "Calligra Stage is the KDE presentation editor built natively for Android for designing slide decks and presenting directly on your device.",
+      "features": [
+        {
+          "title": "Slide editing",
+          "text": "Create and arrange slides with text, lists, images, shapes, and tables."
+        },
+        {
+          "title": "Templates and layouts",
+          "text": "Use bundled slide master templates and custom layouts."
+        },
+        {
+          "title": "Presentation mode",
+          "text": "Run slideshows full screen with transitions and navigation."
+        },
+        {
+          "title": "File formats",
+          "text": "Open and save ODP and PowerPoint PPTX presentations."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "calligrawords",
+      "headline": "Word processor and document layout.",
+      "about": "Calligra Words is the KDE word processor built natively for Android for rich text documents, reports, and page layouts.",
+      "features": [
+        {
+          "title": "Rich text editing",
+          "text": "Format paragraphs, styles, lists, tables, headers, and footers."
+        },
+        {
+          "title": "Document layout",
+          "text": "Frame-based layout with columns, images, shapes, and page templates."
+        },
+        {
+          "title": "Format support",
+          "text": "Open and save ODT, DOC/DOCX, RTF, and plain text documents."
+        },
+        {
+          "title": "Embedded objects",
+          "text": "Insert tables, pictures, charts, and shapes into documents."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "glaxnimate",
+      "headline": "Vector animation and motion graphics editor.",
+      "about": "Glaxnimate is a vector animation editor from the KDE project for creating motion graphics, stickers, and animated icons, built natively for Android.",
+      "features": [
+        {
+          "title": "Vector formats",
+          "text": "Open and export Lottie JSON, TGS, SVG/SVGZ, RAWR, AVD, AEP, Rive, and raster or spritesheet formats."
+        },
+        {
+          "title": "Shapes and paths",
+          "text": "Draw and animate shapes, bezier paths, masks, text, and keyframes on a checkered canvas."
+        },
+        {
+          "title": "Rendering and tracing",
+          "text": "Native ThorVG renderer with bundled Potrace bitmap tracing and palettes/templates."
+        },
+        {
+          "title": "Video and document export",
+          "text": "Export animations to video, GIF, WebP, PDF, and PostScript using bundled FFmpeg and Cairo."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "kalzium",
+      "headline": "Periodic table and chemistry reference.",
+      "about": "Kalzium is the KDE periodic table and chemistry workbench built natively for Android.",
+      "features": [
+        {
+          "title": "Periodic table",
+          "text": "Interactive periodic table with element properties, electron configuration, and trends."
+        },
+        {
+          "title": "Element data",
+          "text": "Detailed information on isotopes, atomic radii, oxidation states, and discovery history."
+        },
+        {
+          "title": "Chemistry tools",
+          "text": "Molecular mass calculator and element comparison views."
+        },
+        {
+          "title": "Offline reference",
+          "text": "Complete chemistry reference data bundled for local offline use."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "kate",
+      "headline": "Advanced text and code editor.",
+      "about": "Kate is the KDE advanced text and code editor, built natively for Android with the KTextEditor framework, syntax highlighting, and extensible plugins.",
+      "features": [
+        {
+          "title": "Editing and sessions",
+          "text": "Multi-document editing with split views, sessions, bookmarks, and fast file navigation."
+        },
+        {
+          "title": "Syntax and completion",
+          "text": "KSyntaxHighlighting with search, replace, and language-aware editing tools."
+        },
+        {
+          "title": "Plugins and tools",
+          "text": "Plugin support for terminal, project views, formatting, and editing workflows."
+        },
+        {
+          "title": "Termux and PRoot integration",
+          "text": "Integrated setup helpers for Termux and PRoot Linux environments on Android."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "kdenlive",
+      "headline": "Multi-track video editing and compositing.",
+      "about": "Kdenlive is the KDE multi-track video editor built natively for Android for editing, compositing, and exporting video on your device.",
+      "features": [
+        {
+          "title": "Multi-track timeline",
+          "text": "Multi-track timeline with clip trimming, transitions, keyframed effects, and proxy editing."
+        },
+        {
+          "title": "Hardware and software codecs",
+          "text": "MediaCodec hardware decode/encode for H.264, HEVC, VP8, VP9 and AV1 plus bundled software codecs for broad format support."
+        },
+        {
+          "title": "Effects and compositions",
+          "text": "MLT-powered effects, transitions, titles, stabilization, audio filters, and Glaxnimate animations."
+        },
+        {
+          "title": "Export tools",
+          "text": "Built-in ffmpeg, ffprobe, and ffplay tools with presets for common delivery formats."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "kstars",
+      "headline": "Planetarium and astronomy sky map.",
+      "about": "KStars is the KDE desktop planetarium built natively for Android, offering an accurate night-sky map, telescope controls, and astronomy tools.",
+      "features": [
+        {
+          "title": "Night sky",
+          "text": "Accurate positions of stars, planets, constellations, deep-sky objects, and satellites."
+        },
+        {
+          "title": "Observation planning",
+          "text": "Sky calendar, altitude graphs, time simulation, and location presets."
+        },
+        {
+          "title": "Guides and tools",
+          "text": "What's Up Tonight, star hopper, equatorial and azimuthal grids, and colorful sky maps."
+        },
+        {
+          "title": "Telescope and imaging",
+          "text": "Telescope control and FITS viewer tools for astronomy workflows."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "labplot",
+      "headline": "Scientific data analysis and plotting.",
+      "about": "LabPlot is the KDE scientific data analysis and visualization suite, built natively for Android for plotting, analyzing, and presenting data.",
+      "features": [
+        {
+          "title": "Plotting",
+          "text": "Create 2D and 3D plots, statistics, curves, bar charts, and multi-panel worksheets."
+        },
+        {
+          "title": "Data analysis",
+          "text": "Built-in math, statistics, curve fitting, and linear algebra with GSL and Eigen."
+        },
+        {
+          "title": "Data sources",
+          "text": "Import CSV, ASCII, JSON, binary, and spreadsheet data into analysis projects."
+        },
+        {
+          "title": "Annotations and export",
+          "text": "Add labels, legends, and images, then export plots to PDF, SVG, and image formats."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "okular",
+      "headline": "Universal document and pdf viewer.",
+      "about": "Okular is the KDE universal document viewer built natively for Android for reading, annotating, and reviewing PDF and many other document formats.",
+      "features": [
+        {
+          "title": "Many formats",
+          "text": "Open PDF, EPUB, DjVu, MOBI, Markdown, CHM, images, and plain text documents."
+        },
+        {
+          "title": "Annotations and forms",
+          "text": "Highlight, draw, add sticky notes, stamp pages, and fill PDF forms."
+        },
+        {
+          "title": "Navigation",
+          "text": "Bookmarks, table of contents, thumbnails, search, and facing-page or fit-width views."
+        },
+        {
+          "title": "Built-in fonts and backends",
+          "text": "Poppler PDF backend with bundled base-14 fonts and document dependencies."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
+    },
+    {
+      "id": "subtitlecomposer",
+      "headline": "Subtitle editor with live video preview.",
+      "about": "Subtitle Composer is a KDE subtitle editor built natively for Android for writing, timing, and translating subtitles alongside video playback.",
+      "features": [
+        {
+          "title": "Subtitle formats",
+          "text": "Read and write SRT, ASS, SSA, VTT, SUB, and other common subtitle formats."
+        },
+        {
+          "title": "Waveform and timing",
+          "text": "Precise timing with waveform display, stepping, and adjustable subtitle durations."
+        },
+        {
+          "title": "Video preview",
+          "text": "FFmpeg-powered video preview with OpenAL audio output."
+        },
+        {
+          "title": "Editing and translation",
+          "text": "Split and join lines, spot edits, text translation helpers, and spell checking."
+        }
+      ],
+      "shots": [],
+      "platforms": "Android"
     }
   ]
 }

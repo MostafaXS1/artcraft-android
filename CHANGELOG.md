@@ -7,11 +7,13 @@
 **Added**: **DiaCraft** (`-diacraft`) — diagramming, stencils, and ShapeSheet formulas, now ported and indexed in the launcher
 **Added**: **rustyteX** (`-rustytex`) — offline LaTeX reader and editor with live PDF preview (`hayro`), now ported and indexed in the launcher
 **Added**: **Pubcraft** (`-pubcraft`) — desktop publishing app for `.pubx` flyers, newsletters, and brochures with `.pub` import and PDF/image/Office export, now ported and indexed in the launcher
+**Added**: **KDE Android apps** from [MostafaXS1/kde-android](https://github.com/MostafaXS1/kde-android) — **Kdenlive**, **Glaxnimate**, **Kate**, **Subtitle Composer**, **Okular**, **Kalzium**, **KStars**, **LabPlot**, **Calligra Words**, **Calligra Sheets**, **Calligra Stage**, **Karbon**, and **Calligra Plan** — indexed in the launcher catalog and website
 **Added**: **PdfCraft X** external app indexed in the launcher catalog, plus configurable **long-press-to-right-click delay** (`135`–`4000 ms`) across apps (#309)
 **Added**: In-app launcher **self-update checker** (replacing the launcher's own catalog entry) with banner and Settings controls
 **Added**: **RSCode** extension marketplace toggle and expanded Linux setup options (Ubuntu, Manjaro, Gentoo)
 **Changed**: All built app package IDs migrated from `com.artcraft.*` to **`com.anything.*`**, with automatic **legacy conflict detection** (Migrate / Uninstall dialog), parallel scoped-storage media migration, and seamless launcher upgrades from legacy packages
 **Changed**: **README.md** and launcher wording unified under **Android-Anything**, removing separate suite/origin splits
+**Changed**: Website copy now focuses on native Android desktop apps and lists all 56 cataloged site apps with live GitHub Releases downloads from both `artcraft-android` and `kde-android`
 **Changed**: Builder version bumped to `0.9.0`, stale upstream version pins removed so apps track latest stable releases automatically, and CI gained `arm` / `amd` / `both` target flags with `sccache` fallback retries
 **Improved**: **RSCode** non-ASCII and Unicode input + virtual keyboard handling via the `SafActivity` IME bridge (`imeShow`/`imeHide`/`pollIme`), system fallback fonts for Arabic, Hebrew, Indic, and Southeast Asian scripts, and smoother resize redraws
 **Improved**: **VectorCraft** drawing and canvas performance (zero-copy CMYK compose, `0.5x` drag preview, frame latency tuning, `vello_cpu` big.LITTLE thread cap, and stale GLES lock reset) while keeping full `opt-level=3`, ThinLTO, and `codegen-units=1` release builds

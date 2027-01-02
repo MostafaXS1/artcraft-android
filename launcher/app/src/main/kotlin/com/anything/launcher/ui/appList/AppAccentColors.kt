@@ -63,6 +63,19 @@ object AppAccentColors {
         "com.anything.diacraft" to 0xFF017D8E.toInt(), // DiaCraft
         "com.anything.rustytex" to 0xFFEC7034.toInt(), // rustyteX
         "com.anything.pubcraft" to 0xFF008080.toInt(), // Pubcraft
+        "com.anything.calligrakarbon" to 0xFF5C62B0.toInt(), // Karbon
+        "com.anything.calligraplan" to 0xFF51A2E8.toInt(), // Calligra Plan
+        "com.anything.calligrasheets" to 0xFF3898EC.toInt(), // Calligra Sheets
+        "com.anything.calligrastage" to 0xFF36A2B8.toInt(), // Calligra Stage
+        "com.anything.calligrawords" to 0xFF619C5E.toInt(), // Calligra Words
+        "com.anything.glaxnimate" to 0xFF3250B0.toInt(), // Glaxnimate
+        "com.anything.kalzium" to 0xFFAA0000.toInt(), // Kalzium
+        "com.anything.kate" to 0xFF279EF7.toInt(), // Kate
+        "com.anything.kdenlive" to 0xFF5294E2.toInt(), // Kdenlive
+        "com.anything.kstars" to 0xFF3F51B5.toInt(), // KStars
+        "com.anything.labplot" to 0xFFB58A4D.toInt(), // LabPlot
+        "com.anything.okular" to 0xFF2682BC.toInt(), // Okular
+        "com.anything.subtitlecomposer" to 0xFFC97100.toInt(), // Subtitle Composer
     )
 
     private val artCraftPackages = setOf(

@@ -253,7 +253,7 @@ class TestArtCraftLauncherFork(unittest.TestCase):
             LAUNCHER / "app/src/main/kotlin/com/anything/launcher/ui/appList/AppIconResources.kt"
         ).read_text(encoding="utf-8")
         entries = re.findall(r'"([^"]+)" -> R\.drawable\.([a-z0-9_]+)', resources)
-        self.assertEqual(len(entries), 44)
+        self.assertEqual(len(entries), 57)
         drawables = LAUNCHER / "app/src/main/res/drawable-nodpi"
         for package_name, drawable in entries:
             self.assertTrue(package_name)

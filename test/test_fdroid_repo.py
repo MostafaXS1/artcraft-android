@@ -4,6 +4,7 @@
 import fnmatch
 import importlib.util
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -252,7 +253,9 @@ class TestFdroidRepoGenerator(unittest.TestCase):
         by_id = {app_id: (app, repo, asset) for app_id, app, repo, asset in specs}
         self.assertEqual(
             set(by_id),
-            {"keydeck", "values", "letters", "procraft", "capcraft", "concat", "pdfcraftx", "shapecraft"},
+            {"keydeck", "values", "letters", "procraft", "capcraft", "concat", "pdfcraftx", "shapecraft",
+             "calligrakarbon", "calligraplan", "calligrasheets", "calligrastage", "calligrawords",
+             "glaxnimate", "kalzium", "kate", "kdenlive", "kstars", "labplot", "okular", "subtitlecomposer"},
         )
         # RustGIS is built by this repository, so it must never be indexed from upstream.
         self.assertNotIn("rustgis", by_id)
@@ -343,6 +346,68 @@ class TestFdroidRepoGenerator(unittest.TestCase):
         pkg = data["packages"]["app.bramble.values"][0]
         self.assertEqual(pkg["apkName"], url)
         self.assertEqual(pkg["srcname"], "bramble-apps/bramble-office@v0.6.8")
+
+
+    def test_kde_android_apps_are_cataloged_with_icons_and_about(self):
+        kde_ids = {
+            "calligrakarbon", "calligraplan", "calligrasheets", "calligrastage",
+            "calligrawords", "glaxnimate", "kalzium", "kate", "kdenlive",
+            "kstars", "labplot", "okular", "subtitlecomposer",
+        }
+        community = {app["id"]: app for app in self.catalog["community_apps"]}
+        for app_id in kde_ids:
+            self.assertIn(app_id, community)
+            app = community[app_id]
+            self.assertEqual(app["package"], f"com.anything.{app_id}")
+            self.assertEqual(app["repo"], "MostafaXS1/kde-android")
+            self.assertEqual(app["upstream"], "https://github.com/MostafaXS1/kde-android")
+            self.assertIsNone(app["bundle"])
+            self.assertEqual(
+                app["release"],
+                {"repo": "MostafaXS1/kde-android", "asset": f"{app_id}-*.apk"},
+            )
+            self.assertTrue((ROOT / "fdroid/icons" / app["image"]).is_file(), app_id)
+            self.assertTrue((ROOT / "website/icons" / f"{app_id}.png").is_file(), app_id)
+            self.assertTrue(
+                (
+                    ROOT
+                    / "launcher/app/src/main/res/drawable-nodpi"
+                    / f"app_icon_com_artcraft_{app_id}.png"
+                ).is_file(),
+                app_id,
+            )
+            self.assertTrue(any(entry.get("id") == app_id for entry in self.abouts.values()))
+
+    def test_website_lists_kde_apps_and_has_no_rust_stack_copy(self):
+        html = (ROOT / "website/index.html").read_text()
+        match = re.search(r"const APPS = (\[.*\]);", html)
+        self.assertIsNotNone(match)
+        apps = json.loads(match.group(1))
+        self.assertEqual(len(apps), 56)
+        by_id = {app["id"]: app for app in apps}
+        community = {app["id"]: app for app in self.catalog["community_apps"]}
+        kde_ids = (
+            "calligrakarbon", "calligraplan", "calligrasheets", "calligrastage",
+            "calligrawords", "glaxnimate", "kalzium", "kate", "kdenlive",
+            "kstars", "labplot", "okular", "subtitlecomposer",
+        )
+        for app_id in kde_ids:
+            self.assertIn(app_id, by_id)
+            site_app = by_id[app_id]
+            cat_app = community[app_id]
+            self.assertEqual(site_app["package"], cat_app["package"])
+            self.assertEqual(site_app["repo"], "MostafaXS1/kde-android")
+            self.assertEqual(site_app["color"], "#%02X%02X%02X" % tuple(cat_app["color"]))
+        for app_id in ("papercraft", "rscode"):
+            tagline = by_id[app_id]["tagline"].lower()
+            self.assertNotIn("rust", tagline)
+            self.assertNotIn("egui", tagline)
+        self.assertNotIn("built in rust", match.group(1).lower())
+        self.assertNotIn("rebuilt in rust", match.group(1).lower())
+        self.assertIn("PRIMARY_RELEASE_REPO", html)
+        self.assertIn("KDE_RELEASE_REPO", html)
+        self.assertIn("https://github.com/${relRepo}/releases/latest", html)
+        self.assertIn("RELEASE_REPOS = [PRIMARY_RELEASE_REPO, KDE_RELEASE_REPO]", html)
 
     def test_generate_cli_has_usage(self):
         result = __import__("subprocess").run(

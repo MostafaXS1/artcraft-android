@@ -49,3 +49,16 @@ ClothCraft — erythrofr — MIT — https://github.com/erythrofr/ClothCraft
 DiaCraft — intergrado — MIT OR Apache-2.0 — https://github.com/intergrado/diacraft
 rustyteX — mouradbenabdallah — MIT — https://github.com/mouradbenabdallah/rustyteX
 Pubcraft — AlienTechSoftware — MIT OR Apache-2.0 — https://github.com/AlienTechSoftware/Pubcraft
+Karbon — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+Calligra Plan — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+Calligra Sheets — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+Calligra Stage — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+Calligra Words — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+Glaxnimate — MostafaXS1 — GPL-3.0-or-later — https://github.com/MostafaXS1/kde-android
+Kalzium — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+Kate — MostafaXS1 — LGPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+Kdenlive — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+KStars — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+LabPlot — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+Okular — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android
+Subtitle Composer — MostafaXS1 — GPL-2.0-or-later — https://github.com/MostafaXS1/kde-android

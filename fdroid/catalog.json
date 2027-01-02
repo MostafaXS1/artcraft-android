@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-24T00:00:00Z",
+  "updated_at": "2027-01-02T00:00:00Z",
   "query_packages": [],
   "official_apps": [
     {
@@ -1149,6 +1149,357 @@
         "Productivity"
       ],
       "upstream": "https://github.com/AlienTechSoftware/Pubcraft"
+    },
+    {
+      "id": "calligrakarbon",
+      "name": "Karbon",
+      "tagline": "Vector illustration and graphic design",
+      "color": [
+        92,
+        98,
+        176
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "calligrakarbon-*.apk"
+      },
+      "package": "com.anything.calligrakarbon",
+      "image": "calligrakarbon.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Illustration"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "calligraplan",
+      "name": "Calligra Plan",
+      "tagline": "Project planning and Gantt charts",
+      "color": [
+        81,
+        162,
+        232
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "calligraplan-*.apk"
+      },
+      "package": "com.anything.calligraplan",
+      "image": "calligraplan.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "calligrasheets",
+      "name": "Calligra Sheets",
+      "tagline": "Spreadsheet editor and data tables",
+      "color": [
+        56,
+        152,
+        236
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "calligrasheets-*.apk"
+      },
+      "package": "com.anything.calligrasheets",
+      "image": "calligrasheets.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "calligrastage",
+      "name": "Calligra Stage",
+      "tagline": "Presentation editor and slide designer",
+      "color": [
+        54,
+        162,
+        184
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "calligrastage-*.apk"
+      },
+      "package": "com.anything.calligrastage",
+      "image": "calligrastage.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "calligrawords",
+      "name": "Calligra Words",
+      "tagline": "Word processor and document layout",
+      "color": [
+        97,
+        156,
+        94
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "calligrawords-*.apk"
+      },
+      "package": "com.anything.calligrawords",
+      "image": "calligrawords.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "glaxnimate",
+      "name": "Glaxnimate",
+      "tagline": "Vector animation and motion graphics editor",
+      "color": [
+        50,
+        80,
+        176
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "glaxnimate-*.apk"
+      },
+      "package": "com.anything.glaxnimate",
+      "image": "glaxnimate.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "Community",
+        "Illustration"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "kalzium",
+      "name": "Kalzium",
+      "tagline": "Periodic table and chemistry reference",
+      "color": [
+        170,
+        0,
+        0
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "kalzium-*.apk"
+      },
+      "package": "com.anything.kalzium",
+      "image": "kalzium.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "kate",
+      "name": "Kate",
+      "tagline": "Advanced text and code editor",
+      "color": [
+        39,
+        158,
+        247
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "kate-*.apk"
+      },
+      "package": "com.anything.kate",
+      "image": "kate.png",
+      "builder": "MostafaXS1",
+      "license": "LGPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Developer"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "kdenlive",
+      "name": "Kdenlive",
+      "tagline": "Multi-track video editing and compositing",
+      "color": [
+        82,
+        148,
+        226
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "kdenlive-*.apk"
+      },
+      "package": "com.anything.kdenlive",
+      "image": "kdenlive.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Video"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "kstars",
+      "name": "KStars",
+      "tagline": "Planetarium and astronomy sky map",
+      "color": [
+        63,
+        81,
+        181
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "kstars-*.apk"
+      },
+      "package": "com.anything.kstars",
+      "image": "kstars.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "labplot",
+      "name": "LabPlot",
+      "tagline": "Scientific data analysis and plotting",
+      "color": [
+        181,
+        138,
+        77
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "labplot-*.apk"
+      },
+      "package": "com.anything.labplot",
+      "image": "labplot.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "okular",
+      "name": "Okular",
+      "tagline": "Universal document and PDF viewer",
+      "color": [
+        38,
+        130,
+        188
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "okular-*.apk"
+      },
+      "package": "com.anything.okular",
+      "image": "okular.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Productivity"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
+    },
+    {
+      "id": "subtitlecomposer",
+      "name": "Subtitle Composer",
+      "tagline": "Subtitle editor with live video preview",
+      "color": [
+        201,
+        113,
+        0
+      ],
+      "repo": "MostafaXS1/kde-android",
+      "publisher": "MostafaXS1",
+      "site": "https://github.com/MostafaXS1/kde-android",
+      "bundle": null,
+      "release": {
+        "repo": "MostafaXS1/kde-android",
+        "asset": "subtitlecomposer-*.apk"
+      },
+      "package": "com.anything.subtitlecomposer",
+      "image": "subtitlecomposer.png",
+      "builder": "MostafaXS1",
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "Community",
+        "Video"
+      ],
+      "upstream": "https://github.com/MostafaXS1/kde-android"
     }
   ]
 }
