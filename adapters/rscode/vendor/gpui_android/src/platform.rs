@@ -545,6 +545,7 @@ fn system_fonts() -> Vec<Cow<'static, [u8]>> {
             || name == "DroidSansMono.ttf"
             || name == "CutiveMono.ttf"
             || name == "NotoColorEmoji.ttf"
+            || name == "NotoSansCJK-Regular.ttc"
             || name.starts_with("NotoSansSymbols-");
         if !wanted {
             continue;

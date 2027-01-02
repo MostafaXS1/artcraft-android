@@ -74,8 +74,11 @@ pub(crate) fn classify(source: u32, tool: Tool) -> DeviceKind {
     } else {
         false
     };
-    // A touchpad is a pointing device whose tool is a finger.
+    // A touchpad is a pointing device whose tool is a finger. An explicit mouse
+    // tool takes precedence over a touchpad source bit, so a mixed source
+    // reporting `Tool::Mouse` is a mouse and cannot forge a tap-to-click.
     let touchpad = pointer
+        && tool != Tool::Mouse
         && (source & TYPE_TOUCHPAD != 0
             || (source & TYPE_MOUSE != 0 && tool == Tool::Finger));
     DeviceKind { pointer, touchpad }
@@ -209,6 +212,38 @@ mod tests {
         let mut pad_down = false;
         assert!(primary_button_on_down(&mut pad_down, 0, true));
         assert!(pad_down);
+    }
+
+    #[test]
+    fn mouse_tool_on_touchpad_source_does_not_forge_primary_from_zero_state_down() {
+        for source in [TOUCHPAD, TOUCHPAD_AND_MOUSE] {
+            let kind = classify(source, Tool::Mouse);
+            assert!(kind.pointer, "source {source:#x}");
+            assert!(!kind.touchpad, "source {source:#x}");
+            let mut down = false;
+            assert!(
+                !primary_button_on_down(&mut down, 0, kind.touchpad),
+                "source {source:#x}"
+            );
+            assert!(!down, "source {source:#x}");
+            assert!(primary_button_on_down(
+                &mut down,
+                BUTTON_PRIMARY,
+                kind.touchpad
+            ));
+        }
+
+        // Finger/unknown touchpads still tap-to-click; a stylus is never a pointer.
+        assert!(classify(TOUCHPAD, Tool::Finger).touchpad);
+        let mut pad_down = false;
+        assert!(primary_button_on_down(
+            &mut pad_down,
+            0,
+            classify(TOUCHPAD, Tool::Finger).touchpad
+        ));
+        assert!(classify(TOUCHPAD, Tool::Unknown).touchpad);
+        assert!(!classify(TOUCHPAD, Tool::Stylus).pointer);
+        assert!(!classify(TOUCHPAD, Tool::Stylus).touchpad);
     }
 
     #[test]
