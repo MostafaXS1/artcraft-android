@@ -2,10 +2,10 @@
   "schema": 1,
   "repo": "storytold/pdfcraft",
   "branch": "main",
-  "head": "04ca55ba5130260adc25934746d8f6a14d93fc09",
+  "head": "85451280380fa946313239bd561fe58d9552c5c9",
   "head_date": "2026-12-31T00:11:30Z",
-  "commits": 10989,
-  "unattributed_commits": 582,
+  "commits": 11002,
+  "unattributed_commits": 585,
   "contributors": [
     {
       "login": "dylanmtaylor",
@@ -38,7 +38,7 @@
       "people_entry": false,
       "github_name": null,
       "prs": 116,
-      "commits": 925,
+      "commits": 926,
       "lines_added": 98542,
       "lines_deleted": 113613,
       "binary_added": 1,
@@ -359,6 +359,19 @@
       "last_commit": "2026-11-02T12:37:29Z"
     },
     {
+      "login": "eliets2",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 38,
+      "commits": 57,
+      "lines_added": 22532,
+      "lines_deleted": 695,
+      "binary_added": 1,
+      "binary_deleted": 0,
+      "first_commit": "2026-10-20T14:31:48Z",
+      "last_commit": "2026-12-16T00:37:02Z"
+    },
+    {
       "login": "benandez",
       "people_entry": false,
       "github_name": null,
@@ -422,19 +435,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-11-05T22:29:31Z",
       "last_commit": "2026-12-22T22:55:26Z"
-    },
-    {
-      "login": "eliets2",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 37,
-      "commits": 48,
-      "lines_added": 22249,
-      "lines_deleted": 635,
-      "binary_added": 1,
-      "binary_deleted": 0,
-      "first_commit": "2026-10-20T14:31:48Z",
-      "last_commit": "2026-12-04T10:14:53Z"
     },
     {
       "login": "Higgs32584",

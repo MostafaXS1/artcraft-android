@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/wordcraft",
   "branch": "main",
-  "head": "d4c90251fa5c8527aa1af6ac7669b636eee48914",
-  "head_date": "2026-12-31T20:17:37Z",
-  "commits": 8402,
+  "head": "fe0abc2444c1a852357e7601a5fd8035bdce8dd1",
+  "head_date": "2027-01-01T03:27:09Z",
+  "commits": 8407,
   "unattributed_commits": 1394,
   "contributors": [
     {
@@ -102,14 +102,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 111,
-      "commits": 264,
-      "lines_added": 33370,
-      "lines_deleted": 106740,
+      "prs": 113,
+      "commits": 269,
+      "lines_added": 33553,
+      "lines_deleted": 107137,
       "binary_added": 4,
       "binary_deleted": 0,
       "first_commit": "2026-10-11T15:50:38Z",
-      "last_commit": "2026-12-31T20:17:37Z"
+      "last_commit": "2027-01-01T03:27:09Z"
     },
     {
       "login": "dkhlapov",

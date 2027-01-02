@@ -2,9 +2,9 @@
   "schema": 1,
   "repo": "storytold/deckcraft",
   "branch": "main",
-  "head": "cc48f797170b2317562873692656473003f1a82a",
-  "head_date": "2026-12-31T17:37:02Z",
-  "commits": 3628,
+  "head": "5cd454d0aa28015be27d60e14a7d46a175baa430",
+  "head_date": "2027-01-01T03:27:00Z",
+  "commits": 3631,
   "unattributed_commits": 227,
   "contributors": [
     {
@@ -24,14 +24,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 180,
-      "commits": 563,
-      "lines_added": 78570,
-      "lines_deleted": 137580,
+      "prs": 181,
+      "commits": 566,
+      "lines_added": 78907,
+      "lines_deleted": 137583,
       "binary_added": 5,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T10:17:45Z",
-      "last_commit": "2026-12-30T16:44:42Z"
+      "last_commit": "2027-01-01T03:27:00Z"
     },
     {
       "login": "aiongg",

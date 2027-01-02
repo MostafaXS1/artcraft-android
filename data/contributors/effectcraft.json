@@ -2,23 +2,23 @@
   "schema": 1,
   "repo": "storytold/effectcraft",
   "branch": "main",
-  "head": "f04a5c405404d97d0d2b80f748ba02f1e0be4e72",
-  "head_date": "2026-12-31T23:46:16Z",
-  "commits": 8483,
+  "head": "7f5819a1241ac42349f58759e45ee66ba82ec257",
+  "head_date": "2027-01-01T14:55:53Z",
+  "commits": 8510,
   "unattributed_commits": 195,
   "contributors": [
     {
       "login": "arnav-hiwarkar",
       "people_entry": true,
       "github_name": null,
-      "prs": 232,
-      "commits": 1501,
-      "lines_added": 92184,
-      "lines_deleted": 36048,
+      "prs": 235,
+      "commits": 1514,
+      "lines_added": 92606,
+      "lines_deleted": 36101,
       "binary_added": 0,
       "binary_deleted": 0,
       "first_commit": "2026-10-13T07:57:09Z",
-      "last_commit": "2026-12-31T23:46:16Z"
+      "last_commit": "2027-01-01T14:55:53Z"
     },
     {
       "login": "bflatastic",
@@ -76,14 +76,14 @@
       "login": "dylanmtaylor",
       "people_entry": true,
       "github_name": "Dylan M. Taylor",
-      "prs": 194,
-      "commits": 431,
-      "lines_added": 45986,
-      "lines_deleted": 56276,
+      "prs": 196,
+      "commits": 440,
+      "lines_added": 46684,
+      "lines_deleted": 56288,
       "binary_added": 6,
       "binary_deleted": 0,
       "first_commit": "2026-10-10T00:04:14Z",
-      "last_commit": "2026-12-31T02:44:21Z"
+      "last_commit": "2027-01-01T03:47:40Z"
     },
     {
       "login": "aiongg",
@@ -476,6 +476,19 @@
       "last_commit": "2026-12-08T01:37:09Z"
     },
     {
+      "login": "Lcoding15",
+      "people_entry": false,
+      "github_name": null,
+      "prs": 13,
+      "commits": 20,
+      "lines_added": 1042,
+      "lines_deleted": 213,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-07T20:28:42Z",
+      "last_commit": "2027-01-01T10:57:51Z"
+    },
+    {
       "login": "gmrmad1",
       "people_entry": true,
       "github_name": null,
@@ -528,19 +541,6 @@
       "last_commit": "2026-10-30T07:18:13Z"
     },
     {
-      "login": "Lcoding15",
-      "people_entry": false,
-      "github_name": null,
-      "prs": 12,
-      "commits": 17,
-      "lines_added": 926,
-      "lines_deleted": 211,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-12-07T20:28:42Z",
-      "last_commit": "2026-12-21T05:38:20Z"
-    },
-    {
       "login": "itrycodinganditsbad",
       "people_entry": false,
       "github_name": null,
@@ -552,6 +552,19 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-10T11:52:49Z",
       "last_commit": "2026-10-13T20:37:41Z"
+    },
+    {
+      "login": "nicolafalcier99",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 6,
+      "commits": 14,
+      "lines_added": 3535,
+      "lines_deleted": 314,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-11-19T00:12:26Z",
+      "last_commit": "2027-01-01T07:01:25Z"
     },
     {
       "login": "ViktorBystrov72",
@@ -630,19 +643,6 @@
       "binary_deleted": 0,
       "first_commit": "2026-10-05T16:01:41Z",
       "last_commit": "2026-11-02T00:15:08Z"
-    },
-    {
-      "login": "nicolafalcier99",
-      "people_entry": true,
-      "github_name": null,
-      "prs": 5,
-      "commits": 12,
-      "lines_added": 3497,
-      "lines_deleted": 314,
-      "binary_added": 0,
-      "binary_deleted": 0,
-      "first_commit": "2026-11-19T00:12:26Z",
-      "last_commit": "2026-12-23T10:17:40Z"
     },
     {
       "login": "HEOJUNFO",
@@ -2773,6 +2773,15 @@
       "commits": 1,
       "lines_added": 1632,
       "lines_deleted": 3
+    },
+    {
+      "id": "anthropic/claude-sonnet/5.6",
+      "company": "Anthropic",
+      "model": "Claude Sonnet",
+      "version": "5.6",
+      "commits": 1,
+      "lines_added": 38,
+      "lines_deleted": 0
     },
     {
       "id": "deepseek/deepseek-flash-free/4.1",
